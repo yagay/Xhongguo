@@ -63,7 +63,7 @@ internal object NativePlaybackSession {
             before.generation else serial
         current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch)
         FeatureFaultGuard.run("continuity-handoff") {
-            InAppPlaybackContinuity.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
+            PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                 candidate,null,before?.videoId)
         }
         LogUtil.info("播放会话: 官方音频管理器确认 generation=$epoch")
@@ -121,7 +121,7 @@ internal object NativePlaybackSession {
                     before.generation else serial
                 current = Snapshot(WeakReference(actual), WeakReference(a), vid, true, epoch)
                 FeatureFaultGuard.run("continuity-handoff") {
-                    InAppPlaybackContinuity.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
+                    PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                         actual,a,before?.videoId)
                 }
                 LogUtil.info("播放会话: confirmed generation=$epoch page=" + a.javaClass.simpleName +

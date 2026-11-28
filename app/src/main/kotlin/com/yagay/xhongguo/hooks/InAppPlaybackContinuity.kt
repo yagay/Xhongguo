@@ -181,7 +181,7 @@ internal object InAppPlaybackContinuity {
      * Snapshot must already point at the successor so old callbacks cannot take ownership. */
     fun onConfirmedReplacement(previous: Any?, previousOwner: Activity?, next: Any,
                                nextOwner: Activity?, previousVideoId: String?) {
-        if (!enabled || !onMain() || previous == null || previous === next ||
+        if (!PlaybackCoordinator.continuityRequested() || !onMain() || previous == null || previous === next ||
             !NativePlaybackSession.isEngine(previous) || NativeSeriesMiniBridge.ownsEngine(previous)) return
         if (held?.engine === previous) clear("confirmed-player-replacement")
         if (drawerEngine.get() === previous) clearDrawer()
@@ -189,7 +189,7 @@ internal object InAppPlaybackContinuity {
             WeakReference(next),WeakReference(nextOwner),previousVideoId)
         retired = record
         fun pausePrevious() {
-            if (!enabled || retired !== record || NativePlaybackSession.engine() !== next ||
+            if (!PlaybackCoordinator.continuityRequested() || retired !== record || NativePlaybackSession.engine() !== next ||
                 NativeSeriesMiniBridge.ownsEngine(previous) || !NativePlaybackSession.playing(previous)) return
             // Do not turn a legitimately reused engine back off when its video changed.
             if (record.videoId != null && NativePlaybackSession.videoId(previous) != record.videoId) return
@@ -219,7 +219,7 @@ internal object InAppPlaybackContinuity {
      * a different video and normal navigation back to its original owner. */
     fun blocksRetiredStart(candidate: Any?, activity: Activity?): Boolean {
         val r = retired ?: return false
-        if (!enabled || !onMain() || candidate == null || r.engine.get() !== candidate ||
+        if (!PlaybackCoordinator.continuityRequested() || !onMain() || candidate == null || r.engine.get() !== candidate ||
             activity == null || r.owner.get() == null || r.owner.get() === activity ||
             r.successorOwner.get() !== activity || r.successor.get() !== NativePlaybackSession.currentFor(activity) ||
             r.videoId == null || NativePlaybackSession.videoId(candidate) != r.videoId ||
@@ -365,6 +365,31 @@ internal object InAppPlaybackContinuity {
         if (held?.owner === a) clear("owner-destroyed")
     }
     fun cancelAudioRecovery() { clearDrawer(); clear("audio-interruption") }
+
+    /** Transfer internal navigation protection to the existing background
+     * backend. Never resume here: it owns its single recovery budget. */
+    fun onProcessBackground(backgroundEnabled: Boolean) {
+        userLeaving = true
+        internalUntil = 0L
+        clearDrawer()
+        val h = held
+        if (backgroundEnabled) {
+            // Keep the verified no-surface lease until foreground return;
+            // internal pause arbitration is disabled while backgrounded.
+            return
+        }
+        clear("background-disabled")
+        val manager = NativeSeriesMiniBridge.managerEngine()
+        if (enabled && NativeSeriesMiniBridge.audioOwned(manager)) {
+            if (NativePlaybackSession.playing(manager)) NativeSeriesMiniBridge.managerTransport(false)
+        } else if (enabled && h != null && NativePlaybackSession.engine() === h.engine) {
+            pauseForLaunch(h.engine,h.wrapper,"background-disabled")
+        }
+    }
+    fun onProcessForeground() {
+        userLeaving = false
+        clear("foreground-return")
+    }
     fun observeEngine(engine: Any?, action: String, activity: Activity?) {
         if (!enabled || engine == null) return
         if (action == "play" && activity != null && NativePlaybackSession.currentFor(activity) === engine) {
@@ -445,15 +470,19 @@ internal object InAppPlaybackContinuity {
                 }
             val pause = hook(method(w,"pause",Void.TYPE),"continuity-wrapper-pause") { chain ->
                 val obj = chain.thisObject
-                val e = if (contract != null && enabled && obj != null)
+                val e = if (contract != null && PlaybackCoordinator.continuityRequested() && obj != null)
                     runCatching { c.engine.invoke(obj) }.getOrNull() else null
                 val a = front()
                 // A delayed lifecycle pause may arrive without a tab-click callback.
                 if (e != null && onMain() && a != null && currentEngine(a) === e && lifecycleStack() &&
                     (invisibleDepth > 0 || SystemClock.uptimeMillis() <= internalUntil))
                     safely("late-wrapper-begin") { begin(a,"native-wrapper-invisible") }
-                if (e != null && keepLifecyclePause(e)) {
-                    held?.let { safely("wrapper-pause-flag") { bindWrapper(it,obj) } }
+                val decision = if (e != null)
+                    PlaybackCoordinator.decidePause(obj,PlaybackCoordinator.PauseLayer.WRAPPER,e)
+                    else PlaybackCoordinator.PauseDecision.ALLOW
+                if (decision != PlaybackCoordinator.PauseDecision.ALLOW) {
+                    if (decision == PlaybackCoordinator.PauseDecision.IN_APP)
+                        held?.let { safely("wrapper-pause-flag") { bindWrapper(it,obj) } }
                     LogUtil.incr("continuityWrapperPause")
                     null
                 } else chain.proceed()

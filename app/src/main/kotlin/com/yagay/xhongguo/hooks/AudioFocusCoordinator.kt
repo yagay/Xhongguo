@@ -507,7 +507,7 @@ internal object AudioFocusCoordinator {
                 PlaybackCoordinator.gate.description())
             LogUtil.incr("audioFocusInterruption")
             InAppMiniPlayer.cancelAudioRecovery()
-            InAppPlaybackContinuity.cancelAudioRecovery()
+            PlaybackCoordinator.onAudioInterruption()
             SystemMediaBridge.onAudioInterruption(reason)
             enforcePause(reason)
             if (!temporary) releaseOwn()

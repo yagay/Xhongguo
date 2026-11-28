@@ -838,6 +838,7 @@ internal object SystemMediaBridge {
             LogUtil.info("系统媒体: Activity 暂停后进程 importance=" +
                 state.importance + " background=$isBackground activity=$name")
             if (isBackground) {
+                PlaybackCoordinator.onBackgroundConfirmed()
                 val recentPause = SystemClock.uptimeMillis() - lastLifecyclePauseAt in 0L..1900L
                 val sameEngine = lastLifecyclePauseEngine.get() === videoEngine.get() &&
                     videoEngine.get() != null

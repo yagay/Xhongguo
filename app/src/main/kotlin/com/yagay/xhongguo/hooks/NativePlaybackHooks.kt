@@ -26,21 +26,15 @@ internal object NativePlaybackHooks {
                         val candidate = chain.thisObject
                         val activity = foreground()
                         val replacingPause = method.name == "pause" &&
-                            (InAppPlaybackContinuity.isHandoffPause(candidate) ||
-                                InAppPlaybackContinuity.isNativeBusinessPause())
+                            PlaybackCoordinator.isTransitionPause(candidate)
                         val blocked = when (method.name) {
                             "play", "start" -> FeatureFaultGuard.test("continuity-retired-start") {
                                 InAppPlaybackContinuity.blocksRetiredStart(candidate,activity)
                             } || FeatureFaultGuard.test("native-start-gate") {
                                 AudioFocusCoordinator.blocksNativeBackgroundStart(candidate, activity)
                             }
-                            "pause" -> !replacingPause && (FeatureFaultGuard.test("continuity-pause") {
-                                InAppPlaybackContinuity.keepLifecyclePause(candidate)
-                            } || FeatureFaultGuard.test("mini-pause") {
-                                InAppMiniPlayer.shouldKeepPlaying(candidate)
-                            } || FeatureFaultGuard.test("background-pause") {
-                                SystemMediaBridge.shouldSuppressBackgroundEnginePause(candidate)
-                            })
+                            "pause" -> PlaybackCoordinator.protectPause(candidate,
+                                PlaybackCoordinator.PauseLayer.ENGINE)
                             else -> false
                         }
                         if (blocked) return@Hooker null

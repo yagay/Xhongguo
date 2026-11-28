@@ -5222,8 +5222,8 @@ object Hooks {
                     .setId("xhNativeVideoTransport_$i")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
-                        if (method.name == "pause" && !InAppPlaybackContinuity.isNativeBusinessPause() &&
-                            SystemMediaBridge.shouldSuppressLifecyclePause(chain.thisObject)) {
+                        if (method.name == "pause" && PlaybackCoordinator.protectPause(
+                                chain.thisObject, PlaybackCoordinator.PauseLayer.VIDEO_CONTEXT)) {
                             return@Hooker null
                         }
                         val result = chain.proceed()
@@ -5541,12 +5541,8 @@ object Hooks {
                 module.hook(method).setId("miniHoldPause_" + index)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
-                        if (!InAppPlaybackContinuity.isNativeBusinessPause() &&
-                            InAppMiniPlayer.shouldKeepPlaying(chain.thisObject)) {
-                            LogUtil.incr("inAppMiniPauseIntercept")
-                            null
-                        } else if (!InAppPlaybackContinuity.isNativeBusinessPause() &&
-                            SystemMediaBridge.shouldSuppressLifecyclePause(chain.thisObject)) {
+                        if (PlaybackCoordinator.protectPause(chain.thisObject,
+                                PlaybackCoordinator.PauseLayer.CONTROLLER)) {
                             null
                         } else {
                             val result = chain.proceed()
@@ -6165,6 +6161,7 @@ object Hooks {
                     if (a != null) {
                         val preserveBackground =
                             BackgroundSeriesTransitionGuard.onActivityResumed(a)
+                        PlaybackCoordinator.onActivityResumed(preserveBackground)
                         SystemMediaBridge.onActivityResumed(a, preserveBackground)
                         if (!preserveBackground) {
                             InAppPlaybackContinuity.onResumed(a)
@@ -6198,6 +6195,7 @@ object Hooks {
             module.hook(c.getDeclaredMethod("onPause")).setId("op").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                 val a = chain.thisObject as? Activity
                 InAppPlaybackContinuity.beforeActivityPause(a)
+                PlaybackCoordinator.onActivityPaused(a)
                 // Probe before native onPause can detach the video engine.
                 try { SystemMediaBridge.onActivityPaused(a) } catch (e: Throwable) {
                     LogUtil.warn("系统媒体: Activity.onPause 诊断失败: " + e.message)
