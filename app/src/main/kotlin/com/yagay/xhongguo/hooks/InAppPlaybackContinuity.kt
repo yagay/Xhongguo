@@ -34,6 +34,9 @@ internal object InAppPlaybackContinuity {
     private var internalUntil = 0L
     private var userLeaving = false
     private var invisibleDepth = 0
+    private var detailFragment = WeakReference<Any>(null)
+    private var detailEngine = WeakReference<Any>(null)
+    private fun clearDetail() { detailFragment.clear(); detailEngine.clear() }
     private var drawerOwner = WeakReference<Activity>(null)
     private var drawerEngine = WeakReference<Any>(null)
     private var drawerEpoch = 0L
@@ -249,6 +252,7 @@ internal object InAppPlaybackContinuity {
     fun configure(context: Context, requested: Boolean) {
         if (enabled && !requested) {
             clear("disabled")
+            clearDetail()
             retired = null
             clearDrawer()
             wrapperRef.clear()
@@ -317,6 +321,7 @@ internal object InAppPlaybackContinuity {
             val previous = held
             val scope = nativeEntry.get()
             clearDrawer()
+            clearDetail()
             clear("native-player-launch")
             playerNavigationUntil = SystemClock.uptimeMillis() + 5000L
             // J2 already decides same-VID reuse and calls q itself. Never
@@ -362,9 +367,9 @@ internal object InAppPlaybackContinuity {
     fun onDestroyed(a: Activity?) {
         if (foreground.get() === a) foreground.clear()
         if (drawerOwner.get() === a) clearDrawer()
-        if (held?.owner === a) clear("owner-destroyed")
+        if (held?.owner === a) { clearDetail(); clear("owner-destroyed") }
     }
-    fun cancelAudioRecovery() { clearDrawer(); clear("audio-interruption") }
+    fun cancelAudioRecovery() { clearDetail(); clearDrawer(); clear("audio-interruption") }
 
     /** Transfer internal navigation protection to the existing background
      * backend. Never resume here: it owns its single recovery budget. */
@@ -401,6 +406,8 @@ internal object InAppPlaybackContinuity {
         }
         if ((action == "play" || action == "start") && drawerEngine.get() !== engine) clearDrawer()
         if (drawerEngine.get() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))) clearDrawer()
+        if (detailEngine.get() != null && ((action == "play" && detailEngine.get() !== engine) ||
+                (detailEngine.get() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))))) clearDetail()
         val h = held ?: return
         if ((action == "play" || action == "start") && engine !== h.engine) clear("new-engine")
         if (engine === h.engine && (action == "pause" || action == "stop" || action.startsWith("release")))
@@ -609,11 +616,42 @@ internal object InAppPlaybackContinuity {
                 val sv = hook(method(fragment,"onVisible",Void.TYPE),"continuity-series-fragment-visible") { chain ->
                     val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
                     val result = chain.proceed()
+                    if (detailFragment.get() === chain.thisObject) clearDetail()
                     if (a != null && held?.owner === a &&
                         held?.reason?.startsWith("continuity-series") == true) clear("series-fragment-visible")
                     result
                 }
-                log("全集内部 Fragment 可见性合同 invisible=$sf visible=$sv")
+                // nt4.b1's outer ViewPager only invokes the series T0 in the
+                // detail branch. The callback is asynchronous, after onInvisible
+                // returns. Arm before T0 even if visibility did not fire again.
+                val scroll = hook(method(fragment,"T0",Void.TYPE),"continuity-series-detail-pager-pause") { chain ->
+                    val obj = chain.thisObject
+                    val a = NativeMetadataAccess.call(obj,"getActivity") as? Activity
+                    val engine = currentEngine(a)
+                    val fromDetailPager = Thread.currentThread().stackTrace.any {
+                        it.className == "nt4.b1" && it.methodName == "onPageScrollStateChanged"
+                    }
+                    val eligible = contract != null && enabled && onMain() && obj != null &&
+                        a != null && engine != null && NativePlaybackSession.playing(engine) &&
+                        NativeBusinessResolver.knownPage(a.javaClass) == NativeBusinessResolver.Page.SERIES &&
+                        fromDetailPager && !userLeaving && !AudioFocusCoordinator.blocksPauseProtection() &&
+                        PlaybackCoordinator.permitsAutomaticPlayback()
+                    if (!eligible || a == null || engine == null || obj == null) chain.proceed()
+                    else {
+                        safely("series-detail-pager") { begin(a,"continuity-series-detail-pager") }
+                        if (held?.engine === engine) {
+                            detailFragment = WeakReference(obj)
+                            detailEngine = WeakReference(engine)
+                            invisibleDepth++
+                            try {
+                                LogUtil.incr("continuitySeriesDetailPager")
+                                log("全集详情外层 ViewPager T0 暂停进入统一保护")
+                                chain.proceed()
+                            } finally { invisibleDepth-- }
+                        } else chain.proceed()
+                    }
+                }
+                log("全集内部 Fragment 可见性合同 invisible=$sf visible=$sv detailPager=$scroll")
             } catch (e: Throwable) { LogUtil.error("全集内部 Fragment 可见性合同失败",e) }
             val f = invisible(method(feed,"U0",Void.TYPE),"continuity-feed-invisible") {
                 NativeMetadataAccess.call(it,"getActivity") as? Activity

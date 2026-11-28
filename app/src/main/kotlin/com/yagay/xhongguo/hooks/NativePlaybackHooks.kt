@@ -28,7 +28,9 @@ internal object NativePlaybackHooks {
                         val replacingPause = method.name == "pause" &&
                             PlaybackCoordinator.isTransitionPause(candidate)
                         val blocked = when (method.name) {
-                            "play", "start" -> FeatureFaultGuard.test("continuity-retired-start") {
+                            "play", "start" -> FeatureFaultGuard.test("series-audio-feed-auto-start") {
+                                NativeSeriesMiniBridge.blocksAutomaticFeedStart(candidate,activity)
+                            } || FeatureFaultGuard.test("continuity-retired-start") {
                                 InAppPlaybackContinuity.blocksRetiredStart(candidate,activity)
                             } || FeatureFaultGuard.test("native-start-gate") {
                                 AudioFocusCoordinator.blocksNativeBackgroundStart(candidate, activity)

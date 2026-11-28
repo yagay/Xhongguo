@@ -29,14 +29,14 @@ internal object NativeSeriesMiniBridge {
         val engine: Method, val host: Method, val bind: Method, val audioMode: Method,
         val withoutSurface: Method, val pause: Method, val resume: Method, val release: Method,
         val adapter: Method, val handler: Method, val handlerWrapper: Field,
-        val vid: Field, val seriesId: Field) {
+        val vid: Field, val seriesId: Field, val episodesId: Field, val queue: Field) {
         // Resolving Field metadata is safe during package-ready. Reading the
         // static singleton here would run n65.b.<clinit> before App.context().
         val manager: Any get() = managerField.get(null) ?: error("native audio manager missing")
     }
     private data class Exit(val owner: Activity, val engine: Any, val audioOnly: Boolean)
     private data class Active(val task: Int, val packageName: String, val seriesClass: Class<*>,
-        val seriesId: String, var wrapper: Any, var engine: Any, val audioOnly: Boolean, var returning: Boolean = false,
+        val seriesId: String?, val queueVids: Set<String>, var wrapper: Any, var engine: Any, val audioOnly: Boolean, var returning: Boolean = false,
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null))
     private var contract: Contract? = null
     private var exit: Exit? = null
@@ -53,12 +53,37 @@ internal object NativeSeriesMiniBridge {
         val a = active ?: return null
         val c = contract ?: return null
         return runCatching {
-            if (owns(c,a) && id(c.seriesId,currentModel(c)) == a.seriesId)
+            if (owns(c,a) && matchesModel(c,a,currentModel(c)))
                 engine(c,a.wrapper)?.takeIf { NativeMetadataAccess.call(it,"isReleased") != true }
             else null
         }.getOrNull()
     }
     fun audioOwned(engine: Any?) = engine != null && active?.audioOnly == true && managerEngine() === engine
+
+    /** Returning from the series page must not automatically start a second
+     * feed video over the retained native audio queue. Scope this to the
+     * native feed visibility/lifecycle callback, not every play on home. */
+    fun blocksAutomaticFeedStart(candidate: Any?, activity: Activity?): Boolean {
+        if (!InAppPlaybackContinuity.enabled || candidate == null || activity == null ||
+            NativeBusinessResolver.knownPage(activity.javaClass) != NativeBusinessResolver.Page.FEED) return false
+        val a = active ?: return false
+        if (!a.audioOnly || a.task != activity.taskId || a.packageName != activity.packageName) return false
+        val manager = managerEngine() ?: return false
+        if (candidate === manager || !NativePlaybackSession.playing(manager)) return false
+        val stack = Thread.currentThread().stackTrace
+        if (stack.any { it.methodName in setOf("onClick","performClick","onSingleTapUp","onSingleTapConfirmed",
+                "onTouch","onTouchEvent","onLongPress","onPageSelected","onPageScrollStateChanged") }) return false
+        val automatic = stack.any {
+            (it.className.startsWith("com.dragon.read.") || it.className.startsWith("androidx.")) &&
+                it.methodName in setOf("onVisible","onResume","onActivityVisibilityChange","onHiddenChanged",
+                    "setUserVisibleHint","onLifeCycleOnResume","onContextVisible")
+        }
+        if (automatic) {
+            LogUtil.incr("seriesAudioFeedAutoStartBlocked")
+            log("保留全集音频会话，拦截首页自动生命周期播放")
+        }
+        return automatic
+    }
     fun managerTransport(play: Boolean): Boolean {
         val a = active ?: return false
         val c = contract ?: return false
@@ -95,7 +120,19 @@ internal object NativeSeriesMiniBridge {
     private fun engine(c: Contract, w: Any?): Any? = w?.let { c.engine.invoke(it) }
     private fun currentModel(c: Contract): Any? = c.model.get(null)
     private fun id(field: Field, model: Any?): String? =
-        model?.let { field.get(it) as? String }?.takeIf { it.isNotBlank() }
+        model?.let { field.get(it) as? String }?.trim()?.takeIf { it.isNotBlank() && it != "null" && it != "0" }
+    private fun seriesId(c: Contract, model: Any?): String? = id(c.seriesId,model) ?: id(c.episodesId,model)
+    private fun queueVids(c: Contract): Set<String> =
+        (c.queue.get(null) as? List<*>)?.take(5000)?.mapNotNull { id(c.vid,it) }?.toSet().orEmpty()
+    private fun matchesModel(c: Contract, a: Active, model: Any?): Boolean {
+        val vid = id(c.vid,model) ?: return false
+        val sid = seriesId(c,model)
+        // Do not depend on absent seriesId in a populated native queue.
+        // Membership in the original verified native queue is independent
+        // evidence; never accept conflicting known IDs.
+        return (a.seriesId == null || sid == null || a.seriesId == sid) &&
+            (vid in a.queueVids || a.seriesId != null && sid == a.seriesId)
+    }
     private fun owns(c: Contract, a: Active) = wrapper(c) === a.wrapper
     private fun log(reason: String) { LogUtil.info("剧集应用内小窗: $reason") }
     private fun guarded(reason: String, action: () -> Unit) {
@@ -132,7 +169,8 @@ internal object NativeSeriesMiniBridge {
                 method(wrapper,"I1",void,bool),method(wrapper,"W",void,bool),
                 method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
                 method(fragment,"Ah",seriesAdapter),method(adapter,"C3",handler),field(handler,"f",wrapper),
-                field(video,"vid",String::class.java),field(video,"seriesId",String::class.java))
+                field(video,"vid",String::class.java),field(video,"seriesId",String::class.java),
+                field(video,"episodesId",String::class.java),field(managerType,"j",List::class.java))
             val finish = method(series,"finish",void)
             // vh() reads launch context Bundle directly before finish, and otherwise
             // pauses via T0(). Scope the official share/audio flags to this call.
@@ -166,8 +204,12 @@ internal object NativeSeriesMiniBridge {
                         if (engine(c,w) !== current || wrapper(c) != null) null
                         else launchBundle.get(launchContext.invoke(fragmentContext.get(f))) as? Bundle
                     }.getOrNull() else null
-                    if (bundle == null) chain.proceed()
-                    else {
+                    if (bundle == null) {
+                        if (contract != null && InAppPlaybackContinuity.enabled && owner != null)
+                            log("全集 vh 未进入共享准备 selected=$selected current=" + (current != null) +
+                                " playing=" + NativePlaybackSession.playing(current) + " busy=" + busy())
+                        chain.proceed()
+                    } else {
                         val hadShare = bundle.containsKey(SHARE)
                         val oldShare = bundle.getBoolean(SHARE,false)
                         val hadAudio = bundle.containsKey(AUDIO)
@@ -204,22 +246,37 @@ internal object NativeSeriesMiniBridge {
                         owner === e.owner && wrapper(c) == null && engine(c,w) === e.engine &&
                             NativePlaybackSession.playing(e.engine)
                     }.getOrDefault(false)
-                    if (!valid || e == null || f == null) chain.proceed()
-                    else {
+                    if (!valid || e == null || f == null) {
+                        if (e != null) log("ph 交接前置条件未通过")
+                        chain.proceed()
+                    } else {
                         phScope = f
                         val result = try { chain.proceed() } finally { phScope = null }
                         guarded("verify-native-transfer") {
                             val w = wrapper(c)
                             val model = currentModel(c)
-                            val sid = id(c.seriesId,model)
-                            if (w != null && sid != null && engine(c,w) === e.engine && id(c.vid,model) != null) {
-                                val a = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,w,e.engine,e.audioOnly)
+                            val sid = seriesId(c,model)
+                            val vid = id(c.vid,model)
+                            val nativeQueue = queueVids(c)
+                            val actual = engine(c,w)
+                            val expectedVid = NativePlaybackSession.videoId(e.engine)
+                            val identityMatches = vid != null && (expectedVid == null || expectedVid == vid)
+                            val queueMatches = vid != null && vid in nativeQueue
+                            log("ph 交接证据 wrapper=" + (w != null) + " sameEngine=" + (actual === e.engine) +
+                                " modelVid=" + (vid != null) + " vidMatches=$identityMatches seriesId=" + (sid != null) +
+                                " queueCount=" + nativeQueue.size + " queueMatches=$queueMatches")
+                            if (w != null && actual === e.engine && identityMatches && (sid != null || queueMatches)) {
+                                val a = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,nativeQueue,w,e.engine,e.audioOnly)
                                 active = a
                                 log("原生共享播放器交接成功 audioOnly=" + a.audioOnly)
                                 LogUtil.incr("seriesMiniNativeTransfer")
                                 if (a.audioOnly) {
                                     // ph already binds the official invisible host and sets I1/W.
                                     // Do not replace it with a video View or call overlay code.
+                                    // Commit ownerless playback now if native state
+                                    // already confirms it; don't wait for home autoplay.
+                                    if (NativePlaybackSession.playing(e.engine))
+                                        publisher?.let { NativePlaybackSession.confirmTransferred(e.engine,it) }
                                     confirmAudio(a)
                                 } else main.postDelayed({
                                     if (active === a && a.display.get() == null) close("no-resumed-host")
@@ -256,7 +313,7 @@ internal object NativeSeriesMiniBridge {
                             guarded("next") {
                                 val w = wrapper(c)
                                 val model = currentModel(c)
-                                if (active === a && w != null && id(c.seriesId,model) == a.seriesId) {
+                                if (active === a && w != null && matchesModel(c,a,model)) {
                                     a.wrapper = w
                                     val new = engine(c,w)
                                     if (new != null) a.engine = new
@@ -406,8 +463,8 @@ internal object NativeSeriesMiniBridge {
             if (!owns(c,a)) { forget("return-owner-changed"); return@guarded }
             val model = currentModel(c)
             val vid = id(c.vid,model) ?: return@guarded
-            val sid = id(c.seriesId,model) ?: return@guarded
-            if (sid != a.seriesId) return@guarded
+            val sid = seriesId(c,model) ?: return@guarded
+            if (!matchesModel(c,a,model)) return@guarded
             // The official notification continuation route uses these two IDs.
             // Let the native series startup handle the audio-manager reverse handoff.
             val intent = Intent(activity,a.seriesClass)
@@ -440,7 +497,7 @@ internal object NativeSeriesMiniBridge {
         // Never release a manager that now owns an unrelated session.
         forget(reason)
         if (c != null) guarded("close") {
-            if (owns(c,a) && id(c.seriesId,currentModel(c)) == a.seriesId &&
+            if (owns(c,a) && matchesModel(c,a,currentModel(c)) &&
                 engine(c,a.wrapper) === a.engine) {
                 c.release.invoke(c.manager)
                 LogUtil.incr("seriesMiniNativeRelease")
