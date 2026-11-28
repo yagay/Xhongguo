@@ -100,7 +100,7 @@ internal class NativeVideoMenuEntry private constructor(
             }
             val icon = imageImpl.getDeclaredConstructor(Bitmap::class.java).apply { isAccessible=true }.newInstance(bitmap)
             val visual = visualType.getDeclaredConstructor(String::class.java,imageType,toneType,int)
-                .apply { isAccessible=true }.newInstance("Xhongguo 设置",icon,toneType.getField("DEFAULT").get(null),0)
+                .apply { isAccessible=true }.newInstance("X红狗设置",icon,toneType.getField("DEFAULT").get(null),0)
             val nativeAction = action.getDeclaredConstructor(String::class.java,slotType,int,visualType,bool)
                 .apply { isAccessible=true }.newInstance(ID,slotType.getField("SECONDARY_ACTIONS").get(null),Int.MAX_VALUE,visual,true)
             val nativeSource = source.getDeclaredConstructor(externalType).apply { isAccessible=true }.newInstance(nativeAction)

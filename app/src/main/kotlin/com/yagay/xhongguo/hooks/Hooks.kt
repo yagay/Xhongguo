@@ -4025,7 +4025,7 @@ object Hooks {
                 includeFontPadding = false
             }, LinearLayout.LayoutParams(dp(act, 32f), ViewGroup.LayoutParams.MATCH_PARENT))
             addView(TextView(act).apply {
-                text = "Xhongguo 设置"
+                text = "X红狗设置"
                 textSize = 15f
                 setTextColor(textColor)
                 gravity = Gravity.CENTER_VERTICAL
@@ -4075,7 +4075,7 @@ object Hooks {
             menu.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 48f),
             ))
-            LogUtil.info("视频长按菜单：已添加 Xhongguo 设置 | " + menu.javaClass.name)
+            LogUtil.info("视频长按菜单：已添加 X红狗设置 | " + menu.javaClass.name)
             LogUtil.incr("videoLongPressMenuInjected")
             true
         } catch (e: Throwable) {
