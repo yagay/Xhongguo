@@ -60,7 +60,7 @@ internal object SettingsSchema {
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),
         Item("ui_color", "主题颜色", "控制台金色或系统取色", "外观", Kind.COLOR),
         Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
-        Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红狗设置", "快捷入口"),
+        Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
         Item("oled_protect", "OLED 亮度保护", "实验性亮度拦截", "实验", note = "最新 APK 待适配"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
