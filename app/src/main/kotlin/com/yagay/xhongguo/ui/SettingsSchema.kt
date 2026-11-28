@@ -2,6 +2,7 @@ package com.yagay.xhongguo.ui
 
 import com.yagay.xhongguo.SettingsCatalog
 import com.yagay.xhongguo.MineMenuPolicy
+import com.yagay.xhongguo.VideoMenuPolicy
 import com.yagay.xhongguo.ModuleSettingsStore
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
@@ -48,6 +49,7 @@ internal object SettingsSchema {
         Item("mine_hide_wallet", "隐藏我的钱包", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_membership", "隐藏会员中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_game_center", "隐藏游戏中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
+        Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
         Item("hide_all_ads", "隐藏广告与挂件", "已适配的广告层和悬浮挂件", "内容"),
         Item("auto_hide_unsupported", "自动隐藏不支持的功能", "根据当前客户端能力动态调整", "功能可见性"),
         Item("show_unsupported", "显示不支持的功能", "只读查看隐藏原因", "功能可见性"),
@@ -63,7 +65,9 @@ internal object SettingsSchema {
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
     val items: List<Item> get() = baseItems.flatMap { item ->
-        if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
+        if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
+            Item(VideoMenuPolicy.key(id), "隐藏$label", "仅隐藏播放器菜单入口", "播放器 · 长按菜单")
+        } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
             .filterKeys { it !in MineMenuPolicy.legacyShortcuts }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
             } else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer

@@ -301,6 +301,7 @@ object Hooks {
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
+        VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
         gDisableShoppingMall = prefs.getBoolean("disable_shopping_mall", true)
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
         InAppPlaybackContinuity.configure(ctx, gMasterOn &&
@@ -4476,6 +4477,7 @@ object Hooks {
 
         val bindingAudit = HookBindingAudit()
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
+        VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit)
         fun ham(clazz: Class<*>, methodName: String, hookId: String, block: (XposedInterface.Chain) -> Any?): Int =
             bindingAudit.methods(clazz, methodName, hookId) { method, index ->
                 module.hook(method).setId("${hookId}_$index")

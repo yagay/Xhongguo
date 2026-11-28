@@ -1,0 +1,3 @@
+# Video long-press / More panel cleanup (CN 7.4.2.32)
+
+Reference classes5.dex: MorePanelScreenKt.a creates MorePanelScreenKt$a at 0x31a; constructor argument 3 is ha5.l. ha5.l contains five List fields a-e and metadata f:ha5.j. ha5.d.c returns MoreItemKey. Filter copies of these lists only in the UI capture constructor; preserve unknown/external items, metadata, callbacks, original business state and Compose masks. All 23 verified enum IDs have independent opt-in switches. The existing module-settings injection remains separate. Legacy classes4.dex dialog variants are not covered by this binding. Verify rendering, empty groups and alternate menu routes on device.

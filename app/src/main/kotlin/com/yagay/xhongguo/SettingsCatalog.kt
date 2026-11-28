@@ -18,6 +18,7 @@ internal object SettingsCatalog {
         Page.DISPLAY, Page.CONTENT, Page.MODULE, Page.ADVANCED, Page.TOOLS)
 
     fun page(key: String): Page = when (key) {
+        VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys -> Page.CONTENT
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
         "system_media_playback" -> Page.BACKGROUND
@@ -45,6 +46,7 @@ internal object SettingsCatalog {
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "auto_hide_unsupported")
     fun definition(key: String): Definition {
         val parents = when (key) {
+            in VideoMenuPolicy.keys -> listOf(VideoMenuPolicy.MASTER)
             in MineMenuPolicy.shortcuts -> listOf("hide_mine_shortcuts")
             in MineMenuPolicy.drawer -> listOf("hide_mine_drawer")
             "audio_external_auto_resume" -> listOf("audio_external_pause")
