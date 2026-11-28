@@ -94,7 +94,7 @@ internal object SettingsSchema {
                 item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
                 item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="启用状态和三个限制数值")
                 item.key=="disable_shopping_mall" -> item.copy(summary="统一隐藏商城入口并阻止商城页面跳转",aliases="底部导航 隐藏商城")
-                item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口")
+                item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口；原有任一选中即显示已选择")
                 item.key=="control_hide" -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
                 item.key=="player_bar" -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
                 item.key=="progress_off" -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")

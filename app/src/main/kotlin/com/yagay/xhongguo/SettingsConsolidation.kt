@@ -38,7 +38,7 @@ internal object SettingsConsolidation {
             val k=progressKey(scope); k to (if(k==key)value else true)
         }+mapOf("progress_off" to false,PlayerControlPolicy.MASTER to true)
     }
-    fun preset(name:String,scope:PlayerControlPolicy.Scope):Map<String,Any> {
+    fun preset(name:String,scope:PlayerControlPolicy.Scope,globalProgress:Boolean=false):Map<String,Any> {
         val options=PlayerControlPolicy.options.filter { it.item!=PlayerControlPolicy.Item.MALL_NAV }
         val counts=pairs.values.toSet()
         return when(name) {
@@ -48,7 +48,8 @@ internal object SettingsConsolidation {
             "clear" -> options.filter { it.scope==scope }.associate { it.key to (it.key !in counts) }+
                 mapOf(PlayerControlPolicy.MASTER to true,(if(scope==PlayerControlPolicy.Scope.HOME)"control_hide" else "player_bar") to true)
             "playback" -> options.filter { it.scope==scope }.associate { it.key to (it.item.group!="播放控件" && it.item!=PlayerControlPolicy.Item.SERIES_BACK && it.key !in counts) }+
-                mapOf(PlayerControlPolicy.MASTER to true,"control_hide" to false,"player_bar" to false,"progress_off" to false)
+                mapOf(PlayerControlPolicy.MASTER to true,(if(scope==PlayerControlPolicy.Scope.HOME)"control_hide" else "player_bar") to false,"progress_off" to false)+
+                (if(globalProgress) mapOf(progressKey(PlayerControlPolicy.Scope.entries.first { it!=scope }) to true) else emptyMap())
             else -> emptyMap()
         }
     }

@@ -259,12 +259,9 @@ open class MainActivity : Activity() {
         c.line(overview, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, "status")
         c.line(overview, "查看运行状态", "Hook 与功能可用性检测", "status") { showTab(STATUS) }
         c.heading("快捷操作")
-        c.buttons("检查更新", { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) },
-            "功能设置", { openFeatures() })
+        c.line(c.card(), "检查更新", "Test 通道 · GitHub Actions", "refresh") { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) }
         c.buttons("打开红果", { chooseTarget { launch(it) } },
             "重新启动红果", { stopTarget(true) }, false)
-        c.heading("项目与支持")
-        val links = c.card()
     }
     private fun clientSummary(c: DashboardCards, parent: LinearLayout, name: String, pkg: String) {
         val t = c.theme
@@ -336,7 +333,7 @@ open class MainActivity : Activity() {
         }
         c.heading("红果控制")
         val g = c.card()
-        c.line(g, "强制停止红果", "停止进程，不清除账号或缓存", "status") { stopTarget(false) }
+        c.line(g, "强制停止红果", if (stopResult.isBlank()) "停止进程，不清除账号或缓存" else stopResult, "status") { stopTarget(false) }
         c.heading("诊断与配置")
         val d = c.card()
         c.line(d, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }

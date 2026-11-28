@@ -53,7 +53,7 @@ internal class SettingsSurface(
     private val pinned = linkedSetOf("system_media_playback").apply {
         if (favorites.contains("keys")) {
             clear()
-            addAll(favorites.getStringSet("keys", emptySet()).orEmpty())
+            addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(com.yagay.xhongguo.SettingsConsolidation::primary))
         }
     }
     private fun rawEnabled(key:String)=prefs.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
@@ -329,16 +329,19 @@ internal class SettingsSurface(
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.show()
             })
             parent.addView(theme.label("快捷预设 · 保留原生兼容规则，不再禁用其他独立设置",12,theme.secondary))
-            for ((label,id) in listOf("一键清屏" to "clear","仅保留播放控件" to "playback","隐藏所有进度条" to "progress","恢复默认显示" to "reset")) {
-                parent.addView(theme.action(label) {
+            val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("隐藏所有进度条" to "progress","恢复默认显示" to "reset"))
+            for (presetRow in presetRows) {
+                val actions=theme.row()
+                for ((label,id) in presetRow) actions.addView(theme.action(label) {
                     AlertDialog.Builder(theme.dialogContext()).setTitle(label)
-                        .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的相关配置" else "将修改当前播放页面的控件预设及相关兼容规则")
+                        .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的相关配置" else "将修改当前播放页面的控件预设；旧版整组规则仍可能影响两种页面")
                         .setNegativeButton("取消",null).setPositiveButton("应用") { _,_ ->
-                            val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope)
+                            val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope,rawEnabled("progress_off"))
                                 .filter { (key,value) -> value!=true || allowed(key) }
                             set(changes)
                         }.show()
-                })
+                },LinearLayout.LayoutParams(0,-2,1f))
+                parent.addView(actions)
             }
         }
         for (g in SettingsGroups.groups(category,accordion.scope,list)) {
@@ -362,18 +365,22 @@ internal class SettingsSurface(
                     setPadding(theme.dp(10),0,theme.dp(4),theme.dp(5))
                 }
                 parent.addView(body,LinearLayout.LayoutParams(-1,-2).apply { marginStart=theme.dp(8); bottomMargin=theme.dp(4) })
-                val selectable = g.items.filter(SettingsGroups::compact)
+                val selectable = g.items.filter { SettingsGroups.compact(it) || it.kind==SettingsSchema.Kind.ACTION_VISIBILITY }
                 if (selectable.size > 1) {
                     val actions = theme.row()
                     fun bulk(label: String, value: (SettingsSchema.Item) -> Boolean) {
                         val action = theme.action(label) {
-                            val changes = selectable.filter { allowed(it.key) && dependencyReady(it) }.flatMap { switchValues(it.key,value(it)).entries }.associate { it.key to it.value }
+                            val changes = selectable.filter { allowed(it.key) && dependencyReady(it) }.flatMap { item ->
+                                (if(item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)
+                                    com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,if(value(item))2 else 0)
+                                else switchValues(item.key,value(item))).entries
+                            }.associate { it.key to it.value }
                             if (changes.isNotEmpty()) set(changes)
                         }
                         actions.addView(action,LinearLayout.LayoutParams(0,-2,1f))
                         bindings.add { action.isEnabled=selectable.any { allowed(it.key) && dependencyReady(it) }; action.alpha=if (action.isEnabled) 1f else .5f }
                     }
-                    bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { !enabled(it.key) }
+                    bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(it.key)==0 else !enabled(it.key) }
                     body.addView(actions)
                 }
                 g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
@@ -389,7 +396,7 @@ internal class SettingsSurface(
             }.show()
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.visibleItems.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key) && allowed(it.key) }
+        val options = SettingsSchema.visibleItems.filter { it.kind in setOf(SettingsSchema.Kind.SWITCH,SettingsSchema.Kind.SPEED_MODE,SettingsSchema.Kind.DOWNLOAD_MODE) && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key) && allowed(it.key) }
         val draft = options.map { it.key in pinned }.toBooleanArray()
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
