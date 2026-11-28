@@ -6,7 +6,7 @@ import com.yagay.xhongguo.FeatureAvailabilityPolicy.State
 import com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence
 
 class FeatureAvailabilityPolicyTest {
-    @Test fun unknownIsNeverHiddenByDefault() {
+    @Test fun allAvailabilityStatesRemainVisible() {
         assertTrue(FeatureAvailabilityPolicy.visible(State.UNKNOWN, true, false))
         assertTrue(FeatureAvailabilityPolicy.visible(State.PARTIAL, true, false))
         assertTrue(FeatureAvailabilityPolicy.visible(State.UNSUPPORTED, true, false))
@@ -21,8 +21,9 @@ class FeatureAvailabilityPolicyTest {
         assertEquals(State.UNKNOWN, FeatureAvailabilityPolicy.aggregate(emptyList()).state)
     }
     @Test fun visibilityDefaultsAndDependencies() {
-        assertTrue(SettingsCatalog.definition("auto_hide_unsupported").defaultEnabled)
-        assertFalse(SettingsCatalog.definition("show_unsupported").defaultEnabled)
+        assertFalse(SettingsCatalog.definition("auto_hide_unsupported").defaultEnabled)
+        assertTrue(SettingsCatalog.definition("show_unsupported").defaultEnabled)
+        assertTrue(SettingsCatalog.definition("show_experimental").defaultEnabled)
         assertEquals("default_speed", FeatureAvailabilityPolicy.key("default_speed_value"))
         assertEquals("audio_external_pause", FeatureAvailabilityPolicy.key("audio_external_resume_delay_ms"))
         assertTrue("vip_icon" in FeatureAvailabilityPolicy.retired)
