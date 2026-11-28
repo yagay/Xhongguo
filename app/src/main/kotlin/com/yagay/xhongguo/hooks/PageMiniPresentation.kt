@@ -21,6 +21,19 @@ internal object PageMiniPresentation {
     private var lease: Lease? = null
     private var dismissedGeneration = -1L
     private var epoch = 0L
+    private data class SeriesPages(val presenter: Field,val pager: Field,val adapter: Field,val key: Method)
+    private var seriesPages: SeriesPages? = null
+    private fun pageKey(owner: Activity): String? = runCatching {
+        val p = seriesPages ?: return@runCatching null
+        val presenter = p.presenter.get(owner) ?: return@runCatching null
+        val pager = p.pager.get(presenter) ?: return@runCatching null
+        val adapter = p.adapter.get(presenter) ?: return@runCatching null
+        val index = NativeMetadataAccess.call(pager,"getCurrentItem") as? Int ?: return@runCatching null
+        p.key.invoke(adapter,index) as? String
+    }.getOrNull()
+    private fun mayPresent(owner: Activity,target: Activity): Boolean =
+        target !== owner || NativeBusinessResolver.knownPage(owner.javaClass) != NativeBusinessResolver.Page.SERIES ||
+            pageKey(owner) == "page_series_detail"
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
     fun install(loader: ClassLoader,pkg: String,version: String?) {
         if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
@@ -34,7 +47,14 @@ internal object PageMiniPresentation {
             contract = Contract(m("I",load(NativeHookContract.ENGINE)),m("D",FrameLayout::class.java),
                 m("z",Void.TYPE,FrameLayout::class.java,q,b,b,b,java.lang.Integer::class.java),
                 w.getDeclaredField("g").apply { require(type == q); isAccessible=true })
-            log("官方视频宿主签名已绑定")
+            val presenter = load("nt4.a1")
+            val adapter = load("s15.c")
+            seriesPages = SeriesPages(
+                load(NativeHookContract.SERIES).getDeclaredField("a").apply { require(type == presenter); isAccessible=true },
+                presenter.getDeclaredField("h").apply { require(type == load("y75.d")); isAccessible=true },
+                presenter.getDeclaredField("i").apply { require(type == adapter); isAccessible=true },
+                adapter.getDeclaredMethod("c",Int::class.javaPrimitiveType!!).apply { require(returnType == String::class.java); isAccessible=true })
+            log("官方视频宿主和外层分页签名已绑定")
         } catch (e: Throwable) { LogUtil.error("V3 页面小窗合同不可用",e) }
     }
     private fun alive(a: Activity) = !a.isFinishing && !a.isDestroyed
@@ -58,12 +78,16 @@ internal object PageMiniPresentation {
                 if (attempt < 3) schedule(owner,engine,wrapper,front,current,reason,attempt+1)
                 return@postDelayed
             }
+            if (!mayPresent(owner,target)) {
+                log("当前已在正常播放页，取消过期小窗请求")
+                return@postDelayed
+            }
             mount(owner,engine,wrapper,target,gen,reason)
         },if (attempt == 0) 240L else 300L)
     }
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String) {
         val c = contract ?: return
-        if (NativeSeriesMiniBridge.ownsEngine(engine)) return
+        if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target)) return
         try {
             val old = lease
             if (old != null && (old.engine !== engine || old.wrapper !== wrapper || old.owner !== owner)) {
@@ -121,8 +145,11 @@ internal object PageMiniPresentation {
         val c = contract ?: return
         val restored = runCatching {
             if (valid(c,l) && l.mini != null && c.host.invoke(l.wrapper) === l.mini) {
+                InAppMiniPlayer.prepareHostReturn(l.mini)
                 c.bind.invoke(l.wrapper,l.original,null,false,false,false,null)
-                c.host.invoke(l.wrapper) === l.original
+                val ok = c.host.invoke(l.wrapper) === l.original
+                if (ok) l.original.requestLayout()
+                ok
             } else true
         }.onFailure { LogUtil.error("V3 页面小窗恢复宿主失败",it) }.getOrDefault(false)
         if (restored) {
@@ -132,7 +159,12 @@ internal object PageMiniPresentation {
         } else log("恢复未确认，保留现有宿主 reason=$reason")
     }
     fun beforeNativeExit(owner: Activity) { if (lease?.owner === owner) hide("native-exit") }
-    fun returnedToPlayer(owner: Activity) { if (lease?.owner === owner) hide("player-visible") }
+    fun returnedToPlayer(owner: Activity) {
+        // Cancel even a pending mount that has not yet produced a lease.
+        ++epoch
+        if (lease?.owner === owner) hide("player-visible")
+        dismissedGeneration = -1L
+    }
     fun onResumed(a: Activity) {
         val l = lease ?: return
         if (l.display !== a && a === l.owner) hide("original-owner-resumed")
@@ -160,20 +192,13 @@ internal object PageMiniPresentation {
     private fun expand(l: Lease) {
         if (lease !== l) return
         val target = l.display ?: return
-        dismissedGeneration = NativePlaybackSession.generation()
         hide("expand")
         if (!alive(l.owner)) return
         if (target === l.owner) {
             when (NativeBusinessResolver.knownPage(l.owner.javaClass)) {
                 NativeBusinessResolver.Page.FEED -> InAppMiniPlayer.openHomeTab?.invoke(l.owner)
                 NativeBusinessResolver.Page.SERIES -> runCatching {
-                    val presenter = l.owner.javaClass.getDeclaredField("a").apply { isAccessible=true }.get(l.owner)
-                    val clazz = presenter.javaClass
-                    val pager = clazz.getDeclaredField("h").apply { isAccessible=true }.get(presenter)
-                    val adapter = clazz.getDeclaredField("i").apply { isAccessible=true }.get(presenter)
-                    val pos = NativeMetadataAccess.call(pager,"getCurrentItem") as? Int ?: return
-                    val key = adapter.javaClass.getMethod("c",Int::class.javaPrimitiveType!!).invoke(adapter,pos)
-                    if (key == "page_series_detail") l.owner.onBackPressed()
+                    if (pageKey(l.owner) == "page_series_detail") l.owner.onBackPressed()
                 }.onFailure { LogUtil.error("V3 小窗返回详情播放页失败",it) }
                 else -> Unit
             }

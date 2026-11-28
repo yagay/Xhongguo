@@ -13,6 +13,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.SurfaceView
+import android.graphics.Rect
 import android.widget.FrameLayout
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -279,6 +281,76 @@ internal object InAppMiniPlayer {
         }
     }
 
+    /** The native renderer may retain a full-screen crop/offset or use a
+     * separate SurfaceView layer. Limit all native video children to the
+     * mini host; do not alter original player View properties globally. */
+    private class MiniVideoHost(activity: Activity, private val engine: Any) : FrameLayout(activity) {
+        init {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToPadding = true
+        }
+        private val promoted = java.util.WeakHashMap<SurfaceView,Boolean>()
+        private fun surfaceViews(view: View, out: MutableList<SurfaceView>) {
+            if (view is SurfaceView) out.add(view)
+            if (view is ViewGroup) for (i in 0 until view.childCount) surfaceViews(view.getChildAt(i),out)
+        }
+        fun updateSurfaces() {
+            val surfaces = ArrayList<SurfaceView>()
+            surfaceViews(this,surfaces)
+            for (surface in surfaces) if (!promoted.containsKey(surface)) {
+                runCatching {
+                    // Prefer the normal media-overlay layer: video remains
+                    // behind clickable controls but above other video surfaces.
+                    surface.setZOrderMediaOverlay(true)
+                    promoted[surface] = true
+                    LogUtil.info("V3 小窗 Surface 层级提升 " + surface.javaClass.simpleName)
+                }.onFailure { LogUtil.warn("V3 小窗 Surface 层级设置失败 " + it.javaClass.simpleName) }
+            }
+        }
+        fun resetSurfaces() {
+            for (surface in promoted.keys.toList()) runCatching { surface.setZOrderMediaOverlay(false) }
+            promoted.clear()
+        }
+        private fun videoBounds(w: Int,h: Int): Rect {
+            val vw = (NativeMetadataAccess.call(engine,"getVideoWidth") as? Number)?.toInt() ?: 0
+            val vh = (NativeMetadataAccess.call(engine,"getVideoHeight") as? Number)?.toInt() ?: 0
+            if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return Rect(0,0,w,h)
+            val scale = minOf(w.toDouble()/vw,h.toDouble()/vh)
+            val width = (vw*scale).toInt().coerceIn(1,w)
+            val height = (vh*scale).toInt().coerceIn(1,h)
+            return Rect((w-width)/2,(h-height)/2,(w-width)/2+width,(h-height)/2+height)
+        }
+        override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+            val rect = videoBounds(measuredWidth,measuredHeight)
+            for (i in 0 until childCount) getChildAt(i).measure(
+                MeasureSpec.makeMeasureSpec(rect.width(),MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(rect.height(),MeasureSpec.EXACTLY))
+        }
+        override fun onLayout(changed: Boolean,l: Int,t: Int,r: Int,b: Int) {
+            val rect = videoBounds(r-l,b-t)
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == View.GONE) continue
+                // Native full-screen layout margins must not offset mini video.
+                child.layout(rect.left,rect.top,rect.right,rect.bottom)
+            }
+            updateSurfaces()
+        }
+        override fun onViewAdded(child: View) {
+            super.onViewAdded(child)
+            updateSurfaces()
+        }
+        override fun onDetachedFromWindow() {
+            resetSurfaces()
+            super.onDetachedFromWindow()
+        }
+    }
+    fun prepareHostReturn(host: FrameLayout?) {
+        (host as? MiniVideoHost)?.resetSurfaces()
+    }
+
     /** Same controls and layout, but the native manager owns this renderer.
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
     fun mountTransferred(activity: Activity, engine: Any, actions: DisplayActions? = null,
@@ -288,8 +360,10 @@ internal object InAppMiniPlayer {
         if (old?.transferred == true && old.display === activity && old.engine === engine &&
             old.overlay.isAttachedToWindow) return true
         if (old != null && !old.transferred) restore()
-        val root = content(activity) ?: return false
-        val source = FrameLayout(activity)
+        // Place the miniature above the Activity's drawer/transition
+        // container rather than within the content it translates.
+        val root = activity.window.decorView as? FrameLayout ?: content(activity) ?: return false
+        val source = MiniVideoHost(activity,engine)
         val overlay = FrameLayout(activity).apply {
             tag = FLOAT_TAG
             clipChildren = true
@@ -306,12 +380,16 @@ internal object InAppMiniPlayer {
             root.addView(overlay, FrameLayout.LayoutParams(dp(activity,124f),dp(activity,220f),
                 Gravity.BOTTOM or Gravity.RIGHT))
             if (!bind(source)) {
+                source.resetSurfaces()
                 root.removeView(overlay)
                 false
             } else {
+                source.updateSurfaces()
+                source.requestLayout()
                 session = next
                 if (old?.transferred == true) (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
                 overlay.bringToFront()
+                overlay.translationZ = dp(activity,48f).toFloat()
                 root.post { if (session === next) layout(next) }
                 LogUtil.incr("seriesMiniHostAttached")
                 true
@@ -327,6 +405,7 @@ internal object InAppMiniPlayer {
         session = null
         transitionUntil = 0L
         transitionPause = false
+        (old.source as? MiniVideoHost)?.resetSurfaces()
         (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
     }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)

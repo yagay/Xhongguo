@@ -67,6 +67,7 @@ internal object NativeSeriesMiniBridge {
         guarded("hide-display") {
             if (!owns(c,a) || engine(c,a.wrapper) !== a.engine || c.host.invoke(a.wrapper) !== host) restored = true
             else if (hidden != null) {
+                InAppMiniPlayer.prepareHostReturn(host)
                 c.withoutSurface.invoke(a.wrapper,true)
                 c.audioMode.invoke(a.wrapper,true)
                 c.bind.invoke(a.wrapper,hidden,null,false,false,false,null)

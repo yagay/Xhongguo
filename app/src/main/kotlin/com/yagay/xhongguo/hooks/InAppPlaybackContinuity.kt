@@ -717,6 +717,50 @@ internal object InAppPlaybackContinuity {
                         } else chain.proceed()
                     }
                 }
+                // nt4.b1 is the *outer* series/detail pager, not the episode pager.
+                // Its selected callback writes presenter.j; restore before the
+                // native series view resumes so it never resumes into mini host.
+                try {
+                    val outer = load("nt4.b1")
+                    val presenter = load("nt4.a1")
+                    val pages = load("s15.c")
+                    val context = load("g95.a")
+                    val pf = outer.getDeclaredField("a").apply { require(type == presenter); isAccessible = true }
+                    val af = presenter.getDeclaredField("i").apply { require(type == pages); isAccessible = true }
+                    val cf = presenter.getDeclaredField("s").apply { require(type == context); isAccessible = true }
+                    val pg = presenter.getDeclaredField("h").apply { require(type == load("y75.d")); isAccessible = true }
+                    val key = method(pages,"c",String::class.java,Int::class.javaPrimitiveType!!)
+                    fun returnIfSeries(obj: Any?, index: Int?) {
+                        if (!InAppMiniPlayer.displayEnabled || !onMain() || obj == null) return
+                        safely("outer-pager-return") {
+                            val pr = pf.get(obj) ?: return@safely
+                            val ad = af.get(pr) ?: return@safely
+                            val a = NativeMetadataAccess.call(cf.get(pr),"getActivity") as? Activity ?: return@safely
+                            val pos = index ?: (NativeMetadataAccess.call(pg.get(pr),"getCurrentItem") as? Int)
+                                ?: return@safely
+                            if (key.invoke(ad,pos) != "page_series") return@safely
+                            PageMiniPresentation.returnedToPlayer(a)
+                            clearDetail()
+                            if (held?.owner === a) clear("outer-series-selected")
+                            LogUtil.incr("seriesMiniReturnToPlayer")
+                            log("全集外层 pager 返回正常播放页，已取消小窗挂载")
+                        }
+                    }
+                    val selected = hook(method(outer,"onPageSelected",Void.TYPE,Int::class.javaPrimitiveType!!),
+                        "mini-series-outer-page-selected") { chain ->
+                        returnIfSeries(chain.thisObject,chain.getArg(0) as? Int)
+                        val result = chain.proceed()
+                        returnIfSeries(chain.thisObject,chain.getArg(0) as? Int)
+                        result
+                    }
+                    val idle = hook(method(outer,"onPageScrollStateChanged",Void.TYPE,Int::class.javaPrimitiveType!!),
+                        "mini-series-outer-page-idle") { chain ->
+                        val result = chain.proceed()
+                        if (chain.getArg(0) == 0) returnIfSeries(chain.thisObject,null)
+                        result
+                    }
+                    log("全集小窗原生分页归还合同 selected=$selected idle=$idle")
+                } catch (e: Throwable) { LogUtil.error("全集小窗分页归还合同失败",e) }
                 log("全集内部 Fragment 可见性合同 invisible=$sf visible=$sv detailPager=$scroll")
             } catch (e: Throwable) { LogUtil.error("全集内部 Fragment 可见性合同失败",e) }
             val f = invisible(method(feed,"U0",Void.TYPE),"continuity-feed-invisible") {
