@@ -313,17 +313,23 @@ internal object InAppPlaybackContinuity {
     private fun begin(a: Activity, reason: String) {
         if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() ||
             !valid(a) || !playerPage(a) || userLeaving ||
-            AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
-            SystemClock.uptimeMillis() < playerNavigationUntil) return
+            AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback()) return
         val e = currentEngine(a) ?: return
         if (!NativePlaybackSession.confirmedPlaying(e) || NativeSeriesMiniBridge.ownsEngine(e)) return
+        val explicit=reason.startsWith("tab:") || reason.startsWith("activity:") ||
+            reason.contains("drawer") || reason.startsWith("continuity-series")
+        if(SystemClock.uptimeMillis()<playerNavigationUntil) {
+            if(!explicit || NativePlaybackSession.currentFor(a)!==e) return
+            playerNavigationUntil=0L
+        }
         val old = held
-        if (old?.engine === e && old.owner === a) return
+        if (old?.engine === e && old.owner === a) {
+            if(explicit) { PageMiniPresentation.navigationStarted(a); schedulePageMini(old) }
+            return
+        }
         clear("replace-hold")
         val h = Hold(e,a,reason,SystemClock.uptimeMillis())
-        if (reason.startsWith("tab:") || reason.startsWith("activity:") ||
-            reason.contains("drawer") || reason.startsWith("continuity-series"))
-            PageMiniPresentation.navigationStarted(a)
+        if(explicit) PageMiniPresentation.navigationStarted(a)
         held = h
         safely("initial-wrapper") { bindWrapper(h,wrapperRef.get()) }
         LogUtil.incr("inAppContinuityNavigation")
@@ -400,6 +406,8 @@ internal object InAppPlaybackContinuity {
         if (retired?.owner?.get() === a) retired = null
         userLeaving = false
         if (!enabled) return
+        if(NativePlaybackSession.confirmedPlaying(NativePlaybackSession.currentFor(a)))
+            playerNavigationUntil=0L
         PageMiniPresentation.onResumed(a)
         val h = held ?: return
         if (a === h.owner && h.reason.startsWith("activity:")) clear("owner-resumed")

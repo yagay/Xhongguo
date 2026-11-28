@@ -40,7 +40,8 @@ internal object NativeSeriesMiniBridge {
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null),
         var hiddenHost: FrameLayout? = null, var visibleHost: FrameLayout? = null,
         var hiddenSnapshot: NativeVideoHostBridge.Snapshot? = null,
-        var dismissed: Boolean = false, val mountEpoch: PresentationEpoch = PresentationEpoch())
+        var dismissed: Boolean = false, val mountEpoch: PresentationEpoch = PresentationEpoch(),
+        val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle())
     private var contract: Contract? = null
     private var exit: Exit? = null
     private var phScope: Any? = null
@@ -55,7 +56,7 @@ internal object NativeSeriesMiniBridge {
         else if (!a.dismissed) foreground.get()?.let { onResumed(it) }
     }
     fun dismissDisplay() {
-        active?.dismissed = true
+        active?.let { it.dismissed=true; it.presentation.dismiss() }
         hideDisplay("user-close")
     }
     fun hideDisplay(reason: String): Boolean {
@@ -76,6 +77,8 @@ internal object NativeSeriesMiniBridge {
         if (restored) {
             a.visibleHost = null
             a.display.clear()
+            if(!a.returning && reason !in setOf("user-close","host-bind-failed","surface-unavailable"))
+                a.presentation.normal()
             InAppMiniPlayer.unmountTransferred(a.engine)
             log("小窗退回原生音频宿主 reason=$reason")
         } else log("小窗宿主恢复未确认 reason=$reason")
@@ -159,7 +162,8 @@ internal object NativeSeriesMiniBridge {
     }
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
     fun busy() = exit != null || active != null
-    fun ownsEngine(engine: Any?) = engine != null && (active?.engine === engine || exit?.engine === engine)
+    fun ownsEngine(engine: Any?) = engine != null &&
+        (exit?.engine === engine || (active?.engine === engine && managerEngine() === engine))
     private fun alive(activity: Activity) = !activity.isDestroyed && !activity.isFinishing
     private fun wrapper(c: Contract): Any? = c.wrapper.get(null)
     private fun engine(c: Contract, w: Any?): Any? = w?.let { c.engine.invoke(it) }
@@ -412,10 +416,25 @@ internal object NativeSeriesMiniBridge {
         if (!enabledFor(a)) { close("disabled"); return }
         if (activity.packageName != a.packageName || activity.taskId != a.task) return
         if (a.audioOnly) {
-            if (activity.javaClass.name == SERIES || a.returning) hideDisplay("series-page")
-            else if (InAppMiniPlayer.displayEnabled && !a.dismissed) {
-                a.display = WeakReference(activity)
-                scheduleMount(a,0)
+            if (activity.javaClass.name == SERIES) {
+                hideDisplay("series-page")
+                a.presentation.requestNormal()
+                // Native ownership, not elapsed time, completes reverse handoff.
+                val confirmed=NativePlaybackSession.currentFor(activity)
+                if(confirmed===a.engine && managerEngine()!==a.engine) forget("series-return-confirmed")
+            } else {
+                if(a.returning) {
+                    if(managerEngine()!==a.engine) { forget("return-owner-lost"); return }
+                    a.returning=false
+                    a.dismissed=false
+                    a.presentation.normal()
+                    log("返回事务已结束，官方音频所有权仍有效，允许再次小窗")
+                }
+                if (InAppMiniPlayer.displayEnabled && !a.dismissed) {
+                    a.presentation.leaveNormal()
+                    a.display = WeakReference(activity)
+                    scheduleMount(a,0)
+                }
             }
             return
         }
@@ -439,6 +458,7 @@ internal object NativeSeriesMiniBridge {
     }
 
     private fun scheduleMount(a: Active, attempt: Int) {
+        if(!a.presentation.requestMini()) return
         val ticket = a.mountEpoch.next()
         main.postDelayed({
             if (active !== a || a.returning || a.dismissed || !a.mountEpoch.valid(ticket) ||
@@ -485,9 +505,10 @@ internal object NativeSeriesMiniBridge {
                     }.getOrDefault(false)
                 }
                 if (!mounted) {
-                    if (a.audioOnly) { a.dismissed = true; hideDisplay("host-bind-failed") }
+                    if (a.audioOnly) { a.presentation.fail(); hideDisplay("host-bind-failed") }
                     else if (attempt < 4) scheduleMount(a,attempt+1) else close("host-bind-failed")
                 } else {
+                    a.presentation.mounted()
                     val expected = actual
                     val targetHost = a.visibleHost
                     if (targetHost != null) NativeVideoHostBridge.verify(a.wrapper,expected,targetHost,"manager-mini",
@@ -495,7 +516,7 @@ internal object NativeSeriesMiniBridge {
                             a.mountEpoch.valid(ticket) && a.visibleHost === targetHost && !a.returning },
                         { ready ->
                             InAppMiniPlayer.describeTransferred(expected,"manager-host-check")
-                            if (!ready) { a.dismissed = true; hideDisplay("surface-unavailable") }
+                            if (!ready) { a.presentation.fail(); hideDisplay("surface-unavailable") }
                         })
 
                 }
@@ -567,21 +588,36 @@ internal object NativeSeriesMiniBridge {
                 .putExtra("is_from_outside_push",1)
                 .putExtra(SHARE,true).putExtra(AUDIO,true)
             a.returning = true
-            if (!hideDisplay("return-to-series")) { a.returning = false; return@guarded }
+            a.presentation.requestNormal()
+            a.presentation.beginRestore()
+            if (!hideDisplay("return-to-series")) { a.returning = false; a.presentation.fail(); return@guarded }
             try {
                 activity.startActivity(intent)
                 log("请求原生剧集继续播放入口")
-            } catch (e: Throwable) { a.returning = false; throw e }
+            } catch (e: Throwable) {
+                a.returning = false
+                a.presentation.normal()
+                a.display=WeakReference(activity)
+                scheduleMount(a,0)
+                throw e
+            }
             main.postDelayed({
                 if (active === a && a.returning) {
                     val front = foreground.get()
-                    if (front?.javaClass?.name != SERIES) {
-                        a.returning = false
+                    val actual=managerEngine()
+                    if(actual!==a.engine) {
+                        forget("return-owner-lost")
+                    } else if(front?.javaClass?.name!=SERIES) {
+                        a.returning=false
+                        a.presentation.normal()
+                        a.display=WeakReference(front)
                         scheduleMount(a,0)
                     } else {
-                        // Never redisplay over a normal series page, or
-                        // release a manager until native ownership is proven.
-                        log("返回全集等待原生反向交接 engine=" + System.identityHashCode(a.engine))
+                        // Keep actual native ownership but finish the display
+                        // transaction. Normal series must never be overlaid.
+                        a.returning=false
+                        a.presentation.normal()
+                        log("返回全集显示事务结束，原生管理器仍持有会话")
                     }
                 }
             },3500L)

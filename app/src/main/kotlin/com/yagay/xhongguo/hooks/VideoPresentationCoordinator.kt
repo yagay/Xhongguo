@@ -1,0 +1,46 @@
+package com.yagay.xhongguo.hooks
+
+/** Shared state policy for the two native ownership adapters. The adapters
+ * still own their exact native lease and never adopt an unverified engine. */
+internal object VideoPresentationCoordinator {
+    enum class State { NORMAL,ENTERING_MINI,MINI,RESTORING,AUDIO_ONLY,FAILED }
+    class Cycle {
+        var state=State.NORMAL
+            private set
+        private var wantsMini=false
+        private var suppressed=false
+        fun leaveNormal() {
+            wantsMini=true
+            if(state==State.NORMAL || state==State.FAILED) {
+                suppressed=false
+                state=State.ENTERING_MINI
+            }
+        }
+        fun requestMini():Boolean {
+            if(suppressed || state==State.FAILED) return false
+            wantsMini=true
+            if(state==State.RESTORING) return false
+            if(state!=State.MINI) state=State.ENTERING_MINI
+            return true
+        }
+        fun mounted() { if(wantsMini && !suppressed) state=State.MINI }
+        fun requestNormal() { wantsMini=false; suppressed=false }
+        fun beginRestore() { state=State.RESTORING }
+        fun finishRestore(ready:Boolean):Boolean {
+            val again=wantsMini && !suppressed
+            state=if(again) State.ENTERING_MINI else if(ready) State.NORMAL else State.FAILED
+            return again
+        }
+        fun normal() { wantsMini=false; suppressed=false; state=State.NORMAL }
+        fun dismiss() { wantsMini=false; suppressed=true; state=State.AUDIO_ONLY }
+        fun fail() { wantsMini=false; state=State.FAILED }
+    }
+}
+internal object RendererGeometry {
+    /** Compare to an actual baseline, not an invented full-screen aspect.
+     * Unknown baselines are verified by native bounds and frame evidence. */
+    fun matches(width:Int,height:Int,expectedW:Int,expectedH:Int):Boolean =
+        width>0 && height>0 &&
+            (expectedW<=0 || width.toLong()*100 >= expectedW.toLong()*80 && width.toLong()*100 <= expectedW.toLong()*125) &&
+            (expectedH<=0 || height.toLong()*100 >= expectedH.toLong()*80 && height.toLong()*100 <= expectedH.toLong()*125)
+}

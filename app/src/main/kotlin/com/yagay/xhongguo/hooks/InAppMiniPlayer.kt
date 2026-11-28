@@ -66,7 +66,10 @@ internal object InAppMiniPlayer {
         if (!displayEnabled || !onMain() || !isAlive(activity)) return false
         val old = session
         if (old != null && old.display === activity && old.engine === engine &&
-            old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) return true
+            old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) {
+            val existing=old.source as? FrameLayout ?: return false
+            return runCatching { bind(existing) }.getOrDefault(false)
+        }
         val root = content(activity) ?: return false
         val source = FrameLayout(activity)
         val overlay = FrameLayout(activity).apply {
