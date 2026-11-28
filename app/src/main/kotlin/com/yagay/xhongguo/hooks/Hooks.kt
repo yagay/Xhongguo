@@ -4377,7 +4377,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
-        InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit)
+        InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
         NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)

@@ -60,6 +60,19 @@ internal object NativeSeriesMiniBridge {
     }
     fun audioOwned(engine: Any?) = engine != null && active?.audioOnly == true && managerEngine() === engine
 
+    /** Adapter restore can take the original engine back from native audio.
+     * Never release that engine; drop our bookkeeping only after native
+     * manager no longer holds its original wrapper. */
+    fun onSharedAdapterReturn(candidate: Any): Boolean {
+        val a = active ?: return true
+        if (a.engine !== candidate) return true
+        val c = contract ?: return false
+        return runCatching {
+            if (engine(c,wrapper(c)) === candidate) false
+            else { forget("official-adapter-return"); true }
+        }.getOrDefault(false)
+    }
+
     /** Returning from the series page must not automatically start a second
      * feed video over the retained native audio queue. Scope this to the
      * native feed visibility/lifecycle callback, not every play on home. */
@@ -201,8 +214,14 @@ internal object NativeSeriesMiniBridge {
                     val bundle = if (selected && f != null) runCatching {
                         val adapterObject = c.adapter.invoke(f)
                         val w = c.handlerWrapper.get(c.handler.invoke(adapterObject))
-                        if (engine(c,w) !== current || wrapper(c) != null) null
-                        else launchBundle.get(launchContext.invoke(fragmentContext.get(f))) as? Bundle
+                        val existing = wrapper(c)
+                        val actual = engine(c,w)
+                        val nativeBundle = launchBundle.get(launchContext.invoke(fragmentContext.get(f))) as? Bundle
+                        log("vh 归属证据 adapterEngine=" + (actual === current) +
+                            " managerOccupied=" + (existing != null) +
+                            " managerSameEngine=" + (existing != null && engine(c,existing) === current) +
+                            " bundle=" + (nativeBundle != null))
+                        if (actual !== current || existing != null) null else nativeBundle
                     }.getOrNull() else null
                     if (bundle == null) {
                         if (contract != null && InAppPlaybackContinuity.enabled && owner != null)
@@ -262,10 +281,14 @@ internal object NativeSeriesMiniBridge {
                             val expectedVid = NativePlaybackSession.videoId(e.engine)
                             val identityMatches = vid != null && (expectedVid == null || expectedVid == vid)
                             val queueMatches = vid != null && vid in nativeQueue
+                            // Engine video IDs can be internal SDK identifiers.
+                            // The original ph already moved the exact wrapper;
+                            // native business VID in its queue is stronger evidence.
+                            val nativeIdentity = vid != null && (queueMatches || identityMatches && sid != null)
                             log("ph 交接证据 wrapper=" + (w != null) + " sameEngine=" + (actual === e.engine) +
                                 " modelVid=" + (vid != null) + " vidMatches=$identityMatches seriesId=" + (sid != null) +
                                 " queueCount=" + nativeQueue.size + " queueMatches=$queueMatches")
-                            if (w != null && actual === e.engine && identityMatches && (sid != null || queueMatches)) {
+                            if (w != null && actual === e.engine && nativeIdentity) {
                                 val a = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,nativeQueue,w,e.engine,e.audioOnly)
                                 active = a
                                 log("原生共享播放器交接成功 audioOnly=" + a.audioOnly)
@@ -426,7 +449,9 @@ internal object NativeSeriesMiniBridge {
         val c = contract ?: return
         guarded("engine-event") {
             val current = engine(c,wrapper(c))
-            if (action == "play" && current === engine && owns(c,a)) {
+            if (action == "play" && current !== a.engine && !owns(c,a) && engine === a.engine) {
+                forget("official-manager-returned-engine")
+            } else if (action == "play" && current === engine && owns(c,a)) {
                 a.engine = engine
                 if (a.audioOnly) {
                     // No UI attachment in the audio-only mode.

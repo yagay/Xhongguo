@@ -18,7 +18,37 @@ internal object NativePlaybackSession {
     private val main = Handler(Looper.getMainLooper())
     private data class Snapshot(val engine: WeakReference<Any>,
         val owner: WeakReference<Activity>, val videoId: String?, val playing: Boolean,
-        val generation: Long)
+        val generation: Long, val ownership: Ownership = Ownership.PAGE)
+    enum class Ownership { PAGE, SHARED_ADAPTER, AUDIO_MANAGER }
+    fun ownership(): Ownership? = current?.ownership
+    fun confirmedPlaying(candidate: Any?): Boolean =
+        candidate != null && current?.engine?.get() === candidate && current?.playing == true &&
+            playing(candidate)
+
+    /** Native Y4 already transferred ownership. Do not adopt preloads. */
+    fun confirmSharedOwner(candidate: Any, activity: Activity,
+                           emit: (Any,String,Activity?) -> Unit): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || activity.isDestroyed || activity.isFinishing ||
+            NativeBusinessResolver.knownPage(activity.javaClass) == NativeBusinessResolver.Page.UNKNOWN) return false
+        val before = current ?: return false
+        if (before.engine.get() !== candidate || !isEngine(candidate) ||
+            NativeMetadataAccess.call(candidate,"isReleased") == true) return false
+        if (before.owner.get() === activity && before.ownership != Ownership.AUDIO_MANAGER) return true
+        if (!NativeSeriesMiniBridge.onSharedAdapterReturn(candidate)) return false
+        ++serial
+        pending.clear()
+        pendingOwner.clear()
+        val actual = playing(candidate)
+        current = before.copy(owner=WeakReference(activity), playing=actual,
+            ownership=Ownership.SHARED_ADAPTER)
+        LogUtil.incr("nativeSharedSessionOwnerChanged")
+        LogUtil.info("播放会话: 官方共享所有权转移 generation=" + before.generation +
+            " page=" + activity.javaClass.simpleName + " engine=" + System.identityHashCode(candidate) +
+            " playing=$actual")
+        if (actual) emit(candidate,"play",activity)
+        else if (before.playing) emit(candidate,"pause",activity)
+        return true
+    }
     @Volatile private var current: Snapshot? = null
     private var serial = 0L
     private var pending = WeakReference<Any>(null)
@@ -54,14 +84,14 @@ internal object NativePlaybackSession {
             !playing(candidate)) return
         val before = current
         val vid = videoId(candidate)
-        if (before?.engine?.get() === candidate && before.owner.get() == null &&
+        if (before?.engine?.get() === candidate && before.ownership == Ownership.AUDIO_MANAGER &&
             before.playing && before.videoId == vid) return
         ++serial
         pending.clear()
         pendingOwner.clear()
         val epoch = if (before?.engine?.get() === candidate && vid != null && before.videoId == vid)
             before.generation else serial
-        current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch)
+        current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch,Ownership.AUDIO_MANAGER)
         FeatureFaultGuard.run("continuity-handoff") {
             PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                 candidate,null,before?.videoId)
@@ -119,7 +149,9 @@ internal object NativePlaybackSession {
                 // identity. Outstanding recovery checks survive only that case.
                 val epoch = if (vid != null && before?.engine?.get() === actual && before.videoId == vid)
                     before.generation else serial
-                current = Snapshot(WeakReference(actual), WeakReference(a), vid, true, epoch)
+                val kind = if (before?.engine?.get() === actual && before.owner.get() === a)
+                    before.ownership else Ownership.PAGE
+                current = Snapshot(WeakReference(actual), WeakReference(a), vid, true, epoch,kind)
                 FeatureFaultGuard.run("continuity-handoff") {
                     PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                         actual,a,before?.videoId)
