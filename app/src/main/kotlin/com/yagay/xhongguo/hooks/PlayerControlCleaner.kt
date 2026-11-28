@@ -33,7 +33,7 @@ internal object PlayerControlCleaner {
     private var mutating = false
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
-    fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty()
+    fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active()
     private fun type(v: View, name: String) = NativeMetadataAccess.extendsType(v.javaClass, name)
     private fun ownText(v: View): String = (v as? TextView)?.text?.toString()?.trim().orEmpty()
     private fun desc(v: View): String = v.contentDescription?.toString()?.trim().orEmpty()
@@ -83,6 +83,7 @@ internal object PlayerControlCleaner {
     }
     fun restore() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
+        RightControlPacking.restoreAll()
         val previous = saved.entries.map { it.key to it.value }
         saved.clear()
         for ((v, old) in previous) runCatching {
@@ -219,5 +220,7 @@ internal object PlayerControlCleaner {
             val key = scope.prefix + ":" + item.name
             if (logged.add(key)) LogUtil.info("播放器控件识别: $key class=" + v.javaClass.name + " id=" + entry(v))
         }
+        val hiddenButtons = targets.filterValues { it in setOf(Item.COLLECT, Item.COMMENT, Item.LIKE, Item.SHARE) }.keys
+        RightControlPacking.update(rights, hiddenButtons)
     }
 }
