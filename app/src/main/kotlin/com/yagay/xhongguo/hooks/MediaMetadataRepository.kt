@@ -6,7 +6,7 @@ import android.app.Activity
  * distinguish native engine ID from business series/episode identity. */
 internal object MediaMetadataRepository {
     data class Snapshot(val series:Boolean,val engineVideoId:String?,
-        val title:String?,val episode:String?,val artwork:String?,val seriesId:String?,val source:String?,
+        val title:String?,val episode:String?,val artwork:String?,val seriesId:String?,val source:String,
         val full:FullSeriesMediaInfo.Info,val home:FullSeriesMediaInfo.Info,
         val observed:FullSeriesMediaInfo.Info)
     fun selectEpisodeLabel(fullSeries: String?, other: String?): String? {
