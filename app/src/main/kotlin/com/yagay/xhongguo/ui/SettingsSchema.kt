@@ -4,6 +4,7 @@ import com.yagay.xhongguo.SettingsCatalog
 import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.VideoMenuPolicy
 import com.yagay.xhongguo.AdCleanupPolicy
+import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.ModuleSettingsStore
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
@@ -34,10 +35,11 @@ internal object SettingsSchema {
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),
         Item("nav_bar_off", "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
-        Item("control_hide", "隐藏播放控件", "三键导航保留底栏及全集入口", "播放控件"),
-        Item("player_bar", "隐藏选集相关控件", "精简联播页面", "播放控件"),
-        Item("progress_off", "隐藏视频进度条", "隐藏已适配进度条", "播放控件"),
-        Item("restore_controls_pause", "暂停后恢复控件", "播放恢复时按规则隐藏", "播放控件"),
+        Item("control_hide", "原有整组清屏", "保留原有清屏行为；启用时独立清理暂让位", "原有清屏模式"),
+        Item("player_bar", "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
+        Item("progress_off", "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
+        Item("restore_controls_pause", "暂停后恢复控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
+        Item(PlayerControlPolicy.MASTER, "独立控件清理", "按页面单独选择；旧整组清屏优先，默认关闭", "独立清理"),
         Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "首页"),
         Item("hide_mine_shortcuts", "隐藏我的快捷入口", "逐项选择隐藏内容；修改后重启红果", "我的 · 快捷入口"),
         Item("mine_hide_benefits", "隐藏福利", "隐藏对应快捷入口", "我的 · 快捷入口"),
@@ -65,7 +67,9 @@ internal object SettingsSchema {
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
     val items: List<Item> get() = baseItems.flatMap { item ->
-        if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
+        if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
+            Item(option.key, "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
+        } else if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
             Item(category.key, "隐藏" + category.label, category.description, "广告清理")
         } + listOf(
             Item("mine_hide_banner", "隐藏我的页面推广横幅", "过滤已适配的快捷入口推广横幅；独立于普通快捷入口清理", "广告清理"),

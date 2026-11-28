@@ -1,0 +1,223 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import android.widget.ImageView
+import com.yagay.xhongguo.PlayerControlPolicy
+import com.yagay.xhongguo.PlayerControlPolicy.Item
+import com.yagay.xhongguo.PlayerControlPolicy.Scope
+import com.yagay.xhongguo.LogUtil
+import java.util.WeakHashMap
+
+/**
+ * View-only cleanup. Do not alter host content models, gestures or player state.
+ * Match native scopes before considering labels; never match by screen coordinates.
+ * Resource names in 7.4.2.32 are mostly obfuscated, so unproven candidates fail open.
+ */
+internal object PlayerControlCleaner {
+    private const val RIGHT = "com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
+    private const val HEADER = "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView"
+    private const val BOTTOM = "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView"
+    private const val COLLECT = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoCollectPreloadSlot"
+    private const val LIKE = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot"
+    private const val COMMENT = "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView"
+    private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
+    private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
+    private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
+    @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
+    private data class Saved(var visibility: Int, val item: Item)
+    private val saved = WeakHashMap<View, Saved>()
+    private var mutating = false
+    private val logged = mutableSetOf<String>()
+    fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
+    fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty()
+    private fun type(v: View, name: String) = NativeMetadataAccess.extendsType(v.javaClass, name)
+    private fun ownText(v: View): String = (v as? TextView)?.text?.toString()?.trim().orEmpty()
+    private fun desc(v: View): String = v.contentDescription?.toString()?.trim().orEmpty()
+    private fun entry(v: View): String = runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("")
+    private fun matches(v: View, vararg labels: String): Boolean =
+        ownText(v) in labels || desc(v) in labels
+    private fun children(root: View): List<View> {
+        val result = ArrayList<View>()
+        val queue = java.util.ArrayDeque<View>()
+        queue.add(root)
+        while (!queue.isEmpty() && result.size < 6000) {
+            val v = queue.removeFirst()
+            result.add(v)
+            if (v is ViewGroup) for (i in 0 until v.childCount) v.getChildAt(i)?.let(queue::addLast)
+        }
+        return result
+    }
+    private fun inside(v: View, root: View): Boolean {
+        var p: View? = v
+        while (p != null) { if (p === root) return true; p = p.parent as? View }
+        return false
+    }
+    private fun exactAncestor(v: View, name: String): View? {
+        var p: View? = v
+        while (p != null) { if (type(p, name)) return p; p = p.parent as? View }
+        return null
+    }
+    private fun nativeText(owner: View, field: String, model: String, member: String): String =
+        runCatching {
+            val f = owner.javaClass.getDeclaredField(field).apply { isAccessible = true }
+            if (f.type.name != model) return@runCatching ""
+            val obj = f.get(owner) ?: return@runCatching ""
+            val value = obj.javaClass.getDeclaredField(member).apply { isAccessible = true }
+            if (value.type != String::class.java) "" else (value.get(obj) as? String).orEmpty().trim()
+        }.getOrDefault("")
+    private fun setVisibility(v: View, value: Int) {
+        if (v.visibility == value) return
+        mutating = true
+        try { v.visibility = value } finally { mutating = false }
+    }
+    /** Called by the existing View.setVisibility hook; no duplicate framework hook. */
+    fun hostVisibility(v: View, value: Int): Int? {
+        if (mutating || Looper.myLooper() != Looper.getMainLooper()) return null
+        val old = saved[v] ?: return null
+        old.visibility = value
+        return if (value == View.VISIBLE) View.GONE else value
+    }
+    fun restore() {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        val previous = saved.entries.map { it.key to it.value }
+        saved.clear()
+        for ((v, old) in previous) runCatching {
+            if (v.visibility == View.GONE) setVisibility(v, old.visibility)
+        }
+    }
+    private fun isCount(v: View): Boolean = v is TextView &&
+        Regex("^[0-9]+(?:[.,][0-9]+)?(?:万|亿|[kKwWmM])?$").matches(ownText(v))
+    private fun clickableSlot(v: View, boundary: View): View {
+        var p = v
+        while (p !== boundary) {
+            if (p.isClickable && p !is TextView) return p
+            val next = p.parent as? View ?: break
+            if (next === boundary) break
+            p = next
+        }
+        return v
+    }
+    private fun uniqueLabel(root: View, labels: Set<String>): View? =
+        children(root).filter { ownText(it) in labels || desc(it) in labels }.singleOrNull()
+    private fun scopedTabs(nodes: List<View>, labels: Set<String>): View? {
+        val hits = nodes.filter { ownText(it) in labels }
+        if (hits.map(::ownText).distinct().size < 3) return null
+        // Find the smallest ancestor containing the distinct tab labels;
+        // refuse a full decor/root match or a container holding playback overlays.
+        var p = hits.first().parent as? View
+        while (p is ViewGroup && p.parent is View) {
+            val subtree = children(p)
+            if (subtree.any { type(it, RIGHT) || type(it, HEADER) }) return null
+            if (subtree.map(::ownText).toSet().intersect(labels).size >= 3) return p
+            p = p.parent as? View
+        }
+        return null
+    }
+    fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
+             bottomMask: (View) -> Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        val scope = when (activity?.javaClass?.name) { MAIN -> Scope.HOME; SERIES -> Scope.SERIES; else -> null }
+        val chosen = selection.filter { it.scope == scope }.map { it.item }.toSet()
+        if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
+            activity.isDestroyed || activity.isFinishing) { restore(); return }
+        val decor = activity.window.decorView
+        val nodes = children(decor)
+        val rights = nodes.filter { type(it, RIGHT) }
+        val headers = nodes.filter { type(it, HEADER) }
+        // MainFragmentActivity also hosts other tabs; no video controls means
+        // no safe identification of a visible feed.
+        if (rights.none { it.isShown } && headers.none { it.isShown }) { restore(); return }
+        val targets = LinkedHashMap<View, Item>()
+        fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
+        for (right in rights) {
+            val sub = children(right)
+            for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
+                Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {
+                val native = sub.filter { type(it, cls) }
+                val fallback = when (button) {
+                    Item.COLLECT -> setOf("收藏", "取消收藏")
+                    Item.COMMENT -> setOf("评论", "打开评论")
+                    else -> setOf("点赞", "取消点赞", "喜欢")
+                }
+                val slots = if (native.isNotEmpty()) native else
+                    listOfNotNull(uniqueLabel(right, fallback)?.let { clickableSlot(it, right) })
+                for (slot in slots) {
+                    add(slot, button)
+                    // A standalone native numeric TextView can be hidden separately.
+                    children(slot).filter(::isCount).singleOrNull()?.let { add(it, count) }
+                }
+            }
+            add(uniqueLabel(right, setOf("分享", "分享按钮"))?.let { clickableSlot(it, right) }, Item.SHARE)
+        }
+        val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
+        val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
+        for (header in headers) {
+            val sub = children(header)
+            val titles = setOf(nativeText(header,"j",detailClass,"episodesTitle"), nativeText(header,"l",dataClass,"seriesName")).filter { it.isNotBlank() }.toSet()
+            val descriptions = setOf(nativeText(header,"j",detailClass,"episodesIntroduction"),nativeText(header,"j",detailClass,"seriesIntro"),
+                nativeText(header,"l",dataClass,"videoDesc")).filter { it.isNotBlank() }.toSet()
+            for (v in sub) {
+                val text = ownText(v)
+                if (text == "红果首发") add(v, Item.PREMIERE)
+                if (text in titles || desc(v) == "短剧标题") add(v, Item.TITLE)
+                if (text in descriptions || desc(v) == "剧情介绍") add(v, Item.DESCRIPTION)
+                if (Regex("^第[0-9]+集$").matches(text) || desc(v) == "集数") add(v, Item.EPISODE)
+                if (matches(v,"展开","收起")) add(v, Item.EXPAND)
+                if (text.startsWith("演员·") || text.startsWith("演员：") || text.startsWith("演员:")) add(v, Item.ACTORS)
+                if (type(v,"com.dragon.read.component.shortvideo.api.scale.specialview.ShortSeriesScaleTagLayout") ||
+                    type(v,"com.dragon.read.component.shortvideo.impl.seriesdetail.SeriesWithAppScaleTagLayout")) {
+                    // Do not hide an actor together with unrelated tags.
+                    val tags = children(v).filterIsInstance<TextView>().filter { ownText(it).isNotBlank() }
+                    for (tag in tags) if (!ownText(tag).startsWith("演员")) add(tag, Item.TAGS)
+                }
+            }
+        }
+        for (v in nodes) {
+            if (type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
+            if (fullSeries(v)) add(v, Item.FULL_SERIES)
+            if (progress(v)) add(v, Item.PROGRESS)
+            if (bottomMask(v)) add(v, Item.BOTTOM_MASK)
+            // Strict semantic markers only. No generic ImageView/gradient matching.
+            if (matches(v,"弹幕","关闭弹幕","开启弹幕","弹幕开关")) add(v,Item.DANMAKU)
+            if (v is ImageView && desc(v) in setOf("暂停播放图标","播放提示图标")) add(v,Item.PAUSE_ICON)
+            if (desc(v) == "顶部渐变遮罩") add(v,Item.TOP_MASK)
+            if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
+        }
+        if (scope == Scope.HOME) {
+            val topLabels = linkedMapOf("关注" to Item.FOLLOW_TAB,"漫剧" to Item.COMIC_TAB,"真人剧" to Item.REAL_TAB,"推荐" to Item.RECOMMEND_TAB)
+            scopedTabs(nodes,topLabels.keys)?.let { top ->
+                for ((label,item) in topLabels) add(uniqueLabel(top,setOf(label))?.let { clickableSlot(it,top) },item)
+                val container = top.parent as? ViewGroup
+                if (container != null && children(container).none { type(it,RIGHT) || type(it,HEADER) }) {
+                    add(uniqueLabel(container,setOf("菜单","打开菜单","左上角菜单")),Item.MENU)
+                    add(uniqueLabel(container,setOf("搜索","搜索按钮")),Item.SEARCH)
+                }
+            }
+            val bottomLabels = linkedMapOf("首页" to Item.HOME_NAV,"剧场" to Item.THEATER_NAV,"商城" to Item.MALL_NAV,"我的" to Item.MINE_NAV)
+            val nav = nodes.firstOrNull { type(it,NAV) && children(it).map(::ownText).toSet().intersect(bottomLabels.keys).size >= 3 }
+                ?: scopedTabs(nodes,bottomLabels.keys)
+            if (nav != null) {
+                for ((label,item) in bottomLabels) add(uniqueLabel(nav,setOf(label))?.let { clickableSlot(it,nav) },item)
+                add(uniqueLabel(nav,setOf("消息红点","未读消息红点")),Item.RED_DOT)
+            }
+        }
+        val stale = saved.keys.filter { it !in targets }
+        for (v in stale) {
+            val old = saved.remove(v) ?: continue
+            if (v.visibility == View.GONE) setVisibility(v,old.visibility)
+        }
+        for ((v,item) in targets) {
+            if (v.visibility == View.VISIBLE) {
+                saved.putIfAbsent(v,Saved(v.visibility,item))
+                setVisibility(v,View.GONE)
+                AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
+            }
+            val key = scope.prefix + ":" + item.name
+            if (logged.add(key)) LogUtil.info("播放器控件识别: $key class=" + v.javaClass.name + " id=" + entry(v))
+        }
+    }
+}

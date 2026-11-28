@@ -14,6 +14,22 @@ class SettingsSchemaTest {
             "audio_external_resume_delay_ms", "default_speed_value", "ui_theme", "ui_density", "ui_color",
             "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")))
     }
+    @Test fun playerControlsHaveUniqueKeysAndIndependentDefaults() {
+        val options = PlayerControlPolicy.options
+        assertEquals(options.size, PlayerControlPolicy.keys.size)
+        assertEquals(31, options.count { it.scope == PlayerControlPolicy.Scope.HOME })
+        val keys = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.CONTROLS }.map { it.key }
+        assertTrue(keys.containsAll(PlayerControlPolicy.keys))
+        assertTrue(keys.containsAll(listOf("control_hide","player_bar","progress_off","restore_controls_pause")))
+        assertEquals(keys.size, keys.distinct().size)
+        for (key in PlayerControlPolicy.keys) {
+            assertFalse(SettingsCatalog.definition(key).defaultEnabled)
+            assertEquals(listOf(PlayerControlPolicy.MASTER), SettingsCatalog.definition(key).parentKeys)
+        }
+        val only = options.first()
+        assertEquals(setOf(only), PlayerControlPolicy.selected { it == PlayerControlPolicy.MASTER || it == only.key })
+        assertTrue(PlayerControlPolicy.selected { it == only.key }.isEmpty())
+    }
     @Test fun mainLegacyAccountOptionsAreVisibleAndOptIn() {
         for (key in listOf("vip_unlock", "vip_icon")) {
             assertEquals(1, SettingsSchema.items.count { it.key == key })

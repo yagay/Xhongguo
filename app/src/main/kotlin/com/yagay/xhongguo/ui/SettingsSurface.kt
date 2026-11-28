@@ -174,7 +174,7 @@ internal class SettingsSurface(
         content.addView(overview, LinearLayout.LayoutParams(-1, -2))
         title(content, "常用功能")
         val common = group(content)
-        SettingsSchema.items.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key)) }
+        SettingsSchema.items.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key)) }
             .distinctBy { it.key }.forEach { addItem(common, it, false) }
         entry(common, "管理常用功能", "选择固定在首页的功能", "›") { chooseFavorites() }
         val note = statusNote()
@@ -250,7 +250,7 @@ internal class SettingsSurface(
             }.show()
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && allowed(it.key) }
+        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key) && allowed(it.key) }
         val draft = options.map { it.key in pinned }.toBooleanArray()
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }

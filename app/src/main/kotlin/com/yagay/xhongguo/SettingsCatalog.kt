@@ -7,7 +7,8 @@ internal object SettingsCatalog {
         BACKGROUND("后台与小窗", "应用内持续播放、小窗"),
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点"),
         PLAYER("播放器与手势", "画质、倍速、评论、刷新手势"),
-        DISPLAY("界面精简", "状态栏、进度条、选集、导航栏"),
+        DISPLAY("界面精简", "状态栏、系统导航栏"),
+        CONTROLS("播放器控件清理", "首页刷剧、全集播放、独立控件开关"),
         CONTENT("内容管理", "商城、我的页面、播放器菜单"),
         ADS("广告清理", "广告总开关、视频广告、推广卡片与挂件"),
         MODULE("模块设置", "主题、密度、入口"),
@@ -16,9 +17,10 @@ internal object SettingsCatalog {
     }
 
     val categories = listOf(Page.BACKGROUND, Page.AUDIO, Page.PLAYER,
-        Page.DISPLAY, Page.CONTENT, Page.ADS, Page.MODULE, Page.ADVANCED, Page.TOOLS)
+        Page.DISPLAY, Page.CONTROLS, Page.CONTENT, Page.ADS, Page.MODULE, Page.ADVANCED, Page.TOOLS)
 
     fun page(key: String): Page = when (key) {
+        PlayerControlPolicy.MASTER, in PlayerControlPolicy.keys, "control_hide", "player_bar", "progress_off", "restore_controls_pause" -> Page.CONTROLS
         AdCleanupPolicy.MASTER, in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> Page.ADS
         VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys -> Page.CONTENT
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
@@ -33,8 +35,7 @@ internal object SettingsCatalog {
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
         "max_quality", "default_speed", "default_speed_value", "double_tap_comment",
         "pull_refresh", "top_zone" -> Page.PLAYER
-        "status_bar", "control_hide", "player_bar", "progress_off", "nav_bar_off",
-        "restore_controls_pause" -> Page.DISPLAY
+        "status_bar", "nav_bar_off" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block",
         "vip_unlock", "vip_icon" -> Page.CONTENT
         else -> Page.TOOLS
@@ -48,6 +49,7 @@ internal object SettingsCatalog {
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental")
     fun definition(key: String): Definition {
         val parents = when (key) {
+            in PlayerControlPolicy.keys -> listOf(PlayerControlPolicy.MASTER)
             in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> listOf(AdCleanupPolicy.MASTER)
             in VideoMenuPolicy.keys -> listOf(VideoMenuPolicy.MASTER)
             in MineMenuPolicy.shortcuts -> listOf("hide_mine_shortcuts")

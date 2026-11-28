@@ -304,6 +304,7 @@ object Hooks {
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
+        PlayerControlCleaner.configure(com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) })
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
         VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
         gDisableShoppingMall = prefs.getBoolean("disable_shopping_mall", true)
@@ -366,6 +367,7 @@ object Hooks {
                         val previousQuality = gMaxQualityOn
                         val previousRestore = gRestoreControlsOnPause
                         initPrefs(context)
+                        PlayerControlCleaner.restore()
                         if (previousQuality && !gMaxQualityOn) NativePlaybackQuality.reset()
                         if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
                         gNextMineUiScanAt = 0L
@@ -2832,6 +2834,7 @@ object Hooks {
             else for (root in allRoots) scanTreeProgressRestore(root)
             if (gMasterOn && gRefreshOff) for (root in allRoots) scanTreeRefreshAccessory(root)
             else restoreRefreshAccessories()
+            scanIndependentPlayerControls()
             syncShortVideoMasks()
             syncCnHomeFragmentMasks()
             if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
@@ -2844,7 +2847,7 @@ object Hooks {
     private val uiScanScheduler by lazy {
         UiScanScheduler(mainHandler, { gMasterOn && (gControlOn || gPlayerOn ||
             gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
-            gAdOn || gDisableShoppingMall) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
+            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     private fun scanVisibleUi() {
         try {
@@ -2871,12 +2874,18 @@ object Hooks {
                 val allRoots2 = roots
                 for (root in allRoots2) scanTreeProgress(root)
             }
+            scanIndependentPlayerControls()
             if (gMasterOn && gRefreshOff) {
                 val allRoots3 = roots
                 for (root in allRoots3) scanTreeRefreshAccessory(root)
             }
         } catch (_: Exception) {}
     
+    }
+    private fun scanIndependentPlayerControls() {
+        if (!PlayerControlCleaner.active()) return
+        PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !gControlOn && !gPlayerOn && !gProgressOff && !(gRestoreControlsOnPause && gVideoPaused),
+            { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) })
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
     private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mineScanPending = false }
@@ -6045,6 +6054,13 @@ object Hooks {
                 if (gInternalViewMutation.get() == true) return@ham chain.proceed()
                 val view = chain.thisObject as? View
                 val targetVisibility = chain.getArg(0) as? Int
+                if (view != null && targetVisibility != null) {
+                    val replacement = PlayerControlCleaner.hostVisibility(view, targetVisibility)
+                    if (replacement != null && replacement != targetVisibility) {
+                        val args = chain.args.toTypedArray(); args[0] = replacement
+                        return@ham chain.proceed(args)
+                    }
+                }
 
                 if (view != null && targetVisibility != null) {
                     synchronized(gSavedViewStates) {
