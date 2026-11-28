@@ -92,7 +92,7 @@ internal object PlayerControlCleaner {
         if (mutating || Looper.myLooper() != Looper.getMainLooper()) return null
         val old = saved[v] ?: return null
         old.visibility = value
-        return if (value == View.VISIBLE) View.GONE else value
+        return ViewMutationRegistry.hostVisibility(v,value) ?: if (value == View.VISIBLE) View.GONE else value
     }
     fun restore() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
@@ -100,7 +100,7 @@ internal object PlayerControlCleaner {
         val previous = saved.entries.map { it.key to it.value }
         saved.clear()
         for ((v, old) in previous) runCatching {
-            if (v.visibility == View.GONE) setVisibility(v, old.visibility)
+            ViewMutationRegistry.release(v,"player-control") { state -> setVisibility(v,state) }
         }
     }
     private fun isCount(v: View): Boolean = v is TextView &&
@@ -259,12 +259,14 @@ internal object PlayerControlCleaner {
         val stale = saved.keys.filter { it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
-            if (v.visibility == View.GONE && !legacyOwns(v)) setVisibility(v,old.visibility)
+            ViewMutationRegistry.release(v,"player-control") { state ->
+                if (!legacyOwns(v)) setVisibility(v,state)
+            }
         }
         for ((v,item) in targets) {
             if (v.visibility == View.VISIBLE) {
                 saved.putIfAbsent(v,Saved(v.visibility,item))
-                setVisibility(v,View.GONE)
+                ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
             }
             val key = scope.prefix + ":" + item.name

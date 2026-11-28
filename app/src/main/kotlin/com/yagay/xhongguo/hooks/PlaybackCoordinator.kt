@@ -39,12 +39,12 @@ internal object PlaybackCoordinator {
     /** All pause entry points use the same priority. Feature providers only
      * supply evidence for their mode; they do not override an explicit stop. */
     fun decidePause(candidate: Any?, layer: PauseLayer, verifiedEngine: Any? = null): PauseDecision {
-        if (candidate == null || !continuityRequested() && !InAppMiniPlayer.enabled)
+        if (candidate == null || !continuityRequested())
             return PauseDecision.ALLOW
         val engine = verifiedEngine ?: if (layer == PauseLayer.ENGINE) candidate
             else NativePlaybackSession.boundEngine(candidate)
         val stack = Thread.currentThread().stackTrace
-        val explicit = isTransitionPause(engine) || SystemMediaBridge.userTransportActive() ||
+        val explicit = isTransitionPause(engine) || PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive() ||
             AudioFocusCoordinator.blocksPauseProtection() || !permitsAutomaticPlayback() ||
             stack.any { f ->
                 f.methodName in setOf("onCompletion","onError","release","releaseAsync","stop","playNext") ||
@@ -59,11 +59,7 @@ internal object PlaybackCoordinator {
                     InAppPlaybackContinuity.keepLifecyclePause(engine)
                 }
             },
-            mini = {
-                !appBackground && layer != PauseLayer.WRAPPER && FeatureFaultGuard.test("mini-pause") {
-                    InAppMiniPlayer.shouldKeepPlaying(candidate)
-                }
-            },
+            mini = { false }, // old independent reparenting backend removed
             background = {
                 // Preserve the established background backend. A wrapper may
                 // participate only through its verified underlying engine.

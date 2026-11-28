@@ -62,14 +62,14 @@ internal object MineUiCleaner {
     private fun restore(states: MutableMap<View, Int>) {
         val snapshot = synchronized(states) { states.entries.map { it.key to it.value }.also { states.clear() } }
         for ((view, visibility) in snapshot) runCatching {
-            view.visibility = visibility
+            ViewMutationRegistry.release(view,"mine-ad") { view.visibility = it }
             view.requestLayout()
         }
     }
     private fun hide(view: View, states: MutableMap<View, Int>, reason: String) {
         if (view.visibility == View.GONE) return
         synchronized(states) { if (!states.containsKey(view)) states[view] = view.visibility }
-        view.visibility = View.GONE
+        ViewMutationRegistry.hide(view,"mine-ad") { view.visibility = it }
         view.requestLayout()
         (view.parent as? View)?.requestLayout()
         LogUtil.info("我的页面精简: 已隐藏 " + reason)

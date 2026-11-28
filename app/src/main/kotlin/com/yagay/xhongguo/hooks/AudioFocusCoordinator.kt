@@ -164,7 +164,7 @@ internal object AudioFocusCoordinator {
     fun blocksNativeBackgroundStart(engine: Any?, activity: Activity?): Boolean {
         if (!interrupted() || !NativePlaybackSession.isEngine(engine)) return false
         val owner = NativePlaybackSession.owner()
-        val active = SystemMediaBridge.audioFocusEngine() ?: return false
+        val active = PlaybackTransport.current() ?: return false
         if (activity?.hasWindowFocus() == true || owner?.hasWindowFocus() == true) return false
         if (engine !== active && (owner == null || activity !== owner)) return false
         LogUtil.info("音频协调: 已阻止后台自动开始播放")
@@ -208,7 +208,7 @@ internal object AudioFocusCoordinator {
                         LogUtil.info("音频协调: 系统音频状态同步 external=$active own=$ownActive first=$first")
                     }
                     val next = active && (ownActive || externalActive ||
-                        isPlaying(SystemMediaBridge.audioFocusEngine()) ||
+                        isPlaying(PlaybackTransport.current()) ||
                         recentExternalCandidate() != null || externalResumeTicket != null)
                     if (next == externalActive) {
                         if (!active && externalResumeTicket != null) scheduleExternalResume()
@@ -249,7 +249,7 @@ internal object AudioFocusCoordinator {
     private fun validTicket(value: ResumeTicket): Boolean {
         val target = value.engine.get() ?: return false
         return !value.video.isNullOrBlank() && value.userEpoch == PlaybackCoordinator.gate.epoch() &&
-            PlaybackCoordinator.sameSession(SystemMediaBridge.audioFocusEngine(), target,
+            PlaybackCoordinator.sameSession(PlaybackTransport.current(), target,
                 value.video, value.epoch)
     }
 
@@ -277,7 +277,7 @@ internal object AudioFocusCoordinator {
     private fun rememberExternalInterruption() {
         if (!externalEnabled || !resumeExternal) return
         if (externalResumeTicket?.let(::validTicket) == true) return
-        val engine = SystemMediaBridge.audioFocusEngine()
+        val engine = PlaybackTransport.current()
         val epoch = NativePlaybackSession.generation()
         // Focus loss often precedes the system playback event. Only a recent
         // verified session that WAS playing may be promoted to an external ticket.
@@ -479,7 +479,7 @@ internal object AudioFocusCoordinator {
     }
     private fun interrupt(reason: String, temporary: Boolean, allowResume: Boolean = autoResume) {
         manualHold = true
-        val engine = SystemMediaBridge.audioFocusEngine()
+        val engine = PlaybackTransport.current()
         val playing = isPlaying(engine)
         val epoch = NativePlaybackSession.generation()
         val id = NativePlaybackSession.videoId(engine)
@@ -506,7 +506,6 @@ internal object AudioFocusCoordinator {
             LogUtil.info("音频协调: 中断 $reason playing=$playing resume=$allowResume blockers=" +
                 PlaybackCoordinator.gate.description())
             LogUtil.incr("audioFocusInterruption")
-            InAppMiniPlayer.cancelAudioRecovery()
             PlaybackCoordinator.onAudioInterruption()
             SystemMediaBridge.onAudioInterruption(reason)
             enforcePause(reason)
@@ -522,7 +521,7 @@ internal object AudioFocusCoordinator {
         var confirmed = false
         fun check() {
             if (serial != interruptionGeneration || !interrupted()) return
-            val current = SystemMediaBridge.audioFocusEngine() ?: return
+            val current = PlaybackTransport.current() ?: return
             val state = NativePlaybackSession.state(current)
             val playing = isPlaying(current)
             if (!playing) {
@@ -545,19 +544,10 @@ internal object AudioFocusCoordinator {
     private val internalTransport = ThreadLocal<Boolean>()
 
     private fun transport(engine: Any, play: Boolean): Boolean {
-        if (SystemMediaBridge.audioFocusEngine() !== engine || !NativePlaybackSession.isEngine(engine) ||
-            NativeMetadataAccess.call(engine, "isReleased") == true) return false
-        return runCatching {
-            val method = engine.javaClass.methods.firstOrNull {
-                it.name == (if (play) "play" else "pause") && HookBindingAudit.instanceVoid(it)
-            } ?: return false
-            internalTransport.set(true)
-            try { method.invoke(engine) } finally { internalTransport.remove() }
-            true
-        }.getOrElse {
-            LogUtil.warn("音频协调: 原生控制失败 " + it.javaClass.simpleName)
-            false
-        }
+        if (PlaybackTransport.current() !== engine) return false
+        internalTransport.set(true)
+        return try { PlaybackTransport.send(engine,play,PlaybackTransport.Reason.INTERRUPTION) }
+        finally { internalTransport.remove() }
     }
 
     private fun gained(reason: String) {
@@ -576,14 +566,14 @@ internal object AudioFocusCoordinator {
             return
         }
         val target = resume.engine.get()
-        if (!validTicket(resume) || target == null || SystemMediaBridge.audioFocusEngine() !== target ||
+        if (!validTicket(resume) || target == null || PlaybackTransport.current() !== target ||
             resume.epoch != NativePlaybackSession.generation() ||
             resume.video != NativePlaybackSession.videoId(target)) return
         val generation = interruptionGeneration
         main.postDelayed({
             if (generation != interruptionGeneration || resume.userEpoch != PlaybackCoordinator.gate.epoch() ||
                 hardInterrupted() || permanentlyInterrupted ||
-                SystemMediaBridge.audioFocusEngine() !== target ||
+                PlaybackTransport.current() !== target ||
                 resume.epoch != NativePlaybackSession.generation() ||
                 resume.video != NativePlaybackSession.videoId(target)) return@postDelayed
             manualHold = false
@@ -649,7 +639,7 @@ internal object AudioFocusCoordinator {
     // A lifecycle, focus callback or coordinator pause must not discard a resume ticket.
     fun observeNativePauseIntent(engine: Any?, activity: Activity?) {
         if (!enabled || activity?.hasWindowFocus() != true ||
-            SystemMediaBridge.audioFocusEngine() !== engine || internalTransport.get() == true) return
+            PlaybackTransport.current() !== engine || internalTransport.get() == true) return
         val stack = Thread.currentThread().stackTrace
         if (stack.any { it.methodName in setOf("onAudioFocusChange", "onPause", "onStop",
             "onCompletion", "onError", "onHiddenChanged") }) return
@@ -662,7 +652,7 @@ internal object AudioFocusCoordinator {
     fun onPlaying(engine: Any, activity: Activity?, allowForegroundRestart: Boolean = true) {
         if (!enabled) return
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { if (SystemMediaBridge.audioFocusEngine() === engine) onPlaying(engine, activity, allowForegroundRestart) }
+            main.post { if (PlaybackTransport.current() === engine) onPlaying(engine, activity, allowForegroundRestart) }
             return
         }
         if (pauseCall) manager?.let { audio ->
@@ -701,7 +691,7 @@ internal object AudioFocusCoordinator {
         val generation = ++retryGeneration
         fun attempt() {
             if (generation != retryGeneration || interrupted() || !enabled || !pauseFocus ||
-                SystemMediaBridge.audioFocusEngine() !== engine ||
+                PlaybackTransport.current() !== engine ||
                 !NativePlaybackSession.playing(engine) || own != null || nativeRequest != null) return
             // Do not steal focus with a new background request.
             if (activity?.hasWindowFocus() != true) return
@@ -748,7 +738,7 @@ internal object AudioFocusCoordinator {
         if (changed) main.post {
             lastRequestEngine.clear()
             ++retryGeneration
-            val engine = SystemMediaBridge.audioFocusEngine() ?: return@post
+            val engine = PlaybackTransport.current() ?: return@post
             if (isPlaying(engine)) onPlaying(engine, NativePlaybackSession.owner(), false)
         }
     }
@@ -759,12 +749,12 @@ internal object AudioFocusCoordinator {
                 recentFocusTicket?.engine?.get() === engine) cancelExternalResume("engine-ended")
             if (ticket?.engine?.get() === engine) { ticket = null; resumeAuthorized = false }
             if (lastRequestEngine.get() === engine) lastRequestEngine.clear()
-            if (SystemMediaBridge.audioFocusEngine() === engine || SystemMediaBridge.audioFocusEngine() == null) releaseOwn()
+            if (PlaybackTransport.current() === engine || PlaybackTransport.current() == null) releaseOwn()
         } else if (action == "pause") {
             // Retain focus briefly for the existing background handoff,
             // but abandon it for a real user/native pause with no recovery.
             main.postDelayed({
-                if (!interrupted() && SystemMediaBridge.audioFocusEngine() === engine &&
+                if (!interrupted() && PlaybackTransport.current() === engine &&
                     !NativePlaybackSession.playing(engine)) {
                     releaseOwn()
                     lastRequestEngine.clear()

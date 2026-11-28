@@ -47,7 +47,7 @@ internal object NativeSeriesMiniBridge {
     private var active: Active? = null
     private var foreground = WeakReference<Activity>(null)
     private var publisher: ((Any,String,Activity?) -> Unit)? = null
-    private fun enabledFor(a: Active) = if (a.audioOnly) InAppPlaybackContinuity.enabled else InAppMiniPlayer.enabled
+    private fun enabledFor(a: Active) = InAppPlaybackContinuity.enabled
     fun onModeChanged() {
         val a = active ?: return
         if (!enabledFor(a)) close("mode-disabled")
@@ -240,7 +240,7 @@ internal object NativeSeriesMiniBridge {
                     val owner = NativeMetadataAccess.call(f,"getActivity") as? Activity
                     val current = NativePlaybackSession.currentFor(owner)
                     if (owner != null) PageMiniPresentation.beforeNativeExit(owner)
-                    val selected = contract != null && (InAppPlaybackContinuity.enabled || InAppMiniPlayer.enabled) &&
+                    val selected = contract != null && InAppPlaybackContinuity.enabled &&
                         onMain() && owner != null && alive(owner) && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
                         !AudioFocusCoordinator.blocksPauseProtection() && !busy()
@@ -349,7 +349,7 @@ internal object NativeSeriesMiniBridge {
                     val owner = chain.thisObject as? Activity
                     if (owner != null) PageMiniPresentation.beforeNativeExit(owner)
                     val current = NativePlaybackSession.currentFor(owner)
-                    val can = contract != null && (InAppMiniPlayer.enabled || InAppPlaybackContinuity.enabled) && onMain() && owner != null &&
+                    val can = contract != null && InAppPlaybackContinuity.enabled && onMain() && owner != null &&
                         alive(owner) && !busy() && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
                         runCatching { wrapper(c) == null }.getOrDefault(false)
@@ -442,7 +442,7 @@ internal object NativeSeriesMiniBridge {
         val ticket = ++a.mountEpoch
         main.postDelayed({
             if (active !== a || a.returning || a.dismissed || ticket != a.mountEpoch ||
-                (!InAppMiniPlayer.displayEnabled && !InAppMiniPlayer.enabled) ||
+                !InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground()) return@postDelayed
             val c = contract ?: return@postDelayed
             val activity = a.display.get() ?: foreground.get()
@@ -553,8 +553,7 @@ internal object NativeSeriesMiniBridge {
         val c = contract ?: return
         guarded("toggle") {
             if (!owns(c,a)) { forget("toggle-owner-changed"); return@guarded }
-            if (playing()) { AudioFocusCoordinator.userPaused(); c.pause.invoke(c.manager) }
-            else if (AudioFocusCoordinator.userPlayAllowed()) c.resume.invoke(c.manager)
+            PlaybackTransport.user(a.engine,!playing(),PlaybackTransport.Reason.MINI)
         }
     }
     fun expand(activity: Activity) {

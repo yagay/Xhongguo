@@ -305,13 +305,8 @@ object Hooks {
         VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
         gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
-        InAppMiniPlayer.displayEnabled = gMasterOn && gMiniPlayerOn
-        InAppMiniPlayer.enabled = false
-        InAppPlaybackContinuity.configure(ctx, gMasterOn &&
-            (prefs.getBoolean("in_app_continuous_playback", false) || gMiniPlayerOn))
-        InAppPlaybackContinuity.onDisplayModeChanged()
         gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
-        SystemMediaBridge.configure(ctx, gMasterOn && gSystemMediaOn)
+        PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs))
         configureAudioFocus(ctx)
         gPlayerOn = prefs.getBoolean("player_bar", false)
         // Dedicated default-on cleanup for the requested build. Keep the old
@@ -370,7 +365,6 @@ object Hooks {
                         if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
                         gNextMineUiScanAt = 0L
                         NativeSeriesMiniBridge.onModeChanged()
-                        if (!InAppMiniPlayer.displayEnabled && !InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
                         if (isShoppingMallDisabled()) {
                             gNextShoppingTabScanAt = 0L
                             mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
@@ -431,13 +425,8 @@ object Hooks {
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
             if (com.yagay.xhongguo.SettingsCatalog.otherMode(key) != null) {
                 gMiniPlayerOn = gPrefs?.getBoolean("in_app_mini_player", false) == true
-                InAppMiniPlayer.displayEnabled = gMasterOn && gMiniPlayerOn
-                InAppMiniPlayer.enabled = false
-                InAppPlaybackContinuity.configure(it, gMasterOn &&
-                    (gPrefs?.getBoolean("in_app_continuous_playback", false) == true || gMiniPlayerOn))
-                InAppPlaybackContinuity.onDisplayModeChanged()
+                gPrefs?.let { prefs -> PlaybackRuntimeConfig.apply(it,PlaybackRuntimeConfig.read(prefs)) }
                 NativeSeriesMiniBridge.onModeChanged()
-                if (!InAppMiniPlayer.displayEnabled && !InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
             }
             if (key in setOf("master_on", "system_media_playback", "audio_focus_pause",
                     "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume",
@@ -1520,80 +1509,6 @@ object Hooks {
 
     // Mini-player activation uses only a confirmed native video rendering host.
     // Never remove or resize the whole feed holder or the bottom tabs.
-    private fun findLiveVideoHost(act: Activity): View? {
-        if (act.javaClass.name != MAIN_TAB_ACTIVITY &&
-            act.javaClass.name != "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity") return null
-        val candidates = ArrayList<View>()
-        val inspected = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<View, Boolean>()
-        )
-        var visibleRenderers = 0
-        var nativeHosts = 0
-
-        fun selectRendererHost(renderer: View) {
-            visibleRenderers++
-            var host = renderer.parent as? ViewGroup ?: return
-            // A renderer itself cannot be reparented safely. Prefer its
-            // existing direct video frame and keep the same player instance.
-            if (!host.isShown || host.width < dp(act, 80f) ||
-                host.height < dp(act, 110f)) return
-            if (host === act.window.decorView || host.id == android.R.id.content) return
-            val grandParent = host.parent as? ViewGroup
-            // Host names used by the native VideoShop player vary by build.
-            // If an ancestor IS the VideoShop host, prefer it.
-            for (i in 0 until 3) {
-                if (host.javaClass.name ==
-                    "com.ss.android.videoshop.mediaview.LayerHostMediaLayout") break
-                if (grandParent?.javaClass?.name ==
-                    "com.ss.android.videoshop.mediaview.LayerHostMediaLayout") {
-                    host = grandParent
-                }
-                break
-            }
-            if (host.parent is ViewGroup && !candidates.contains(host)) candidates.add(host)
-        }
-
-        fun find(view: View?, depth: Int) {
-            if (view == null || depth > 45 || !view.isShown ||
-                !inspected.add(view)) return
-            val className = view.javaClass.name
-            if (className == "com.ss.android.videoshop.mediaview.LayerHostMediaLayout") {
-                if (view.width >= dp(act, 80f) && view.height >= dp(act, 110f) &&
-                    view.parent is ViewGroup) {
-                    candidates.add(view)
-                    nativeHosts++
-                }
-            }
-            if (view is android.view.TextureView || view is android.view.SurfaceView) {
-                selectRendererHost(view)
-                return
-            }
-            if (view is ViewGroup) {
-                for (i in 0 until view.childCount) find(view.getChildAt(i), depth + 1)
-            }
-        }
-
-        // Holder classes change between Hongguo versions. Treat the actual
-        // attached rendering tree as authoritative, not obfuscated holder IDs.
-        for ((holder, state) in shortVideoHolderSnapshot().asReversed()) {
-            if (state == 2 || !isShortVideoHolderVisible(holder)) continue
-            find(shortVideoHolderRoot(holder), 0)
-            if (candidates.isNotEmpty()) break
-        }
-        if (candidates.isEmpty()) {
-            find(act.window.decorView, 0)
-        }
-        val chosen = candidates
-            .filter { it.parent is ViewGroup && it.width >= dp(act, 80f) &&
-                it.height >= dp(act, 110f) }
-            .maxByOrNull { it.width.toLong() * it.height.toLong() }
-        LogUtil.info("应用内小窗扫描: nativeHosts=$nativeHosts" +
-            " renderers=$visibleRenderers candidates=${candidates.size}" +
-            " result=${chosen?.javaClass?.name ?: "none"}")
-        if (chosen == null) LogUtil.incr("inAppMiniNoVideoCandidate")
-        return chosen
-    }
-
     private var gMiniTouchStartTab: String? = null
     private var gMiniTouchStartAt: Long = -1L
     private var gMiniTouchStartX: Float = 0f
@@ -1734,34 +1649,8 @@ object Hooks {
     }
 
     private fun beforeNativeTabAction(act: Activity, tab: String, source: String) {
-        if (!gMasterOn) return
-        if (InAppPlaybackContinuity.enabled) {
-            if (tab != "商城" || !isShoppingMallDisabled()) InAppPlaybackContinuity.beforeTab(act, tab)
-            return
-        }
-        if (!gMiniPlayerOn) return
-        LogUtil.info("应用内小窗 Tab: $tab, event=$source, active=" +
-            InAppMiniPlayer.activeFor(act))
-        LogUtil.incr("inAppMiniTabRecognized")
-        if (tab == "首页") {
-            if (InAppMiniPlayer.activeFor(act)) InAppMiniPlayer.restore()
-            return
-        }
-        if (tab == "商城" && isShoppingMallDisabled()) return
-        if (InAppMiniPlayer.activeFor(act)) return
-        if (!InAppMiniPlayer.canDock(act)) return
-        val player = findLiveVideoHost(act)
-        if (player == null) {
-            LogUtil.warn("应用内小窗未启动: Tab 已识别，但找不到正在显示的视频渲染容器")
-            return
-        }
-        if (InAppMiniPlayer.dock(act, player)) {
-            mainHandler.postDelayed({
-                if (InAppMiniPlayer.activeFor(act)) {
-                    InAppMiniPlayer.resumeAfterTabSwitch()
-                }
-            }, 320L)
-        }
+        if (gMasterOn && InAppPlaybackContinuity.enabled &&
+            (tab != "商城" || !isShoppingMallDisabled())) InAppPlaybackContinuity.beforeTab(act,tab)
     }
 
     private val mainBottomNavLabels = setOf("首页", "剧场", "商城", "赚钱", "我的")
@@ -2625,20 +2514,7 @@ object Hooks {
     }
 
     private fun publishNativeEngine(engine: Any, action: String, activity: Activity?) {
-        FeatureFaultGuard.run("continuity-observer") {
-            InAppPlaybackContinuity.observeEngine(engine, action, activity)
-        }
-        FeatureFaultGuard.run("mini-observer") {
-            NativeSeriesMiniBridge.onConfirmedEngine(engine, action)
-            InAppMiniPlayer.onEngineCommand(engine, action, activity)
-        }
-        FeatureFaultGuard.run("media-observer") {
-            SystemMediaBridge.onNativeEngineCommand(engine, action)
-        }
-        FeatureFaultGuard.run("audio-coordinator") {
-            if (action == "play" || action == "start") AudioFocusCoordinator.onPlaying(engine, activity)
-            else AudioFocusCoordinator.onEngineEnded(engine, action)
-        }
+        PlaybackEventHub.publish(engine,action,activity)
         if (action == "play") com.yagay.xhongguo.RuntimeStatus.report(activity ?: appCtx, "playback")
         if (action == "play" && TargetNames.isUniversal(gNames)) {
             if (gCurrentActivity === activity) {
@@ -5114,7 +4990,6 @@ object Hooks {
                             val nativeState = chain.getArg(1) as? Int
                             if (TargetNames.isUniversal(gNames)) {
                                 if (nativeState == 1) {
-                                    InAppMiniPlayer.rememberPlayingController(chain.thisObject)
                                     SystemMediaBridge.rememberController(chain.thisObject)
                                     observeNativeEngine(engine, "play", gCurrentActivity)
                                 } else if (nativeState == 2 &&
@@ -5134,7 +5009,6 @@ object Hooks {
                         when (state) {
                             1 -> {
                                 if (className == "com.ss.android.videoshop.controller.VideoController") {
-                                    InAppMiniPlayer.rememberPlayingController(chain.thisObject)
                                     SystemMediaBridge.rememberController(chain.thisObject)
                                 }
                                 SystemMediaBridge.onNativePlayback(true, "$className#state=1",
@@ -5885,6 +5759,7 @@ object Hooks {
                 val targetVisibility = chain.getArg(0) as? Int
                 if (view != null && targetVisibility != null) {
                     val replacement = PlayerControlCleaner.hostVisibility(view, targetVisibility)
+                        ?: ViewMutationRegistry.hostVisibility(view,targetVisibility)
                     if (replacement != null && replacement != targetVisibility) {
                         val args = chain.args.toTypedArray(); args[0] = replacement
                         return@ham chain.proceed(args)
@@ -6167,13 +6042,7 @@ object Hooks {
                     if (a != null) {
                         val preserveBackground =
                             BackgroundSeriesTransitionGuard.onActivityResumed(a)
-                        PlaybackCoordinator.onActivityResumed(preserveBackground)
-                        SystemMediaBridge.onActivityResumed(a, preserveBackground)
-                        if (!preserveBackground) {
-                            InAppPlaybackContinuity.onResumed(a)
-                            InAppMiniPlayer.onActivityResumed(a)
-                            NativeSeriesMiniBridge.onResumed(a)
-                        }
+                        PlaybackEventHub.resumed(a,preserveBackground)
                         if (isShoppingMallDisabled() && a.javaClass.name == SHOP_ACTIVITY) {
                             a.finish()
                         }
@@ -6292,10 +6161,6 @@ object Hooks {
                     try {
                         val source = chain.thisObject as? Activity
                         InAppPlaybackContinuity.beforeLaunch(source, chain.getArg(0) as? Intent)
-                        if (source != null && gMasterOn && gMiniPlayerOn && !InAppPlaybackContinuity.enabled)
-                            InAppMiniPlayer.beforePageChange(source, chain.getArg(0) as? Intent) {
-                                findLiveVideoHost(source)
-                            }
                         BackgroundSeriesTransitionGuard.onLaunchRequested(
                             source, chain.getArg(0) as? Intent)
                     } catch (_: Throwable) {}
@@ -6311,10 +6176,6 @@ object Hooks {
                     try {
                         val source = chain.thisObject as? Activity
                         InAppPlaybackContinuity.beforeLaunch(source, chain.getArg(0) as? Intent)
-                        if (source != null && gMasterOn && gMiniPlayerOn && !InAppPlaybackContinuity.enabled)
-                            InAppMiniPlayer.beforePageChange(source, chain.getArg(0) as? Intent) {
-                                findLiveVideoHost(source)
-                            }
                         BackgroundSeriesTransitionGuard.onLaunchRequested(
                             source, chain.getArg(0) as? Intent)
                     } catch (_: Throwable) {}

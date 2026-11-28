@@ -32,8 +32,13 @@ internal class HookBindingAudit {
         }
         return count
     }
-    fun attempt(id: String, signature: String, install: () -> Unit): Boolean = try {
+    private val registrations = HashSet<Pair<String,String>>()
+    @Synchronized fun attempt(id: String, signature: String, install: () -> Unit): Boolean {
+        return try {
+        val key = id to signature
+        if (key in registrations) return true
         install()
+        registrations.add(key)
         installed++
         counts[id] = count(id) + 1
         true
@@ -41,6 +46,7 @@ internal class HookBindingAudit {
         failed++
         LogUtil.warn("Hook审计: 安装失败 $id $signature " + e.javaClass.name + ": " + e.message)
         false
+        }
     }
     fun report() {
         LogUtil.info("Hook审计: helper installed=$installed missing=$missing failed=$failed")

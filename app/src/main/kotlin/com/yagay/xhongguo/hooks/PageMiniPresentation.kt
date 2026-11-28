@@ -240,12 +240,7 @@ internal object PageMiniPresentation {
     }
     private fun toggle(l: Lease) {
         if (lease !== l || NativePlaybackSession.engine() !== l.engine) return
-        runCatching {
-            val play = !NativePlaybackSession.playing(l.engine)
-            if (play) { if (!AudioFocusCoordinator.userPlayAllowed()) return }
-            else AudioFocusCoordinator.userPaused()
-            l.engine.javaClass.getMethod(if (play) "play" else "pause").invoke(l.engine)
-        }.onFailure { LogUtil.error("V3 页面小窗播放控制失败",it) }
+        PlaybackTransport.user(l.engine,!NativePlaybackSession.playing(l.engine),PlaybackTransport.Reason.MINI)
     }
     private fun expand(l: Lease) {
         if (lease !== l) return

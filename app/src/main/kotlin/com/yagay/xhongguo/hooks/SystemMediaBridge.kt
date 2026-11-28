@@ -1293,8 +1293,11 @@ internal object SystemMediaBridge {
 
     internal fun userTransportActive(): Boolean = userCommandInProgress
 
-    internal fun audioFocusEngine(): Any? =
-        NativeSeriesMiniBridge.managerEngine() ?: NativePlaybackSession.engine() ?: videoEngine.get()
+    internal fun audioFocusEngine(): Any? = PlaybackTransport.current()
+    // Compatibility fallback is only usable on non-universal targets. Do
+    // not let a stale discovery reference supersede a confirmed session.
+    internal fun legacyTransportCandidate(): Any? =
+        videoEngine.get()
 
     internal fun onAudioInterruption(reason: String) {
         if (!enabled) return
@@ -1323,86 +1326,26 @@ internal object SystemMediaBridge {
     private fun requestTransport(play: Boolean, reason: String) {
         if (!enabled) return
         val explicit = reason.startsWith("system") || reason == "notification-action"
-        if (play) {
-            if (explicit) {
-                if (!AudioFocusCoordinator.userPlayAllowed()) {
-                    LogUtil.info("系统媒体: 通话或焦点不可用，拒绝播放")
-                    return
-                }
-            } else if (AudioFocusCoordinator.interrupted()) return
-        } else if (explicit) AudioFocusCoordinator.userPaused()
-        if (NativeSeriesMiniBridge.audioOwned(audioFocusEngine())) {
-            userCommandInProgress = true
-            try {
-                if (NativeSeriesMiniBridge.managerTransport(play)) {
-                    LogUtil.info("系统媒体: 官方连续音频管理器控制 play=$play")
-                    val target = NativeSeriesMiniBridge.managerEngine()
-                    handler.postDelayed({
-                        if (target != null && NativeSeriesMiniBridge.audioOwned(target))
-                            onNativePlayback(NativePlaybackSession.playing(target),"audio-manager-transport",target)
-                    },280L)
-                    return
-                }
-            } finally { userCommandInProgress = false }
-        }
-        val latestEngine = NativePlaybackSession.engine() ?: videoEngine.get()
-        // Never fall through to a stale VideoContext or a preload decoder.
-        val targets = listOfNotNull(latestEngine?.takeIf {
-            NativePlaybackSession.isEngine(it) &&
-                NativeMetadataAccess.call(it, "isReleased") != true
-        })
-        LogUtil.info("系统媒体: 控制请求 reason=$reason play=$play targets=" +
-            targets.joinToString { it.javaClass.simpleName })
-        val methodNames = if (play) listOf("play") else listOf("pause")
-        if (!play && reason.startsWith("system") ||
-            !play && reason == "notification-action") {
+        val target = PlaybackTransport.current() ?: return
+        if (!play && explicit) {
             backgroundPauseGuardEngine.clear()
             backgroundPauseGuardUntil = 0L
             backgroundResumeBudget = 0
             requestedBackgroundPlayback = false
-            LogUtil.info("系统媒体: 用户主动暂停，解除首页后台保护")
         }
         userCommandInProgress = true
         try {
-            for (target in targets) {
-                for (name in methodNames) {
-                    try {
-                        val method = target.javaClass.methods.firstOrNull {
-                            it.name == name && it.parameterCount == 0
-                        } ?: target.javaClass.declaredMethods.firstOrNull {
-                            it.name == name && it.parameterCount == 0
-                        } ?: continue
-                        method.isAccessible = true
-                        method.invoke(target)
-                        // A successful reflective invocation means command sent, not
-                        // necessarily that the native engine actually changed state.
-                        // Native onVideoPlay/onVideoPause and isPlaying will confirm.
-                        if (!play) requestedBackgroundPlayback = false
-                        val observed = nativeIsPlaying(target)
-                        if (observed != null) {
-                            knownPlaying = observed
-                            updateMediaNotification(observed)
-                        }
-                        handler.postDelayed({
-                            val active = NativePlaybackSession.engine() ?: videoEngine.get()
-                            if (active !== target) return@postDelayed
-                            val state = nativeIsPlaying(target)
-                            if (state != null) onNativePlayback(state,
-                                "transport-confirm:$reason", target)
-                        }, 280L)
-                        LogUtil.info("系统媒体: 原播放器控制成功 $reason " +
-                            target.javaClass.simpleName + "." + name)
-                        LogUtil.incr("systemMediaControl")
-                        return
-                    } catch (_: Throwable) {}
-                }
-            }
-            LogUtil.warn("系统媒体: 没有可用的原播放器 " +
-                (if (play) "play/resume" else "pause") + " 方法; $reason")
-            LogUtil.incr("systemMediaControlUnavailable")
-        } finally {
-            userCommandInProgress = false
-        }
+            val sent = if (explicit) PlaybackTransport.user(target,play,PlaybackTransport.Reason.MEDIA)
+                else PlaybackTransport.send(target,play,PlaybackTransport.Reason.RECOVERY)
+            if (!sent) { LogUtil.incr("systemMediaControlUnavailable"); return }
+            if (!play) requestedBackgroundPlayback = false
+            nativeIsPlaying(target)?.let { knownPlaying = it; updateMediaNotification(it) }
+            handler.postDelayed({
+                if (PlaybackTransport.current() === target)
+                    nativeIsPlaying(target)?.let { onNativePlayback(it,"transport-confirm:$reason",target) }
+            },280L)
+            LogUtil.incr("systemMediaControl")
+        } finally { userCommandInProgress = false }
     }
 
     private fun updateSessionState(playing: Boolean) {
