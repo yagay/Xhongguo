@@ -234,7 +234,8 @@ open class MainActivity : Activity() {
         val hero = c.hero()
         val top = t.row()
         top.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_launcher_image)
+            // Reuse the launcher adaptive drawable, including its system mask.
+            setImageResource(R.mipmap.ic_launcher)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Xhongguo"
         }, LinearLayout.LayoutParams(t.dp(60), t.dp(60)).apply { marginEnd = t.dp(14) })
