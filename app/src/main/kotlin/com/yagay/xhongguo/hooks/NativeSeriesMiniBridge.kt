@@ -67,7 +67,6 @@ internal object NativeSeriesMiniBridge {
         guarded("hide-display") {
             if (!owns(c,a) || engine(c,a.wrapper) !== a.engine || c.host.invoke(a.wrapper) !== host) restored = true
             else if (hidden != null) {
-                InAppMiniPlayer.prepareHostReturn(host)
                 c.withoutSurface.invoke(a.wrapper,true)
                 c.audioMode.invoke(a.wrapper,true)
                 c.bind.invoke(a.wrapper,hidden,null,false,false,false,null)
@@ -488,6 +487,7 @@ internal object NativeSeriesMiniBridge {
                             val holder = NativeMetadataAccess.call(a.wrapper,"getSurfaceHolder")
                             val available = NativeMetadataAccess.call(holder,"isSurfaceAvailable")
                             log("宿主检测 surfaceAvailable=$available state=" + NativePlaybackSession.state(expected))
+                            InAppMiniPlayer.describeTransferred(expected,"manager-host-check")
                             if (a.audioOnly && available == false) main.postDelayed({
                                 if (active === a && a.engine === expected && a.mountEpoch == ticket &&
                                     a.visibleHost != null && NativeMetadataAccess.call(

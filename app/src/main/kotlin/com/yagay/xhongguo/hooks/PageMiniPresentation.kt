@@ -21,6 +21,14 @@ internal object PageMiniPresentation {
     private var lease: Lease? = null
     private var dismissedGeneration = -1L
     private var epoch = 0L
+    private var pendingOwner = java.lang.ref.WeakReference<Activity>(null)
+    private var dismissedOwner = java.lang.ref.WeakReference<Activity>(null)
+    private fun invalidatePending() {
+        ++epoch
+        pendingOwner.clear()
+    }
+    fun hasPresentation(owner: Activity): Boolean =
+        lease?.owner === owner || pendingOwner.get() === owner || dismissedOwner.get() === owner
     private data class SeriesPages(val presenter: Field,val pager: Field,val adapter: Field,val key: Method)
     private var seriesPages: SeriesPages? = null
     private fun pageKey(owner: Activity): String? = runCatching {
@@ -66,9 +74,12 @@ internal object PageMiniPresentation {
         if (!InAppMiniPlayer.displayEnabled || contract == null ||
             NativePlaybackSession.generation() == dismissedGeneration) return
         val ticket = ++epoch
+        pendingOwner = java.lang.ref.WeakReference(owner)
         val gen = NativePlaybackSession.generation()
         main.postDelayed({
-            if (ticket != epoch || !InAppMiniPlayer.displayEnabled ||
+            if (ticket != epoch) return@postDelayed
+            pendingOwner.clear()
+            if (!InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground() || !current() ||
                 NativePlaybackSession.generation() != gen ||
                 !NativePlaybackSession.confirmedPlaying(engine)) return@postDelayed
@@ -109,7 +120,9 @@ internal object PageMiniPresentation {
             val actions = InAppMiniPlayer.DisplayActions(
                 { NativePlaybackSession.playing(engine) },
                 { toggle(active) }, { expand(active) },
-                { dismissedGeneration = NativePlaybackSession.generation(); hide("user-close") })
+                { dismissedGeneration = NativePlaybackSession.generation()
+                    dismissedOwner = java.lang.ref.WeakReference(owner)
+                    hide("user-close") })
             val ok = InAppMiniPlayer.mountTransferred(target,engine,actions) { host ->
                 active.mini = host
                 active.display = target
@@ -126,6 +139,7 @@ internal object PageMiniPresentation {
                 if (lease !== active || active.mini !== host) return@postDelayed
                 val available = runCatching { NativeMetadataAccess.call(c.holder.get(wrapper),"isSurfaceAvailable") }.getOrNull()
                 log("Surface 检测 available=$available state=" + NativePlaybackSession.state(engine))
+                InAppMiniPlayer.describeTransferred(engine,"page-host-check")
                 if (available == false) {
                     dismissedGeneration = gen
                     hide("surface-unavailable")
@@ -140,16 +154,13 @@ internal object PageMiniPresentation {
     fun hide(reason: String,expected: Any? = null) {
         val l = lease
         if (expected != null && l != null && l.engine !== expected) return
-        ++epoch
+        invalidatePending()
         if (l == null) return
         val c = contract ?: return
         val restored = runCatching {
             if (valid(c,l) && l.mini != null && c.host.invoke(l.wrapper) === l.mini) {
-                InAppMiniPlayer.prepareHostReturn(l.mini)
                 c.bind.invoke(l.wrapper,l.original,null,false,false,false,null)
-                val ok = c.host.invoke(l.wrapper) === l.original
-                if (ok) l.original.requestLayout()
-                ok
+                c.host.invoke(l.wrapper) === l.original
             } else true
         }.onFailure { LogUtil.error("V3 页面小窗恢复宿主失败",it) }.getOrDefault(false)
         if (restored) {
@@ -158,18 +169,28 @@ internal object PageMiniPresentation {
             log("恢复原生宿主 reason=$reason")
         } else log("恢复未确认，保留现有宿主 reason=$reason")
     }
-    fun beforeNativeExit(owner: Activity) { if (lease?.owner === owner) hide("native-exit") }
+    fun beforeNativeExit(owner: Activity) {
+        if (lease?.owner === owner) hide("native-exit")
+        else if (pendingOwner.get() === owner) invalidatePending()
+    }
     fun returnedToPlayer(owner: Activity) {
-        // Cancel even a pending mount that has not yet produced a lease.
-        ++epoch
+        if (pendingOwner.get() === owner) invalidatePending()
         if (lease?.owner === owner) hide("player-visible")
-        dismissedGeneration = -1L
+        if (dismissedOwner.get() === owner) {
+            dismissedOwner.clear()
+            dismissedGeneration = -1L
+        }
     }
     fun onResumed(a: Activity) {
         val l = lease ?: return
         if (l.display !== a && a === l.owner) hide("original-owner-resumed")
     }
     fun onDestroyed(a: Activity) {
+        if (pendingOwner.get() === a) invalidatePending()
+        if (dismissedOwner.get() === a) {
+            dismissedOwner.clear()
+            dismissedGeneration = -1L
+        }
         val l = lease ?: return
         if (l.display === a || l.owner === a) hide("activity-destroy")
     }

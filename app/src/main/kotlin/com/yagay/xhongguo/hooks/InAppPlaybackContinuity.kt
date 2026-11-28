@@ -738,10 +738,13 @@ internal object InAppPlaybackContinuity {
                             val a = NativeMetadataAccess.call(cf.get(pr),"getActivity") as? Activity ?: return@safely
                             val pos = index ?: (NativeMetadataAccess.call(pg.get(pr),"getCurrentItem") as? Int)
                                 ?: return@safely
-                            if (key.invoke(ad,pos) != "page_series") return@safely
+                            if (key.invoke(ad,pos) != "page_series" ||
+                                !PageMiniPresentation.hasPresentation(a)) return@safely
                             PageMiniPresentation.returnedToPlayer(a)
                             clearDetail()
-                            if (held?.owner === a) clear("outer-series-selected")
+                            if (held?.owner === a &&
+                                held?.reason?.startsWith("continuity-series") == true)
+                                clear("outer-series-selected")
                             LogUtil.incr("seriesMiniReturnToPlayer")
                             log("全集外层 pager 返回正常播放页，已取消小窗挂载")
                         }
