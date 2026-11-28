@@ -2666,7 +2666,7 @@ object Hooks {
                 scheduleDefaultSpeedApply("confirmed-native-engine")
             }
             val generation = NativePlaybackSession.generation()
-            for (delay in longArrayOf(100L, 550L, 1500L)) mainHandler.postDelayed({
+            for (delay in longArrayOf(100L, 550L, 1500L, 3000L, 5000L)) mainHandler.postDelayed({
                 if (gMasterOn && gMaxQualityOn && NativePlaybackSession.engine() === engine &&
                     NativePlaybackSession.generation() == generation)
                     NativePlaybackQuality.apply()
@@ -4685,7 +4685,7 @@ object Hooks {
                                 val view = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
                                 val bottom = try { chain.getArg(4) as? Int } catch (_: Throwable) { null }
                                 if (view != null && bottom != null && bottom > 0) {
-                                    replacementArgs = (chain.args as Array<Any?>).copyOf().also { it[4] = 0 }
+                                    replacementArgs = chain.args.toTypedArray().also { it[4] = 0 }
                                     synchronized(gKnownFeedViewportViews) { gKnownFeedViewportViews[view] = true }
                                     synchronized(gFeedViewportNativeBottomMargins) { gFeedViewportNativeBottomMargins[view] = bottom }
                                     LogUtil.info("旧版首页 bottomMargin 写入已拦截 | profile=${gNames.profileId} | id=${viewEntryName(view)} | ${bottom}px -> 0")
@@ -4829,8 +4829,11 @@ object Hooks {
                             val result = chain.proceed()
                             if (gMasterOn && gMaxQualityOn) {
                                 try {
-                                    rememberAndApplyHighestResolution(
-                                        chain.thisObject, chain.getArg(0))
+                                    val candidate = chain.thisObject
+                                    mainHandler.postDelayed({
+                                        if (gMasterOn && gMaxQualityOn && NativePlaybackSession.engine() === candidate)
+                                            NativePlaybackQuality.apply()
+                                    }, 550L)
                                 } catch (e: Throwable) {
                                     LogUtil.warn("通用最高画质失败: " +
                                         e.javaClass.simpleName)
@@ -4895,7 +4898,7 @@ object Hooks {
                         try {
                             val requested = chain.getArg(0)
                             if (requested !== highest) {
-                                val args = (chain.args as Array<Any?>).copyOf()
+                                val args = chain.args.toTypedArray()
                                 args[0] = highest
                                 LogUtil.info("最高画质：拦截 $requested -> $highest")
                                 LogUtil.incr("maxQualityOverride")
@@ -5086,7 +5089,7 @@ object Hooks {
                     chain.proceed()
                 } else try {
                     if (chain.args.size >= 2 && chain.getArg(1) is Boolean && !(chain.getArg(1) as Boolean)) {
-                        val args = (chain.args as Array<Any?>).copyOf()
+                        val args = chain.args.toTypedArray()
                         args[1] = true
                         chain.proceed(args)
                     } else chain.proceed()
@@ -5127,7 +5130,7 @@ object Hooks {
                             kotlin.math.abs(requested - gDefaultSpeed) < 0.001f)
                             chain.proceed()
                         else {
-                            val args = (chain.args as Array<Any?>).copyOf()
+                            val args = chain.args.toTypedArray()
                             args[0] = gDefaultSpeed
                             LogUtil.incr("defaultSpeedUniversalForce")
                             chain.proceed(args)
@@ -5181,7 +5184,7 @@ object Hooks {
                     val wanted = defaultSpeedPercent()
                     val requested = try { chain.getArg(0) as? Int } catch (_: Throwable) { null }
                     if (requested == wanted) return@Hooker chain.proceed()
-                    val args = (chain.args as Array<Any?>).copyOf()
+                    val args = chain.args.toTypedArray()
                     args[0] = wanted
                     LogUtil.incr("defaultSpeedPercentForce")
                     chain.proceed(args)
@@ -5198,7 +5201,7 @@ object Hooks {
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(Hooker { chain ->
                     if (!defaultSpeedEnabledNow()) return@Hooker chain.proceed()
-                    val args = (chain.args as Array<Any?>).copyOf()
+                    val args = chain.args.toTypedArray()
                     args[1] = gDefaultSpeed
                     LogUtil.incr("defaultSpeedControllerForce")
                     chain.proceed(args)
@@ -5236,7 +5239,7 @@ object Hooks {
                     if (!defaultSpeedEnabledNow()) return@Hooker chain.proceed()
                     val requested = try { chain.getArg(0) as? Float } catch (_: Throwable) { null }
                     if (requested != null && kotlin.math.abs(requested - gDefaultSpeed) < 0.001f) return@Hooker chain.proceed()
-                    val args = (chain.args as Array<Any?>).copyOf()
+                    val args = chain.args.toTypedArray()
                     args[0] = gDefaultSpeed
                     LogUtil.incr("defaultSpeedFloatForce")
                     chain.proceed(args)
@@ -5769,7 +5772,7 @@ object Hooks {
                         try {
                             val requested = chain.getArg(0) as? Boolean
                             if (requested == false) {
-                                val args = (chain.args as Array<Any?>).copyOf()
+                                val args = chain.args.toTypedArray()
                                 args[0] = true
                                 LogUtil.incr("shortNativeCleanForce")
                                 return@Hooker chain.proceed(args)
@@ -5816,7 +5819,7 @@ object Hooks {
                             try {
                                 val requested = chain.getArg(0) as? Boolean
                                 if (requested == false) {
-                                    val args = (chain.args as Array<Any?>).copyOf()
+                                    val args = chain.args.toTypedArray()
                                     args[0] = true
                                     LogUtil.incr("homeNativeCleanForce")
                                     chain.proceed(args)
@@ -6004,7 +6007,7 @@ object Hooks {
         if (gNames.shortHolder.isNotBlank() &&
             gNames.shortLandscapeMethod.isNotBlank()) try {
             val c = Class.forName(gNames.shortHolder, false, classLoader);
-            module.hook(c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java)).setId("fb").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { val na = (chain.args as Array<Any?>).copyOf(); na[0] = false; chain.proceed(na) } else chain.proceed() } catch (_: Exception) { chain.proceed() } }); LogUtil.info("  ✓ ${gNames.shortHolder}.${gNames.shortLandscapeMethod}") } catch (e: Exception) { LogUtil.warn("  ${gNames.shortHolder} 未找到") }
+            module.hook(c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java)).setId("fb").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { val na = chain.args.toTypedArray(); na[0] = false; chain.proceed(na) } else chain.proceed() } catch (_: Exception) { chain.proceed() } }); LogUtil.info("  ✓ ${gNames.shortHolder}.${gNames.shortLandscapeMethod}") } catch (e: Exception) { LogUtil.warn("  ${gNames.shortHolder} 未找到") }
 
         try {
             val c = Class.forName("android.view.LayoutInflater", false, classLoader)
@@ -6045,7 +6048,7 @@ object Hooks {
                         gOriginalShoppingTabVisibility[view] = targetVisibility
                     }
                     if (targetVisibility != View.GONE) {
-                        val args = (chain.args as Array<Any?>).copyOf()
+                        val args = chain.args.toTypedArray()
                         args[0] = View.GONE
                         return@ham chain.proceed(args)
                     }
@@ -6084,7 +6087,7 @@ object Hooks {
                         }
                         if (replacement != null) {
                             rememberViewState(view, View.VISIBLE)
-                            val args = (chain.args as Array<Any?>).copyOf()
+                            val args = chain.args.toTypedArray()
                             args[0] = replacement
                             return@ham chain.proceed(args)
                         }
@@ -6578,7 +6581,7 @@ object Hooks {
                         val filtered = list.filter { it == null || !brightActionClass.isInstance(it) }
                         if (filtered.size < list.size) {
                             LogUtil.incr("oledBrightBlock")
-                            val na = (chain.args as Array<Any?>).copyOf()
+                            val na = chain.args.toTypedArray()
                             na[0] = java.util.ArrayList(filtered)
                             return@Hooker chain.proceed(na)
                         }
@@ -6599,22 +6602,7 @@ object Hooks {
             LogUtil.warn("  暂停广告入口 ${gNames.pauseAdEntryClass}.${gNames.pauseAdEntryMethod} 未找到: $e")
         }
 
-        try { val c = Class.forName("com.dragon.read.ad.onestop.seriespause.impl.SeriesPauseAdImpl", false, classLoader)
-            ham(c, "canShowPauseAd", "spCan") { chain -> if (gMasterOn && gAdOn) false else chain.proceed() }
-            ham(c, "enablePauseAd", "spEnable") { chain -> if (gMasterOn && gAdOn) false else chain.proceed() }
-            ham(c, "requestAd", "spReq") { chain -> if (gMasterOn && gAdOn) null else chain.proceed() }
-            ham(c, "onPauseAdShow", "spShow") { chain -> if (gMasterOn && gAdOn) null else chain.proceed() }
-            ham(c, "enableCoinBox", "spCoin") { chain -> if (gMasterOn && gAdOn) false else chain.proceed() }
-            LogUtil.info("  ✓ SeriesPauseAdImpl 拦截") } catch (e: Exception) { LogUtil.warn("  SeriesPauseAdImpl 未找到: $e") }
-
-        try { val c = Class.forName("com.dragon.read.pages.video.layers.advideoendlayer.AdVideoEndLayer", false, classLoader)
-            ham(c, "handleVideoEvent", "veAd") { chain -> if (gMasterOn && gAdOn) { try { val ev = chain.getArg(0); val m = ev?.javaClass?.getMethod("getType"); if (m != null && (m.invoke(ev) as? Int) == 102) return@ham false } catch (_: Exception) {} }; chain.proceed() }
-            ham(c, gNames.adVideoEndShowMethod, "veAdI") { chain -> if (gMasterOn && gAdOn) null else chain.proceed() }
-            LogUtil.info("  ✓ 片尾广告层") } catch (e: Exception) { LogUtil.warn("  AdVideoEndLayer 未找到: $e") }
-
-        try { val c = Class.forName("com.dragon.read.pages.video.layers.adiconlayer.AdIconLayer", false, classLoader)
-            ham(c, "handleVideoEvent", "aiAd") { chain -> if (gMasterOn && gAdOn) false else chain.proceed() }
-            LogUtil.info("  ✓ 广告图标层") } catch (e: Exception) { LogUtil.warn("  AdIconLayer 未找到: $e") }
+        NativeAdCleaner.install(module, classLoader, bindingAudit) { gMasterOn && gAdOn }
 
         // Retired VIP overrides: legacy preference keys are retained for backups only.
 
