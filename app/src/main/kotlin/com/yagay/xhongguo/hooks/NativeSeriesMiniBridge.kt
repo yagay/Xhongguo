@@ -162,8 +162,11 @@ internal object NativeSeriesMiniBridge {
     }
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
     fun busy() = exit != null || active != null
-    fun ownsEngine(engine: Any?) = engine != null &&
-        (exit?.engine === engine || (active?.engine === engine && managerEngine() === engine))
+    fun ownsEngine(engine: Any?) = engine != null && (active?.engine === engine || exit?.engine === engine)
+    private fun nativeStillOwns(a:Active):Boolean? {
+        val c=contract ?: return null
+        return runCatching { engine(c,wrapper(c))===a.engine && owns(c,a) }.getOrNull()
+    }
     private fun alive(activity: Activity) = !activity.isDestroyed && !activity.isFinishing
     private fun wrapper(c: Contract): Any? = c.wrapper.get(null)
     private fun engine(c: Contract, w: Any?): Any? = w?.let { c.engine.invoke(it) }
@@ -411,6 +414,7 @@ internal object NativeSeriesMiniBridge {
 
     fun onResumed(activity: Activity) {
         if (!onMain()) return
+        val previous=foreground.get()
         foreground = WeakReference(activity)
         val a = active ?: return
         if (!enabledFor(a)) { close("disabled"); return }
@@ -421,10 +425,10 @@ internal object NativeSeriesMiniBridge {
                 a.presentation.requestNormal()
                 // Native ownership, not elapsed time, completes reverse handoff.
                 val confirmed=NativePlaybackSession.currentFor(activity)
-                if(confirmed===a.engine && managerEngine()!==a.engine) forget("series-return-confirmed")
+                if(confirmed===a.engine && nativeStillOwns(a)==false) forget("series-return-confirmed")
             } else {
-                if(a.returning) {
-                    if(managerEngine()!==a.engine) { forget("return-owner-lost"); return }
+                if(a.returning || previous?.javaClass?.name==SERIES) {
+                    if(nativeStillOwns(a)==false) { forget("return-owner-lost"); return }
                     a.returning=false
                     a.dismissed=false
                     a.presentation.normal()
@@ -604,8 +608,7 @@ internal object NativeSeriesMiniBridge {
             main.postDelayed({
                 if (active === a && a.returning) {
                     val front = foreground.get()
-                    val actual=managerEngine()
-                    if(actual!==a.engine) {
+                    if(nativeStillOwns(a)==false) {
                         forget("return-owner-lost")
                     } else if(front?.javaClass?.name!=SERIES) {
                         a.returning=false

@@ -25,16 +25,24 @@ internal object PageMiniPresentation {
     private var deferred: (() -> Unit)? = null
     private var pendingOwner = java.lang.ref.WeakReference<Activity>(null)
     private var dismissedOwner = java.lang.ref.WeakReference<Activity>(null)
+    private var failedOwner = java.lang.ref.WeakReference<Activity>(null)
+    private fun fail(owner:Activity) {
+        failedOwner=java.lang.ref.WeakReference(owner)
+        cycle.fail()
+    }
     private var returningOwner = java.lang.ref.WeakReference<Activity>(null)
     fun navigationStarted(owner:Activity) {
         if (returningOwner.get() === owner) {
             returningOwner.clear()
             cycle.leaveNormal()
-        } else if (cycle.state==VideoPresentationCoordinator.State.NORMAL)
+        } else if (cycle.state==VideoPresentationCoordinator.State.NORMAL ||
+            cycle.state==VideoPresentationCoordinator.State.FAILED && failedOwner.get()!==owner)
             cycle.leaveNormal()
     }
     private fun finishReturn(l:Lease,ready:Boolean,reason:String) {
         if(lease!==l) return
+        if(!ready) failedOwner=java.lang.ref.WeakReference(l.owner)
+        else if(failedOwner.get()===l.owner) failedOwner.clear()
         lease=null
         InAppMiniPlayer.unmountTransferred(l.engine)
         if(returningOwner.get()===l.owner) returningOwner.clear()
@@ -42,7 +50,10 @@ internal object PageMiniPresentation {
         log("正常视频宿主归还 ready=$ready reason=$reason next="+cycle.state)
         val request=deferred
         deferred=null
-        if(again && request!=null) main.post { request() }
+        if(again && request!=null) {
+            failedOwner.clear()
+            main.post { request() }
+        }
     }
     private fun invalidatePending() {
         mountTicket.invalidate()
@@ -51,7 +62,7 @@ internal object PageMiniPresentation {
     }
     fun hasPresentation(owner: Activity): Boolean =
         lease?.owner === owner || pendingOwner.get() === owner || dismissedOwner.get() === owner ||
-            returningOwner.get() === owner
+            returningOwner.get() === owner || failedOwner.get()===owner
     private data class SeriesPages(val presenter: Field,val pager: Field,val adapter: Field,val key: Method)
     private var seriesPages: SeriesPages? = null
     private fun pageKey(owner: Activity): String? = runCatching {
@@ -165,7 +176,7 @@ internal object PageMiniPresentation {
                 }
                 ok
             }
-            if (!ok) { cycle.fail(); hide("mount-failed"); return }
+            if (!ok) { fail(owner); hide("mount-failed"); return }
             cycle.mounted()
             val host = active.mini
             log("绑定同一播放器 engine=" + System.identityHashCode(engine) + " page=" + target.javaClass.simpleName)
@@ -173,13 +184,13 @@ internal object PageMiniPresentation {
                 { lease === active && !active.returning && active.mini === host }, { ready ->
                     InAppMiniPlayer.describeTransferred(engine,"page-host-check")
                     if (!ready) {
-                        cycle.fail()
+                        fail(owner)
                         hide("surface-unavailable")
                     }
                 })
         } catch (e: Throwable) {
             LogUtil.error("V3 页面小窗显示失败",e)
-            cycle.fail()
+            fail(owner)
             hide("mount-exception")
         }
     }
@@ -203,6 +214,7 @@ internal object PageMiniPresentation {
             NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)
         if (verifyReturn) {
             l.returning = true
+            cycle.requestNormal()
             cycle.beginRestore()
             // Old overlay must not cover the restored native renderer while
             // the new holder lays out. Keep its bookkeeping until verified.
@@ -221,6 +233,7 @@ internal object PageMiniPresentation {
         if (lease?.owner === owner) hide("native-exit")
         else if (pendingOwner.get() === owner) invalidatePending()
         if(dismissedOwner.get()===owner) dismissedOwner.clear()
+        if(failedOwner.get()===owner) failedOwner.clear()
         if(returningOwner.get()===owner) returningOwner.clear()
         if(lease==null) cycle.normal()
     }
@@ -233,6 +246,7 @@ internal object PageMiniPresentation {
             else { cycle.normal(); returningOwner.clear() }
         }
         if (dismissedOwner.get() === owner) dismissedOwner.clear()
+        if (failedOwner.get()===owner) failedOwner.clear()
     }
     fun onResumed(a: Activity) {
         val l = lease ?: return
@@ -242,6 +256,7 @@ internal object PageMiniPresentation {
         if (pendingOwner.get() === a) invalidatePending()
         if (returningOwner.get() === a) { returningOwner.clear(); cycle.normal() }
         if (dismissedOwner.get() === a) { dismissedOwner.clear(); cycle.normal() }
+        if (failedOwner.get()===a) { failedOwner.clear(); cycle.normal() }
         val l = lease ?: return
         if (l.display === a || l.owner === a) hide("activity-destroy")
     }
@@ -261,7 +276,7 @@ internal object PageMiniPresentation {
         val target = l.display ?: return
         returningOwner = java.lang.ref.WeakReference(l.owner)
         cycle.requestNormal()
-        if (!hide("expand")) { returningOwner.clear(); cycle.fail(); return }
+        if (!hide("expand")) { returningOwner.clear(); fail(l.owner); return }
         if (!alive(l.owner)) return
         if (target === l.owner) {
             when (NativeBusinessResolver.knownPage(l.owner.javaClass)) {
