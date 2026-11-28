@@ -39,6 +39,7 @@ internal object NativeSeriesMiniBridge {
         val seriesId: String?, val queueVids: Set<String>, var wrapper: Any, var engine: Any, val audioOnly: Boolean, var returning: Boolean = false,
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null),
         var hiddenHost: FrameLayout? = null, var visibleHost: FrameLayout? = null,
+        var hiddenSnapshot: NativeVideoHostBridge.Snapshot? = null,
         var dismissed: Boolean = false, var mountEpoch: Long = 0L)
     private var contract: Contract? = null
     private var exit: Exit? = null
@@ -57,20 +58,19 @@ internal object NativeSeriesMiniBridge {
         active?.dismissed = true
         hideDisplay("user-close")
     }
-    fun hideDisplay(reason: String) {
-        val a = active ?: return
-        val c = contract ?: return
+    fun hideDisplay(reason: String): Boolean {
+        val a = active ?: return true
+        val c = contract ?: return false
         ++a.mountEpoch
-        val host = a.visibleHost ?: return
+        val host = a.visibleHost ?: return true
         val hidden = a.hiddenHost
         var restored = false
         guarded("hide-display") {
             if (!owns(c,a) || engine(c,a.wrapper) !== a.engine || c.host.invoke(a.wrapper) !== host) restored = true
-            else if (hidden != null) {
+            else if (hidden != null && a.hiddenSnapshot != null) {
                 c.withoutSurface.invoke(a.wrapper,true)
                 c.audioMode.invoke(a.wrapper,true)
-                c.bind.invoke(a.wrapper,hidden,null,false,false,false,null)
-                restored = c.host.invoke(a.wrapper) === hidden
+                restored = NativeVideoHostBridge.restore(a.wrapper,a.engine,host,a.hiddenSnapshot!!)
             }
         }
         if (restored) {
@@ -79,6 +79,7 @@ internal object NativeSeriesMiniBridge {
             InAppMiniPlayer.unmountTransferred(a.engine)
             log("小窗退回原生音频宿主 reason=$reason")
         } else log("小窗宿主恢复未确认 reason=$reason")
+        return restored
     }
     fun managerEngine(): Any? {
         val a = active ?: return null
@@ -323,6 +324,8 @@ internal object NativeSeriesMiniBridge {
                             if (w != null && actual === e.engine && nativeIdentity) {
                                 val a = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,nativeQueue,w,e.engine,e.audioOnly)
                                 a.hiddenHost = c.host.invoke(w) as? FrameLayout
+                                if (InAppMiniPlayer.displayEnabled)
+                                    a.hiddenSnapshot = a.hiddenHost?.let { NativeVideoHostBridge.snapshot(w,e.engine,it) }
                                 active = a
                                 log("原生共享播放器交接成功 audioOnly=" + a.audioOnly)
                                 LogUtil.incr("seriesMiniNativeTransfer")
@@ -379,6 +382,7 @@ internal object NativeSeriesMiniBridge {
                                         val host = c.host.invoke(w) as? FrameLayout
                                         if (host != null && host !== a.visibleHost) {
                                             a.hiddenHost = host
+                                            a.hiddenSnapshot = engine(c,w)?.let { NativeVideoHostBridge.snapshot(w,it,host) }
                                             a.visibleHost = null
                                         }
                                         confirmAudio(a)
@@ -460,15 +464,18 @@ internal object NativeSeriesMiniBridge {
                     return@guarded
                 }
                 if (a.hiddenHost == null) a.hiddenHost = c.host.invoke(a.wrapper) as? FrameLayout
-                if (a.hiddenHost == null) return@guarded
+                val hidden = a.hiddenHost ?: return@guarded
+                if (a.hiddenSnapshot == null) a.hiddenSnapshot = NativeVideoHostBridge.snapshot(a.wrapper,actual,hidden)
+                if (a.hiddenSnapshot == null) return@guarded
                 val mounted = InAppMiniPlayer.mountTransferred(activity,actual) { host ->
                     runCatching {
                         // Same official changePlayerHost signature as ph(), but attach to
                         // an Activity-owned visible host. Native code manages Surface lifetime.
                         c.withoutSurface.invoke(a.wrapper,true)
-                        a.visibleHost = host
-                        c.bind.invoke(a.wrapper,host,null,false,false,false,null)
-                        require(c.host.invoke(a.wrapper) === host)
+                        val previous = a.visibleHost ?: hidden
+                        val mounted = NativeVideoHostBridge.mount(a.wrapper,actual,previous,host)
+                        if (mounted || NativeVideoHostBridge.bound(a.wrapper,actual,host)) a.visibleHost = host
+                        require(mounted)
                         c.audioMode.invoke(a.wrapper,false)
                         log("应用内视频宿主已绑定 page=" + activity.javaClass.simpleName)
                         true
@@ -565,18 +572,25 @@ internal object NativeSeriesMiniBridge {
             val intent = Intent(activity,a.seriesClass)
                 .setAction("com.dragon.read.action.series.notification.continue.play")
                 .putExtra("material_id",vid).putExtra("short_series_id",sid)
-                .putExtra("is_from_outside_push",0)
-                .putExtra(SHARE,false).putExtra(AUDIO,false)
-            hideDisplay("return-to-series")
+                .putExtra("is_from_outside_push",1)
+                .putExtra(SHARE,true).putExtra(AUDIO,true)
             a.returning = true
+            if (!hideDisplay("return-to-series")) { a.returning = false; return@guarded }
             try {
                 activity.startActivity(intent)
                 log("请求原生剧集继续播放入口")
             } catch (e: Throwable) { a.returning = false; throw e }
             main.postDelayed({
-                if (active === a && a.returning && foreground.get()?.javaClass?.name != SERIES) {
-                    a.returning = false
-                    scheduleMount(a,0)
+                if (active === a && a.returning) {
+                    val front = foreground.get()
+                    if (front?.javaClass?.name != SERIES) {
+                        a.returning = false
+                        scheduleMount(a,0)
+                    } else {
+                        // Never redisplay over a normal series page, or
+                        // release a manager until native ownership is proven.
+                        log("返回全集等待原生反向交接 engine=" + System.identityHashCode(a.engine))
+                    }
                 }
             },3500L)
         }

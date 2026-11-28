@@ -16,13 +16,23 @@ internal object PageMiniPresentation {
     private data class Contract(val engine: Method,val host: Method,val bind: Method,val holder: Field)
     private data class Lease(val owner: Activity,val engine: Any,val wrapper: Any,
         val original: FrameLayout,val generation: Long,val reason: String,
-        var display: Activity? = null,var mini: FrameLayout? = null)
+        val snapshot: NativeVideoHostBridge.Snapshot,
+        var display: Activity? = null,var mini: FrameLayout? = null,var returning: Boolean = false)
     private var contract: Contract? = null
     private var lease: Lease? = null
     private var dismissedGeneration = -1L
     private var epoch = 0L
     private var pendingOwner = java.lang.ref.WeakReference<Activity>(null)
     private var dismissedOwner = java.lang.ref.WeakReference<Activity>(null)
+    private var returningOwner = java.lang.ref.WeakReference<Activity>(null)
+    private var returnEpoch = 0L
+    fun navigationStarted(owner:Activity) {
+        // Only an actual new hidden-page event may end the return gate.
+        if (returningOwner.get() === owner && lease?.returning != true) {
+            returningOwner.clear()
+            ++returnEpoch
+        }
+    }
     private fun invalidatePending() {
         ++epoch
         pendingOwner.clear()
@@ -72,7 +82,8 @@ internal object PageMiniPresentation {
     fun schedule(owner: Activity,engine: Any,wrapper: Any,front: () -> Activity?,
                  current: () -> Boolean,reason: String,attempt: Int = 0) {
         if (!InAppMiniPlayer.displayEnabled || contract == null ||
-            NativePlaybackSession.generation() == dismissedGeneration) return
+            NativePlaybackSession.generation() == dismissedGeneration ||
+            returningOwner.get() === owner || lease?.returning == true) return
         val ticket = ++epoch
         pendingOwner = java.lang.ref.WeakReference(owner)
         val gen = NativePlaybackSession.generation()
@@ -108,8 +119,10 @@ internal object PageMiniPresentation {
             val active = lease ?: run {
                 val original = c.host.invoke(wrapper) as? FrameLayout ?: return
                 if (!original.isAttachedToWindow || c.engine.invoke(wrapper) !== engine) return
-                Lease(owner,engine,wrapper,original,gen,reason).also { lease = it }
+                val snapshot = NativeVideoHostBridge.snapshot(wrapper,engine,original) ?: return
+                Lease(owner,engine,wrapper,original,gen,reason,snapshot).also { lease = it }
             }
+            if (active.returning || returningOwner.get() === owner) return
             if (!valid(c,active)) { hide("owner-invalid"); return }
             if (active.mini != null && c.host.invoke(wrapper) !== active.mini) {
                 InAppMiniPlayer.unmountTransferred(engine)
@@ -124,56 +137,79 @@ internal object PageMiniPresentation {
                     dismissedOwner = java.lang.ref.WeakReference(owner)
                     hide("user-close") })
             val ok = InAppMiniPlayer.mountTransferred(target,engine,actions) { host ->
-                active.mini = host
-                active.display = target
-                runCatching {
-                    c.bind.invoke(wrapper,host,null,false,false,false,null)
-                    require(c.host.invoke(wrapper) === host)
-                    true
-                }.onFailure { LogUtil.error("V3 页面小窗绑定失败",it) }.getOrDefault(false)
+                val previous = active.mini ?: active.original
+                val ok = NativeVideoHostBridge.mount(wrapper,engine,previous,host)
+                if (ok || NativeVideoHostBridge.bound(wrapper,engine,host)) {
+                    active.mini = host
+                    active.display = target
+                }
+                ok
             }
             if (!ok) { dismissedGeneration = gen; hide("mount-failed"); return }
             val host = active.mini
             log("绑定同一播放器 engine=" + System.identityHashCode(engine) + " page=" + target.javaClass.simpleName)
-            main.postDelayed({
-                if (lease !== active || active.mini !== host) return@postDelayed
-                val available = runCatching { NativeMetadataAccess.call(c.holder.get(wrapper),"isSurfaceAvailable") }.getOrNull()
-                log("Surface 检测 available=$available state=" + NativePlaybackSession.state(engine))
-                InAppMiniPlayer.describeTransferred(engine,"page-host-check")
-                if (available == false) {
-                    dismissedGeneration = gen
-                    hide("surface-unavailable")
-                }
-            },1400L)
+            if (host != null) NativeVideoHostBridge.verify(wrapper,engine,host,"page-mini",
+                { lease === active && !active.returning && active.mini === host }, { ready ->
+                    InAppMiniPlayer.describeTransferred(engine,"page-host-check")
+                    if (!ready) {
+                        dismissedGeneration = gen
+                        hide("surface-unavailable")
+                    }
+                })
         } catch (e: Throwable) {
             LogUtil.error("V3 页面小窗显示失败",e)
             dismissedGeneration = gen
             hide("mount-exception")
         }
     }
-    fun hide(reason: String,expected: Any? = null) {
+    fun hide(reason: String,expected: Any? = null): Boolean {
         val l = lease
-        if (expected != null && l != null && l.engine !== expected) return
+        if (expected != null && l != null && l.engine !== expected) return true
         invalidatePending()
-        if (l == null) return
-        val c = contract ?: return
+        if (l == null) return true
+        val c = contract ?: return false
+        if (l.returning && reason !in setOf("native-exit","activity-destroy","session-replaced")) return true
         val restored = runCatching {
             if (valid(c,l) && l.mini != null && c.host.invoke(l.wrapper) === l.mini) {
-                c.bind.invoke(l.wrapper,l.original,null,false,false,false,null)
-                c.host.invoke(l.wrapper) === l.original
+                NativeVideoHostBridge.restore(l.wrapper,l.engine,l.mini,l.snapshot)
             } else true
         }.onFailure { LogUtil.error("V3 页面小窗恢复宿主失败",it) }.getOrDefault(false)
-        if (restored) {
+        if (!restored) {
+            log("恢复未确认，保留现有宿主 reason=$reason")
+            return false
+        }
+        val verifyReturn = reason in setOf("player-visible","original-owner-resumed","expand","home-tab") &&
+            NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)
+        if (verifyReturn) {
+            l.returning = true
+            // Old overlay must not cover the restored native renderer while
+            // the new holder lays out. Keep its bookkeeping until verified.
+            InAppMiniPlayer.setTransferredVisible(l.engine,false)
+            NativeVideoHostBridge.verify(l.wrapper,l.engine,l.original,"normal-return",
+                { lease === l && l.returning }, { ready ->
+                    if (lease === l) {
+                        lease = null
+                        InAppMiniPlayer.unmountTransferred(l.engine)
+                        log("正常视频宿主归还 ready=$ready reason=$reason")
+                    }
+                })
+        } else {
             lease = null
             InAppMiniPlayer.unmountTransferred(l.engine)
             log("恢复原生宿主 reason=$reason")
-        } else log("恢复未确认，保留现有宿主 reason=$reason")
+        }
+        return true
     }
     fun beforeNativeExit(owner: Activity) {
         if (lease?.owner === owner) hide("native-exit")
         else if (pendingOwner.get() === owner) invalidatePending()
     }
     fun returnedToPlayer(owner: Activity) {
+        if (hasPresentation(owner)) {
+            returningOwner = java.lang.ref.WeakReference(owner)
+            val ticket=++returnEpoch
+            main.postDelayed({ if(ticket==returnEpoch && lease?.returning!=true) returningOwner.clear() },1800L)
+        }
         if (pendingOwner.get() === owner) invalidatePending()
         if (lease?.owner === owner) hide("player-visible")
         if (dismissedOwner.get() === owner) {
@@ -187,6 +223,7 @@ internal object PageMiniPresentation {
     }
     fun onDestroyed(a: Activity) {
         if (pendingOwner.get() === a) invalidatePending()
+        if (returningOwner.get() === a) { returningOwner.clear(); ++returnEpoch }
         if (dismissedOwner.get() === a) {
             dismissedOwner.clear()
             dismissedGeneration = -1L
@@ -213,7 +250,10 @@ internal object PageMiniPresentation {
     private fun expand(l: Lease) {
         if (lease !== l) return
         val target = l.display ?: return
-        hide("expand")
+        returningOwner = java.lang.ref.WeakReference(l.owner)
+        val ticket=++returnEpoch
+        main.postDelayed({ if(ticket==returnEpoch && lease?.returning!=true) returningOwner.clear() },1800L)
+        if (!hide("expand")) return
         if (!alive(l.owner)) return
         if (target === l.owner) {
             when (NativeBusinessResolver.knownPage(l.owner.javaClass)) {

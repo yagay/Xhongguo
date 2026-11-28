@@ -4383,6 +4383,7 @@ object Hooks {
         val bindingAudit = HookBindingAudit()
         InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
+        NativeVideoHostBridge.install(module,classLoader,pkg,detected.first,bindingAudit)
         PageMiniPresentation.install(classLoader,pkg,detected.first)
         NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)

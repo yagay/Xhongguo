@@ -286,7 +286,7 @@ internal object InAppMiniPlayer {
         if ((!displayEnabled && !enabled) || !onMain() || !isAlive(activity)) return false
         val old = session
         if (old?.transferred == true && old.display === activity && old.engine === engine &&
-            old.overlay.isAttachedToWindow) return true
+            old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) return true
         if (old != null && !old.transferred) restore()
         val root = content(activity) ?: return false
         val source = FrameLayout(activity)
@@ -345,6 +345,10 @@ internal object InAppMiniPlayer {
             LogUtil.info("V3 小窗布局诊断 reason=$reason overlay=" + bounds(s.overlay) +
                 " host=" + bounds(s.source) + " renderers=" + renderers.joinToString(" | "))
         }.onFailure { LogUtil.warn("V3 小窗布局诊断失败 " + it.javaClass.simpleName) }
+    }
+    fun setTransferredVisible(engine: Any,visible:Boolean) {
+        session?.takeIf { it.transferred && it.engine === engine }?.overlay?.visibility =
+            if (visible) View.VISIBLE else View.INVISIBLE
     }
     fun unmountTransferred(engine: Any? = null) {
         val old = session?.takeIf { it.transferred && (engine == null || it.engine === engine) } ?: return

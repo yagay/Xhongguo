@@ -327,6 +327,9 @@ internal object InAppPlaybackContinuity {
         if (old?.engine === e && old.owner === a) return
         clear("replace-hold")
         val h = Hold(e,a,reason,SystemClock.uptimeMillis())
+        if (reason.startsWith("tab:") || reason.startsWith("activity:") ||
+            reason.contains("drawer") || reason.startsWith("continuity-series"))
+            PageMiniPresentation.navigationStarted(a)
         held = h
         safely("initial-wrapper") { bindWrapper(h,wrapperRef.get()) }
         LogUtil.incr("inAppContinuityNavigation")
