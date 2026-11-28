@@ -1271,8 +1271,9 @@ internal object SystemMediaBridge {
 
     private fun requestEpisode(direction: Int, reason: String) {
         if (!enabled) return
-        val accepted = EpisodeNavigator.navigate(
-            direction, foregroundActivity.get(), videoEngine.get())
+        val accepted = if (NativeSeriesMiniBridge.audioOwned(audioFocusEngine()))
+            direction == 1 && NativeSeriesMiniBridge.nextAudioEpisode()
+        else EpisodeNavigator.navigate(direction, foregroundActivity.get(), videoEngine.get())
         LogUtil.info("系统媒体切集: request source=$reason" +
             " direction=$direction accepted=$accepted")
         updateSessionState(knownPlaying)
@@ -1292,7 +1293,7 @@ internal object SystemMediaBridge {
     internal fun userTransportActive(): Boolean = userCommandInProgress
 
     internal fun audioFocusEngine(): Any? =
-        NativePlaybackSession.engine() ?: videoEngine.get()
+        NativeSeriesMiniBridge.managerEngine() ?: NativePlaybackSession.engine() ?: videoEngine.get()
 
     internal fun onAudioInterruption(reason: String) {
         if (!enabled) return
@@ -1329,6 +1330,20 @@ internal object SystemMediaBridge {
                 }
             } else if (AudioFocusCoordinator.interrupted()) return
         } else if (explicit) AudioFocusCoordinator.userPaused()
+        if (NativeSeriesMiniBridge.audioOwned(audioFocusEngine())) {
+            userCommandInProgress = true
+            try {
+                if (NativeSeriesMiniBridge.managerTransport(play)) {
+                    LogUtil.info("系统媒体: 官方连续音频管理器控制 play=$play")
+                    val target = NativeSeriesMiniBridge.managerEngine()
+                    handler.postDelayed({
+                        if (target != null && NativeSeriesMiniBridge.audioOwned(target))
+                            onNativePlayback(NativePlaybackSession.playing(target),"audio-manager-transport",target)
+                    },280L)
+                    return
+                }
+            } finally { userCommandInProgress = false }
+        }
         val latestEngine = NativePlaybackSession.engine() ?: videoEngine.get()
         // Never fall through to a stale VideoContext or a preload decoder.
         val targets = listOfNotNull(latestEngine?.takeIf {

@@ -47,6 +47,25 @@ internal object NativePlaybackSession {
     }
     fun matches(candidate: Any?, engine: Any): Boolean = boundEngine(candidate) === engine
 
+    /** The official continuous-audio manager owns the engine after series exit.
+     * No Activity ownership is invented; validate manager identity and actual state. */
+    fun confirmTransferred(candidate: Any, emit: (Any,String,Activity?) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !NativeSeriesMiniBridge.audioOwned(candidate) ||
+            !playing(candidate)) return
+        val before = current
+        val vid = videoId(candidate)
+        if (before?.engine?.get() === candidate && before.owner.get() == null &&
+            before.playing && before.videoId == vid) return
+        ++serial
+        pending.clear()
+        pendingOwner.clear()
+        val epoch = if (before?.engine?.get() === candidate && vid != null && before.videoId == vid)
+            before.generation else serial
+        current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch)
+        LogUtil.info("播放会话: 官方音频管理器确认 generation=$epoch")
+        emit(candidate,"play",null)
+    }
+
     private fun player(a: Activity?, engine: Any? = null) =
         NativeBusinessResolver.page(a, engine) != NativeBusinessResolver.Page.UNKNOWN
 
@@ -61,6 +80,10 @@ internal object NativePlaybackSession {
             return
         }
         if (action == "play" || action == "start") {
+            if (NativeSeriesMiniBridge.audioOwned(candidate)) {
+                confirmTransferred(candidate,emit)
+                return
+            }
             val page = activity?.takeIf { player(it, candidate) }
                 ?: owner()?.takeIf { engine() === candidate } ?: return
             val previous = current
@@ -123,6 +146,10 @@ internal object NativePlaybackSession {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             val ref = WeakReference(candidate)
             main.post { ref.get()?.let { observeVerifiedCallback(it, event, foreground, emit) } }
+            return
+        }
+        if (NativeSeriesMiniBridge.audioOwned(candidate) && playing(candidate)) {
+            confirmTransferred(candidate,emit)
             return
         }
         val active = current

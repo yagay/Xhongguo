@@ -30,15 +30,59 @@ internal object NativeSeriesMiniBridge {
         val withoutSurface: Method, val pause: Method, val resume: Method, val release: Method,
         val adapter: Method, val handler: Method, val handlerWrapper: Field,
         val vid: Field, val seriesId: Field)
-    private data class Exit(val owner: Activity, val engine: Any)
+    private data class Exit(val owner: Activity, val engine: Any, val audioOnly: Boolean)
     private data class Active(val task: Int, val packageName: String, val seriesClass: Class<*>,
-        val seriesId: String, var wrapper: Any, var engine: Any, var returning: Boolean = false,
+        val seriesId: String, var wrapper: Any, var engine: Any, val audioOnly: Boolean, var returning: Boolean = false,
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null))
     private var contract: Contract? = null
     private var exit: Exit? = null
     private var phScope: Any? = null
     private var active: Active? = null
     private var foreground = WeakReference<Activity>(null)
+    private var publisher: ((Any,String,Activity?) -> Unit)? = null
+    private fun enabledFor(a: Active) = if (a.audioOnly) InAppPlaybackContinuity.enabled else InAppMiniPlayer.enabled
+    fun onModeChanged() {
+        val a = active ?: return
+        if (!enabledFor(a)) close("mode-disabled")
+    }
+    fun managerEngine(): Any? {
+        val a = active ?: return null
+        val c = contract ?: return null
+        return runCatching {
+            if (owns(c,a) && id(c.seriesId,currentModel(c)) == a.seriesId)
+                engine(c,a.wrapper)?.takeIf { NativeMetadataAccess.call(it,"isReleased") != true }
+            else null
+        }.getOrNull()
+    }
+    fun audioOwned(engine: Any?) = engine != null && active?.audioOnly == true && managerEngine() === engine
+    fun managerTransport(play: Boolean): Boolean {
+        val a = active ?: return false
+        val c = contract ?: return false
+        if (!a.audioOnly || managerEngine() == null) return false
+        return runCatching {
+            (if (play) c.resume else c.pause).invoke(c.manager)
+            true
+        }.getOrDefault(false)
+    }
+    fun nextAudioEpisode(): Boolean {
+        val a = active ?: return false
+        val c = contract ?: return false
+        if (!a.audioOnly || managerEngine() == null || !PlaybackCoordinator.permitsAutomaticPlayback()) return false
+        return runCatching { c.manager.javaClass.getDeclaredMethod("playNext").apply { isAccessible=true }.invoke(c.manager); true }.getOrDefault(false)
+    }
+    private fun confirmAudio(a: Active, attempt: Int = 0) {
+        if (!a.audioOnly) return
+        main.postDelayed({
+            if (active !== a || !enabledFor(a)) return@postDelayed
+            val actual = managerEngine()
+            if (actual != null && NativePlaybackSession.playing(actual)) {
+                a.engine = actual
+                publisher?.let { NativePlaybackSession.confirmTransferred(actual,it) }
+                log("官方音频接管确认，未创建小窗")
+            } else if (attempt < 5) confirmAudio(a,attempt+1)
+            else log("官方音频接管尚未确认播放；不强制重播")
+        }, if (attempt == 0) 0L else 350L)
+    }
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
     fun busy() = exit != null || active != null
     fun ownsEngine(engine: Any?) = engine != null && (active?.engine === engine || exit?.engine === engine)
@@ -53,7 +97,9 @@ internal object NativeSeriesMiniBridge {
     private fun guarded(reason: String, action: () -> Unit) {
         try { action() } catch (e: Throwable) { LogUtil.error("剧集应用内小窗: $reason",e) }
     }
-    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit) {
+    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
+                publish: (Any,String,Activity?) -> Unit) {
+        publisher = publish
         if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
         try {
             fun load(name: String) = Class.forName(name,false,loader)
@@ -124,12 +170,16 @@ internal object NativeSeriesMiniBridge {
                             val model = currentModel(c)
                             val sid = id(c.seriesId,model)
                             if (w != null && sid != null && engine(c,w) === e.engine && id(c.vid,model) != null) {
-                                active = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,w,e.engine)
-                                log("原生共享播放器交接成功，等待红果页面恢复")
+                                val a = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,w,e.engine,e.audioOnly)
+                                active = a
+                                log("原生共享播放器交接成功 audioOnly=" + a.audioOnly)
                                 LogUtil.incr("seriesMiniNativeTransfer")
-                                val ticket = active
-                                main.postDelayed({
-                                    if (active === ticket && ticket?.display?.get() == null) close("no-resumed-host")
+                                if (a.audioOnly) {
+                                    // ph already binds the official invisible host and sets I1/W.
+                                    // Do not replace it with a video View or call overlay code.
+                                    confirmAudio(a)
+                                } else main.postDelayed({
+                                    if (active === a && a.display.get() == null) close("no-resumed-host")
                                 },5000L)
                             } else log("原生共享交接未确认，保留官方退出")
                         }
@@ -139,13 +189,13 @@ internal object NativeSeriesMiniBridge {
                 hook(finish,"series-mini-finish") { chain ->
                     val owner = chain.thisObject as? Activity
                     val current = NativePlaybackSession.currentFor(owner)
-                    val can = contract != null && InAppMiniPlayer.enabled && onMain() && owner != null &&
+                    val can = contract != null && (InAppMiniPlayer.enabled || InAppPlaybackContinuity.enabled) && onMain() && owner != null &&
                         alive(owner) && !busy() && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
                         runCatching { wrapper(c) == null }.getOrDefault(false)
                     if (!can || owner == null || current == null) chain.proceed()
                     else {
-                        val candidate = Exit(owner,current)
+                        val candidate = Exit(owner,current,InAppPlaybackContinuity.enabled)
                         exit = candidate
                         log("全集 finish: 尝试官方共享交接")
                         LogUtil.incr("seriesMiniExitRequested")
@@ -168,7 +218,7 @@ internal object NativeSeriesMiniBridge {
                                     val new = engine(c,w)
                                     if (new != null) a.engine = new
                                     LogUtil.incr("seriesMiniNativeNext")
-                                    scheduleMount(a,0)
+                                    if (a.audioOnly) confirmAudio(a) else scheduleMount(a,0)
                                 } else if (active === a) close("native-next-owner-lost")
                             }
                         }
@@ -190,8 +240,13 @@ internal object NativeSeriesMiniBridge {
         if (!onMain()) return
         foreground = WeakReference(activity)
         val a = active ?: return
-        if (!InAppMiniPlayer.enabled) { close("disabled"); return }
+        if (!enabledFor(a)) { close("disabled"); return }
         if (activity.packageName != a.packageName || activity.taskId != a.task) return
+        if (a.audioOnly) {
+            // Let the official series startup consume its own shared player.
+            // Only a confirmed replacement engine or native release ends it.
+            return
+        }
         if (activity.javaClass.name == SERIES) {
             if (a.returning) {
                 // Native series startup consumes the audio/shared wrapper itself.
@@ -273,7 +328,9 @@ internal object NativeSeriesMiniBridge {
             val current = engine(c,wrapper(c))
             if (action == "play" && current === engine && owns(c,a)) {
                 a.engine = engine
-                if (!a.returning) scheduleMount(a,0)
+                if (a.audioOnly) {
+                    // No UI attachment in the audio-only mode.
+                } else if (!a.returning) scheduleMount(a,0)
                 else forget("native-return-confirmed")
             } else if (action == "play" && !a.advancing && engine !== a.engine && current !== engine) {
                 if (a.returning) {

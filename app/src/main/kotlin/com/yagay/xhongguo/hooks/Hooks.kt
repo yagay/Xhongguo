@@ -367,10 +367,8 @@ object Hooks {
                         if (previousQuality && !gMaxQualityOn) NativePlaybackQuality.reset()
                         if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
                         gNextMineUiScanAt = 0L
-                        if (!InAppMiniPlayer.enabled) {
-                            NativeSeriesMiniBridge.close("disabled")
-                            InAppMiniPlayer.restore()
-                        }
+                        NativeSeriesMiniBridge.onModeChanged()
+                        if (!InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
                         if (isShoppingMallDisabled()) {
                             gNextShoppingTabScanAt = 0L
                             mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
@@ -434,10 +432,8 @@ object Hooks {
                 InAppPlaybackContinuity.configure(it, gMasterOn &&
                     gPrefs?.getBoolean("in_app_continuous_playback", false) == true)
                 InAppMiniPlayer.enabled = gMasterOn && gMiniPlayerOn && !InAppPlaybackContinuity.enabled
-                if (!InAppMiniPlayer.enabled) {
-                    NativeSeriesMiniBridge.close("disabled")
-                    InAppMiniPlayer.restore()
-                }
+                NativeSeriesMiniBridge.onModeChanged()
+                if (!InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
             }
             if (key in setOf("master_on", "system_media_playback", "audio_focus_pause",
                     "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume",
@@ -4381,7 +4377,8 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
-        NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit)
+        InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
+        NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
         if (VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit,
                 { gVideoLongPressSettingsOn }, {
@@ -6197,6 +6194,7 @@ object Hooks {
             LogUtil.info("  ✓ onResume")
             module.hook(c.getDeclaredMethod("onPause")).setId("op").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                 val a = chain.thisObject as? Activity
+                InAppPlaybackContinuity.beforeActivityPause(a)
                 // Probe before native onPause can detach the video engine.
                 try { SystemMediaBridge.onActivityPaused(a) } catch (e: Throwable) {
                     LogUtil.warn("系统媒体: Activity.onPause 诊断失败: " + e.message)
@@ -6246,6 +6244,7 @@ object Hooks {
                     .intercept(Hooker { chain ->
                         try {
                             val activity = chain.thisObject as? Activity
+                            InAppPlaybackContinuity.onUserLeave(activity)
                             BackgroundSeriesTransitionGuard.onUserLeaveHint(activity)
                             SystemMediaBridge.onUserLeave(activity)
                         } catch (e: Throwable) {
