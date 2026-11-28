@@ -25,21 +25,25 @@ internal object NativePlaybackHooks {
                     .intercept(Hooker { chain ->
                         val candidate = chain.thisObject
                         val activity = foreground()
+                        val replacingPause = method.name == "pause" &&
+                            InAppPlaybackContinuity.isHandoffPause(candidate)
                         val blocked = when (method.name) {
-                            "play", "start" -> FeatureFaultGuard.test("native-start-gate") {
+                            "play", "start" -> FeatureFaultGuard.test("continuity-retired-start") {
+                                InAppPlaybackContinuity.blocksRetiredStart(candidate,activity)
+                            } || FeatureFaultGuard.test("native-start-gate") {
                                 AudioFocusCoordinator.blocksNativeBackgroundStart(candidate, activity)
                             }
-                            "pause" -> FeatureFaultGuard.test("continuity-pause") {
+                            "pause" -> !replacingPause && (FeatureFaultGuard.test("continuity-pause") {
                                 InAppPlaybackContinuity.keepLifecyclePause(candidate)
                             } || FeatureFaultGuard.test("mini-pause") {
                                 InAppMiniPlayer.shouldKeepPlaying(candidate)
                             } || FeatureFaultGuard.test("background-pause") {
                                 SystemMediaBridge.shouldSuppressBackgroundEnginePause(candidate)
-                            }
+                            })
                             else -> false
                         }
                         if (blocked) return@Hooker null
-                        if (method.name == "pause") FeatureFaultGuard.run("native-pause-intent") {
+                        if (method.name == "pause" && !replacingPause) FeatureFaultGuard.run("native-pause-intent") {
                             InAppPlaybackContinuity.observeUnclassifiedPause(candidate)
                             AudioFocusCoordinator.observeNativePauseIntent(candidate, activity)
                         }

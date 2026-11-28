@@ -39,6 +39,67 @@ internal object InAppPlaybackContinuity {
     private var drawerEpoch = 0L
     private var drawerOpenedAt = 0L
     private var lastPauseTraceAt = 0L
+    private data class Retired(
+        val engine: WeakReference<Any>, val owner: WeakReference<Activity>,
+        val successor: WeakReference<Any>, val successorOwner: WeakReference<Activity>,
+        val videoId: String?
+    )
+    @Volatile private var retired: Retired? = null
+    private val handoffPause = ThreadLocal<Any?>()
+    fun isHandoffPause(candidate: Any?): Boolean = candidate != null && handoffPause.get() === candidate
+
+    /** A new engine has actually started, not merely been allocated/preloaded.
+     * Pause the exact previous engine, even if navigation already cleared its Hold.
+     * Snapshot must already point at the successor so old callbacks cannot take ownership. */
+    fun onConfirmedReplacement(previous: Any?, previousOwner: Activity?, next: Any,
+                               nextOwner: Activity?, previousVideoId: String?) {
+        if (!enabled || !onMain() || previous == null || previous === next ||
+            !NativePlaybackSession.isEngine(previous) || NativeSeriesMiniBridge.ownsEngine(previous)) return
+        if (held?.engine === previous) clear("confirmed-player-replacement")
+        if (drawerEngine.get() === previous) clearDrawer()
+        val record = Retired(WeakReference(previous),WeakReference(previousOwner),
+            WeakReference(next),WeakReference(nextOwner),previousVideoId)
+        retired = record
+        fun pausePrevious() {
+            if (!enabled || retired !== record || NativePlaybackSession.engine() !== next ||
+                NativeSeriesMiniBridge.ownsEngine(previous) || !NativePlaybackSession.playing(previous)) return
+            // Do not turn a legitimately reused engine back off when its video changed.
+            if (record.videoId != null && NativePlaybackSession.videoId(previous) != record.videoId) return
+            safely("player-handoff-pause") {
+                handoffPause.set(previous)
+                try {
+                    previous.javaClass.getMethod("pause").invoke(previous)
+                    LogUtil.incr("continuityOldEnginePause")
+                    log("新播放器已接管，暂停旧实例 old=" + System.identityHashCode(previous) +
+                        " new=" + System.identityHashCode(next))
+                } finally { handoffPause.remove() }
+            }
+        }
+        pausePrevious()
+        // One bounded confirmation/retry for asynchronous native pause. Never
+        // keep pausing an engine after ownership changed again.
+        main.postDelayed({
+            if (retired !== record || NativePlaybackSession.engine() !== next) return@postDelayed
+            if (NativePlaybackSession.playing(previous)) pausePrevious()
+            log("播放器交接确认 oldState=" + NativePlaybackSession.state(previous) +
+                " newState=" + NativePlaybackSession.state(next))
+        },250L)
+    }
+
+    /** Prevent a retired page's delayed resume from reviving its same video
+     * over the currently confirmed different page. Allow native reuse for
+     * a different video and normal navigation back to its original owner. */
+    fun blocksRetiredStart(candidate: Any?, activity: Activity?): Boolean {
+        val r = retired ?: return false
+        if (!enabled || !onMain() || candidate == null || r.engine.get() !== candidate ||
+            activity == null || r.owner.get() == null || r.owner.get() === activity ||
+            r.successorOwner.get() !== activity || r.successor.get() !== NativePlaybackSession.currentFor(activity) ||
+            r.videoId == null || NativePlaybackSession.videoId(candidate) != r.videoId ||
+            NativeSeriesMiniBridge.ownsEngine(candidate)) return false
+        LogUtil.incr("continuityRetiredStartBlocked")
+        log("阻止已交接的旧页面延迟恢复播放 engine=" + System.identityHashCode(candidate))
+        return true
+    }
     private fun clearDrawer() {
         drawerOwner.clear()
         drawerEngine.clear()
@@ -60,6 +121,7 @@ internal object InAppPlaybackContinuity {
     fun configure(context: Context, requested: Boolean) {
         if (enabled && !requested) {
             clear("disabled")
+            retired = null
             clearDrawer()
             wrapperRef.clear()
             internalUntil = 0L
@@ -146,6 +208,7 @@ internal object InAppPlaybackContinuity {
     fun onResumed(a: Activity?) {
         if (a == null) return
         foreground = WeakReference(a)
+        if (retired?.owner?.get() === a) retired = null
         userLeaving = false
         if (!enabled) return
         val h = held ?: return

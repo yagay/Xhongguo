@@ -62,6 +62,10 @@ internal object NativePlaybackSession {
         val epoch = if (before?.engine?.get() === candidate && vid != null && before.videoId == vid)
             before.generation else serial
         current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch)
+        FeatureFaultGuard.run("continuity-handoff") {
+            InAppPlaybackContinuity.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
+                candidate,null,before?.videoId)
+        }
         LogUtil.info("播放会话: 官方音频管理器确认 generation=$epoch")
         emit(candidate,"play",null)
     }
@@ -116,6 +120,10 @@ internal object NativePlaybackSession {
                 val epoch = if (vid != null && before?.engine?.get() === actual && before.videoId == vid)
                     before.generation else serial
                 current = Snapshot(WeakReference(actual), WeakReference(a), vid, true, epoch)
+                FeatureFaultGuard.run("continuity-handoff") {
+                    InAppPlaybackContinuity.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
+                        actual,a,before?.videoId)
+                }
                 LogUtil.info("播放会话: confirmed generation=$epoch page=" + a.javaClass.simpleName +
                     " engine=" + System.identityHashCode(actual))
                 emit(actual, "play", a)
