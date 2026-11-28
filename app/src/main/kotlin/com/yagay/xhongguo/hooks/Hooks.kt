@@ -3984,18 +3984,13 @@ object Hooks {
     }
 
     private fun openLongPressModuleSettings(act: Activity) {
-        try {
-            val intent = Intent().apply {
-                setClassName("com.yagay.xhongguo", "com.yagay.xhongguo.MainActivity")
-                putExtra("xhongguo_open_settings", true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            act.startActivity(intent)
-            LogUtil.info("视频长按菜单：打开 Xhongguo 独立设置")
-        } catch (e: Throwable) {
-            LogUtil.warn("视频长按菜单：独立设置启动失败，使用原有面板: " + e.message)
-            showPanel(act)
+        // Both Compose and legacy menu rows use the existing shared in-process
+        // SettingsSurface. Do not launch the module's standalone activity.
+        if (act.isFinishing || act.isDestroyed) return
+        showPanel(act)
+        if (activeSettingsPanel?.get()?.isShowing == true) {
+            LogUtil.info("视频长按菜单：在红果内打开 X红果设置面板")
+            LogUtil.incr("videoLongPressSettingsOpenedInApp")
         }
     }
 
