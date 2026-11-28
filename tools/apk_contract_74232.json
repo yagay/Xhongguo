@@ -149,6 +149,16 @@
     ],
     "Lhb8/l;": [
       "getType()I"
+    ],
+    "Lc23/g;": [
+      "a()V",
+      "b(Ljava/lang/String;)V"
+    ],
+    "Lcom/dragon/read/ad/feeddraw/FeedDrawAdManager;": [
+      "getAd()Lcom/dragon/read/ad/feeddraw/IFeedDrawAd;",
+      "offer$ad_impl_hongguoRelease(Lcom/dragon/read/ad/feeddraw/IFeedDrawAd;)V",
+      "onPageCreate()V",
+      "onVideoChange()V"
     ]
   },
   "fields": {

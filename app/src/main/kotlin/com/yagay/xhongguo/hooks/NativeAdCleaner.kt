@@ -17,13 +17,14 @@ internal object NativeAdCleaner {
                     module.hook(m).setId("xh_ad_" + id).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
                             if (!enabled()) chain.proceed() else {
-                                LogUtil.incr(id)
+                                AdRuntimeEvidence.record(id)
                                 block
                             }
                         })
                 }
             } catch (e: Throwable) { LogUtil.warn("广告清理: 未绑定 $id " + e.javaClass.simpleName) }
         }
+        if (verified74232) FeedAdCleaner.install(module, loader, audit, enabled)
         val pause = "com.dragon.read.ad.onestop.seriespause.impl.SeriesPauseAdImpl"
         val motion = "com.dragon.read.ad.onestop.motioncomicpatch.impl.MotionComicPatchAdImpl"
         val story = "com.dragon.read.ad.onestop.story.controller.StoryAdController"
@@ -51,7 +52,7 @@ internal object NativeAdCleaner {
                     .intercept(Hooker { chain ->
                         val isAdEnd = enabled() && runCatching { getType.invoke(chain.getArg(0)) == 102 }.getOrDefault(false)
                         if (isAdEnd) {
-                            LogUtil.incr("adEndEventBlocked")
+                            AdRuntimeEvidence.record("adEndEventBlocked")
                             false
                         } else chain.proceed()
                     })
@@ -72,7 +73,7 @@ internal object NativeAdCleaner {
                 module.hook(m).setId("xh_ad_story_insert").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         if (!enabled()) chain.proceed() else {
-                            LogUtil.incr("adStoryInsertBlocked")
+                            AdRuntimeEvidence.record("adStoryInsertBlocked")
                             false
                         }
                     })
@@ -97,7 +98,7 @@ internal object NativeAdCleaner {
                                     val view = field.get(chain.thisObject) as? android.view.View
                                     if (view != null && view.visibility == android.view.View.VISIBLE) {
                                         view.visibility = android.view.View.GONE
-                                        LogUtil.incr(id + "ViewHidden")
+                                        AdRuntimeEvidence.record(id + "ViewHidden")
                                     }
                                 }.onFailure { LogUtil.warn("广告清理: $id " + it.javaClass.simpleName) }
                                 original

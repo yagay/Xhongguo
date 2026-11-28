@@ -25,8 +25,13 @@ internal object RuntimeCapabilities {
         val viewHooks = audit.count("sv") + audit.count("av") + audit.count("inf") + audit.count("native-recycler-bind")
         val shoppingHooks = audit.count("shoppingStartActivity") + audit.count("shoppingStartForResult") +
             audit.count("shoppingTabPerformClick") + audit.count("shoppingTabCallOnClick")
-        val adHooks = listOf("gb", "pd", "pauseAdEntry", "spCan", "spEnable", "spReq", "spShow",
-            "spCoin", "veAd", "veAdI", "aiAd").sumOf(audit::count)
+        val feedHooks = FeedAdCleaner.auditIds.sumOf(audit::count)
+        val adHooks = listOf("gb", "pd", "rp", "pauseAdEntry",
+            "adPauseEligibilityBlocked", "adPauseEnabledBlocked", "adCoinBoxBlocked",
+            "adPauseRequestGateBlocked", "adPauseShowBlocked", "adEndPresentationBlocked",
+            "adIconEventBlocked", "adEndEventBlocked", "adMotionEligibilityBlocked",
+            "adMotionEnabledBlocked", "adStoryEligibilityBlocked", "adStoryInsertBlocked",
+            "adIcon", "adEnd").sumOf(audit::count) + feedHooks
         all["top_zone"] = evidence(if (touchHook) ready else partial, "Activity 触摸 Hook=$touchHook；旧版独立绑定可能存在")
         all["status_bar"] = evidence(if (resumeHook) ready else partial, "Activity 恢复 Hook=$resumeHook；Window 状态需实测")
         all["nav_bar_off"] = evidence(partial, "仅手势导航适用；Activity 恢复 Hook=$resumeHook")
@@ -40,7 +45,7 @@ internal object RuntimeCapabilities {
         val nativeShortcuts = audit.count("mine-native-shortcuts")
         all["hide_mine_drawer"] = evidence(if (nativeDrawer > 0) ready else partial, "原生菜单列表 Hook=$nativeDrawer；界面兜底=$viewHooks")
         all["hide_mine_shortcuts"] = evidence(if (nativeShortcuts > 0) ready else partial, "原生快捷入口列表 Hook=$nativeShortcuts；界面兜底=$viewHooks")
-        all["hide_all_ads"] = evidence(partial, "广告相关 Hook=$adHooks；仅处理已匹配路径")
+        all["hide_all_ads"] = evidence(partial, "广告相关 Hook=$adHooks；Feed=$feedHooks/4；注册不等于实际拦截")
         all["notification_menu"] = evidence(partial, "依赖目标通知权限及快捷菜单初始化")
         all["official_playback_probe"] = evidence(partial, "独立诊断入口；按需启用，不以零请求判定失效")
         all["audio_call_pause"] = evidence(partial, "通话模式监听按设置注册；需要实际通话验证")
