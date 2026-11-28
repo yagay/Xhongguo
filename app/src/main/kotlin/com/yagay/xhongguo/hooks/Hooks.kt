@@ -6609,6 +6609,7 @@ object Hooks {
         }
 
         NativeAdCleaner.install(module, classLoader, bindingAudit, pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32") { category -> adEnabled(category) }
+        LegacyAdCompatibility.install(module, classLoader, bindingAudit, gNames, ::adEnabled)
 
         // Retired VIP overrides: legacy preference keys are retained for backups only.
 

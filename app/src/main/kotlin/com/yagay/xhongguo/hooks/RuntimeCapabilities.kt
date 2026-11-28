@@ -31,7 +31,7 @@ internal object RuntimeCapabilities {
             "adPauseRequestGateBlocked", "adPauseShowBlocked", "adEndPresentationBlocked",
             "adIconEventBlocked", "adEndEventBlocked", "adMotionEligibilityBlocked",
             "adMotionEnabledBlocked", "adStoryEligibilityBlocked", "adStoryInsertBlocked",
-            "adIcon", "adEnd").sumOf(audit::count) + feedHooks
+            "adIcon", "adEnd").sumOf(audit::count) + feedHooks + LegacyAdCompatibility.auditIds.sumOf(audit::count)
         all["top_zone"] = evidence(if (touchHook) ready else partial, "Activity 触摸 Hook=$touchHook；旧版独立绑定可能存在")
         all["status_bar"] = evidence(if (resumeHook) ready else partial, "Activity 恢复 Hook=$resumeHook；Window 状态需实测")
         all["nav_bar_off"] = evidence(partial, "仅手势导航适用；Activity 恢复 Hook=$resumeHook")
