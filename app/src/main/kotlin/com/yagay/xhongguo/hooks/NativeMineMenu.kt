@@ -38,6 +38,21 @@ internal object NativeMineMenu {
             }
         }
     }
+    private val shortcutDiscovery = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val reportedShortcuts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun discoverShortcuts(labels: Set<String>) {
+        val ctx = context ?: return
+        val fresh = labels.filter { MineMenuPolicy.isShortcutKey(MineMenuPolicy.shortcutKey(it)) }
+            .filter { reportedShortcuts.add(it) }
+        if (fresh.isEmpty()) return
+        shortcutDiscovery.execute {
+            val ok = runCatching {
+                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI, "mine_shortcut_discovery", null,
+                    android.os.Bundle().apply { putStringArrayList("labels", ArrayList(fresh)) })?.getBoolean("ok") == true
+            }.getOrDefault(false)
+            if (!ok) reportedShortcuts.removeAll(fresh.toSet())
+        }
+    }
     fun configure(shortcutSelection: Set<String>, drawerSelection: Set<String>, ctx: android.content.Context) {
         context = ctx
         shortcuts = shortcutSelection.toSet()
@@ -125,6 +140,6 @@ internal object NativeMineMenu {
             }
             if (drawerBound) LogUtil.info("我的页面精简: 原生右侧菜单 Hook 已注册 MineSidebarController.e")
         } catch (e: Throwable) { LogUtil.warn("我的页面精简: 原生右侧菜单绑定失败 " + e.javaClass.simpleName) }
-        shortcutsBound = MineShortcutCleaner.install(module, loader, audit) { shortcuts }
+        shortcutsBound = MineShortcutCleaner.install(module, loader, audit, { shortcuts }, ::discoverShortcuts)
     }
 }

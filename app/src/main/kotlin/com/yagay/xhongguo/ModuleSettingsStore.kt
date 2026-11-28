@@ -25,7 +25,7 @@ object ModuleSettingsStore {
         "mine_hide_benefits", "mine_hide_orders", "mine_hide_messages", "mine_hide_games", "mine_hide_following", "mine_hide_creator", "mine_hide_wallet", "mine_hide_membership", "mine_hide_game_center",
         "auto_hide_unsupported", "show_unsupported", "show_experimental"
     )
-    val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys
+    val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys
     // Same default for module UI, target Hook and diagnostic export.
     fun defaultBoolean(key: String): Boolean = SettingsCatalog.definition(key).defaultEnabled
 
@@ -177,6 +177,20 @@ class ModuleSettingsProvider : ContentProvider() {
         val prefs = ModuleSettingsStore.prefs(ctx)
         MineMenuPolicy.remember(prefs.all.keys)
         return when (method) {
+            "mine_shortcut_discovery" -> {
+                val labels = extras?.getStringArrayList("labels").orEmpty().take(100)
+                val keys = labels.map(MineMenuPolicy::shortcutKey).filter(MineMenuPolicy::isShortcutKey)
+                    .distinct().filterNot(prefs::contains)
+                    .take((100 - prefs.all.keys.count(MineMenuPolicy::isShortcutKey)).coerceAtLeast(0))
+                val editor = prefs.edit()
+                keys.forEach { editor.putBoolean(it, false) }
+                val ok = keys.isEmpty() || editor.commit()
+                if (ok && keys.isNotEmpty()) {
+                    MineMenuPolicy.remember(prefs.all.keys)
+                    ModuleSettingsStore.notifyChanged(ctx)
+                }
+                Bundle().apply { putBoolean("ok", ok) }
+            }
             "mine_drawer_discovery" -> {
                 val labels = extras?.getStringArrayList("labels").orEmpty().take(200)
                 val keys = labels.map(MineMenuPolicy::dynamicKey).filter(MineMenuPolicy::isDynamicKey)

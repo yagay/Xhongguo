@@ -315,7 +315,7 @@ object Hooks {
         gAdOn = prefs.getBoolean("hide_all_ads", true)
         gMineShortcutsOff = prefs.getBoolean("hide_mine_shortcuts", true)
         val shortcutSelection = if (gMasterOn && gMineShortcutsOff)
-            com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { prefs.getBoolean(it, true) }.values.toSet() else emptySet()
+            com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
         val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
             com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
         NativeMineMenu.configure(shortcutSelection, drawerSelection, ctx.applicationContext)

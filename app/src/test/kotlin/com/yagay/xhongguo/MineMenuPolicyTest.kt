@@ -29,14 +29,24 @@ class MineMenuPolicyTest {
         assertEquals("订单", MineMenuPolicy.shortcutLabel("Order", ""))
         assertEquals("消息", MineMenuPolicy.shortcutLabel("Message", "新消息"))
         assertEquals("福利", MineMenuPolicy.shortcutLabel("Unknown", "福 利"))
-        assertNull(MineMenuPolicy.shortcutLabel("Gold", "金币"))
-        assertNull(MineMenuPolicy.shortcutLabel("Withdraw", "提现"))
-        assertNull(MineMenuPolicy.shortcutLabel("Appointment", "追更"))
+        assertEquals("金币", MineMenuPolicy.shortcutLabel("Gold", "金币"))
+        assertEquals("提现", MineMenuPolicy.shortcutLabel("Withdraw", "提现"))
+        assertEquals("预约", MineMenuPolicy.shortcutLabel("Appointment", "追更"))
+    }
+    @Test fun newShortcutDiscoveryIsOptIn() {
+        val key = MineMenuPolicy.shortcutKey("新增服务")
+        try {
+            MineMenuPolicy.remember(listOf(key))
+            assertEquals("新增服务", MineMenuPolicy.shortcuts[key])
+            assertFalse(SettingsCatalog.definition(key).defaultEnabled)
+            assertEquals("hide_mine_shortcuts", FeatureAvailabilityPolicy.key(key))
+            assertFalse(MineMenuPolicy.isShortcutKey(MineMenuPolicy.shortcutKey("余额123")))
+        } finally { MineMenuPolicy.remember(emptyList()) }
     }
     @Test fun bothGroupsIndependentAndDefaultsOn() {
         for (key in MineMenuPolicy.shortcuts.keys) {
             assertEquals(listOf("hide_mine_shortcuts"), SettingsCatalog.definition(key).parentKeys)
-            assertTrue(SettingsCatalog.definition(key).defaultEnabled)
+            assertEquals(key in MineMenuPolicy.legacyShortcuts, SettingsCatalog.definition(key).defaultEnabled)
         }
         for (key in MineMenuPolicy.drawer.keys) {
             assertEquals(listOf("hide_mine_drawer"), SettingsCatalog.definition(key).parentKeys)

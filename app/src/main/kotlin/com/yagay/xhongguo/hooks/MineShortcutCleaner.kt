@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * No writes to final fields, no Compose masks, no ViewModel mutation. */
 internal object MineShortcutCleaner {
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
-                selection: () -> Set<String>): Boolean {
+                selection: () -> Set<String>, discover: (Set<String>) -> Unit): Boolean {
         return try {
             fun load(name: String) = Class.forName(name, false, loader)
             fun field(owner: Class<*>, name: String, expected: Class<*>) =
@@ -61,7 +61,7 @@ internal object MineShortcutCleaner {
                 module.hook(ctor).setId("xh_mine_shortcut_ui_constructor").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         val selected = selection()
-                        if (disabled.get() || selected.isEmpty()) return@Hooker chain.proceed()
+                        if (disabled.get()) return@Hooker chain.proceed()
                         val replacement = try {
                             val original = chain.getArg(0)
                             if (original == null) {
@@ -88,6 +88,11 @@ internal object MineShortcutCleaner {
                                 for (entry in source) {
                                     when (entry?.javaClass) {
                                         group -> {
+                                            observed.add("推广横幅")
+                                            if ("推广横幅" in selected) {
+                                                removed.add("推广横幅")
+                                                continue
+                                            }
                                             val children = groupItems.get(entry) as? List<*>
                                             if (children == null) {
                                                 unknown("group-list", entry)
@@ -99,10 +104,15 @@ internal object MineShortcutCleaner {
                                             }
                                         }
                                         single -> if (keep(singleItem.get(entry))) filtered.add(entry)
-                                        more -> filtered.add(entry)
+                                        more -> {
+                                            observed.add("更多功能")
+                                            if ("更多功能" in selected) removed.add("更多功能")
+                                            else filtered.add(entry)
+                                        }
                                         else -> { unknown("entry", entry); filtered.add(entry) }
                                     }
                                 }
+                                discover(observed.toSet())
                                 if (removed.isEmpty()) null else {
                                     val copy = copyCtor.newInstance(filtered, promptField.get(original))
                                     require(copy.javaClass == presentation) { "copy type=" + copy.javaClass.name }

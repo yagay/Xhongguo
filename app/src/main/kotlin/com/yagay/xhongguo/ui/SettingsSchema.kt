@@ -63,7 +63,10 @@ internal object SettingsSchema {
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
     val items: List<Item> get() = baseItems.flatMap { item ->
-        if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
+        if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
+            .filterKeys { it !in MineMenuPolicy.legacyShortcuts }.map { (key, label) ->
+                Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
+            } else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
