@@ -16,6 +16,17 @@ internal object MineMenuPolicy {
     }
     val drawer: Map<String, String> get() = legacyDrawer + (protectedDrawer + discovered)
         .filter { it !in legacyDrawer.values }.sorted().associateBy(::dynamicKey)
+    fun shortcutLabel(enumName: String?, title: CharSequence?): String? {
+        if (enumName == "Appointment") return null
+        val label = when (enumName) {
+            "Order" -> "订单"
+            "Message" -> "消息"
+            "GameCenter" -> "游戏"
+            "FollowUpdate" -> "追更"
+            else -> normalize(title)
+        }
+        return label.takeIf { it in shortcuts.values }
+    }
     fun normalize(text: CharSequence?): String = text?.toString()?.trim()?.replace(Regex("\\s+"), "") ?: ""
     fun drawerLabel(text: CharSequence?): String {
         val value = normalize(text)

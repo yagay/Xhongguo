@@ -25,6 +25,14 @@ class MineMenuPolicyTest {
             assertEquals("hide_mine_drawer", FeatureAvailabilityPolicy.key(key))
         } finally { MineMenuPolicy.remember(emptyList()) }
     }
+    @Test fun shortcutLabelsPreserveUnrelatedBusinessEntries() {
+        assertEquals("订单", MineMenuPolicy.shortcutLabel("Order", ""))
+        assertEquals("消息", MineMenuPolicy.shortcutLabel("Message", "新消息"))
+        assertEquals("福利", MineMenuPolicy.shortcutLabel("Unknown", "福 利"))
+        assertNull(MineMenuPolicy.shortcutLabel("Gold", "金币"))
+        assertNull(MineMenuPolicy.shortcutLabel("Withdraw", "提现"))
+        assertNull(MineMenuPolicy.shortcutLabel("Appointment", "追更"))
+    }
     @Test fun bothGroupsIndependentAndDefaultsOn() {
         for (key in MineMenuPolicy.shortcuts.keys) {
             assertEquals(listOf("hide_mine_shortcuts"), SettingsCatalog.definition(key).parentKeys)
