@@ -300,10 +300,10 @@ object Hooks {
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
-        PlayerControlCleaner.configure(com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) })
+        PlayerControlCleaner.configure(com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) }.filterNot { it.item == com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet())
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
         VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
-        gDisableShoppingMall = prefs.getBoolean("disable_shopping_mall", true)
+        gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
         InAppPlaybackContinuity.configure(ctx, gMasterOn &&
             prefs.getBoolean("in_app_continuous_playback", false))
@@ -1954,7 +1954,7 @@ object Hooks {
         val kind = if (knownKind != 0) knownKind else seriesToolbarKind(v)
         if (kind != 0) {
             rememberSeriesToolbar(v, kind)
-            restoreView(v)
+            if (!(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gControlOn && quickMatch(v)) || (gProgressOff && isProgressBar(v))))) restoreView(v)
             return
         }
         if (v is ViewGroup) for (i in 0 until v.childCount) scanTreePlayerRestore(v.getChildAt(i))
@@ -2686,7 +2686,8 @@ object Hooks {
     }
     private fun scanTreeRestore(v: View?) {
         if (v == null) return
-        if ((quickMatch(v) || isKnownMainBottomNav(v) || isKnownFullSeriesEntry(v) || isKnownBottomBackdrop(v)) && !isRedGuoAd(v)) restoreView(v)
+        if ((quickMatch(v) || isKnownMainBottomNav(v) || isKnownFullSeriesEntry(v) || isKnownBottomBackdrop(v)) && !isRedGuoAd(v) &&
+            !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gPlayerOn && seriesToolbarKind(v)!=0) || (gProgressOff && isProgressBar(v))))) restoreView(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeRestore(v.getChildAt(i))
     }
 
@@ -2730,7 +2731,7 @@ object Hooks {
     }
     private fun scanTreeProgressRestore(v: View?) {
         if (v == null) return
-        if (isProgressBar(v)) restoreView(v)
+        if (isProgressBar(v) && !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gControlOn && quickMatch(v)) || (gPlayerOn && seriesToolbarKind(v)!=0)))) restoreView(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeProgressRestore(v.getChildAt(i))
     }
 
@@ -2845,8 +2846,9 @@ object Hooks {
     }
     private fun scanIndependentPlayerControls() {
         if (!PlayerControlCleaner.active()) return
-        PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !gControlOn && !gPlayerOn && !gProgressOff && !(gRestoreControlsOnPause && gVideoPaused),
-            { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) })
+        PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
+            { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) },
+            { v -> synchronized(gSavedViewStates) { gSavedViewStates.containsKey(v) } || isKnownShoppingTabView(v) })
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
     private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mineScanPending = false }

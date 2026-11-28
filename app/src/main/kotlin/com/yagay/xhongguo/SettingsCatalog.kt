@@ -6,7 +6,7 @@ internal object SettingsCatalog {
         HOME("Xhongguo 设置", ""),
         BACKGROUND("后台与小窗", "应用内持续播放、小窗"),
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点"),
-        PLAYER("播放器与手势", "画质、倍速、评论、刷新手势"),
+        PLAYER("播放器与手势", "画质、倍速、双击与刷新手势"),
         DISPLAY("界面精简", "状态栏、系统导航栏"),
         CONTROLS("播放器控件清理", "首页刷剧、全集播放、独立控件开关"),
         CONTENT("内容管理", "商城、我的页面、播放器菜单"),

@@ -1,0 +1,32 @@
+package com.yagay.xhongguo
+
+import org.junit.Assert.*
+import org.junit.Test
+import com.yagay.xhongguo.ui.SettingsSchema
+
+class SettingsConsolidationTest {
+    @Test fun compositeVisibilityKeepsLegacyKeys() {
+        val visible=SettingsSchema.visibleItems
+        assertEquals(6,visible.count { it.kind==SettingsSchema.Kind.ACTION_VISIBILITY })
+        assertTrue(visible.none { it.key in SettingsConsolidation.aliases })
+        assertTrue(SettingsSchema.items.map { it.key }.containsAll(SettingsConsolidation.aliases))
+        for((button,count) in SettingsConsolidation.pairs) {
+            assertEquals(2,SettingsConsolidation.mode(true,true))
+            assertEquals(mapOf(button to false,count to true),SettingsConsolidation.modeValues(button,1))
+            assertEquals(mapOf(button to true,count to false),SettingsConsolidation.modeValues(button,2))
+        }
+    }
+    @Test fun mallAliasRemainsCompatibleUntilExplicitEdit() {
+        assertTrue(SettingsConsolidation.mallDisabled { it==PlayerControlPolicy.MASTER || it==SettingsConsolidation.mallAlias })
+        assertFalse(SettingsConsolidation.mallDisabled { it==SettingsConsolidation.mallAlias })
+        assertEquals(mapOf(SettingsConsolidation.MALL to false,SettingsConsolidation.mallAlias to false),SettingsConsolidation.booleanValues(SettingsConsolidation.MALL,false))
+    }
+    @Test fun progressPresetAndSinglePageOverride() {
+        val home=SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME)
+        val series=SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES)
+        val all=SettingsConsolidation.preset("progress",PlayerControlPolicy.Scope.HOME)
+        assertEquals(true,all[home]); assertEquals(true,all[series])
+        val edit=SettingsConsolidation.progressValues(home,false,true)
+        assertEquals(false,edit[home]);assertEquals(true,edit[series]);assertEquals(false,edit["progress_off"])
+    }
+}

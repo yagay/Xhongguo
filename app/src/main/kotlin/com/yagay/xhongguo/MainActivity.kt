@@ -265,9 +265,6 @@ open class MainActivity : Activity() {
             "重新启动红果", { stopTarget(true) }, false)
         c.heading("项目与支持")
         val links = c.card()
-        c.line(links, "GitHub 项目主页", "源码与版本下载", "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
-        c.line(links, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }
-        c.line(links, "更多工具", "备份、恢复及版本管理", "tune") { showTab(TOOLS) }
     }
     private fun clientSummary(c: DashboardCards, parent: LinearLayout, name: String, pkg: String) {
         val t = c.theme
@@ -339,8 +336,6 @@ open class MainActivity : Activity() {
         }
         c.heading("红果控制")
         val g = c.card()
-        c.line(g, "启动红果", "打开已安装的客户端", "play") { chooseTarget { pkg -> launch(pkg) } }
-        c.line(g, "重新启动红果", if (stopResult.isBlank()) "停止后重新加载 Hook · 需要 Root" else stopResult, "refresh") { stopTarget(true) }
         c.line(g, "强制停止红果", "停止进程，不清除账号或缓存", "status") { stopTarget(false) }
         c.heading("诊断与配置")
         val d = c.card()
@@ -350,7 +345,6 @@ open class MainActivity : Activity() {
         c.line(d, "恢复默认设置", "不清除红果账号或缓存", "tune") { settings.confirmReset() }
         c.heading("版本与关于")
         val u = c.card()
-        c.line(u, "检查更新", "Test 通道 · GitHub Actions", "refresh") { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) }
         c.line(u, "Xhongguo 项目", BuildConfig.VERSION_NAME, "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
         c.line(u, "开源许可证", "保留原项目许可及版权", "file") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
     }

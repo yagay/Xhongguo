@@ -9,7 +9,7 @@ import com.yagay.xhongguo.ModuleSettingsStore
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR }
+    enum class Kind { SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         val page get() = SettingsCatalog.page(key)
@@ -84,10 +84,31 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
     }.distinctBy { it.key }
+    val visibleItems: List<Item> get() = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases }
+        .map { item ->
+            when {
+                item.key in com.yagay.xhongguo.SettingsConsolidation.pairs -> item.copy(
+                    title=item.title.removePrefix("隐藏").removeSuffix("按钮及其数字"),
+                    summary="正常显示、仅隐藏数字或全部隐藏；数字合并渲染时不强拆",
+                    kind=Kind.ACTION_VISIBILITY,aliases="隐藏 按钮 数量 数字")
+                item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
+                item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="启用状态和三个限制数值")
+                item.key=="disable_shopping_mall" -> item.copy(summary="统一隐藏商城入口并阻止商城页面跳转",aliases="底部导航 隐藏商城")
+                item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口")
+                item.key=="control_hide" -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
+                item.key=="player_bar" -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
+                item.key=="progress_off" -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")
+                item.key=="vip_icon" -> item.copy(title="VIP 图标（未实现）")
+                else -> item
+            }
+        }
     val speedOptions = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
     val limitKeys = listOf("download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {
         Kind.SWITCH -> mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
+        Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)
+        Kind.SPEED_MODE -> mapOf("default_speed" to false,"default_speed_value" to 1f)
+        Kind.DOWNLOAD_MODE -> limitKeys.associateWith { 99999 } + mapOf("download_limit_unlimit" to false)
         Kind.MODE -> mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false)
         Kind.SPEED -> mapOf(item.key to 1f)
         Kind.DELAY -> mapOf(item.key to 1000)
@@ -96,7 +117,7 @@ internal object SettingsSchema {
     }
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        return items.filter { item ->
+        return visibleItems.filter { item ->
             val all = "${item.title} ${item.summary} ${item.page.title} ${item.group} ${SettingsGroups.groupName(item)} ${item.aliases} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }

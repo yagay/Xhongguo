@@ -28,11 +28,11 @@ internal object SettingsGroups {
         items.filter { it.page == page && !direct(it) && (scope(it) == null || scope(it) == scope) }
             .groupBy(::groupName).map { (name, values) -> Group(page.name + ":" + (if (page == SettingsCatalog.Page.CONTROLS && values.any { scope(it) != null }) scope.prefix + ":" else "") + name, name, values) }
     fun compact(item: SettingsSchema.Item): Boolean =
-        item.key in PlayerControlPolicy.keys || item.key in AdCleanupPolicy.keys ||
+        item.kind != SettingsSchema.Kind.ACTION_VISIBILITY && (item.key in PlayerControlPolicy.keys || item.key in AdCleanupPolicy.keys ||
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
-        item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer
+        item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer)
     fun copyScope(source: PlayerControlPolicy.Scope, selected: (String) -> Boolean): Map<String, Boolean> {
-        val values = PlayerControlPolicy.options.filter { it.scope == source }.associate { it.item to selected(it.key) }
+        val values = PlayerControlPolicy.options.filter { it.scope == source && it.item != PlayerControlPolicy.Item.MALL_NAV }.associate { it.item to selected(it.key) }
         return PlayerControlPolicy.options.filter { it.scope != source && it.item in values }
             .associate { it.key to values.getValue(it.item) }
     }

@@ -132,7 +132,7 @@ internal object PlayerControlCleaner {
         return null
     }
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
-             bottomMask: (View) -> Boolean) {
+             bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false }) {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         val scope = when (activity?.javaClass?.name) { MAIN -> Scope.HOME; SERIES -> Scope.SERIES; else -> null }
         val chosen = selection.filter { it.scope == scope }.map { it.item }.toSet()
@@ -254,10 +254,12 @@ internal object PlayerControlCleaner {
                 add(uniqueLabel(nav,setOf("消息红点","未读消息红点")),Item.RED_DOT)
             }
         }
+        // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
+        targets.keys.filter(legacyOwns).toList().forEach { targets.remove(it) }
         val stale = saved.keys.filter { it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
-            if (v.visibility == View.GONE) setVisibility(v,old.visibility)
+            if (v.visibility == View.GONE && !legacyOwns(v)) setVisibility(v,old.visibility)
         }
         for ((v,item) in targets) {
             if (v.visibility == View.VISIBLE) {

@@ -56,7 +56,20 @@ internal class SettingsSurface(
             addAll(favorites.getStringSet("keys", emptySet()).orEmpty())
         }
     }
-    private fun enabled(key: String) = prefs.getBoolean(key, SettingsCatalog.definition(key).defaultEnabled)
+    private fun rawEnabled(key:String)=prefs.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
+    private fun enabled(key: String): Boolean = when(key) {
+        com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(::rawEnabled)
+        com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
+        com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),
+        com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES) -> rawEnabled(key) || rawEnabled("progress_off")
+        else -> rawEnabled(key)
+    }
+    private fun switchValues(key:String,value:Boolean):Map<String,Any> =
+        if(key in PlayerControlPolicy.Scope.entries.map(com.yagay.xhongguo.SettingsConsolidation::progressKey))
+            com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled("progress_off"))
+        else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
+    private fun actionMode(key:String)=com.yagay.xhongguo.SettingsConsolidation.mode(rawEnabled(key),
+        rawEnabled(com.yagay.xhongguo.SettingsConsolidation.pairs.getValue(key)))
     private fun int(key: String, fallback: Int = 0) = prefs.getInt(key, fallback)
     private var availability = FeatureAvailabilityRegistry.forUi(activity)
     private fun state(key: String) = availability[FeatureAvailabilityPolicy.key(key)]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
@@ -65,7 +78,7 @@ internal class SettingsSurface(
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
             (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
-    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.items.any { it.page == target }
+    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
     private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
             Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
@@ -89,7 +102,7 @@ internal class SettingsSurface(
         com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys)
         availability = FeatureAvailabilityRegistry.forUi(activity)
         val nextTheme = UiTheme(activity,prefs)
-        val keys = SettingsSchema.items.map { it.key }.toSet()
+        val keys = SettingsSchema.visibleItems.map { it.key }.toSet()
         val styleChanged = nextTheme.mode != theme.mode || nextTheme.compact != theme.compact ||
             nextTheme.accent != theme.accent || nextTheme.dark != theme.dark
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
@@ -101,15 +114,16 @@ internal class SettingsSurface(
         } else refreshBindings()
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
-        val item = SettingsSchema.items.firstOrNull { it.key == key }
+        val primary=key?.let(com.yagay.xhongguo.SettingsConsolidation::primary)
+        val item = SettingsSchema.visibleItems.firstOrNull { it.key == primary }
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
-        val group = item?.let { value -> SettingsGroups.groups(target,accordion.scope,SettingsSchema.items)
+        val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
             .firstOrNull { g -> g.items.any { it.key == value.key } }?.id }
-        accordion.open(target, group)
+        accordion.open(item?.page ?: target, group)
         val wasSearching = searching
         searching = false
         if (wasSearching || !::content.isInitialized) render() else renderTree(false)
-        focusRow(key?.let(rows::get) ?: pageRows[target], key != null)
+        focusRow(primary?.let(rows::get) ?: pageRows[item?.page ?: target], key != null)
         if (target == SettingsCatalog.Page.HOME && key == null) scroll.scrollTo(0,0)
     }
     private fun revealRow(row: View?) {
@@ -176,7 +190,7 @@ internal class SettingsSurface(
         val oldContent = content
         val previousY = scroll.scrollY
         rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear()
-        boundKeys = SettingsSchema.items.map { it.key }.toSet()
+        boundKeys = SettingsSchema.visibleItems.map { it.key }.toSet()
         content = theme.column().apply {
             setBackgroundColor(theme.page)
             setPadding(theme.dp(16),theme.dp(4),theme.dp(16),theme.dp(24))
@@ -230,7 +244,7 @@ internal class SettingsSurface(
         content.addView(overview, LinearLayout.LayoutParams(-1, -2))
         title(content, "常用功能")
         val common = group(content)
-        SettingsSchema.items.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key)) }
+        SettingsSchema.visibleItems.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key)) }
             .distinctBy { it.key }.forEach { addItem(common, it, false) }
         entry(common, "管理常用功能", "选择固定在首页的功能", "›") { chooseFavorites() }
         val note = statusNote()
@@ -268,7 +282,7 @@ internal class SettingsSurface(
             row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             val total = theme.label("",12,theme.secondary)
             row.addView(total)
-            bindings.add { total.text = countLabel(SettingsSchema.items.filter { it.page == category }) }
+            bindings.add { total.text = countLabel(SettingsSchema.visibleItems.filter { it.page == category }) }
             row.addView(theme.label(if (expanded) "⌃" else "⌄",20,theme.secondary,true).apply { setPadding(theme.dp(8),0,0,0) })
             row.contentDescription = category.title + if (expanded) "，已展开" else "，已收起"
             container.addView(row); pageRows[category] = row
@@ -290,11 +304,11 @@ internal class SettingsSurface(
         }
     }
     private fun countLabel(items: List<SettingsSchema.Item>): String {
-        val switches = items.filter { it.kind == SettingsSchema.Kind.SWITCH }
-        return if (switches.isEmpty()) "${items.size} 项" else "${switches.count { enabled(it.key) }}/${switches.size}"
+        val switches = items.filter { it.kind == SettingsSchema.Kind.SWITCH || it.kind == SettingsSchema.Kind.ACTION_VISIBILITY }
+        return if (switches.isEmpty()) "${items.size} 项" else "${switches.count { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY) actionMode(it.key)!=0 else enabled(it.key) }}/${switches.size}"
     }
     private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
-        val list = SettingsSchema.items.filter { it.page == category }
+        val list = SettingsSchema.visibleItems.filter { it.page == category }
         list.filter(SettingsGroups::direct).forEach { addItem(parent,it) }
         if (category == SettingsCatalog.Page.CONTROLS) {
             val tabs = theme.row().apply { setPadding(0,theme.dp(6),0,theme.dp(6)) }
@@ -314,7 +328,18 @@ internal class SettingsSurface(
                     .setMessage("覆盖" + destination.title + "中共有控件的选择；其他控件和总开关不变。")
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.show()
             })
-            parent.addView(theme.label("原有整组清屏、选集隐藏及全局进度条优先；独立配置会保留。",12,theme.secondary))
+            parent.addView(theme.label("快捷预设 · 保留原生兼容规则，不再禁用其他独立设置",12,theme.secondary))
+            for ((label,id) in listOf("一键清屏" to "clear","仅保留播放控件" to "playback","隐藏所有进度条" to "progress","恢复默认显示" to "reset")) {
+                parent.addView(theme.action(label) {
+                    AlertDialog.Builder(theme.dialogContext()).setTitle(label)
+                        .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的相关配置" else "将修改当前播放页面的控件预设及相关兼容规则")
+                        .setNegativeButton("取消",null).setPositiveButton("应用") { _,_ ->
+                            val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope)
+                                .filter { (key,value) -> value!=true || allowed(key) }
+                            set(changes)
+                        }.show()
+                })
+            }
         }
         for (g in SettingsGroups.groups(category,accordion.scope,list)) {
             val expanded = accordion.group == g.id
@@ -342,7 +367,7 @@ internal class SettingsSurface(
                     val actions = theme.row()
                     fun bulk(label: String, value: (SettingsSchema.Item) -> Boolean) {
                         val action = theme.action(label) {
-                            val changes = selectable.filter { allowed(it.key) && dependencyReady(it) }.associate { it.key to value(it) }
+                            val changes = selectable.filter { allowed(it.key) && dependencyReady(it) }.flatMap { switchValues(it.key,value(it)).entries }.associate { it.key to it.value }
                             if (changes.isNotEmpty()) set(changes)
                         }
                         actions.addView(action,LinearLayout.LayoutParams(0,-2,1f))
@@ -354,7 +379,7 @@ internal class SettingsSurface(
                 g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
             }
         }
-        entry(parent,"重置本分类","仅恢复此分类默认值","›") { confirmReset(list,"重置本分类") }
+        entry(parent,"重置本分类","仅恢复此分类默认值","›") { confirmReset(SettingsSchema.items.filter { it.page == category },"重置本分类") }
     }
     fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = "恢复默认设置") {
         AlertDialog.Builder(theme.dialogContext()).setTitle(heading)
@@ -364,7 +389,7 @@ internal class SettingsSurface(
             }.show()
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key) && allowed(it.key) }
+        val options = SettingsSchema.visibleItems.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key) && allowed(it.key) }
         val draft = options.map { it.key in pinned }.toBooleanArray()
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
@@ -375,11 +400,10 @@ internal class SettingsSurface(
     }
     private fun description(item: SettingsSchema.Item): String {
         val status = availability[FeatureAvailabilityPolicy.key(item.key)]
-        val conflict = item.key in PlayerControlPolicy.keys && listOf("control_hide","player_bar","progress_off").any(::enabled)
         return listOf(item.summary,item.note,
             if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
             if (!dependencyReady(item)) "需开启上级功能；原设置保留" else "",
-            if (conflict) "原有清屏优先，当前选择暂不执行" else "",
+
             when (status?.state) {
                 FeatureAvailabilityPolicy.State.UNSUPPORTED -> status.reason
                 FeatureAvailabilityPolicy.State.PARTIAL -> "部分适配 · 实际效果待验证"
@@ -390,6 +414,9 @@ internal class SettingsSurface(
     private fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
         SettingsSchema.Kind.MODE -> arrayOf("关闭","持续播放","小窗播放")[mode()]
         SettingsSchema.Kind.SPEED -> "${prefs.getFloat(item.key,1f)}×"
+        SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","隐藏数字","全部隐藏")[actionMode(item.key)]
+        SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${prefs.getFloat("default_speed_value",1f)}×" else "关闭"
+        SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
         SettingsSchema.Kind.DELAY -> "${ModuleSettingsStore.externalResumeDelay(prefs)/1000.0} 秒"
         SettingsSchema.Kind.THEME -> arrayOf("跟随系统","浅色","深色","纯黑")[int(item.key).coerceIn(0,3)]
         SettingsSchema.Kind.DENSITY -> arrayOf("标准","紧凑")[int(item.key).coerceIn(0,1)]
@@ -425,7 +452,7 @@ internal class SettingsSurface(
             button.setOnCheckedChangeListener { _, checked ->
                 if (!updating && allowed(item.key) && dependencyReady(item)) {
                     if (searching) recordQuery(query)
-                    set(mapOf(item.key to checked))
+                    set(switchValues(item.key,checked))
                 }
             }
             row.setOnClickListener { if (button.isEnabled) button.isChecked=!button.isChecked }
@@ -470,6 +497,17 @@ internal class SettingsSurface(
     }
     private fun edit(item: SettingsSchema.Item) {
         when (item.kind) {
+            SettingsSchema.Kind.ACTION_VISIBILITY -> choices(item.title,arrayOf("正常显示","仅隐藏数字","全部隐藏"),actionMode(item.key)) { i ->
+                set(com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,i))
+            }
+            SettingsSchema.Kind.SPEED_MODE -> {
+                val options=SettingsSchema.speedOptions
+                val selected=if(!rawEnabled("default_speed"))0 else 1+(options.indices.minByOrNull { kotlin.math.abs(options[it]-prefs.getFloat("default_speed_value",1f)) } ?: 1)
+                choices(item.title,arrayOf("关闭")+options.map { "${it}×" }.toTypedArray(),selected) { i ->
+                    set(if(i==0)mapOf("default_speed" to false) else mapOf("default_speed" to true,"default_speed_value" to options[i-1]))
+                }
+            }
+            SettingsSchema.Kind.DOWNLOAD_MODE -> editLimits(true)
             SettingsSchema.Kind.MODE -> choices(item.title, arrayOf("关闭", "持续播放（无小窗）", "小窗播放"), mode()) { i ->
                 set(mapOf("in_app_continuous_playback" to (i == 1), "in_app_mini_player" to (i == 2)))
             }
@@ -490,8 +528,10 @@ internal class SettingsSurface(
             else -> Unit
         }
     }
-    private fun editLimits() {
+    private fun editLimits(combined:Boolean=false) {
         val box = theme.column().apply { setPadding(theme.dp(20), 0, theme.dp(20), 0) }
+        val active=CheckBox(theme.dialogContext()).apply { text="启用自定义下载限制"; isChecked=rawEnabled("download_limit_unlimit") }
+        if(combined)box.addView(active)
         val fields = listOf("单日最大下载集数", "单日最大下载剧数", "总缓存剧数上限").mapIndexed { i, name ->
             box.addView(theme.label(name))
             EditText(theme.dialogContext()).apply {
@@ -506,7 +546,7 @@ internal class SettingsSurface(
             val values = fields.map { it.text.toString().toIntOrNull() }
             if (values.any { it == null || it !in 1..999_999_999 }) {
                 fields.forEachIndexed { i, field -> if (values[i] == null || values[i] !in 1..999_999_999) field.error = "请输入有效整数" }
-            } else if (set(SettingsSchema.limitKeys.mapIndexed { i, key -> key to values[i]!! }.toMap())) {
+            } else if (set(SettingsSchema.limitKeys.mapIndexed { i, key -> key to values[i]!! }.toMap() + if(combined)mapOf("download_limit_unlimit" to active.isChecked) else emptyMap<String,Any>())) {
                 dialog.dismiss()
                 Toast.makeText(activity, "请重新启动红果使下载进程读取新设置", Toast.LENGTH_LONG).show()
             }
