@@ -13,7 +13,7 @@ import android.os.Bundle
 object ModuleSettingsStore {
     const val PREF_FILE = "lspilot_kejiyu"
     val URI: Uri = Uri.parse("content://com.yagay.xhongguo.settings/config")
-    val BOOLEANS = setOf(
+    private val baseBooleans = setOf(
         "master_on", "status_bar", "control_hide", "player_bar", "ad_block",
         "pull_refresh", "top_zone", "nav_bar_off", "progress_off",
         "restore_controls_pause", "vip_unlock", "vip_icon", "max_quality",
@@ -25,6 +25,7 @@ object ModuleSettingsStore {
         "mine_hide_benefits", "mine_hide_orders", "mine_hide_messages", "mine_hide_games", "mine_hide_following", "mine_hide_creator", "mine_hide_wallet", "mine_hide_membership", "mine_hide_game_center",
         "auto_hide_unsupported", "show_unsupported", "show_experimental"
     )
+    val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys
     // Same default for module UI, target Hook and diagnostic export.
     fun defaultBoolean(key: String): Boolean = SettingsCatalog.definition(key).defaultEnabled
 
@@ -133,6 +134,7 @@ object ModuleSettingsStore {
             ctx.contentResolver.call(URI, "snapshot", null, null)
         } catch (_: Throwable) { null } ?: return false
         if (!data.getBoolean("_configured", false)) return false
+        MineMenuPolicy.remember(data.keySet())
         val values = local.all
         val edit = local.edit()
         var dirty = false
@@ -173,7 +175,23 @@ class ModuleSettingsProvider : ContentProvider() {
         val ctx = context ?: return Bundle()
         enforceTrustedCaller(ctx)
         val prefs = ModuleSettingsStore.prefs(ctx)
+        MineMenuPolicy.remember(prefs.all.keys)
         return when (method) {
+            "mine_drawer_discovery" -> {
+                val labels = extras?.getStringArrayList("labels").orEmpty().take(200)
+                val keys = labels.map(MineMenuPolicy::dynamicKey).filter(MineMenuPolicy::isDynamicKey)
+                    .filter { it.removePrefix("mine_drawer_item:") !in MineMenuPolicy.legacyDrawer.values }
+                    .distinct().filterNot(prefs::contains)
+                    .take((500 - prefs.all.keys.count(MineMenuPolicy::isDynamicKey)).coerceAtLeast(0))
+                val editor = prefs.edit()
+                keys.forEach { editor.putBoolean(it, false) }
+                val ok = keys.isEmpty() || editor.commit()
+                if (ok && keys.isNotEmpty()) {
+                    MineMenuPolicy.remember(prefs.all.keys)
+                    ModuleSettingsStore.notifyChanged(ctx)
+                }
+                Bundle().apply { putBoolean("ok", ok) }
+            }
             "snapshot" -> Bundle().apply {
                 putBoolean("_configured", prefs.all.isNotEmpty())
                 ModuleSettingsStore.BOOLEANS.forEach {

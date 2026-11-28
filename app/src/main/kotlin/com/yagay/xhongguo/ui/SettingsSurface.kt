@@ -53,7 +53,7 @@ internal class SettingsSurface(
     private fun enabled(key: String) = prefs.getBoolean(key, SettingsCatalog.definition(key).defaultEnabled)
     private fun int(key: String, fallback: Int = 0) = prefs.getInt(key, fallback)
     private var availability = FeatureAvailabilityRegistry.forUi(activity)
-    private fun state(key: String) = availability[key]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
+    private fun state(key: String) = availability[FeatureAvailabilityPolicy.key(key)]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
     private fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
     private fun listed(key: String): Boolean {
         if (key in FeatureAvailabilityPolicy.experimental && allowed(key) &&
@@ -81,8 +81,9 @@ internal class SettingsSurface(
         if (rebuild) refresh()
         return true
     }
-    init { render() }
+    init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
     fun refresh() {
+        com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys)
         availability = FeatureAvailabilityRegistry.forUi(activity)
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
         if (searching) searchRefresh?.invoke() ?: renderSearch(query)

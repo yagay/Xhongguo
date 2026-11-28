@@ -10,11 +10,20 @@ class MineMenuPolicyTest {
         assertTrue(MineMenuPolicy.confirmedDrawer(setOf("设置", "我的下载", "创作者中心")))
         assertTrue(MineMenuPolicy.confirmedDrawer(setOf("设置", "我的下载", "用户反馈")))
     }
-    @Test fun protectedMenuItemsNeverSelected() {
-        assertTrue(MineMenuPolicy.protectedDrawer.intersect(MineMenuPolicy.drawer.values.toSet()).isEmpty())
+    @Test fun formerlyProtectedItemsAreAvailable() {
+        assertTrue(MineMenuPolicy.protectedDrawer.all { it in MineMenuPolicy.drawer.values })
         assertEquals("创作者中心", MineMenuPolicy.drawerLabel("创作 中心"))
         assertFalse(MineMenuPolicy.confirmedShortcuts(setOf("订单")))
         assertTrue(MineMenuPolicy.confirmedShortcuts(setOf("订单", "游戏")))
+    }
+    @Test fun discoveredItemsAreOptIn() {
+        val key = MineMenuPolicy.dynamicKey("新增入口")
+        try {
+            MineMenuPolicy.remember(listOf(key))
+            assertEquals("新增入口", MineMenuPolicy.drawer[key])
+            assertFalse(SettingsCatalog.definition(key).defaultEnabled)
+            assertEquals("hide_mine_drawer", FeatureAvailabilityPolicy.key(key))
+        } finally { MineMenuPolicy.remember(emptyList()) }
     }
     @Test fun bothGroupsIndependentAndDefaultsOn() {
         for (key in MineMenuPolicy.shortcuts.keys) {
@@ -23,7 +32,7 @@ class MineMenuPolicyTest {
         }
         for (key in MineMenuPolicy.drawer.keys) {
             assertEquals(listOf("hide_mine_drawer"), SettingsCatalog.definition(key).parentKeys)
-            assertTrue(SettingsCatalog.definition(key).defaultEnabled)
+            assertEquals(key in MineMenuPolicy.legacyDrawer, SettingsCatalog.definition(key).defaultEnabled)
         }
     }
 }

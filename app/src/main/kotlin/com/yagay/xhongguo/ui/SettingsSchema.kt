@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.ui
 
 import com.yagay.xhongguo.SettingsCatalog
+import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.ModuleSettingsStore
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
@@ -11,7 +12,7 @@ internal object SettingsSchema {
         val page get() = SettingsCatalog.page(key)
         val parents get() = SettingsCatalog.definition(key).parentKeys
     }
-    val items = listOf(
+    private val baseItems = listOf(
         Item("master_on", "模块总开关", "控制模块功能", "常用"),
         Item("system_media_playback", "系统媒体后台播放", "通过系统媒体卡片控制原播放器", "后台播放", note = "实验功能 · 原生生命周期可能限制播放"),
         Item("app_playback_mode", "应用内播放模式", "持续播放或小窗", "应用内播放", Kind.MODE, "小窗 后台 保活"),
@@ -61,6 +62,12 @@ internal object SettingsSchema {
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
+    val items: List<Item> get() = baseItems.flatMap { item ->
+        if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
+            .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->
+                Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
+            } else listOf(item)
+    }
     val speedOptions = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
     val limitKeys = listOf("download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {

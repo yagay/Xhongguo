@@ -21,7 +21,25 @@ internal object NativeMineMenu {
         private set
     private var lastDrawer = ""
     private var lastShortcuts = ""
-    fun configure(shortcutSelection: Set<String>, drawerSelection: Set<String>) {
+    @Volatile private var context: android.content.Context? = null
+    private var reportedLabels = emptySet<String>()
+    internal fun discover(labels: Set<String>) {
+        val ctx = context ?: return
+        val clean = labels.filter { MineMenuPolicy.isDynamicKey(MineMenuPolicy.dynamicKey(it)) }.toSet()
+        synchronized(this) {
+            if (reportedLabels.containsAll(clean)) return
+            val ok = runCatching {
+                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI, "mine_drawer_discovery", null,
+                    android.os.Bundle().apply { putStringArrayList("labels", ArrayList(clean)) })?.getBoolean("ok") == true
+            }.getOrDefault(false)
+            if (ok) {
+                reportedLabels = reportedLabels + clean
+                LogUtil.info("我的页面精简: 已识别右侧菜单 " + clean.sorted().joinToString(","))
+            }
+        }
+    }
+    fun configure(shortcutSelection: Set<String>, drawerSelection: Set<String>, ctx: android.content.Context) {
+        context = ctx
         shortcuts = shortcutSelection.toSet()
         drawer = drawerSelection.toSet()
     }
@@ -84,6 +102,7 @@ internal object NativeMineMenu {
                         try {
                             val list = original as? List<*> ?: return@Hooker original
                             if (list.any { it == null || it.javaClass != model }) return@Hooker original
+                            discover(list.mapNotNull { item -> MineMenuPolicy.drawerLabel(title.get(item) as? String).ifBlank { ids[typeId.get(item) as? Int].orEmpty() }.takeIf { it.isNotBlank() } }.toSet())
                             val selected = drawer
                             val removed = ArrayList<String>()
                             val filtered = list.filter { item ->
@@ -92,8 +111,7 @@ internal object NativeMineMenu {
                                 // Exact known label, or verified enum with no display label.
                                 // An explicit protected/unknown label is never replaced by an ID guess.
                                 val label = if (text.isBlank()) typed else text
-                                val drop = label != null && label in selected && label in MineMenuPolicy.drawer.values &&
-                                    text !in MineMenuPolicy.protectedDrawer
+                                val drop = label != null && label in selected
                                 if (drop) removed.add(label!!)
                                 !drop
                             }

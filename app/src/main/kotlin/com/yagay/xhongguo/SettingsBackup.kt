@@ -49,22 +49,22 @@ internal object SettingsBackup {
         require(json.optInt("schema") == 1) { "不支持的备份版本" }
         val values = json.getJSONObject("settings")
         val result = linkedMapOf<String, Any>()
-        val allowed = ModuleSettingsStore.BOOLEANS + ModuleSettingsStore.INTS + ModuleSettingsStore.FLOATS
+        val allowed = ModuleSettingsStore.BOOLEANS + ModuleSettingsStore.INTS + ModuleSettingsStore.FLOATS + values.keys().asSequence().filter(MineMenuPolicy::isDynamicKey).take(500).toList()
         for (key in allowed) {
             if (!values.has(key)) continue
             val value = values.get(key)
-            when (key) {
-                in ModuleSettingsStore.BOOLEANS -> {
+            when {
+                key in ModuleSettingsStore.BOOLEANS || MineMenuPolicy.isDynamicKey(key) -> {
                     require(value is Boolean) { "无效开关: $key" }
                     result[key] = value
                 }
-                in ModuleSettingsStore.INTS -> {
+                key in ModuleSettingsStore.INTS -> {
                     require(value is Number) { "无效数值: $key" }
                     val n = value.toInt()
                     require(value.toDouble() == n.toDouble() && ModuleSettingsStore.validInt(key, n)) { "数值超出范围: $key" }
                     result[key] = n
                 }
-                in ModuleSettingsStore.FLOATS -> {
+                key in ModuleSettingsStore.FLOATS -> {
                     require(value is Number && value.toFloat().isFinite() &&
                         value.toFloat() in 0.75f..3f) { "无效倍速" }
                     result[key] = value.toFloat()
