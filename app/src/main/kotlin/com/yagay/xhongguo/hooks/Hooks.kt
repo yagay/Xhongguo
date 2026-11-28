@@ -3880,7 +3880,6 @@ object Hooks {
 
     private fun observeVideoLongPress(ev: android.view.MotionEvent?, act: Activity?) {
         val activity = act ?: return
-        if (gPkg == TargetNames.CN_PACKAGE && gTargetVersionName == NativeHookContract.APK_VERSION) return
         if (!gVideoLongPressSettingsOn || ev == null || !isLikelyVideoScreen(activity)) return
 
         // A full-series Activity can override dispatchTouchEvent and call super.
@@ -3935,8 +3934,7 @@ object Hooks {
     }
 
     private fun isInLongPressMenuWindow(): Boolean {
-        // Audited Compose menu uses native data insertion only; no view overlays.
-        if (gPkg == TargetNames.CN_PACKAGE && gTargetVersionName == NativeHookContract.APK_VERSION) return false
+        // Native data insertion is preferred; a verified vertical popup is the only fallback.
         if (!gVideoLongPressSettingsOn || !isLikelyVideoScreen(gCurrentActivity)) return false
         val owner = gVideoLongPressOwner?.get() ?: return false
         if (owner !== gCurrentActivity || owner.isFinishing) return false
@@ -4049,6 +4047,7 @@ object Hooks {
         root: View?, dismissMenu: () -> Unit = {},
     ): Boolean {
         if (root == null || !isInLongPressMenuWindow()) return false
+        if (VideoMenuCleaner.hasNativeEntrySince(gVideoPressDownAt)) return false
         val act = gCurrentActivity ?: return false
         if (containsVideoMenuEntry(root)) return true
         var best: LinearLayout? = null
@@ -4091,11 +4090,18 @@ object Hooks {
         preferredRoot: View? = null, dismissMenu: () -> Unit = {},
     ) {
         if (!isInLongPressMenuWindow()) return
-        for (delay in longArrayOf(0L, 70L, 190L, 420L, 760L)) {
+        val audited = gPkg == TargetNames.CN_PACKAGE && gTargetVersionName == NativeHookContract.APK_VERSION
+        // On the audited build never scan arbitrary activity windows or create overlays.
+        // Only an actual Dialog/PopupWindow root can provide a legacy vertical menu.
+        if (audited && preferredRoot == null) return
+        val delays = if (audited) longArrayOf(190L, 420L, 760L) else longArrayOf(0L, 70L, 190L, 420L, 760L)
+        for (delay in delays) {
             mainHandler.postDelayed({
                 if (!isInLongPressMenuWindow()) return@postDelayed
+                if (VideoMenuCleaner.hasNativeEntrySince(gVideoPressDownAt)) return@postDelayed
                 if (preferredRoot != null &&
                     injectLongPressMenuRoot(preferredRoot, dismissMenu)) return@postDelayed
+                if (audited) return@postDelayed
                 for (root in collectAllWindows()) {
                     if (injectLongPressMenuRoot(root, dismissMenu)) break
                 }
