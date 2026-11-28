@@ -17,7 +17,10 @@ class SettingsSchemaTest {
     @Test fun playerControlsHaveUniqueKeysAndIndependentDefaults() {
         val options = PlayerControlPolicy.options
         assertEquals(options.size, PlayerControlPolicy.keys.size)
-        assertEquals(31, options.count { it.scope == PlayerControlPolicy.Scope.HOME })
+        assertEquals(32, options.count { it.scope == PlayerControlPolicy.Scope.HOME })
+        val speed = options.filter { it.item == PlayerControlPolicy.Item.SPEED_ENTRY }
+        assertEquals(PlayerControlPolicy.Scope.entries.toSet(), speed.map { it.scope }.toSet())
+        assertTrue(speed.all { !SettingsCatalog.definition(it.key).defaultEnabled })
         val keys = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.CONTROLS }.map { it.key }
         assertTrue(keys.containsAll(PlayerControlPolicy.keys))
         assertTrue(keys.containsAll(listOf("control_hide","player_bar","progress_off","restore_controls_pause")))

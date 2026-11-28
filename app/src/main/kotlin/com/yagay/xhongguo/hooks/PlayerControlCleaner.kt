@@ -25,6 +25,7 @@ internal object PlayerControlCleaner {
     private const val LIKE = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot"
     private const val COMMENT = "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView"
     private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
+    private const val SPEED_ENTRY = "com.dragon.read.component.shortvideo.impl.catalogview.SpeedEntryTextView"
     private const val PUBLISH_DANMAKU = "com.dragon.read.component.shortvideo.danmaku.PublishDanmakuEntranceView"
     private const val INFO_PANEL = "com.dragon.read.component.shortvideo.impl.infopanel.ShortSeriesInfoPanelV2"
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
@@ -134,9 +135,18 @@ internal object PlayerControlCleaner {
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
         val infoPanels = nodes.filter { type(it, INFO_PANEL) }
-        if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown }) { restore(); return }
+        val speedEntries = nodes.filter { type(it, SPEED_ENTRY) }
+        if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
+            speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) }) { restore(); return }
         val targets = LinkedHashMap<View, Item>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
+        for (speed in speedEntries) {
+            // Only collapse a dedicated single-child FrameLayout wrapper, never
+            // the entire action bar or a container with other controls.
+            val wrapper = speed.parent as? android.widget.FrameLayout
+            val target = if (wrapper != null && wrapper.childCount == 1 && wrapper.getChildAt(0) === speed) wrapper else speed
+            add(target, Item.SPEED_ENTRY)
+        }
         for (right in rights) {
             val sub = children(right)
             for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
