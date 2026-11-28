@@ -25,6 +25,8 @@ internal object PlayerControlCleaner {
     private const val LIKE = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot"
     private const val COMMENT = "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView"
     private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
+    private const val PUBLISH_DANMAKU = "com.dragon.read.component.shortvideo.danmaku.PublishDanmakuEntranceView"
+    private const val INFO_PANEL = "com.dragon.read.component.shortvideo.impl.infopanel.ShortSeriesInfoPanelV2"
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
@@ -131,7 +133,8 @@ internal object PlayerControlCleaner {
         val headers = nodes.filter { type(it, HEADER) }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
-        if (rights.none { it.isShown } && headers.none { it.isShown }) { restore(); return }
+        val infoPanels = nodes.filter { type(it, INFO_PANEL) }
+        if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown }) { restore(); return }
         val targets = LinkedHashMap<View, Item>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
         for (right in rights) {
@@ -183,7 +186,9 @@ internal object PlayerControlCleaner {
             if (progress(v)) add(v, Item.PROGRESS)
             if (bottomMask(v)) add(v, Item.BOTTOM_MASK)
             // Strict semantic markers only. No generic ImageView/gradient matching.
-            if (matches(v,"弹幕","关闭弹幕","开启弹幕","弹幕开关")) add(v,Item.DANMAKU)
+            // Native publish entry is an image-based custom View; it has no reliable label.
+            // Hide the entire entry, not its icon or the separate danmaku renderer/switch.
+            if (type(v, PUBLISH_DANMAKU)) add(v, Item.DANMAKU)
             if (v is ImageView && desc(v) in setOf("暂停播放图标","播放提示图标")) add(v,Item.PAUSE_ICON)
             if (desc(v) == "顶部渐变遮罩") add(v,Item.TOP_MASK)
             if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)

@@ -25,7 +25,7 @@ internal object PlayerControlPolicy {
         EPISODE("集数信息", "视频信息", true, true),
         DESCRIPTION("剧情介绍", "视频信息", true, true),
         EXPAND("展开按钮", "视频信息", true, true),
-        DANMAKU("弹幕按钮", "播放控件", true, true),
+        DANMAKU("发弹幕按钮", "播放控件", true, true),
         PAUSE_ICON("暂停播放图标", "播放控件", true, true),
         FULL_SERIES("全集入口", "播放控件", true, false),
         PROGRESS("视频进度条", "播放控件", true, true),
@@ -47,6 +47,7 @@ internal object PlayerControlPolicy {
     fun selected(read: (String) -> Boolean): Set<Option> =
         if (read(MASTER)) options.filter { read(it.key) }.toSet() else emptySet()
     fun description(item: Item): String = when (item) {
+        Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
         Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "仅隐藏独立原生数字控件；Compose 合并渲染时不强拆"
         Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "仅在原生信息区匹配明确文字或模型字段；同一文本合并时保留"
         Item.TOP_MASK, Item.BOTTOM_MASK, Item.PAUSE_ICON, Item.RED_DOT -> "仅识别明确的原生标识；当前客户端效果待验证"

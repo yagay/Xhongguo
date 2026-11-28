@@ -171,6 +171,15 @@
     ],
     "Lcom/dragon/read/component/biz/impl/bookmall/utils/b;": [
       "b(Ljava/util/List;)Ljava/util/List;"
+    ],
+    "Lcom/dragon/read/component/shortvideo/danmaku/PublishDanmakuEntranceView;": [
+      "L1()V",
+      "S1(ZZ)V",
+      "onAttachedToWindow()V"
+    ],
+    "Lcom/dragon/read/component/shortvideo/impl/infopanel/ShortSeriesInfoPanelV2;": [
+      "n()V",
+      "t(Lcom/dragon/read/pages/video/b;)V"
     ]
   },
   "fields": {
