@@ -5,18 +5,18 @@ import android.widget.LinearLayout
 import com.yagay.xhongguo.FeatureAvailabilityPolicy.State
 
 /** Shared dashboard primitives; intentionally no host-specific resource lookups. */
-internal class DashboardCards(val theme: UiTheme, private val parent: LinearLayout) {
+internal class DashboardCards(val theme: UiTheme, private val hostContainer: LinearLayout) {
     private val t get() = theme
     private val ctx get() = t.context
-    fun heading(text: String) { parent.addView(t.sectionTitle(text)) }
+    fun heading(text: String) { hostContainer.addView(t.sectionTitle(text)) }
     fun card(): LinearLayout = t.column().apply {
         background = t.card(); clipToOutline = true
-        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(8) })
+        hostContainer.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(8) })
     }
     fun hero(): LinearLayout = t.column().apply {
         background = t.hero()
         setPadding(t.dp(18), t.dp(18), t.dp(18), t.dp(18))
-        parent.addView(this, LinearLayout.LayoutParams(-1, -2))
+        hostContainer.addView(this, LinearLayout.LayoutParams(-1, -2))
     }
     fun clientHeader(group: LinearLayout, name: String, status: String, tint: Int) {
         val row = t.row().apply {
@@ -55,7 +55,7 @@ internal class DashboardCards(val theme: UiTheme, private val parent: LinearLayo
         val row = t.row()
         row.addView(t.button(left, primary, leftAction), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = t.dp(5) })
         row.addView(t.button(right, false, rightAction), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = t.dp(5) })
-        parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(10) })
+        hostContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(10) })
     }
     fun counts(group: LinearLayout, counts: Map<State, Int>) {
         // Two columns keep four states readable even with increased font size.
