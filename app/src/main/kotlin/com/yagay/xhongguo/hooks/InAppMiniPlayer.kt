@@ -32,9 +32,10 @@ internal object InAppMiniPlayer {
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     private data class Session(
         val activity: Activity, val source: View,
-        val originalParent: ViewGroup, val originalIndex: Int,
-        val originalLayoutParams: ViewGroup.LayoutParams,
+        val originalParent: ViewGroup?, val originalIndex: Int,
+        val originalLayoutParams: ViewGroup.LayoutParams?,
         val overlay: FrameLayout, val engine: Any,
+        val transferred: Boolean = false,
         var display: Activity? = null,
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
         var returnRequested: Boolean = false,
@@ -92,6 +93,7 @@ internal object InAppMiniPlayer {
     fun onEngineCommand(engine: Any?, action: String, activity: Activity?) {
         if (!enabled || engine == null) return
         val current = session
+        if (current?.transferred == true || NativeSeriesMiniBridge.ownsEngine(engine)) return
         if (action == "play") {
             if (current == null) {
                 // Play can be dispatched during the Splash-to-player handoff.
@@ -137,7 +139,7 @@ internal object InAppMiniPlayer {
     }
 
     fun canDock(activity: Activity): Boolean {
-        if (!enabled || !onMain() || !isAlive(activity) ||
+        if (!enabled || NativeSeriesMiniBridge.busy() || !onMain() || !isAlive(activity) ||
             activity.javaClass.name !in setOf(MAIN, SERIES)) return false
         val confirmed = NativePlaybackSession.engine()
         if (confirmed != null && NativePlaybackSession.currentFor(activity) !== confirmed) return false
@@ -175,6 +177,7 @@ internal object InAppMiniPlayer {
     fun shouldKeepPlaying(controller: Any?): Boolean {
         if (AudioFocusCoordinator.blocksPauseProtection()) return false
         val s = session ?: return false
+        if (s.transferred) return false
         if (!enabled || !isAlive(s.activity) || manualCommand ||
             SystemMediaBridge.userTransportActive() ||
             SystemClock.uptimeMillis() > transitionUntil) return false
@@ -209,7 +212,7 @@ internal object InAppMiniPlayer {
     }
 
     fun hasWindow() = session != null
-    fun activeFor(activity: Activity) = session?.display === activity
+    fun activeFor(activity: Activity) = session?.let { !it.transferred && it.display === activity } == true
     fun ownerIs(activity: Activity) = session?.activity === activity
 
     fun hasVideoRenderer(root: View?, maxDepth: Int = 9): Boolean {
@@ -266,6 +269,55 @@ internal object InAppMiniPlayer {
         }
     }
 
+    /** Same controls and layout, but the native manager owns this renderer.
+     * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
+    fun mountTransferred(activity: Activity, engine: Any, bind: (FrameLayout) -> Boolean): Boolean {
+        if (!enabled || !onMain() || !isAlive(activity)) return false
+        val old = session
+        if (old?.transferred == true && old.display === activity && old.engine === engine &&
+            old.overlay.isAttachedToWindow) return true
+        if (old != null && !old.transferred) restore()
+        val root = content(activity) ?: return false
+        val source = FrameLayout(activity)
+        val overlay = FrameLayout(activity).apply {
+            tag = FLOAT_TAG
+            clipChildren = true
+            clipToOutline = true
+            background = shape(Color.BLACK, dp(activity, 16f).toFloat())
+            elevation = dp(activity, 22f).toFloat()
+            isClickable = true
+        }
+        val next = Session(activity, source, null, -1, null, overlay, engine, transferred = true,
+            display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false)
+        return try {
+            overlay.addView(source, FrameLayout.LayoutParams(-1,-1))
+            addControls(next)
+            root.addView(overlay, FrameLayout.LayoutParams(dp(activity,124f),dp(activity,220f),
+                Gravity.BOTTOM or Gravity.RIGHT))
+            if (!bind(source)) {
+                root.removeView(overlay)
+                false
+            } else {
+                session = next
+                if (old?.transferred == true) (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
+                overlay.bringToFront()
+                root.post { if (session === next) layout(next) }
+                LogUtil.incr("seriesMiniHostAttached")
+                true
+            }
+        } catch (e: Throwable) {
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+            LogUtil.error("剧集小窗挂载失败", e)
+            false
+        }
+    }
+    fun unmountTransferred() {
+        val old = session?.takeIf { it.transferred } ?: return
+        session = null
+        transitionUntil = 0L
+        transitionPause = false
+        (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
+    }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
     private fun bounds(s: Session, root: FrameLayout, w: Int, h: Int): Bounds {
         val a = s.display ?: s.activity
@@ -314,7 +366,7 @@ internal object InAppMiniPlayer {
     }
 
     fun beforePageChange(activity: Activity, intent: Intent?, host: () -> View?) {
-        if (!enabled || !onMain() || intent == null || !isAlive(activity)) return
+        if (!enabled || NativeSeriesMiniBridge.busy() || !onMain() || intent == null || !isAlive(activity)) return
         val target = intent.component ?: runCatching {
             intent.resolveActivity(activity.packageManager)
         }.getOrNull() ?: return
@@ -326,6 +378,7 @@ internal object InAppMiniPlayer {
     }
     fun onActivityResumed(activity: Activity) {
         val s = session ?: return
+        if (s.transferred) return
         if (!enabled || !isAlive(s.activity)) { restore(); return }
         if (activity.packageName != s.activity.packageName || activity.taskId != s.activity.taskId) return
         if (s.returnRequested && activity === s.activity) {
@@ -348,6 +401,10 @@ internal object InAppMiniPlayer {
     }
     fun onActivityClosed(activity: Activity) {
         val s = session ?: return
+        if (s.transferred) {
+            if (s.display === activity) unmountTransferred()
+            return
+        }
         if (s.activity === activity) {
             // Native owner is going away: no forced retention or release suppression.
             session = null
@@ -371,7 +428,7 @@ internal object InAppMiniPlayer {
     }
     private fun updatePlayButton(s: Session) {
         if (session !== s) return
-        val playing = isPlaying(s.engine) == true
+        val playing = if (s.transferred) NativeSeriesMiniBridge.playing() else isPlaying(s.engine) == true
         s.playButton?.text = if (playing) "Ⅱ" else "▶"
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
@@ -403,8 +460,17 @@ internal object InAppMiniPlayer {
         s.controls = listOf(expand, close, play)
         s.controls.forEach { it.visibility = View.GONE }
         expand.setOnClickListener { returnToVideo() }
-        close.setOnClickListener { command(s.engine, false); restore() }
+        close.setOnClickListener {
+            if (s.transferred) NativeSeriesMiniBridge.close("user-close")
+            else { command(s.engine, false); restore() }
+        }
         play.setOnClickListener {
+            if (s.transferred) {
+                NativeSeriesMiniBridge.togglePlayback()
+                main.postDelayed({ updatePlayButton(s) }, 160L)
+                showControls(s, true)
+                return@setOnClickListener
+            }
             val playRequested = isPlaying(s.engine) != true
             if (playRequested) {
                 if (AudioFocusCoordinator.userPlayAllowed()) command(s.engine, true)
@@ -468,14 +534,19 @@ internal object InAppMiniPlayer {
 
     fun restore(): Boolean {
         val old = session ?: return false
+        if (old.transferred) {
+            NativeSeriesMiniBridge.close("restore-or-disabled")
+            return true
+        }
         session = null
         transitionUntil = 0
         transitionPause = false
         return try {
             (old.source.parent as? ViewGroup)?.removeView(old.source)
-            if (isAlive(old.activity) && old.source.parent == null) {
-                old.originalParent.addView(old.source,
-                    old.originalIndex.coerceIn(0, old.originalParent.childCount), old.originalLayoutParams)
+            val parent = old.originalParent
+            val params = old.originalLayoutParams
+            if (isAlive(old.activity) && old.source.parent == null && parent != null && params != null) {
+                parent.addView(old.source, old.originalIndex.coerceIn(0, parent.childCount), params)
                 old.source.requestLayout()
             }
             (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
@@ -491,6 +562,7 @@ internal object InAppMiniPlayer {
     fun returnToVideo() {
         val s = session ?: return
         val display = s.display ?: return
+        if (s.transferred) { NativeSeriesMiniBridge.expand(display); return }
         if (display === s.activity) {
             restore()
             if (display.javaClass.name == MAIN) openHomeTab?.invoke(display)

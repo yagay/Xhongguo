@@ -367,7 +367,10 @@ object Hooks {
                         if (previousQuality && !gMaxQualityOn) NativePlaybackQuality.reset()
                         if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
                         gNextMineUiScanAt = 0L
-                        if (!InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
+                        if (!InAppMiniPlayer.enabled) {
+                            NativeSeriesMiniBridge.close("disabled")
+                            InAppMiniPlayer.restore()
+                        }
                         if (isShoppingMallDisabled()) {
                             gNextShoppingTabScanAt = 0L
                             mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
@@ -431,7 +434,10 @@ object Hooks {
                 InAppPlaybackContinuity.configure(it, gMasterOn &&
                     gPrefs?.getBoolean("in_app_continuous_playback", false) == true)
                 InAppMiniPlayer.enabled = gMasterOn && gMiniPlayerOn && !InAppPlaybackContinuity.enabled
-                if (!InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
+                if (!InAppMiniPlayer.enabled) {
+                    NativeSeriesMiniBridge.close("disabled")
+                    InAppMiniPlayer.restore()
+                }
             }
             if (key in setOf("master_on", "system_media_playback", "audio_focus_pause",
                     "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume",
@@ -2623,6 +2629,7 @@ object Hooks {
             InAppPlaybackContinuity.observeEngine(engine, action, activity)
         }
         FeatureFaultGuard.run("mini-observer") {
+            NativeSeriesMiniBridge.onConfirmedEngine(engine, action)
             InAppMiniPlayer.onEngineCommand(engine, action, activity)
         }
         FeatureFaultGuard.run("media-observer") {
@@ -4374,6 +4381,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
+        NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
         if (VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit,
                 { gVideoLongPressSettingsOn }, {
@@ -6161,6 +6169,7 @@ object Hooks {
                         if (!preserveBackground) {
                             InAppPlaybackContinuity.onResumed(a)
                             InAppMiniPlayer.onActivityResumed(a)
+                            NativeSeriesMiniBridge.onResumed(a)
                         }
                         if (isShoppingMallDisabled() && a.javaClass.name == SHOP_ACTIVITY) {
                             a.finish()
@@ -6254,6 +6263,7 @@ object Hooks {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
+                            NativeSeriesMiniBridge.onDestroyed(activity)
                             InAppMiniPlayer.onActivityClosed(activity)
                             SystemMediaBridge.onActivityDestroyed(activity)
                             InAppPlaybackContinuity.onDestroyed(activity)

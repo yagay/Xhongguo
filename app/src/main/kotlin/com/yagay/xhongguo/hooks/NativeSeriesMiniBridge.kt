@@ -1,0 +1,350 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+
+/**
+ * CN 7.4.2.32 experimental series exit backend. Use the official shared-player
+ * exit -> continuous player manager, then bind its renderer to a fresh in-app
+ * FrameLayout. No WindowManager overlay, PiP, new decoder, or release blocking.
+ */
+internal object NativeSeriesMiniBridge {
+    private const val SERIES = NativeHookContract.SERIES
+    private const val SHARE = "key_enable_share_player_when_exit"
+    private const val AUDIO = "key_exit_with_audio_player"
+    private val main = Handler(Looper.getMainLooper())
+    private data class Contract(val manager: Any, val wrapper: Field, val model: Field,
+        val engine: Method, val host: Method, val bind: Method, val audioMode: Method,
+        val withoutSurface: Method, val pause: Method, val resume: Method, val release: Method,
+        val adapter: Method, val handler: Method, val handlerWrapper: Field,
+        val vid: Field, val seriesId: Field)
+    private data class Exit(val owner: Activity, val engine: Any)
+    private data class Active(val task: Int, val packageName: String, val seriesClass: Class<*>,
+        val seriesId: String, var wrapper: Any, var engine: Any, var returning: Boolean = false,
+        var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null))
+    private var contract: Contract? = null
+    private var exit: Exit? = null
+    private var phScope: Any? = null
+    private var active: Active? = null
+    private var foreground = WeakReference<Activity>(null)
+    private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
+    fun busy() = exit != null || active != null
+    fun ownsEngine(engine: Any?) = engine != null && (active?.engine === engine || exit?.engine === engine)
+    private fun alive(activity: Activity) = !activity.isDestroyed && !activity.isFinishing
+    private fun wrapper(c: Contract): Any? = c.wrapper.get(null)
+    private fun engine(c: Contract, w: Any?): Any? = w?.let { c.engine.invoke(it) }
+    private fun currentModel(c: Contract): Any? = c.model.get(null)
+    private fun id(field: Field, model: Any?): String? =
+        model?.let { field.get(it) as? String }?.takeIf { it.isNotBlank() }
+    private fun owns(c: Contract, a: Active) = wrapper(c) === a.wrapper
+    private fun log(reason: String) { LogUtil.info("剧集应用内小窗: $reason") }
+    private fun guarded(reason: String, action: () -> Unit) {
+        try { action() } catch (e: Throwable) { LogUtil.error("剧集应用内小窗: $reason",e) }
+    }
+    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit) {
+        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        try {
+            fun load(name: String) = Class.forName(name,false,loader)
+            fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
+                type.getDeclaredMethod(name,*args).apply { require(returnType == result); isAccessible = true }
+            fun field(type: Class<*>, name: String, result: Class<*>) =
+                type.getDeclaredField(name).apply { require(this.type == result); isAccessible = true }
+            val bool = Boolean::class.javaPrimitiveType!!
+            val void = Void.TYPE
+            val series = load(SERIES)
+            val fragment = load(NativeHookContract.FRAGMENT)
+            val base = "com.dragon.read.component.shortvideo.impl.v2.view.adapter."
+            val adapter = load(base+"a")
+            val seriesAdapter = load(base+"f")
+            val handler = load(base+"PlayerHandlerExt")
+            val wrapper = load("l65.f")
+            val managerType = load("n65.b")
+            val video = load(NativeHookContract.VIDEO)
+            val manager = field(managerType,"a",managerType).get(null) ?: error("manager missing")
+            val c = Contract(manager,field(managerType,"d",wrapper),field(managerType,"f",video),
+                method(wrapper,"I",load(NativeHookContract.ENGINE)),method(wrapper,"D",FrameLayout::class.java),
+                method(wrapper,"z",void,FrameLayout::class.java,load("q65.a"),bool,bool,bool,java.lang.Integer::class.java),
+                method(wrapper,"I1",void,bool),method(wrapper,"W",void,bool),
+                method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
+                method(fragment,"Ah",seriesAdapter),method(adapter,"C3",handler),field(handler,"f",wrapper),
+                field(video,"vid",String::class.java),field(video,"seriesId",String::class.java))
+            val finish = method(series,"finish",void)
+            val extras = method(series,"S3",Bundle::class.java)
+            val ph = method(fragment,"ph",void)
+            val eh = method(fragment,"Eh",bool)
+            val next = method(managerType,"playNext",void)
+            val release = c.release
+            fun hook(m: Method, name: String, block: (XposedInterface.Chain) -> Any?): Boolean =
+                audit.attempt(name,m.toGenericString()) {
+                    module.hook(m).setId(name).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(Hooker { chain -> block(chain) })
+                }
+            // Gate all callbacks until the complete exit contract is installed.
+            val hooks = listOf(
+                hook(extras,"series-mini-exit-extras") { chain ->
+                    val result = chain.proceed()
+                    val e = exit
+                    if (contract == null || e == null || chain.thisObject !== e.owner || !onMain() ||
+                        result !is Bundle) result
+                    else Bundle(result).apply { putBoolean(SHARE,true) }
+                },
+                hook(eh,"series-mini-exit-mode") { chain ->
+                    if (contract != null && onMain() && phScope != null && chain.thisObject === phScope) true
+                    else chain.proceed()
+                },
+                hook(ph,"series-mini-native-transfer") { chain ->
+                    val e = exit
+                    val f = chain.thisObject
+                    val valid = contract != null && e != null && f != null && onMain() && runCatching {
+                        val owner = NativeMetadataAccess.call(f,"getActivity")
+                        val adapterObject = c.adapter.invoke(f) ?: return@runCatching false
+                        val playerHandler = c.handler.invoke(adapterObject) ?: return@runCatching false
+                        val w = c.handlerWrapper.get(playerHandler) ?: return@runCatching false
+                        owner === e.owner && wrapper(c) == null && engine(c,w) === e.engine &&
+                            NativePlaybackSession.playing(e.engine)
+                    }.getOrDefault(false)
+                    if (!valid || e == null || f == null) chain.proceed()
+                    else {
+                        phScope = f
+                        val result = try { chain.proceed() } finally { phScope = null }
+                        guarded("verify-native-transfer") {
+                            val w = wrapper(c)
+                            val model = currentModel(c)
+                            val sid = id(c.seriesId,model)
+                            if (w != null && sid != null && engine(c,w) === e.engine && id(c.vid,model) != null) {
+                                active = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,w,e.engine)
+                                log("原生共享播放器交接成功，等待红果页面恢复")
+                                LogUtil.incr("seriesMiniNativeTransfer")
+                                val ticket = active
+                                main.postDelayed({
+                                    if (active === ticket && ticket?.display?.get() == null) close("no-resumed-host")
+                                },5000L)
+                            } else log("原生共享交接未确认，保留官方退出")
+                        }
+                        result
+                    }
+                },
+                hook(finish,"series-mini-finish") { chain ->
+                    val owner = chain.thisObject as? Activity
+                    val current = NativePlaybackSession.currentFor(owner)
+                    val can = contract != null && InAppMiniPlayer.enabled && onMain() && owner != null &&
+                        alive(owner) && !busy() && current != null &&
+                        NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
+                        runCatching { wrapper(c) == null }.getOrDefault(false)
+                    if (!can || owner == null || current == null) chain.proceed()
+                    else {
+                        val candidate = Exit(owner,current)
+                        exit = candidate
+                        log("全集 finish: 尝试官方共享交接")
+                        LogUtil.incr("seriesMiniExitRequested")
+                        try { chain.proceed() } finally { if (exit === candidate) exit = null }
+                    }
+                },
+                hook(next,"series-mini-native-next") { chain ->
+                    val a = active
+                    val selected = contract != null && a != null && chain.thisObject === c.manager && onMain() &&
+                        !a.returning && runCatching { owns(c,a) }.getOrDefault(false)
+                    if (selected && a != null) a.advancing = true
+                    try { chain.proceed() } finally {
+                        if (selected && a != null) {
+                            a.advancing = false
+                            guarded("next") {
+                                val w = wrapper(c)
+                                val model = currentModel(c)
+                                if (active === a && w != null && id(c.seriesId,model) == a.seriesId) {
+                                    a.wrapper = w
+                                    val new = engine(c,w)
+                                    if (new != null) a.engine = new
+                                    LogUtil.incr("seriesMiniNativeNext")
+                                    scheduleMount(a,0)
+                                } else if (active === a) close("native-next-owner-lost")
+                            }
+                        }
+                    }
+                },
+                hook(release,"series-mini-native-release") { chain ->
+                    val selected = contract != null && active != null && chain.thisObject === c.manager
+                    try { chain.proceed() } finally {
+                        if (selected) main.post { if (active != null && wrapper(c) == null) forget("native-release") }
+                    }
+                }
+            )
+            if (hooks.all { it }) { contract = c; log("7.4.2.32 原生共享/宿主合同已验证") }
+            else log("合同 Hook 不完整，关闭全集小窗实验功能")
+        } catch (e: Throwable) { LogUtil.error("剧集应用内小窗合同绑定失败",e) }
+    }
+
+    fun onResumed(activity: Activity) {
+        if (!onMain()) return
+        foreground = WeakReference(activity)
+        val a = active ?: return
+        if (!InAppMiniPlayer.enabled) { close("disabled"); return }
+        if (activity.packageName != a.packageName || activity.taskId != a.task) return
+        if (activity.javaClass.name == SERIES) {
+            if (a.returning) {
+                // Native series startup consumes the audio/shared wrapper itself.
+                InAppMiniPlayer.unmountTransferred()
+                main.postDelayed({
+                    if (active === a && a.returning) {
+                        val c = contract ?: return@postDelayed
+                        if (NativePlaybackSession.currentFor(activity) === a.engine) forget("returned-same-engine")
+                        else if (NativePlaybackSession.currentFor(activity) != null) close("return-new-engine")
+                        else forget("return-native-unconfirmed")
+                    }
+                },5000L)
+            } else close("new-series")
+            return
+        }
+        a.display = WeakReference(activity)
+        scheduleMount(a,0)
+    }
+
+    private fun scheduleMount(a: Active, attempt: Int) {
+        main.postDelayed({
+            if (active !== a || a.returning || !InAppMiniPlayer.enabled) return@postDelayed
+            val c = contract ?: return@postDelayed
+            val activity = a.display.get() ?: foreground.get()
+            if (activity == null || !alive(activity) || activity.javaClass.name == SERIES ||
+                activity.taskId != a.task || activity.packageName != a.packageName) return@postDelayed
+            guarded("mount") {
+                if (!owns(c,a)) { forget("manager-owner-changed"); return@guarded }
+                val actual = engine(c,a.wrapper)
+                if (actual == null || !NativePlaybackSession.isEngine(actual) ||
+                    NativeMetadataAccess.call(actual,"isReleased") == true) {
+                    if (attempt < 4) scheduleMount(a,attempt+1) else close("no-live-engine")
+                    return@guarded
+                }
+                a.engine = actual
+                a.display = WeakReference(activity)
+                val mounted = InAppMiniPlayer.mountTransferred(activity,actual) { host ->
+                    runCatching {
+                        // Same official changePlayerHost signature as ph(), but attach to
+                        // an Activity-owned visible host. Native code manages Surface lifetime.
+                        c.bind.invoke(a.wrapper,host,null,false,false,false,null)
+                        require(c.host.invoke(a.wrapper) === host)
+                        c.audioMode.invoke(a.wrapper,false)
+                        c.withoutSurface.invoke(a.wrapper,false)
+                        log("应用内视频宿主已绑定 page=" + activity.javaClass.simpleName)
+                        true
+                    }.onFailure { LogUtil.error("剧集小窗原生宿主绑定失败",it) }.getOrDefault(false)
+                }
+                if (!mounted) {
+                    if (attempt < 4) scheduleMount(a,attempt+1) else close("host-bind-failed")
+                } else {
+                    val expected = actual
+                    main.postDelayed({
+                        if (active === a && a.engine === expected && a.display.get() === activity) {
+                            val holder = NativeMetadataAccess.call(a.wrapper,"getSurfaceHolder")
+                            log("宿主检测 surfaceAvailable=" + NativeMetadataAccess.call(holder,"isSurfaceAvailable") +
+                                " state=" + NativePlaybackSession.state(expected))
+                        }
+                    },450L)
+                }
+            }
+        },if (attempt == 0) 0L else 250L * attempt)
+    }
+
+    fun onDestroyed(activity: Activity) {
+        if (foreground.get() === activity) foreground.clear()
+        val a = active ?: return
+        if (a.display.get() === activity) {
+            a.display.clear()
+            InAppMiniPlayer.unmountTransferred()
+        }
+    }
+
+    fun onConfirmedEngine(engine: Any, action: String) {
+        if (!onMain()) return
+        val a = active ?: return
+        val c = contract ?: return
+        guarded("engine-event") {
+            val current = engine(c,wrapper(c))
+            if (action == "play" && current === engine && owns(c,a)) {
+                a.engine = engine
+                if (!a.returning) scheduleMount(a,0)
+                else forget("native-return-confirmed")
+            } else if (action == "play" && !a.advancing && engine !== a.engine && current !== engine) {
+                if (a.returning) {
+                    if (owns(c,a)) close("return-new-player") else forget("return-owner-changed")
+                } else close("another-video-playing")
+            } else if (action.startsWith("release") && engine === a.engine && !a.advancing && !a.returning) {
+                main.post {
+                    if (active === a && !a.advancing && !a.returning &&
+                        runCatching { engine(c,wrapper(c)) === engine }.getOrDefault(false) &&
+                        NativeMetadataAccess.call(engine,"isReleased") == true) forget("engine-released")
+                }
+            }
+        }
+    }
+    fun playing(): Boolean = active?.let { NativePlaybackSession.playing(it.engine) } == true
+    fun togglePlayback() {
+        val a = active ?: return
+        val c = contract ?: return
+        guarded("toggle") {
+            if (!owns(c,a)) { forget("toggle-owner-changed"); return@guarded }
+            if (playing()) { AudioFocusCoordinator.userPaused(); c.pause.invoke(c.manager) }
+            else if (AudioFocusCoordinator.userPlayAllowed()) c.resume.invoke(c.manager)
+        }
+    }
+    fun expand(activity: Activity) {
+        val a = active ?: return
+        val c = contract ?: return
+        if (a.returning || !alive(activity) || activity.taskId != a.task) return
+        guarded("return") {
+            if (!owns(c,a)) { forget("return-owner-changed"); return@guarded }
+            val model = currentModel(c)
+            val vid = id(c.vid,model) ?: return@guarded
+            val sid = id(c.seriesId,model) ?: return@guarded
+            if (sid != a.seriesId) return@guarded
+            // The official notification continuation route uses these two IDs.
+            // Let the native series startup handle the audio-manager reverse handoff.
+            val intent = Intent(activity,a.seriesClass)
+                .setAction("com.dragon.read.action.series.notification.continue.play")
+                .putExtra("material_id",vid).putExtra("short_series_id",sid)
+                .putExtra("is_from_outside_push",1)
+                .putExtra(SHARE,true).putExtra(AUDIO,true)
+            a.returning = true
+            try {
+                activity.startActivity(intent)
+                log("请求原生剧集继续播放入口")
+            } catch (e: Throwable) { a.returning = false; throw e }
+            main.postDelayed({
+                if (active === a && a.returning && foreground.get()?.javaClass?.name != SERIES) {
+                    a.returning = false
+                    scheduleMount(a,0)
+                }
+            },3500L)
+        }
+    }
+    private fun forget(reason: String) {
+        active = null
+        InAppMiniPlayer.unmountTransferred()
+        log("会话结束 reason=$reason")
+    }
+    fun close(reason: String) {
+        if (!onMain()) { main.post { close(reason) }; return }
+        val a = active ?: return
+        val c = contract
+        // Never release a manager that now owns an unrelated session.
+        forget(reason)
+        if (c != null) guarded("close") {
+            if (owns(c,a) && id(c.seriesId,currentModel(c)) == a.seriesId &&
+                engine(c,a.wrapper) === a.engine) {
+                c.release.invoke(c.manager)
+                LogUtil.incr("seriesMiniNativeRelease")
+            }
+        }
+    }
+}
