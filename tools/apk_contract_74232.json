@@ -125,7 +125,9 @@
       "invoke(Ljava/lang/Object;)Ljava/lang/Object;"
     ],
     "Lha5/d;": [
-      "c()Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MoreItemKey;"
+      "c()Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MoreItemKey;",
+      "<init>(Lha5/f;ZZLcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MorePanelDislikeScene;ZLjava/util/List;ZZZLjava/lang/String;Z)V",
+      "b()Lfa5/b;"
     ],
     "Lha5/l;": [
       "<init>(Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lha5/j;)V"
@@ -180,6 +182,29 @@
     "Lcom/dragon/read/component/shortvideo/impl/infopanel/ShortSeriesInfoPanelV2;": [
       "n()V",
       "t(Lcom/dragon/read/pages/video/b;)V"
+    ],
+    "Lfa5/d;": [
+      "<init>(Ljava/lang/String;Landroidx/compose/ui/graphics/g1;Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/extension/MorePanelItemTone;I)V"
+    ],
+    "Lfa5/b$a;": [
+      "<init>(Ljava/lang/String;Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/extension/MorePanelSlot;ILfa5/d;Z)V",
+      "getId()Ljava/lang/String;"
+    ],
+    "Lha5/f$b;": [
+      "<init>(Lfa5/b;)V"
+    ],
+    "Lha5/b$e;": [
+      "<init>(Lfa5/a;)V"
+    ],
+    "Lfa5/a$a;": [
+      "<init>(Ljava/lang/String;)V",
+      "getItemId()Ljava/lang/String;"
+    ],
+    "Lia5/i;": [
+      "a(Lha5/d;ZJZLkotlin/jvm/functions/Function1;Landroidx/compose/ui/graphics/g1;Landroidx/compose/runtime/Composer;II)V"
+    ],
+    "Landroidx/compose/ui/graphics/i;": [
+      "<init>(Landroid/graphics/Bitmap;)V"
     ]
   },
   "fields": {
@@ -245,6 +270,11 @@
       "SHARE:Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MoreItemKey;",
       "SPEED:Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MoreItemKey;",
       "SUPPORT_LISTEN_EXIT:Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MoreItemKey;"
+    ],
+    "Lfa5/d;": [
+      "a:Ljava/lang/String;",
+      "b:Ljava/lang/String;",
+      "c:Landroidx/compose/ui/graphics/g1;"
     ]
   },
   "classes": [

@@ -50,13 +50,20 @@ internal object VideoMenuCleaner {
                 model, Long::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!,
                 Boolean::class.javaPrimitiveType!!, f0, f1, f1, Long::class.javaPrimitiveType!!,
                 load("androidx.compose.ui.graphics.g1"), f1).apply { isAccessible = true }
-            val settings = NativeVideoMenuEntry.bind(loader,item,f0,f1)
+            var settings = NativeVideoMenuEntry.bind(loader,item,f0,f1)
+            var lastBindAttempt = android.os.SystemClock.uptimeMillis()
+            val rendered = AtomicBoolean(false)
             val failureLogged = AtomicBoolean(false)
             val firstHit = AtomicBoolean(false)
             var lastSignature = ""
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
                 val selection = selected
                 val requested = settingsEnabled()
+                if (requested && settings == null &&
+                    android.os.SystemClock.uptimeMillis() - lastBindAttempt >= 1000L) {
+                    lastBindAttempt = android.os.SystemClock.uptimeMillis()
+                    settings = NativeVideoMenuEntry.bind(loader,item,f0,f1)
+                }
                 val addSettings = settings != null && requested
                 if (firstHit.compareAndSet(false, true))
                     LogUtil.info("播放器原生菜单命中: route=$route settingsEnabled=$requested entryBound=" + (settings != null))
@@ -119,35 +126,43 @@ internal object VideoMenuCleaner {
                 return result
             }
 
-            // The restart lambda constructor may run only after the first composition.
-            // Prefer the actual composable entry, matching the full audited capture prefix
-            // and Compose compiler tail; do not guess the callback positions of other overloads.
-            val screen = load(prefix + "ui.MorePanelScreenKt")
-            val capture = ctor.parameterTypes.toList()
-            val candidates = screen.declaredMethods.filter { method ->
-                val params = method.parameterTypes.toList()
-                val tail = params.drop(capture.size)
-                method.name == "a" && Modifier.isStatic(method.modifiers) &&
-                    method.returnType == Void.TYPE && params.take(capture.size) == capture &&
-                    tail.size >= 2 && tail.first().name.startsWith("androidx.compose.runtime.") &&
-                    tail.drop(1).all { it == Int::class.javaPrimitiveType }
+            // APK classes5.dex MorePanelScreenKt.a @0x31a constructs this content lambda
+            // before CompositionLocalProvider renders it. This route was hit on device.
+            // The public composable signature differs from the capture constructor.
+            val captureInstalled = audit.attempt("video-menu-cleaner", ctor.toGenericString()) {
+                module.hook(ctor).setId("xh_video_menu_presentation").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
             }
-            val render = candidates.singleOrNull()
-            val direct = render != null && audit.attempt("video-menu-render", render.toGenericString()) {
-                module.hook(render).setId("xh_video_menu_render").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain -> intercept(chain, "render", render.parameterCount) })
+            if (captureInstalled) {
+                LogUtil.info("播放器菜单: 原生捕获 Hook 已注册；设置入口=" + (settings != null))
+                // Read-only observation of the official row renderer. Never alter its arguments.
+                try {
+                    val row = load("ia5.i").getDeclaredMethod("a", item,
+                        Boolean::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!, f1, load("androidx.compose.ui.graphics.g1"),
+                        load("androidx.compose.runtime.Composer"), Int::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!).apply {
+                        require(Modifier.isStatic(modifiers) && returnType == Void.TYPE)
+                        isAccessible = true
+                    }
+                    audit.attempt("video-menu-settings-row-observer", row.toGenericString()) {
+                        module.hook(row).setId("xh_video_menu_settings_row").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(Hooker { chain ->
+                                val ours = runCatching { settings?.isOurItem(chain.getArg(0)) == true }.getOrDefault(false)
+                                val result = chain.proceed()
+                                if (ours) {
+                                    LogUtil.incr("nativeVideoMenuSettingsRendered")
+                                    if (rendered.compareAndSet(false, true))
+                                        LogUtil.info("原生菜单设置项已进入官方行渲染器: ia5.i.a")
+                                }
+                                result
+                            })
+                    }
+                } catch (e: Throwable) {
+                    LogUtil.warn("原生菜单设置项渲染观察不可用: " + e.javaClass.simpleName + " " + e.message)
+                }
             }
-            if (direct) {
-                LogUtil.info("播放器菜单: 原生首帧渲染 Hook 已注册；设置入口=" + (settings != null))
-                true
-            } else {
-                LogUtil.warn("播放器菜单: 首帧合同未匹配，候选=" + candidates.size +
-                    "，使用原生捕获构造 Hook")
-                audit.attempt("video-menu-cleaner", ctor.toGenericString()) {
-                    module.hook(ctor).setId("xh_video_menu_presentation").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
-                }.also { if (it) LogUtil.info("播放器菜单: 原生捕获 Hook 已注册；设置入口=" + (settings != null)) }
-            }
+            captureInstalled
         } catch (e: Throwable) {
             LogUtil.error("播放器菜单清理: APK 合同绑定失败", e)
             false
