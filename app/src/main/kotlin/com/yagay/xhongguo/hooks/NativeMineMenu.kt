@@ -206,26 +206,34 @@ internal object NativeMineMenu {
                             }
                             val result = if (removed.isEmpty()) null else {
                                 val copy = copyConstructor.newInstance(filtered, promptField.get(original))
-                                @Suppress("UNCHECKED_CAST")
-                                val args = (chain.args as Array<Any?>).copyOf()
+                                require(copy.javaClass == presentation) { "unexpected copy type" }
+                                // API 102 exposes indexed arguments via getArg. Do not cast
+                                // Chain.args (a List on modern libxposed) to an array.
+                                val args = Array<Any?>(render.parameterCount) { chain.getArg(it) }
                                 args[0] = copy
-                                // First parameter's dirty bits must be recalculated for
-                                // the copied model. Preserve every other parameter bit.
-                                args[16] = (args[16] as Int) and 0xE.inv()
-                                LogUtil.incr("mineShortcutPresentationFiltered")
+                                val dirtyIndex = render.parameterCount - 3
+                                require(dirtyIndex == 16 && render.parameterTypes[dirtyIndex] == Integer.TYPE)
+                                val dirty = args[dirtyIndex] as? Int
+                                    ?: error("invalid Compose dirty flag type: " + args[dirtyIndex]?.javaClass?.name)
+                                args[dirtyIndex] = dirty and 0xE.inv()
+                                LogUtil.incr("mineShortcutPresentationPrepared")
                                 args
                             }
                             failures.set(0)
                             result
                         } catch (e: Throwable) {
                             val count = failures.incrementAndGet()
-                            LogUtil.warn("我的页面精简: Compose快捷入口过滤失败 " + e.javaClass.simpleName + " count=$count")
+                            LogUtil.error("我的页面精简: Compose快捷入口过滤失败 count=$count", e)
                             if (count >= 3 && disabled.compareAndSet(false, true))
                                 LogUtil.warn("我的页面精简: Compose快捷入口保护性停用，本进程保留官方界面")
                             null
                         }
                         // Never catch host execution and never call it twice.
-                        if (replacement == null) chain.proceed() else chain.proceed(replacement)
+                        if (replacement == null) chain.proceed() else {
+                            val result = chain.proceed(replacement)
+                            LogUtil.incr("mineShortcutPresentationFiltered")
+                            result
+                        }
                     })
             }
             if (shortcutsBound) LogUtil.info("我的页面精简: 原生快捷入口 Hook 已注册 Compose MineFunctionList w0.a")
