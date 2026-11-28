@@ -6614,6 +6614,8 @@ object Hooks {
 
         NativeAdCleaner.install(module, classLoader, bindingAudit, pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32") { category -> adEnabled(category) }
         LegacyAdCompatibility.install(module, classLoader, bindingAudit, gNames, ::adEnabled)
+        if (pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32")
+            LiveFeedCleaner.install(module, classLoader, bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
 
         // Restore original main opt-in behavior without adding new host mappings.
         try { val c = Class.forName("com.dragon.read.component.biz.impl.privilege.PrivilegeManager", false, classLoader)

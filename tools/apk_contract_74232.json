@@ -159,6 +159,15 @@
       "offer$ad_impl_hongguoRelease(Lcom/dragon/read/ad/feeddraw/IFeedDrawAd;)V",
       "onPageCreate()V",
       "onVideoChange()V"
+    ],
+    "Lcom/dragon/read/component/shortvideo/impl/feedtab/VideoFeedTabFragmentImpl;": [
+      "wh(Ljava/lang/Integer;Ljava/util/List;)V",
+      "th(Ljava/util/List;)V",
+      "uh(Ljava/util/List;Lcom/dragon/read/component/shortvideo/data/saas/rpcmodel/SaasClientReqType;ILkotlin/jvm/functions/Function0;)V"
+    ],
+    "Lcom/dragon/read/feed/bookmall/subtab/model/VideoTabSingleLiveModel;": [
+      "getVideoData()Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;",
+      "getExtraData()Ljava/util/Map;"
     ]
   },
   "fields": {
