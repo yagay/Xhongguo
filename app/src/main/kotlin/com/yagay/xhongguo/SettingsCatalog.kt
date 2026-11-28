@@ -8,17 +8,18 @@ internal object SettingsCatalog {
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点"),
         PLAYER("播放器与手势", "画质、倍速、评论、刷新手势"),
         DISPLAY("界面精简", "状态栏、进度条、选集、导航栏"),
-        CONTENT("内容管理", "商城、我的页面、广告"),
+        CONTENT("内容管理", "商城、我的页面、播放器菜单"),
+        ADS("广告清理", "广告总开关、视频广告、推广卡片与挂件"),
         MODULE("模块设置", "主题、密度、入口"),
         ADVANCED("高级功能", "实验功能与诊断"),
         TOOLS("工具与诊断", "通知快捷菜单、下载限制、日志")
     }
 
     val categories = listOf(Page.BACKGROUND, Page.AUDIO, Page.PLAYER,
-        Page.DISPLAY, Page.CONTENT, Page.MODULE, Page.ADVANCED, Page.TOOLS)
+        Page.DISPLAY, Page.CONTENT, Page.ADS, Page.MODULE, Page.ADVANCED, Page.TOOLS)
 
     fun page(key: String): Page = when (key) {
-        in AdCleanupPolicy.keys -> Page.CONTENT
+        AdCleanupPolicy.MASTER, in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> Page.ADS
         VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys -> Page.CONTENT
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
@@ -34,7 +35,7 @@ internal object SettingsCatalog {
         "pull_refresh", "top_zone" -> Page.PLAYER
         "status_bar", "control_hide", "player_bar", "progress_off", "nav_bar_off",
         "restore_controls_pause" -> Page.DISPLAY
-        "disable_shopping_mall", "hide_mine_shortcuts", "hide_all_ads", "ad_block",
+        "disable_shopping_mall", "hide_mine_shortcuts", "ad_block",
         "vip_unlock", "vip_icon" -> Page.CONTENT
         else -> Page.TOOLS
     }
@@ -47,7 +48,7 @@ internal object SettingsCatalog {
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "auto_hide_unsupported")
     fun definition(key: String): Definition {
         val parents = when (key) {
-            in AdCleanupPolicy.keys -> listOf(AdCleanupPolicy.MASTER)
+            in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> listOf(AdCleanupPolicy.MASTER)
             in VideoMenuPolicy.keys -> listOf(VideoMenuPolicy.MASTER)
             in MineMenuPolicy.shortcuts -> listOf("hide_mine_shortcuts")
             in MineMenuPolicy.drawer -> listOf("hide_mine_drawer")

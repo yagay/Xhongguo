@@ -68,16 +68,19 @@ internal object SettingsSchema {
     val items: List<Item> get() = baseItems.flatMap { item ->
         if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
             Item(category.key, "隐藏" + category.label, category.description, "广告清理")
-        } else if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
+        } + listOf(
+            Item("mine_hide_banner", "隐藏我的页面推广横幅", "过滤已适配的快捷入口推广横幅；独立于普通快捷入口清理", "广告清理"),
+            Item("mine_hide_gold", "隐藏我的页面金币入口", "仅隐藏我的页面金币入口，不控制悬浮金宝箱", "广告清理")
+        ) else if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
             Item(VideoMenuPolicy.key(id), "隐藏$label", "仅隐藏播放器菜单入口", "播放器 · 长按菜单")
         } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
-            .filterKeys { it !in MineMenuPolicy.legacyShortcuts }.map { (key, label) ->
+            .filterKeys { it !in MineMenuPolicy.legacyShortcuts && it !in AdCleanupPolicy.minePromotionKeys }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
             } else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
-    }
+    }.distinctBy { it.key }
     val speedOptions = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
     val limitKeys = listOf("download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {

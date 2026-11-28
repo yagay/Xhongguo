@@ -11,7 +11,7 @@ class AdCleanupPolicyTest {
         for (category in AdCleanupPolicy.Category.entries) {
             assertTrue(SettingsCatalog.definition(category.key).defaultEnabled)
             assertEquals(listOf(AdCleanupPolicy.MASTER), SettingsCatalog.definition(category.key).parentKeys)
-            assertEquals(SettingsCatalog.Page.CONTENT, SettingsCatalog.page(category.key))
+            assertEquals(SettingsCatalog.Page.ADS, SettingsCatalog.page(category.key))
             assertEquals(AdCleanupPolicy.MASTER, FeatureAvailabilityPolicy.key(category.key))
         }
     }

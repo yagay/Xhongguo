@@ -14,6 +14,17 @@ class SettingsSchemaTest {
             "audio_external_resume_delay_ms", "default_speed_value", "ui_theme", "ui_density", "ui_color",
             "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")))
     }
+    @Test fun advertisingSettingsHaveOneDedicatedPage() {
+        val ads = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.ADS }
+        assertEquals(AdCleanupPolicy.keys + AdCleanupPolicy.minePromotionKeys + AdCleanupPolicy.MASTER,
+            ads.map { it.key }.toSet())
+        assertEquals(ads.size, ads.map { it.key }.distinct().size)
+        assertTrue(ads.all { it.group == "广告清理" })
+        assertTrue(ads.filter { it.key != AdCleanupPolicy.MASTER }.all { it.parents == listOf(AdCleanupPolicy.MASTER) })
+        assertTrue(SettingsSchema.items.none { it.key == "ad_block" })
+        assertFalse(SettingsCatalog.definition("mine_hide_gold").defaultEnabled)
+        assertFalse(SettingsCatalog.definition("mine_hide_banner").defaultEnabled)
+    }
     @Test fun modeResetIsAtomicAndDoesNotChangeSystemMedia() {
         val item = SettingsSchema.items.single { it.key == "app_playback_mode" }
         assertEquals(mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false), SettingsSchema.defaults(item))

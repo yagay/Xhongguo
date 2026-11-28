@@ -45,7 +45,7 @@ class MineMenuPolicyTest {
     }
     @Test fun bothGroupsIndependentAndDefaultsOn() {
         for (key in MineMenuPolicy.shortcuts.keys) {
-            assertEquals(listOf("hide_mine_shortcuts"), SettingsCatalog.definition(key).parentKeys)
+            assertEquals(listOf(if (key in AdCleanupPolicy.minePromotionKeys) AdCleanupPolicy.MASTER else "hide_mine_shortcuts"), SettingsCatalog.definition(key).parentKeys)
             assertEquals(key in MineMenuPolicy.legacyShortcuts, SettingsCatalog.definition(key).defaultEnabled)
         }
         for (key in MineMenuPolicy.drawer.keys) {
