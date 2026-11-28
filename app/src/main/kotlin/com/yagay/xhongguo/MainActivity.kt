@@ -47,6 +47,13 @@ open class MainActivity : Activity() {
             if (tab != 0) showTab(tab)
         }
     }
+    private val availabilityObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (::shell.isInitialized) {
+                shell.removeCallbacks(refreshTask); shell.postDelayed(refreshTask, 120L)
+            }
+        }
+    }
     private fun theme() = UiTheme(this, prefs)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,10 +126,12 @@ open class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        contentResolver.registerContentObserver(FeatureAvailabilityRegistry.URI, false, availabilityObserver)
         if (::settings.isInitialized) { settings.refresh(); showTab(tab) }
     }
     override fun onPause() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        contentResolver.unregisterContentObserver(availabilityObserver)
         if (::shell.isInitialized) shell.removeCallbacks(refreshTask)
         super.onPause()
     }
@@ -211,6 +220,19 @@ open class MainActivity : Activity() {
                         "系统框架音频快照" to "audio_snapshot", "原生播放确认" to "playback",
                         "系统媒体元数据" to "media_metadata", "外部音频自动恢复" to "audio_resume"))
                         line(status, label, RuntimeStatus.describe(this, pkg, key))
+                    val capabilities = section("$name · 功能可用性")
+                    val evidence = FeatureAvailabilityRegistry.snapshot(this, pkg)
+                    val counts = evidence.values.groupingBy { it.state }.eachCount()
+                    val summary = counts.entries.joinToString(" · ") { "${it.key.title} ${it.value}" }
+                    line(capabilities, "查看功能检测详情", summary.ifBlank { "等待目标进程报告" }) {
+                        val titles = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title } +
+                            mapOf("in_app_mini_player" to "应用内小窗", "in_app_continuous_playback" to "应用内持续播放")
+                        val details = evidence.entries.joinToString("\n\n") { (key, value) ->
+                            "${titles[key] ?: key}：${value.state.title}\n${value.reason}"
+                        }
+                        AlertDialog.Builder(theme().dialogContext()).setTitle("$name 功能检测")
+                            .setMessage(details.ifBlank { "尚无检测结果" }).setPositiveButton("关闭", null).show()
+                    }
                 }
                 col.addView(t.label("证据仅表示最近收到的事件，不代表目标进程此刻仍在运行。", 12, t.secondary).apply {
                     setPadding(t.dp(10), t.dp(14), t.dp(10), 0)

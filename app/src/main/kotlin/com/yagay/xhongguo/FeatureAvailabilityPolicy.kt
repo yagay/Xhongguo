@@ -1,0 +1,35 @@
+package com.yagay.xhongguo
+
+/** Pure policy: absence of an observation never means unsupported. */
+internal object FeatureAvailabilityPolicy {
+    enum class State(val title: String) {
+        READY("已注册 · 效果待验证"), PARTIAL("部分支持 / 条件适用"),
+        UNSUPPORTED("不支持"), UNKNOWN("尚未检测"), LOCAL("模块自身功能")
+    }
+    data class Evidence(val state: State, val reason: String)
+    val local = setOf("master_on", "ui_theme", "ui_density", "ui_color",
+        "auto_hide_unsupported", "show_unsupported", "show_experimental")
+    val retired = setOf("vip_unlock", "vip_icon")
+    val experimental = setOf("oled_protect", "in_app_mini_player")
+    val dependencies = mapOf("default_speed_value" to "default_speed",
+        "audio_external_auto_resume" to "audio_external_pause",
+        "audio_external_resume_delay_ms" to "audio_external_pause",
+        "audio_call_auto_resume" to "audio_call_pause",
+        "audio_focus_auto_resume" to "audio_focus_pause",
+        "audio_focus_pause_duck" to "audio_focus_pause",
+        "download_limit_values" to "download_limit_unlimit")
+    fun visible(state: State, autoHide: Boolean, showUnsupported: Boolean): Boolean =
+        state != State.UNSUPPORTED || !autoHide || showUnsupported
+    fun aggregate(values: List<Evidence>): Evidence {
+        if (values.isEmpty()) return Evidence(State.UNKNOWN, "未安装或未检测目标客户端")
+        if (values.size == 1) return values.single()
+        if (values.all { it.state == State.UNSUPPORTED })
+            return Evidence(State.UNSUPPORTED, values.map { it.reason }.distinct().joinToString("；"))
+        if (values.all { it.state == State.READY }) return Evidence(State.READY, values.map { it.reason }.distinct().joinToString("；"))
+        if (values.any { it.state == State.PARTIAL || it.state == State.READY } ||
+            values.any { it.state == State.UNSUPPORTED })
+            return Evidence(State.PARTIAL, "各客户端支持情况不同或仍需验证")
+        return Evidence(State.UNKNOWN, "等待目标进程报告")
+    }
+    fun key(key: String): String = dependencies[key] ?: key
+}

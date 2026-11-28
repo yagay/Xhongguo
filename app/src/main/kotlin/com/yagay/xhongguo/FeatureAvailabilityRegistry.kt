@@ -1,0 +1,129 @@
+package com.yagay.xhongguo
+
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.os.Binder
+import android.os.Bundle
+import com.yagay.xhongguo.hooks.TargetNames
+import com.yagay.xhongguo.hooks.RuntimeCapabilities
+import com.yagay.xhongguo.FeatureAvailabilityPolicy.State
+import com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence
+
+/** Version-scoped capability evidence. No user configuration is overwritten. */
+internal object FeatureAvailabilityRegistry {
+    val packages = listOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)
+    val features = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
+        "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "default_speed",
+        "double_tap_comment", "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
+        "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
+        "hide_mine_shortcuts", "hide_all_ads", "notification_menu", "video_longpress_settings",
+        "oled_protect", "official_playback_probe", "download_limit_unlimit")
+    val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("availability").build()
+    private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    @Volatile private var live: Map<String, Evidence> = emptyMap()
+    @Volatile private var reportIdentity: String? = null
+    @Volatile private var sent = false
+    private fun storage(ctx: Context) = ctx.getSharedPreferences("feature_availability_v1", Context.MODE_PRIVATE)
+    @Suppress("DEPRECATION")
+    private fun info(ctx: Context, pkg: String): PackageInfo? =
+        runCatching { ctx.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
+    private fun fingerprint(pi: PackageInfo): String {
+        val ai = pi.applicationInfo
+        val paths = listOfNotNull(ai?.sourceDir) + ai?.splitSourceDirs.orEmpty()
+        // PackageManager metadata is identical in both processes, unlike
+        // file stat results under different SELinux domains. A new install
+        // or split layout invalidates cached results; not a content hash.
+        val files = paths.sorted().joinToString(",")
+        return "${pi.versionName}:${pi.longVersionCode}:${pi.lastUpdateTime}:$files:${BuildConfig.BUILD_REVISION}"
+    }
+    private fun navigation(ctx: Context): Evidence? {
+        val secure = runCatching { android.provider.Settings.Secure.getInt(ctx.contentResolver, "navigation_mode", -1) }.getOrDefault(-1)
+        val overlay = runCatching {
+            val id = ctx.resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+            if (id == 0) -1 else ctx.resources.getInteger(id)
+        }.getOrDefault(-1)
+        return if (secure in 0..1 || overlay in 0..1) Evidence(State.UNSUPPORTED, "当前为按键导航")
+        else null
+    }
+    private fun baseline(pkg: String, pi: PackageInfo, key: String): Evidence {
+        val profile = TargetNames.namesFor(pkg, pi.versionName)
+        if (TargetNames.isUniversal(profile) && key in setOf("double_tap_comment", "oled_protect"))
+            return Evidence(State.UNSUPPORTED, "通用模式没有该功能的绑定")
+        return Evidence(State.UNKNOWN, "启动红果后检测实际 Hook")
+    }
+    fun snapshot(ctx: Context, pkg: String): Map<String, Evidence> {
+        val pi = info(ctx, pkg) ?: return emptyMap()
+        val id = fingerprint(pi)
+        val pref = if (ctx.packageName == pkg) null else storage(ctx)
+        val cached = pref?.getString("$pkg:identity", null) == id
+        val current = if (ctx.packageName == pkg && reportIdentity == id) live else emptyMap()
+        return features.associateWith { key ->
+            val stored = if (cached && pref != null) runCatching {
+                val state = State.valueOf(pref.getString("$pkg:$key:state", "")!!)
+                Evidence(state, pref.getString("$pkg:$key:reason", "").orEmpty())
+            }.getOrNull() else null
+            if (key == "nav_bar_off") navigation(ctx) ?: current[key] ?: stored ?: baseline(pkg, pi, key)
+            else current[key] ?: stored ?: baseline(pkg, pi, key)
+        }
+    }
+    fun forUi(ctx: Context): Map<String, Evidence> {
+        val targets = if (ctx.packageName in packages) listOf(ctx.packageName) else packages
+        val snapshots = targets.map { snapshot(ctx, it) }.filter { it.isNotEmpty() }
+        val all = features.associateWith { key ->
+            FeatureAvailabilityPolicy.aggregate(snapshots.mapNotNull { it[key] })
+        }.toMutableMap()
+        navigation(ctx)?.let { all["nav_bar_off"] = it }
+        FeatureAvailabilityPolicy.local.forEach { all[it] = Evidence(State.LOCAL, "") }
+        FeatureAvailabilityPolicy.retired.forEach { all[it] = Evidence(State.UNSUPPORTED, "已停用的历史选项") }
+        all["app_playback_mode"] = FeatureAvailabilityPolicy.aggregate(listOfNotNull(
+            all["in_app_continuous_playback"], all["in_app_mini_player"]))
+        FeatureAvailabilityPolicy.dependencies.forEach { (key, parent) -> all[parent]?.let { all[key] = it } }
+        return all
+    }
+    fun publishLocal(values: Map<String, Evidence>) {
+        live = values.filterKeys { it in features }.toMap()
+        sent = false
+    }
+    fun report(ctx: Context?) {
+        if (ctx == null || ctx.packageName !in packages || Application.getProcessName() != ctx.packageName || live.isEmpty()) return
+        val pi = info(ctx, ctx.packageName) ?: return
+        val identity = fingerprint(pi)
+        reportIdentity = identity
+        val values = live
+        synchronized(this) {
+            if (sent) return
+            sent = true
+        }
+        val app = ctx.applicationContext ?: ctx
+        executor.execute {
+            val data = Bundle().apply {
+                putString("package", app.packageName); putString("identity", identity)
+                for ((key, value) in values) {
+                    putString("$key:state", value.state.name); putString("$key:reason", value.reason.take(240))
+                }
+            }
+            val ok = runCatching { app.contentResolver.call(ModuleSettingsStore.URI, "feature_availability", null, data)?.getBoolean("ok") == true }.getOrDefault(false)
+            if (!ok) sent = false
+        }
+    }
+    fun accept(ctx: Context, data: Bundle?): Bundle {
+        val pkg = data?.getString("package").orEmpty()
+        val caller = ctx.packageManager.getPackagesForUid(Binder.getCallingUid()).orEmpty()
+        val pi = if (pkg in packages && pkg in caller) info(ctx, pkg) else null
+        val id = data?.getString("identity")
+        val valid = pi != null && id == fingerprint(pi) && data != null
+        if (!valid || data == null) return Bundle().apply { putBoolean("ok", false) }
+        val edit = storage(ctx).edit().putString("$pkg:identity", id)
+        for (key in features) {
+            val state = runCatching { State.valueOf(data.getString("$key:state").orEmpty()) }.getOrNull()
+            if (state == null || state == State.LOCAL) { edit.remove("$pkg:$key:state"); edit.remove("$pkg:$key:reason") }
+            else edit.putString("$pkg:$key:state", state.name).putString("$pkg:$key:reason", data.getString("$key:reason").orEmpty().take(240))
+        }
+        val ok = edit.commit()
+        if (ok) ctx.contentResolver.notifyChange(URI, null)
+        return Bundle().apply { putBoolean("ok", ok) }
+    }
+    fun evidence(ctx: Context, pkg: String): List<String> =
+        snapshot(ctx, pkg).map { (key, value) -> "$key=${value.state.title} · ${value.reason}" }
+}

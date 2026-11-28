@@ -6,6 +6,58 @@ import com.yagay.xhongguo.LogUtil
 internal object RuntimeCapabilities {
     data class Result(val name: String, val available: Boolean, val evidence: String)
 
+    /** Conservative feature-level evidence: missing one optional route does not disable a feature. */
+    fun featureEvidence(results: List<Result>, universal: Boolean, comment: Boolean, oled: Boolean,
+        qualityHooks: Int, speedHook: Boolean, swipeHook: Boolean, downloadHooks: Int,
+        transportHooks: Int, longPressHooks: Int, touchHook: Boolean, resumeHook: Boolean,
+        audit: HookBindingAudit): Map<String, com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence> {
+        val ready = com.yagay.xhongguo.FeatureAvailabilityPolicy.State.READY
+        val partial = com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL
+        val unsupported = com.yagay.xhongguo.FeatureAvailabilityPolicy.State.UNSUPPORTED
+        fun evidence(state: com.yagay.xhongguo.FeatureAvailabilityPolicy.State, reason: String) =
+            com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(state, reason)
+        fun has(name: String) = results.any { it.name == name && it.available }
+        fun binding(ok: Boolean, reason: String) = evidence(if (ok) ready else unsupported, reason)
+        val unknown = com.yagay.xhongguo.FeatureAvailabilityPolicy.State.UNKNOWN
+        val all = com.yagay.xhongguo.FeatureAvailabilityRegistry.features.associateWith {
+            evidence(unknown, "尚无该功能专属注册证据")
+        }.toMutableMap()
+        val viewHooks = audit.count("sv") + audit.count("av") + audit.count("inf") + audit.count("native-recycler-bind")
+        val shoppingHooks = audit.count("shoppingStartActivity") + audit.count("shoppingStartForResult") +
+            audit.count("shoppingTabPerformClick") + audit.count("shoppingTabCallOnClick")
+        val adHooks = listOf("gb", "pd", "pauseAdEntry", "spCan", "spEnable", "spReq", "spShow",
+            "spCoin", "veAd", "veAdI", "aiAd").sumOf(audit::count)
+        all["top_zone"] = evidence(if (touchHook) ready else partial, "Activity 触摸 Hook=$touchHook；旧版独立绑定可能存在")
+        all["status_bar"] = evidence(if (resumeHook) ready else partial, "Activity 恢复 Hook=$resumeHook；Window 状态需实测")
+        all["nav_bar_off"] = evidence(partial, "仅手势导航适用；Activity 恢复 Hook=$resumeHook")
+        all["video_longpress_settings"] = evidence(if (longPressHooks > 0) ready else partial,
+            "菜单 Hook=$longPressHooks；触摸 Hook=$touchHook")
+        for (key in listOf("control_hide", "player_bar", "progress_off", "hide_mine_shortcuts"))
+            all[key] = evidence(partial, "界面观察 Hook=$viewHooks；依赖当前页面及控件结构")
+        all["restore_controls_pause"] = evidence(partial, "原生播放 Hook=$transportHooks；依赖控件隐藏选项")
+        all["disable_shopping_mall"] = evidence(partial, "入口观察 Hook=$shoppingHooks；界面识别需实测")
+        all["hide_all_ads"] = evidence(partial, "广告相关 Hook=$adHooks；仅处理已匹配路径")
+        all["notification_menu"] = evidence(partial, "依赖目标通知权限及快捷菜单初始化")
+        all["official_playback_probe"] = evidence(partial, "独立诊断入口；按需启用，不以零请求判定失效")
+        all["audio_call_pause"] = evidence(partial, "通话模式监听按设置注册；需要实际通话验证")
+        all["audio_focus_pause"] = evidence(partial, "依赖实际音频焦点回调和播放会话")
+        all["double_tap_comment"] = binding(comment, if (comment) "评论分发和双击 Hook 已注册" else "缺少完整评论分发绑定")
+        all["oled_protect"] = binding(oled, if (oled) "亮度 Hook 已注册" else "亮度 Hook 未注册")
+        all["pull_refresh"] = evidence(if (swipeHook) ready else partial, "刷新手势 Hook / 界面识别兜底")
+        if (universal) {
+            all["max_quality"] = evidence(if (qualityHooks > 0 && has("Native playback resolution")) ready else partial,
+                "已注册模型 Hook=$qualityHooks；分辨率接口匹配=" + has("Native playback resolution"))
+            all["default_speed"] = evidence(if (speedHook && has("Native speed control")) ready else partial,
+                "倍速 Hook 注册=$speedHook；接口匹配=" + has("Native speed control"))
+        }
+        all["download_limit_unlimit"] = evidence(if (downloadHooks > 0 && has("Download limit config")) ready else partial,
+            "配置 Hook=$downloadHooks；下载进程实际效果待验证")
+        for (key in listOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player"))
+            all[key] = evidence(partial, "原生 transport Hook=$transportHooks；生命周期和实际播放需验证")
+        all["audio_external_pause"] = evidence(partial, "需要系统框架作用域及有效音频快照")
+        return all
+    }
+
     fun inspect(loader: ClassLoader, packageName: String, version: String?): List<Result> {
         val c = NativeHookContract
         fun type(name: String) = c.load(loader, name)

@@ -76,8 +76,6 @@ object Hooks {
     private var gNavBarOff = false
     private var gProgressOff = false
     private var gRestoreControlsOnPause = false
-    private var gVipOn = false
-    private var gVipIconOn = false
     private var gMaxQualityOn = false
 
     private var gDefaultSpeedOn = false
@@ -263,8 +261,19 @@ object Hooks {
      */
     private var hookInitializationObserved = false
     private var nativeContractObserved = false
+    private var commentBindingReady = false
+    private var oledBindingReady = false
+    private var maxQualityBindingCount = 0
+    private var speedBindingReady = false
+    private var swipeBindingReady = false
+    private var longPressBindings = 0
+    private var touchBindingReady = false
+    private var resumeBindingReady = false
     private fun reportHookStatus(ctx: Context) {
-        if (hookInitializationObserved) com.yagay.xhongguo.RuntimeStatus.report(ctx, "hook_init")
+        if (hookInitializationObserved) {
+            com.yagay.xhongguo.RuntimeStatus.report(ctx, "hook_init")
+            com.yagay.xhongguo.FeatureAvailabilityRegistry.report(ctx)
+        }
         if (nativeContractObserved) com.yagay.xhongguo.RuntimeStatus.report(ctx, "native_contract")
         if (NativePlaybackHooks.installedTransportCount > 0)
             com.yagay.xhongguo.RuntimeStatus.report(ctx, "native_transport")
@@ -311,13 +320,11 @@ object Hooks {
         gNavBarOff = prefs.getBoolean("nav_bar_off", false)
         gProgressOff = prefs.getBoolean("progress_off", false)
         gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
-        gVipOn = prefs.getBoolean("vip_unlock", false)
-        gVipIconOn = prefs.getBoolean("vip_icon", false)
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
-        gDoubleTapCommentOn = prefs.getBoolean("double_tap_comment", false)
-        gOledProtectOn = prefs.getBoolean("oled_protect", false)
+        gDoubleTapCommentOn = commentBindingReady && prefs.getBoolean("double_tap_comment", false)
+        gOledProtectOn = oledBindingReady && prefs.getBoolean("oled_protect", false)
         gNotificationMenuOn = prefs.getBoolean("notification_menu", false)
         gDownloadLimitUnlimitOn = prefs.getBoolean(DOWNLOAD_LIMIT_PREF, false)
         gDownloadOneDayEpisode = prefs.getInt(DOWNLOAD_LIMIT_EPISODE_PREF, DOWNLOAD_LIMIT_DEFAULT_VALUE)
@@ -4407,8 +4414,16 @@ object Hooks {
         gNames = TargetNames.namesFor(pkg, detected.first, classLoader)
         FeatureFaultGuard.reset()
         AudioFocusCoordinator.install(module)
-        nativeContractObserved = RuntimeCapabilities.inspect(classLoader, pkg, detected.first)
-            .any { it.name == "Native transport" && it.available }
+        val runtimeCapabilities = RuntimeCapabilities.inspect(classLoader, pkg, detected.first)
+        nativeContractObserved = runtimeCapabilities.any { it.name == "Native transport" && it.available }
+        commentBindingReady = false
+        oledBindingReady = false
+        maxQualityBindingCount = 0
+        speedBindingReady = false
+        swipeBindingReady = false
+        longPressBindings = 0
+        touchBindingReady = false
+        resumeBindingReady = false
         // Re-read settings now the target version is known.
         appCtx?.let { initPrefs(it) }
         LogUtil.info("系统导航=" + (if (isGestureNavigation(appCtx)) "gesture" else "three-button/unknown") +
@@ -4666,6 +4681,7 @@ object Hooks {
             }
         }
 
+        var agencyBindingReady = false
         if (gNames.rightViewAgency.isNotBlank() && gNames.rightViewAgencyEventMethod.isNotBlank()) try {
             val agencyClass = Class.forName(gNames.rightViewAgency, false, classLoader)
             hac(agencyClass, "rightViewAgencyCtor") { chain ->
@@ -4674,10 +4690,11 @@ object Hooks {
                 result
             }
 
-            ham(agencyClass, gNames.rightViewAgencyEventMethod, "rightViewAgencyEvent") { chain ->
+            val agencyCount = ham(agencyClass, gNames.rightViewAgencyEventMethod, "rightViewAgencyEvent") { chain ->
                 registerRightViewAgency(chain.thisObject)
                 chain.proceed()
             }
+            agencyBindingReady = agencyCount > 0
             LogUtil.info("  ✓ 评论区 Agency ${gNames.rightViewAgency}.${gNames.rightViewAgencyEventMethod}")
         } catch (e: Throwable) {
             LogUtil.warn("  评论区 Agency Hook 失败: $e")
@@ -4704,6 +4721,11 @@ object Hooks {
                                 gLastDoubleTapCommentAt = now
                                 val opened = openCurrentCommentFromDoubleTap()
                                 LogUtil.incr(if (opened) "doubleTapOpenCommentOK" else "doubleTapOpenCommentNoAgency")
+                                if (!opened) {
+                                    gSuppressDoubleTapLikeUntil = 0L
+                                    gLastDoubleTapCommentAt = 0L
+                                    return@Hooker chain.proceed()
+                                }
                             } else {
                                 LogUtil.incr("doubleTapDuplicateConsumed")
                             }
@@ -4718,7 +4740,8 @@ object Hooks {
                 LogUtil.warn("  双击处理器 $handlerName Hook 失败: $e")
             }
         }
-        if (doubleTapHookCount == 0) LogUtil.warn("  双击评论：当前版本没有已验证的评论分发绑定，保留原生手势")
+        commentBindingReady = doubleTapHookCount > 0 && agencyBindingReady
+        if (!commentBindingReady) LogUtil.warn("  双击评论：当前版本没有已验证的评论分发绑定，保留原生手势")
 
         if (gNames.doubleTapLikeView.isNotBlank()) {
             try {
@@ -4796,6 +4819,7 @@ object Hooks {
                             result
                         })
                     modelHooks++
+                    maxQualityBindingCount++
                 }
                 LogUtil.info("  ✓ 通用最高画质 SDK setVideoModel Hooks=$modelHooks")
             } catch (e: Throwable) {
@@ -4889,6 +4913,7 @@ object Hooks {
                     } catch (e: Throwable) { LogUtil.warn("长按菜单 Dialog 观察失败: " + e.message) }
                     result
                 })
+            longPressBindings++
             LogUtil.info("  ✓ video long-press Dialog observer")
         } catch (e: Throwable) {
             LogUtil.warn("video long-press Dialog hook unavailable: " + e.message)
@@ -4911,6 +4936,7 @@ object Hooks {
                     result
                 }
             }
+            longPressBindings++
             LogUtil.info("  ✓ video long-press PopupWindow observers")
         } catch (e: Throwable) {
             LogUtil.warn("video long-press PopupWindow hooks unavailable: " + e.message)
@@ -5085,6 +5111,7 @@ object Hooks {
                             chain.proceed(args)
                         }
                     })
+                speedBindingReady = true
                 LogUtil.info("  ✓ 通用默认倍速 PlaybackParams.setSpeed(float)" +
                     " + VideoContext.setPlayBackParams")
             } catch (e: Throwable) {
@@ -6124,7 +6151,7 @@ object Hooks {
             LogUtil.info("  ✓ verified recycler bind overloads=" + methods.size)
         } catch (e: Throwable) { LogUtil.warn("  Native recycler bind unavailable: " + e.javaClass.simpleName) }
 
-        try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); module.hook(c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java)).setId("sw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gRefreshOff) false else chain.proceed() }); LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
+        try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); module.hook(c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java)).setId("sw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gRefreshOff) false else chain.proceed() }); swipeBindingReady = true; LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
 
         if (gNames.topZoneTouch.isNotBlank()) try { val c = Class.forName(gNames.topZoneTouch, false, classLoader); module.hook(c.getDeclaredMethod("onTouchEvent", android.view.MotionEvent::class.java)).setId("tz1").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gTopZoneOn && handleTopZoneEvent(chain.getArg(0) as? android.view.MotionEvent)) true else chain.proceed() }); LogUtil.info("  ✓ ${gNames.topZoneTouch}") } catch (e: Exception) { LogUtil.warn("  ${gNames.topZoneTouch} 未找到") }
         try {
@@ -6142,6 +6169,7 @@ object Hooks {
                     if (gMasterOn && gTopZoneOn && handleTopZoneEvent(ev)) true
                     else chain.proceed()
                 })
+            touchBindingReady = true
             LogUtil.info("  ✓ dispatchTouch + native long-press menu observer")
         } catch (e: Exception) { LogUtil.error("tz2", e) }
 
@@ -6280,6 +6308,7 @@ object Hooks {
                 LogUtil.diagDump(true)
                 result
             })
+            resumeBindingReady = true
             LogUtil.info("  ✓ onResume")
             module.hook(c.getDeclaredMethod("onPause")).setId("op").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                 val a = chain.thisObject as? Activity
@@ -6529,6 +6558,7 @@ object Hooks {
                 } catch (_: Exception) {}
                 chain.proceed()
             })
+            oledBindingReady = true
             LogUtil.info("  ✓ OLED 亮度拦截（默认关闭）")
         } catch (e: Exception) { LogUtil.warn("  ${gNames.oledBright} OLED 未找到: $e") }
 
@@ -6558,68 +6588,19 @@ object Hooks {
             ham(c, "handleVideoEvent", "aiAd") { chain -> if (gMasterOn && gAdOn) false else chain.proceed() }
             LogUtil.info("  ✓ 广告图标层") } catch (e: Exception) { LogUtil.warn("  AdIconLayer 未找到: $e") }
 
-        try { val c = Class.forName("com.dragon.read.component.biz.impl.privilege.PrivilegeManager", false, classLoader)
-            ham(c, "isVip", "vipIsVip") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "isAnyVip", "vipAny") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "canReadShortStory", "vipRead") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "hasVipShortSeriesPrivilege", "vipSeries") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "b", "vipSubType") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "hasNoAdFollAllScene", "vipNoAd") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "hasNoAdForShortSeries", "vipNoAdS") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-
-            try {
-                val vim = Class.forName("com.dragon.read.user.model.VipInfoModel", false, classLoader)
-                val vct = Class.forName("com.dragon.read.rpc.model.VipCommonSubType", false, classLoader)
-                val vc = vim.getDeclaredConstructor(String::class.java, String::class.java, String::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, vct)
-                vc.isAccessible = true
-                val de = vct.getEnumConstants()[0]
-                val fakeModel = { vc.newInstance("2099-12-31 23:59:59", "1", "99999999", true, false, 0, true, de) }
-                c.declaredMethods.filter { it.name == "getVipInfo" }.forEachIndexed { i, m -> try { module.hook(m).setId("vipGetInfo_$i").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gVipOn) fakeModel() else chain.proceed() }) } catch (_: Exception) {} }
-                module.hook(c.getDeclaredMethod("getAllVipInfo")).setId("vipGetAll").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gVipOn) java.util.Collections.singletonList(fakeModel()) else chain.proceed() })
-                LogUtil.info("  ✓ getVipInfo 模型")
-            } catch (e2: Exception) { LogUtil.warn("  getVipInfo 模型 hook 失败: $e2") }
-            LogUtil.info("  ✓ VIP 解锁 (PrivilegeManager)") } catch (e: Exception) { LogUtil.warn("  PrivilegeManager 未找到: $e") }
-        try { val c = Class.forName("com.dragon.read.component.NsUserInfoDependImpl", false, classLoader)
-            ham(c, "isVip", "nsVip") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            try {
-                val vim = Class.forName("com.dragon.read.user.model.VipInfoModel", false, classLoader)
-                val vct = Class.forName("com.dragon.read.rpc.model.VipCommonSubType", false, classLoader)
-                val vc = vim.getDeclaredConstructor(String::class.java, String::class.java, String::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, vct)
-                vc.isAccessible = true
-                val de = vct.getEnumConstants()[0]
-                module.hook(c.getDeclaredMethod("getVipInfoModel")).setId("vipGetModel").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gVipOn) vc.newInstance("2099-12-31 23:59:59", "1", "99999999", true, false, 0, true, de) else chain.proceed() })
-                LogUtil.info("  ✓ getVipInfoModel")
-            } catch (e2: Exception) { LogUtil.warn("  getVipInfoModel hook 失败: $e2") }
-            LogUtil.info("  ✓ NsUserInfoDependImpl.isVip") } catch (e: Exception) { LogUtil.warn("  NsUserInfoDependImpl 未找到: $e") }
-        try { val c = Class.forName("com.dragon.read.component.NsComicAdDependImpl", false, classLoader)
-            ham(c, "isVipUser", "comicVip") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            LogUtil.info("  ✓ NsComicAdDependImpl.isVipUser") } catch (e: Exception) { LogUtil.warn("  NsComicAdDependImpl 未找到: $e") }
-
-        if (gNames.kmpVipModel.isNotBlank() &&
-            gNames.kmpAcctService.isNotEmpty()) try {
-            val eCls = Class.forName(gNames.kmpVipModel, false, classLoader)
-            val eCtor = eCls.getDeclaredConstructor(String::class.java, String::class.java, String::class.java, java.lang.Boolean::class.java, java.lang.Boolean::class.java, Integer::class.java, java.lang.Boolean::class.java, Integer::class.java, java.lang.Boolean::class.java, Integer::class.java, java.lang.Boolean::class.java)
-            eCtor.isAccessible = true
-            var kmpHooked = 0
-            for (svc in gNames.kmpAcctService) {
-                try {
-                    val c = Class.forName(svc, false, classLoader)
-                    module.hook(c.getDeclaredMethod("getVipInfo")).setId("kmpVipInfo_$svc").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
-                        if (gMasterOn && gVipOn) { try { eCtor.newInstance("1", "2099-12-31 23:59:59", "99999999", true, true, 0, true, 0, true, 0, true) } catch (_: Exception) { chain.proceed() } } else chain.proceed()
-                    })
-                    kmpHooked++
-                } catch (_: Exception) {}
-            }
-            LogUtil.info("  ✓ KMP getVipInfo hooked=$kmpHooked ($gNames.kmpVipModel)") } catch (e: Exception) { LogUtil.warn("  KMP vip 模型 ${gNames.kmpVipModel} 未找到: $e") }
-        try { val c = Class.forName("com.dragon.read.component.biz.impl.NsVipImpl", false, classLoader)
-            ham(c, "isVip", "nvVip") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "isSpecificVipOrHigher", "nvSpec") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            ham(c, "canShowVipCenter", "nvCenter") { chain -> if (gMasterOn && gVipOn) true else chain.proceed() }
-            LogUtil.info("  ✓ NsVipImpl") } catch (e: Exception) { LogUtil.warn("  NsVipImpl 未找到: $e") }
+        // Retired VIP overrides: legacy preference keys are retained for backups only.
 
         bindingAudit.report()
+        val availability = RuntimeCapabilities.featureEvidence(runtimeCapabilities, TargetNames.isUniversal(gNames),
+            commentBindingReady, oledBindingReady, maxQualityBindingCount, speedBindingReady,
+            swipeBindingReady, bindingAudit.count("downloadLimitAB"), NativePlaybackHooks.installedTransportCount,
+            longPressBindings, touchBindingReady, resumeBindingReady, bindingAudit)
+        com.yagay.xhongguo.FeatureAvailabilityRegistry.publishLocal(availability)
         hookInitializationObserved = true
-        appCtx?.let(::reportHookStatus)
+        appCtx?.let {
+            initPrefs(it)
+            reportHookStatus(it)
+        }
         LogUtil.info("installBusinessHooks done"); LogUtil.diagDump(true)
     }
 

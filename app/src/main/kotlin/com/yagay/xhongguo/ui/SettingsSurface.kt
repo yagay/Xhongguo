@@ -16,6 +16,8 @@ import android.content.Context
 import android.widget.*
 import com.yagay.xhongguo.SettingsCatalog
 import com.yagay.xhongguo.ModuleSettingsStore
+import com.yagay.xhongguo.FeatureAvailabilityRegistry
+import com.yagay.xhongguo.FeatureAvailabilityPolicy
 
 /** Shared native renderer: settings behavior and layouts cannot diverge between the two hosts. */
 internal class SettingsSurface(
@@ -50,8 +52,27 @@ internal class SettingsSurface(
     }
     private fun enabled(key: String) = prefs.getBoolean(key, SettingsCatalog.definition(key).defaultEnabled)
     private fun int(key: String, fallback: Int = 0) = prefs.getInt(key, fallback)
-    private fun visible(item: SettingsSchema.Item) = item.parents.all(::enabled)
+    private var availability = FeatureAvailabilityRegistry.forUi(activity)
+    private fun state(key: String) = availability[key]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
+    private fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
+    private fun listed(key: String): Boolean {
+        if (key in FeatureAvailabilityPolicy.experimental && allowed(key) &&
+            !enabled("show_experimental") && !enabled(key)) return false
+        return FeatureAvailabilityPolicy.visible(state(key), enabled("auto_hide_unsupported"), enabled("show_unsupported"))
+    }
+    private fun dependencyVisible(item: SettingsSchema.Item): Boolean =
+        item.parents.all { enabled(it) && allowed(it) } &&
+            (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off").any { enabled(it) && allowed(it) })
+    private fun visible(item: SettingsSchema.Item) = listed(item.key) && dependencyVisible(item)
+    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.items.any { it.page == target && visible(it) }
+    private fun modeListed(index: Int): Boolean = index == 0 || listed(if (index == 1) "in_app_continuous_playback" else "in_app_mini_player")
     private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {
+        // Resets may turn an unsupported setting off, never on.
+        if (values.any { (key, value) -> value == true && !allowed(key) }) {
+            Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
+            refresh()
+            return false
+        }
         if (!write(values)) {
             Toast.makeText(activity, "保存或同步失败，原设置保留", Toast.LENGTH_LONG).show()
             if (rebuild) refresh()
@@ -62,6 +83,7 @@ internal class SettingsSurface(
     }
     init { render() }
     fun refresh() {
+        availability = FeatureAvailabilityRegistry.forUi(activity)
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
         if (searching) searchRefresh?.invoke() ?: renderSearch(query)
         else { render(); scroll.post { scroll.scrollTo(0, pos) } }
@@ -93,6 +115,8 @@ internal class SettingsSurface(
     }
     private fun render() {
         searchRefresh = null
+        availability = FeatureAvailabilityRegistry.forUi(activity)
+        if (page != SettingsCatalog.Page.HOME && !availablePage(page)) page = SettingsCatalog.Page.HOME
         theme = UiTheme(activity, prefs)
         view.removeAllViews(); view.setBackgroundColor(theme.page)
         rows.clear()
@@ -157,7 +181,7 @@ internal class SettingsSurface(
         })
         title(content, "功能分类")
         val categories = group(content)
-        for (category in SettingsCatalog.categories.filter { it != SettingsCatalog.Page.TOOLS }) {
+        for (category in SettingsCatalog.categories.filter { it != SettingsCatalog.Page.TOOLS && availablePage(it) }) {
             val row = entry(categories, category.title, category.summary, "›") { open(category) }
             val icon = UiIcon(activity, when (category) {
                 SettingsCatalog.Page.BACKGROUND -> "layers"
@@ -172,7 +196,8 @@ internal class SettingsSurface(
         if (!standalone) {
             title(content, "工具")
             entry(group(content), "模块工具与运行状态", "打开 Xhongguo 独立 App", "›", tools)
-        } else {
+        }
+        if (availablePage(SettingsCatalog.Page.TOOLS)) {
             title(content, "更多设置")
             entry(group(content), "下载设置", "下载数量及缓存限制", "›") { open(SettingsCatalog.Page.TOOLS) }
         }
@@ -186,6 +211,7 @@ internal class SettingsSurface(
                 if (item.kind == SettingsSchema.Kind.MODE) {
                     rows[item.key] = g
                     for ((index, title) in listOf("关闭", "持续播放（无小窗）", "小窗播放").withIndex()) {
+                        if (!modeListed(index)) continue
                         val desc = listOf("使用红果原生行为", "切换应用内页面时保留声音", "切换页面时显示视频小窗")[index]
                         val row = entry(g, title, desc) {}
                         val radio = RadioButton(theme.dialogContext()).apply {
@@ -196,7 +222,11 @@ internal class SettingsSurface(
                             isClickable = false; isFocusable = false
                         }
                         row.addView(radio)
-                        row.setOnClickListener { set(mapOf("in_app_continuous_playback" to (index == 1),
+                        val key = if (index == 1) "in_app_continuous_playback" else "in_app_mini_player"
+                        if (index != 0 && !allowed(key)) {
+                            row.alpha = .55f; row.isEnabled = false; radio.isEnabled = false
+                            row.addView(theme.label("不支持", 12, theme.secondary))
+                        } else row.setOnClickListener { set(mapOf("in_app_continuous_playback" to (index == 1),
                             "in_app_mini_player" to (index == 2))) }
                     }
                 } else addItem(g, item)
@@ -211,22 +241,32 @@ internal class SettingsSurface(
         AlertDialog.Builder(theme.dialogContext()).setTitle(heading)
             .setMessage("将恢复所选设置的默认值，不清除账号、收藏或视频缓存。")
             .setNegativeButton("取消", null).setPositiveButton("恢复") { _, _ ->
-                set(items.flatMap { SettingsSchema.defaults(it).entries }.associate { it.key to it.value })
+                set(items.filter { allowed(it.key) }.flatMap { SettingsSchema.defaults(it).entries }.associate { it.key to it.value })
             }.show()
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" }
+        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && listed(it.key) && allowed(it.key) }
         val draft = options.map { it.key in pinned }.toBooleanArray()
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
             .setNegativeButton("取消", null).setPositiveButton("保存") { _, _ ->
-                pinned.clear(); pinned.addAll(options.filterIndexed { i, _ -> draft[i] }.map { it.key })
+                pinned.removeAll(options.map { it.key }.toSet()); pinned.addAll(options.filterIndexed { i, _ -> draft[i] }.map { it.key })
                 favorites.edit().putStringSet("keys", pinned.toSet()).apply(); refresh()
             }.show()
     }
     private fun addItem(parent: LinearLayout, item: SettingsSchema.Item, remember: Boolean = true,
                         locate: (() -> Unit)? = null) {
-        val desc = listOf(item.summary, item.note).filter { it.isNotBlank() }.joinToString("\n")
+        val status = availability[item.key]
+        val desc = listOf(item.summary, item.note,
+            if (status?.state in setOf(FeatureAvailabilityPolicy.State.PARTIAL, FeatureAvailabilityPolicy.State.UNKNOWN,
+                    FeatureAvailabilityPolicy.State.UNSUPPORTED)) status?.reason.orEmpty() else "")
+            .filter { it.isNotBlank() }.distinct().joinToString("\n")
+        if (!allowed(item.key)) {
+            val row = entry(parent, item.title, desc, "不支持") {}
+            row.isEnabled = false; row.alpha = .55f
+            if (remember) rows[item.key] = row
+            return
+        }
         if (item.kind == SettingsSchema.Kind.SWITCH) {
             val row = entry(parent, item.title, desc) {}
             val sw = factory?.invoke(activity) ?: Switch(activity).apply {
@@ -261,7 +301,7 @@ internal class SettingsSurface(
         val row = entry(parent, item.title, desc, "$value ›") { edit(item) }
         if (remember) rows[item.key] = row
     }
-    private fun mode() = if (enabled("in_app_continuous_playback")) 1 else if (enabled("in_app_mini_player")) 2 else 0
+    private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback")) 1 else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 2 else 0
     private fun choices(title: String, labels: Array<String>, checked: Int, apply: (Int) -> Unit) {
         AlertDialog.Builder(theme.dialogContext()).setTitle(title)
             .setSingleChoiceItems(labels, checked) { dialog, i -> dialog.dismiss(); apply(i) }
@@ -341,7 +381,7 @@ internal class SettingsSurface(
                     recent.forEach { s -> entry(recentGroup, s, "", "›") { input.setText(s); input.setSelection(s.length) } }
                 }
             }
-            val items = SettingsSchema.search(q)
+            val items = SettingsSchema.search(q).filter { listed(it.key) }
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
             val g = group(content)
             items.forEach { item ->
@@ -351,10 +391,12 @@ internal class SettingsSurface(
                         ?.hideSoftInputFromWindow(input.windowToken, 0)
                     open(item.page, if (visible(item)) item.key else item.parents.firstOrNull { !enabled(it) })
                 }
-                if (item.kind == SettingsSchema.Kind.SWITCH && visible(item)) {
+                if (!allowed(item.key)) {
+                    addItem(g, item, false)
+                } else if (item.kind == SettingsSchema.Kind.SWITCH && visible(item)) {
                     addItem(g, item.copy(summary = "${item.page.title} · ${item.summary}"), false, go)
                 } else entry(g, item.title, "${item.page.title} · ${item.summary}" +
-                    if (visible(item)) "" else " · 需先启用上级设置", "›", go)
+                    if (visible(item)) "" else " · 需满足上级功能条件", "›", go)
             }
         }
         input.addTextChangedListener(object : TextWatcher {

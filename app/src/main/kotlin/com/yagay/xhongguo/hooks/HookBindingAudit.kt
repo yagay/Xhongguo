@@ -8,6 +8,8 @@ internal class HookBindingAudit {
     private var installed = 0
     private var missing = 0
     private var failed = 0
+    private val counts = mutableMapOf<String, Int>()
+    fun count(id: String): Int = counts[id] ?: 0
     fun methods(type: Class<*>, name: String, id: String,
                 install: (Method, Int) -> Unit): Int {
         if (name.isBlank()) return 0
@@ -33,6 +35,7 @@ internal class HookBindingAudit {
     fun attempt(id: String, signature: String, install: () -> Unit): Boolean = try {
         install()
         installed++
+        counts[id] = count(id) + 1
         true
     } catch (e: Throwable) {
         failed++

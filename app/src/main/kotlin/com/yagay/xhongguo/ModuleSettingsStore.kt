@@ -21,7 +21,8 @@ object ModuleSettingsStore {
         "notification_menu", "download_limit_unlimit", "video_longpress_settings",
         "disable_shopping_mall", "in_app_mini_player", "system_media_playback",
         "in_app_continuous_playback", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
-        "hide_mine_shortcuts", "hide_all_ads", "official_playback_probe"
+        "hide_mine_shortcuts", "hide_all_ads", "official_playback_probe",
+        "auto_hide_unsupported", "show_unsupported", "show_experimental"
     )
     // Same default for module UI, target Hook and diagnostic export.
     fun defaultBoolean(key: String): Boolean = SettingsCatalog.definition(key).defaultEnabled
@@ -192,6 +193,7 @@ class ModuleSettingsProvider : ContentProvider() {
                 Bundle().apply { putBoolean("ok", ok) }
             }
             "runtime_status" -> RuntimeStatus.accept(ctx, extras)
+            "feature_availability" -> FeatureAvailabilityRegistry.accept(ctx, extras)
             "set" -> {
                 val key = extras?.getString("key").orEmpty()
                 val editor = prefs.edit()

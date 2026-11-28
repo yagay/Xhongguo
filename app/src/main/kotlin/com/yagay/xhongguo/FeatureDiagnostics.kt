@@ -51,7 +51,7 @@ object FeatureDiagnostics {
         Rule("progress_off", "进度条清理",
             listOf("progress bar"), listOf("progressHide"),
             listOf("progress error")),
-        Rule("ad_block", "广告挂件拦截",
+        Rule("hide_all_ads", "广告挂件拦截",
             listOf("pendant"), listOf("adBlock"),
             listOf("ad hook failed")),
         Rule("nav_bar_off", "隐藏系统手势栏",
@@ -79,6 +79,12 @@ object FeatureDiagnostics {
         appendLine("旧版本回退：" +
             if (mode.contains("AUTO-")) "已禁止；仅通用模式" else "请核对是否使用精确旧版")
         appendLine("注意：开关已开≠Hook成功；Hook已安装≠功能运行成功。")
+        appendLine()
+        appendLine("版本隔离的功能可用性报告")
+        for (pkg in FeatureAvailabilityRegistry.packages) {
+            appendLine(pkg)
+            FeatureAvailabilityRegistry.evidence(ctx, pkg).forEach { appendLine("  " + it) }
+        }
         appendLine()
         appendLine("通用运行时能力清单")
         for (signal in listOf(

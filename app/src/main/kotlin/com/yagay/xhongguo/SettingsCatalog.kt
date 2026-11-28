@@ -8,7 +8,7 @@ internal object SettingsCatalog {
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点"),
         PLAYER("播放器与手势", "画质、倍速、评论、刷新手势"),
         DISPLAY("界面精简", "状态栏、进度条、选集、导航栏"),
-        CONTENT("内容管理", "商城、我的页面、广告、账号"),
+        CONTENT("内容管理", "商城、我的页面、广告"),
         MODULE("模块设置", "主题、密度、入口"),
         ADVANCED("高级功能", "实验功能与诊断"),
         TOOLS("工具与诊断", "通知快捷菜单、下载限制、日志")
@@ -20,7 +20,8 @@ internal object SettingsCatalog {
     fun page(key: String): Page = when (key) {
         "master_on" -> Page.HOME
         "system_media_playback" -> Page.BACKGROUND
-        "ui_theme", "ui_density", "ui_color", "notification_menu", "video_longpress_settings" -> Page.MODULE
+        "ui_theme", "ui_density", "ui_color", "notification_menu", "video_longpress_settings",
+        "auto_hide_unsupported", "show_unsupported", "show_experimental" -> Page.MODULE
         "oled_protect", "official_playback_probe" -> Page.ADVANCED
         "in_app_continuous_playback", "in_app_mini_player", "app_playback_mode" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
@@ -40,7 +41,7 @@ internal object SettingsCatalog {
 
     private val defaultOn = setOf("video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
-        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume")
+        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "auto_hide_unsupported")
     fun definition(key: String): Definition {
         val parents = when (key) {
             "audio_external_auto_resume" -> listOf("audio_external_pause")
