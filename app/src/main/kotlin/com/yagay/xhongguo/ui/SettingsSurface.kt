@@ -55,17 +55,11 @@ internal class SettingsSurface(
     private var availability = FeatureAvailabilityRegistry.forUi(activity)
     private fun state(key: String) = availability[FeatureAvailabilityPolicy.key(key)]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
     private fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
-    private fun listed(key: String): Boolean {
-        if (key in FeatureAvailabilityPolicy.experimental && allowed(key) &&
-            !enabled("show_experimental") && !enabled(key)) return false
-        return FeatureAvailabilityPolicy.visible(state(key), enabled("auto_hide_unsupported"), enabled("show_unsupported"))
-    }
-    private fun dependencyVisible(item: SettingsSchema.Item): Boolean =
+    // Availability and dependencies affect interaction, never visibility.
+    private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
             (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off").any { enabled(it) && allowed(it) })
-    private fun visible(item: SettingsSchema.Item) = listed(item.key) && dependencyVisible(item)
-    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.items.any { it.page == target && visible(it) }
-    private fun modeListed(index: Int): Boolean = index == 0 || listed(if (index == 1) "in_app_continuous_playback" else "in_app_mini_player")
+    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.items.any { it.page == target }
     private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {
         // Resets may turn an unsupported setting off, never on.
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
@@ -173,14 +167,14 @@ internal class SettingsSurface(
             background = theme.hero()
             setPadding(theme.dp(16), theme.dp(16), theme.dp(16), theme.dp(16))
             addView(theme.label("功能管理", 21, theme.text, true))
-            addView(theme.label("按分类调整播放、音频与界面 · 不支持的功能自动隐藏", 13, theme.secondary).apply {
+            addView(theme.label("全部功能始终显示 · 未适配功能保留状态说明", 13, theme.secondary).apply {
                 setPadding(0, theme.dp(5), 0, 0)
             })
         }
         content.addView(overview, LinearLayout.LayoutParams(-1, -2))
         title(content, "常用功能")
         val common = group(content)
-        SettingsSchema.items.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key)) }.filter(::visible)
+        SettingsSchema.items.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key)) }
             .distinctBy { it.key }.forEach { addItem(common, it, false) }
         entry(common, "管理常用功能", "选择固定在首页的功能", "›") { chooseFavorites() }
         val note = statusNote()
@@ -212,7 +206,7 @@ internal class SettingsSurface(
         }
     }
     private fun category() {
-        val list = SettingsSchema.items.filter { it.page == page && visible(it) }
+        val list = SettingsSchema.items.filter { it.page == page }
         content.addView(theme.label(page.summary, 13, theme.secondary).apply {
             setPadding(theme.dp(3), theme.dp(4), theme.dp(3), theme.dp(2))
         })
@@ -223,7 +217,6 @@ internal class SettingsSurface(
                 if (item.kind == SettingsSchema.Kind.MODE) {
                     rows[item.key] = g
                     for ((index, title) in listOf("关闭", "持续播放（无小窗）", "小窗播放").withIndex()) {
-                        if (!modeListed(index)) continue
                         val desc = listOf("使用红果原生行为", "切换应用内页面时保留声音", "切换页面时显示视频小窗")[index]
                         val row = entry(g, title, desc) {}
                         val radio = RadioButton(theme.dialogContext()).apply {
@@ -257,7 +250,7 @@ internal class SettingsSurface(
             }.show()
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && listed(it.key) && allowed(it.key) }
+        val options = SettingsSchema.items.filter { it.kind == SettingsSchema.Kind.SWITCH && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && allowed(it.key) }
         val draft = options.map { it.key in pinned }.toBooleanArray()
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
@@ -268,8 +261,10 @@ internal class SettingsSurface(
     }
     private fun addItem(parent: LinearLayout, item: SettingsSchema.Item, remember: Boolean = true,
                         locate: (() -> Unit)? = null) {
-        val status = availability[item.key]
+        val status = availability[FeatureAvailabilityPolicy.key(item.key)]
         val desc = listOf(item.summary, item.note,
+            if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
+            if (!dependencyReady(item)) "需开启上级功能；原设置保留" else "",
             when (status?.state) {
                 FeatureAvailabilityPolicy.State.UNSUPPORTED -> status?.reason.orEmpty()
                 FeatureAvailabilityPolicy.State.PARTIAL -> "部分适配 · 实际效果待验证"
@@ -300,6 +295,11 @@ internal class SettingsSurface(
                 set(mapOf(item.key to checked))
             }
             row.setOnClickListener { sw.isChecked = !sw.isChecked }
+            if (!dependencyReady(item)) {
+                row.isEnabled = false
+                sw.isEnabled = false
+                row.alpha = .55f
+            }
             if (locate != null) row.addView(theme.action("›", locate).apply { contentDescription = "定位到设置" })
             if (remember) rows[item.key] = row
             return
@@ -313,7 +313,8 @@ internal class SettingsSurface(
             SettingsSchema.Kind.COLOR -> arrayOf("控制台金", "系统取色")[int(item.key).coerceIn(0,1)]
             else -> "设置"
         }
-        val row = entry(parent, item.title, desc, "$value ›") { edit(item) }
+        val row = entry(parent, item.title, desc, "$value ›") { if (dependencyReady(item)) edit(item) }
+        if (!dependencyReady(item)) { row.isEnabled = false; row.alpha = .55f }
         if (remember) rows[item.key] = row
     }
     private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback")) 1 else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 2 else 0
@@ -396,7 +397,7 @@ internal class SettingsSurface(
                     recent.forEach { s -> entry(recentGroup, s, "", "›") { input.setText(s); input.setSelection(s.length) } }
                 }
             }
-            val items = SettingsSchema.search(q).filter { listed(it.key) }
+            val items = SettingsSchema.search(q)
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
             val g = group(content)
             items.forEach { item ->
@@ -404,14 +405,14 @@ internal class SettingsSurface(
                     recordQuery(q)
                     (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
                         ?.hideSoftInputFromWindow(input.windowToken, 0)
-                    open(item.page, if (visible(item)) item.key else item.parents.firstOrNull { !enabled(it) })
+                    open(item.page, item.key)
                 }
                 if (!allowed(item.key)) {
                     addItem(g, item, false)
-                } else if (item.kind == SettingsSchema.Kind.SWITCH && visible(item)) {
+                } else if (item.kind == SettingsSchema.Kind.SWITCH && dependencyReady(item)) {
                     addItem(g, item.copy(summary = "${item.page.title} · ${item.summary}"), false, go)
                 } else entry(g, item.title, "${item.page.title} · ${item.summary}" +
-                    if (visible(item)) "" else " · 需满足上级功能条件", "›", go)
+                    if (dependencyReady(item)) "" else " · 需满足上级功能条件", "›", go)
             }
         }
         input.addTextChangedListener(object : TextWatcher {

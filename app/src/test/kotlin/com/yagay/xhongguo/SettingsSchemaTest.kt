@@ -14,6 +14,15 @@ class SettingsSchemaTest {
             "audio_external_resume_delay_ms", "default_speed_value", "ui_theme", "ui_density", "ui_color",
             "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")))
     }
+    @Test fun legacyVisibilitySwitchesNoLongerAppear() {
+        val keys = SettingsSchema.items.map { it.key }.toSet()
+        assertTrue(keys.containsAll(listOf("oled_protect", "app_playback_mode", "double_tap_comment")))
+        assertTrue(keys.intersect(setOf("auto_hide_unsupported", "show_unsupported", "show_experimental")).isEmpty())
+        for (state in FeatureAvailabilityPolicy.State.entries)
+            for (autoHide in listOf(false, true))
+                for (showUnsupported in listOf(false, true))
+                    assertTrue(FeatureAvailabilityPolicy.visible(state, autoHide, showUnsupported))
+    }
     @Test fun advertisingSettingsHaveOneDedicatedPage() {
         val ads = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.ADS }
         assertEquals(AdCleanupPolicy.keys + AdCleanupPolicy.minePromotionKeys + AdCleanupPolicy.MASTER,

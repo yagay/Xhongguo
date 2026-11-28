@@ -9,7 +9,7 @@ class FeatureAvailabilityPolicyTest {
     @Test fun unknownIsNeverHiddenByDefault() {
         assertTrue(FeatureAvailabilityPolicy.visible(State.UNKNOWN, true, false))
         assertTrue(FeatureAvailabilityPolicy.visible(State.PARTIAL, true, false))
-        assertFalse(FeatureAvailabilityPolicy.visible(State.UNSUPPORTED, true, false))
+        assertTrue(FeatureAvailabilityPolicy.visible(State.UNSUPPORTED, true, false))
         assertTrue(FeatureAvailabilityPolicy.visible(State.UNSUPPORTED, true, true))
         assertTrue(FeatureAvailabilityPolicy.visible(State.UNSUPPORTED, false, false))
     }

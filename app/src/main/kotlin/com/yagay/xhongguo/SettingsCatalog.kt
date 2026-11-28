@@ -45,7 +45,7 @@ internal object SettingsCatalog {
 
     private val defaultOn = setOf("video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
-        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "auto_hide_unsupported")
+        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental")
     fun definition(key: String): Definition {
         val parents = when (key) {
             in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> listOf(AdCleanupPolicy.MASTER)

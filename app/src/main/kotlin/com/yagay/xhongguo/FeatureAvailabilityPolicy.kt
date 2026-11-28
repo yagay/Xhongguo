@@ -20,8 +20,9 @@ internal object FeatureAvailabilityPolicy {
         "download_limit_values" to "download_limit_unlimit") +
         MineMenuPolicy.shortcuts.keys.associateWith { "hide_mine_shortcuts" } +
         MineMenuPolicy.drawer.keys.associateWith { "hide_mine_drawer" }
-    fun visible(state: State, autoHide: Boolean, showUnsupported: Boolean): Boolean =
-        state != State.UNSUPPORTED || !autoHide || showUnsupported
+    // Legacy preferences remain readable for backups but cannot hide any function.
+    @Suppress("UNUSED_PARAMETER")
+    fun visible(state: State, autoHide: Boolean, showUnsupported: Boolean): Boolean = true
     fun aggregate(values: List<Evidence>): Evidence {
         if (values.isEmpty()) return Evidence(State.UNKNOWN, "未安装或未检测目标客户端")
         if (values.size == 1) return values.single()
