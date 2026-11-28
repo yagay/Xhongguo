@@ -25,11 +25,15 @@ internal object NativeSeriesMiniBridge {
     private const val SHARE = "key_enable_share_player_when_exit"
     private const val AUDIO = "key_exit_with_audio_player"
     private val main = Handler(Looper.getMainLooper())
-    private data class Contract(val manager: Any, val wrapper: Field, val model: Field,
+    private data class Contract(val managerField: Field, val wrapper: Field, val model: Field,
         val engine: Method, val host: Method, val bind: Method, val audioMode: Method,
         val withoutSurface: Method, val pause: Method, val resume: Method, val release: Method,
         val adapter: Method, val handler: Method, val handlerWrapper: Field,
-        val vid: Field, val seriesId: Field)
+        val vid: Field, val seriesId: Field) {
+        // Resolving Field metadata is safe during package-ready. Reading the
+        // static singleton here would run n65.b.<clinit> before App.context().
+        val manager: Any get() = managerField.get(null) ?: error("native audio manager missing")
+    }
     private data class Exit(val owner: Activity, val engine: Any, val audioOnly: Boolean)
     private data class Active(val task: Int, val packageName: String, val seriesClass: Class<*>,
         val seriesId: String, var wrapper: Any, var engine: Any, val audioOnly: Boolean, var returning: Boolean = false,
@@ -118,8 +122,11 @@ internal object NativeSeriesMiniBridge {
             val wrapper = load("l65.f")
             val managerType = load("n65.b")
             val video = load(NativeHookContract.VIDEO)
-            val manager = field(managerType,"a",managerType).get(null) ?: error("manager missing")
-            val c = Contract(manager,field(managerType,"d",wrapper),field(managerType,"f",video),
+            val managerField = field(managerType,"a",managerType).apply {
+                require(java.lang.reflect.Modifier.isStatic(modifiers))
+            }
+            // Never evaluate a static value during onPackageReady.
+            val c = Contract(managerField,field(managerType,"d",wrapper),field(managerType,"f",video),
                 method(wrapper,"I",load(NativeHookContract.ENGINE)),method(wrapper,"D",FrameLayout::class.java),
                 method(wrapper,"z",void,FrameLayout::class.java,load("q65.a"),bool,bool,bool,java.lang.Integer::class.java),
                 method(wrapper,"I1",void,bool),method(wrapper,"W",void,bool),
@@ -231,7 +238,7 @@ internal object NativeSeriesMiniBridge {
                     }
                 }
             )
-            if (hooks.all { it }) { contract = c; log("7.4.2.32 原生共享/宿主合同已验证") }
+            if (hooks.all { it }) { contract = c; log("7.4.2.32 原生共享/宿主合同已验证；单例延迟到实际退出时读取") }
             else log("合同 Hook 不完整，关闭全集小窗实验功能")
         } catch (e: Throwable) { LogUtil.error("剧集应用内小窗合同绑定失败",e) }
     }

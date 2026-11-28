@@ -34,6 +34,17 @@ internal object InAppPlaybackContinuity {
     private var internalUntil = 0L
     private var userLeaving = false
     private var invisibleDepth = 0
+    private var drawerOwner = WeakReference<Activity>(null)
+    private var drawerEngine = WeakReference<Any>(null)
+    private var drawerEpoch = 0L
+    private var drawerOpenedAt = 0L
+    private var lastPauseTraceAt = 0L
+    private fun clearDrawer() {
+        drawerOwner.clear()
+        drawerEngine.clear()
+        drawerOpenedAt = 0L
+        ++drawerEpoch
+    }
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
     private fun log(message: String) = LogUtil.info("持续播放 V2: $message")
@@ -49,6 +60,7 @@ internal object InAppPlaybackContinuity {
     fun configure(context: Context, requested: Boolean) {
         if (enabled && !requested) {
             clear("disabled")
+            clearDrawer()
             wrapperRef.clear()
             internalUntil = 0L
             playerNavigationUntil = 0L
@@ -98,7 +110,7 @@ internal object InAppPlaybackContinuity {
     }
     fun beforeTab(a: Activity, tab: String) {
         if (!enabled) return
-        if (tab == "首页") clear("home-tab")
+        if (tab == "首页") { clearDrawer(); clear("home-tab") }
         else {
             internalUntil = SystemClock.uptimeMillis() + 2500L
             begin(a,"tab:$tab")
@@ -111,6 +123,7 @@ internal object InAppPlaybackContinuity {
         val type = runCatching { Class.forName(target.className,false,a.classLoader) }.getOrNull()
         if (NativeBusinessResolver.knownPage(type) != NativeBusinessResolver.Page.UNKNOWN ||
             target.className in setOf(NativeHookContract.MAIN,NativeHookContract.SERIES)) {
+            clearDrawer()
             clear("native-player-launch")
             playerNavigationUntil = SystemClock.uptimeMillis() + 5000L
             return
@@ -127,6 +140,7 @@ internal object InAppPlaybackContinuity {
         // background mode. Explicit in-app Activity transitions remain armed.
         if (SystemClock.uptimeMillis() <= internalUntil) return
         userLeaving = true
+        clearDrawer()
         clear("external-user-leave")
     }
     fun onResumed(a: Activity?) {
@@ -140,11 +154,14 @@ internal object InAppPlaybackContinuity {
     }
     fun onDestroyed(a: Activity?) {
         if (foreground.get() === a) foreground.clear()
+        if (drawerOwner.get() === a) clearDrawer()
         if (held?.owner === a) clear("owner-destroyed")
     }
-    fun cancelAudioRecovery() { clear("audio-interruption") }
+    fun cancelAudioRecovery() { clearDrawer(); clear("audio-interruption") }
     fun observeEngine(engine: Any?, action: String, activity: Activity?) {
         if (!enabled || engine == null) return
+        if ((action == "play" || action == "start") && drawerEngine.get() !== engine) clearDrawer()
+        if (drawerEngine.get() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))) clearDrawer()
         val h = held ?: return
         if ((action == "play" || action == "start") && engine !== h.engine) clear("new-engine")
         if (engine === h.engine && (action == "pause" || action == "stop" || action.startsWith("release")))
@@ -162,7 +179,7 @@ internal object InAppPlaybackContinuity {
                     "setUserVisibleHint","onTabUnselected","onLifeCycleOnPause","onLifeCycleOnStop",
                     "onWindowVisibilityChanged","onVisibilityChanged") ||
                     it.className == "j65.v1" && it.methodName == "a" ||
-                    it.className.endsWith("VideoFeedTabFragmentImpl") && it.methodName == "U0")
+                    it.className.endsWith("VideoFeedTabFragmentImpl") && it.methodName in setOf("U0","df","E4"))
         }
     }
     fun keepLifecyclePause(candidate: Any?): Boolean {
@@ -174,6 +191,21 @@ internal object InAppPlaybackContinuity {
         LogUtil.incr("inAppContinuityLifecyclePause")
         log("保留已确认会话的页面生命周期播放 reason=" + h.reason)
         return true
+    }
+
+    /** Diagnostic only: an unclassified native pause must still be honored.
+     * This captures obfuscated business frames without a repeated log flood. */
+    fun observeUnclassifiedPause(candidate: Any?) {
+        if (!enabled || candidate == null || candidate !== NativePlaybackSession.engine()) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPauseTraceAt < 750L) return
+        lastPauseTraceAt = now
+        val trace = Thread.currentThread().stackTrace.filter {
+            !it.className.startsWith("java.") && !it.className.startsWith("android.os.") &&
+                !it.className.startsWith("com.yagay.")
+        }.take(24).joinToString(" <- ") { it.className + "." + it.methodName }
+        log("原生暂停放行 drawer=" + (drawerEngine.get() === candidate) +
+            " hold=" + (held?.engine === candidate) + " stack=" + trace)
     }
 
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
@@ -236,6 +268,43 @@ internal object InAppPlaybackContinuity {
                         try { chain.proceed() } finally { invisibleDepth-- }
                     }
                 }
+            // Verified in classes4.dex: df() sets v=true and dispatches
+            // k0(1,"feed_tab_drawer") / cx4.o(true); E4() reverses both.
+            // Preserve native UI and protect only the playing engine during
+            // the drawer event and its synchronous downstream callbacks.
+            val drawerOpen = hook(method(feed,"df",Void.TYPE),"continuity-feed-drawer-open") { chain ->
+                val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
+                val e = currentEngine(a)
+                val allowed = contract != null && enabled && onMain() && a != null &&
+                    a.hasWindowFocus() && e != null && NativePlaybackSession.playing(e) &&
+                    PlaybackCoordinator.permitsAutomaticPlayback() && !AudioFocusCoordinator.blocksPauseProtection()
+                if (!allowed || a == null || e == null) chain.proceed()
+                else {
+                    clearDrawer()
+                    drawerOwner = WeakReference(a)
+                    drawerEngine = WeakReference(e)
+                    drawerOpenedAt = SystemClock.uptimeMillis()
+                    internalUntil = drawerOpenedAt + 2500L
+                    safely("drawer-open") { begin(a,"feed-drawer") }
+                    log("刷剧原生侧栏展开 df，保护当前播放会话")
+                    LogUtil.incr("continuityFeedDrawerOpen")
+                    invisibleDepth++
+                    try { chain.proceed() } finally { invisibleDepth-- }
+                }
+            }
+            val drawerClose = hook(method(feed,"E4",Void.TYPE),"continuity-feed-drawer-close") { chain ->
+                val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
+                val selected = onMain() && a != null && drawerOwner.get() === a
+                if (selected) invisibleDepth++
+                try { chain.proceed() } finally {
+                    if (selected) {
+                        invisibleDepth--
+                        clearDrawer()
+                        if (held?.owner === a && held?.reason == "feed-drawer") clear("drawer-closed")
+                        log("刷剧原生侧栏关闭 E4")
+                    }
+                }
+            }
             val f = invisible(method(feed,"U0",Void.TYPE),"continuity-feed-invisible") {
                 NativeMetadataAccess.call(it,"getActivity") as? Activity
             }
@@ -253,7 +322,7 @@ internal object InAppPlaybackContinuity {
             }
             if (pause && resume && f && s && i) {
                 contract = c
-                log("官方无 Surface 及页面不可见合同已绑定")
+                log("官方无 Surface 及页面不可见合同已绑定 drawer=" + (drawerOpen && drawerClose))
             } else log("原生合同不完整，仅保留通用暂停保护")
         } catch (e: Throwable) { LogUtil.error("持续播放 V2 原生合同绑定失败",e) }
     }
