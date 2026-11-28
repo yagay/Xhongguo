@@ -20,6 +20,9 @@ class SettingsSchemaTest {
         val options = PlayerControlPolicy.options
         assertEquals(options.size, PlayerControlPolicy.keys.size)
         assertEquals(32, options.count { it.scope == PlayerControlPolicy.Scope.HOME })
+        val topSeries = setOf(PlayerControlPolicy.Item.SERIES_BACK, PlayerControlPolicy.Item.SERIES_EPISODE, PlayerControlPolicy.Item.SERIES_MORE)
+        assertEquals(topSeries, options.filter { it.item in topSeries && it.scope == PlayerControlPolicy.Scope.SERIES }.map { it.item }.toSet())
+        assertTrue(options.none { it.item in topSeries && it.scope == PlayerControlPolicy.Scope.HOME })
         val speed = options.filter { it.item == PlayerControlPolicy.Item.SPEED_ENTRY }
         assertEquals(PlayerControlPolicy.Scope.entries.toSet(), speed.map { it.scope }.toSet())
         assertTrue(speed.all { !SettingsCatalog.definition(it.key).defaultEnabled })

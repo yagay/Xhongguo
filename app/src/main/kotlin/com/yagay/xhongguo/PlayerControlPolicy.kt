@@ -12,6 +12,9 @@ internal object PlayerControlPolicy {
         RECOMMEND_TAB("推荐", "顶部控件", true, false),
         SEARCH("搜索按钮", "顶部控件", true, false),
         SPEED_ENTRY("顶部倍速按钮", "顶部控件", true, true),
+        SERIES_BACK("左上角返回按钮", "顶部控件", false, true),
+        SERIES_EPISODE("顶部集数", "顶部控件", false, true),
+        SERIES_MORE("右上角三点菜单", "顶部控件", false, true),
         COLLECT("收藏按钮及其数字", "右侧控件", true, true),
         COLLECT_COUNT("收藏数量", "右侧控件", true, true),
         COMMENT("评论按钮及其数字", "右侧控件", true, true),
@@ -48,6 +51,9 @@ internal object PlayerControlPolicy {
     fun selected(read: (String) -> Boolean): Set<Option> =
         if (read(MASTER)) options.filter { read(it.key) }.toSet() else emptySet()
     fun description(item: Item): String = when (item) {
+        Item.SERIES_BACK -> "仅隐藏返回图标，保留系统返回键和返回手势"
+        Item.SERIES_EPISODE -> "仅隐藏标题栏集数，不影响实际集数和选集"
+        Item.SERIES_MORE -> "仅隐藏三点菜单入口，保留长按菜单与其设置"
         Item.SPEED_ENTRY -> "仅隐藏顶部原生倍速入口，不改变播放倍速或长按菜单"
         Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
         Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "仅隐藏独立原生数字控件；Compose 合并渲染时不强拆"

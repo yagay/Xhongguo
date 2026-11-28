@@ -25,6 +25,8 @@ internal object PlayerControlCleaner {
     private const val LIKE = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot"
     private const val COMMENT = "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView"
     private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
+    private const val SERIES_TITLE_BAR = "com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"
+    private const val SERIES_SPEED_LAYOUT = "com.dragon.read.component.seriessdk.ui.titlebar.VideoSpeedLayout"
     private const val SPEED_ENTRY = "com.dragon.read.component.shortvideo.impl.catalogview.SpeedEntryTextView"
     private const val PUBLISH_DANMAKU = "com.dragon.read.component.shortvideo.danmaku.PublishDanmakuEntranceView"
     private const val INFO_PANEL = "com.dragon.read.component.shortvideo.impl.infopanel.ShortSeriesInfoPanelV2"
@@ -38,6 +40,13 @@ internal object PlayerControlCleaner {
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
     fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active()
     private fun type(v: View, name: String) = NativeMetadataAccess.extendsType(v.javaClass, name)
+    // Exact APK-backed accessors; never target generic image or text siblings.
+    private fun titleBarChild(bar: View, getter: String, resultType: String): View? = runCatching {
+        val method = bar.javaClass.getMethod(getter)
+        if (method.returnType.name != resultType || java.lang.reflect.Modifier.isStatic(method.modifiers)) return@runCatching null
+        val child = method.invoke(bar) as? View ?: return@runCatching null
+        child.takeIf { it !== bar && inside(it, bar) }
+    }.getOrNull()
     private fun ownText(v: View): String = (v as? TextView)?.text?.toString()?.trim().orEmpty()
     private fun desc(v: View): String = v.contentDescription?.toString()?.trim().orEmpty()
     private fun entry(v: View): String = runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("")
@@ -135,11 +144,28 @@ internal object PlayerControlCleaner {
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
         val infoPanels = nodes.filter { type(it, INFO_PANEL) }
+        val seriesTitleBars = if (scope == Scope.SERIES) nodes.filter { type(it, SERIES_TITLE_BAR) } else emptyList()
         val speedEntries = nodes.filter { type(it, SPEED_ENTRY) }
         if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
-            speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) }) { restore(); return }
+            speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
+            seriesTitleBars.none { it.isShown }) { restore(); return }
         val targets = LinkedHashMap<View, Item>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
+        for (bar in seriesTitleBars) {
+            // ShortSeriesSingleFragment uses this SDK title bar through gs4.b:
+            // left/right click listeners and title text are independent APIs.
+            add(titleBarChild(bar, "getLeftIcon", "android.widget.ImageView"), Item.SERIES_BACK)
+            add(titleBarChild(bar, "getRightIcon", "android.widget.ImageView"), Item.SERIES_MORE)
+            val episodeText = titleBarChild(bar, "getTitleText", "android.widget.TextView")
+            // Only the dedicated title-bar text is eligible, never video info or
+            // the episode selector. Allow recycled blank text to become a number.
+            if (episodeText != null && (ownText(episodeText).isBlank() ||
+                Regex("^第\\s*[0-9]+\\s*[集话期](?:\\s*[/／]\\s*(?:共)?[0-9]+\\s*[集话期]?)?$").matches(ownText(episodeText)) ||
+                saved[episodeText]?.item == Item.SERIES_EPISODE))
+                add(episodeText, Item.SERIES_EPISODE)
+            // Separate native SDK speed implementation, not the clean-screen bar.
+            add(titleBarChild(bar, "getVideoSpeedLayout", SERIES_SPEED_LAYOUT), Item.SPEED_ENTRY)
+        }
         for (speed in speedEntries) {
             // Only collapse a dedicated single-child FrameLayout wrapper, never
             // the entire action bar or a container with other controls.
