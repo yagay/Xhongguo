@@ -107,6 +107,13 @@ class SettingsSchemaTest {
         assertTrue(values.values.all { it })
         assertTrue(PlayerControlPolicy.MASTER !in values)
     }
+    @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {
+        val item = SettingsSchema.items.single { it.key == "double_tap_comment" }
+        assertEquals("禁用视频双击",item.title)
+        assertEquals(SettingsCatalog.Page.PLAYER,item.page)
+        assertEquals(mapOf("double_tap_comment" to false),SettingsSchema.defaults(item))
+        assertTrue(SettingsSchema.search("双击 点赞").any { it.key == item.key })
+    }
     @Test fun searchUsesMultipleTermsAndAliases() {
         assertTrue(SettingsSchema.search("小窗 保活").any { it.key == "app_playback_mode" })
         assertTrue(SettingsSchema.search("音频 恢复").any { it.key == "audio_external_auto_resume" })

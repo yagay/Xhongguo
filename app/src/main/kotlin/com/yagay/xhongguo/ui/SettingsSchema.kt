@@ -30,7 +30,7 @@ internal object SettingsSchema {
         Item("max_quality", "自动最高画质", "选择当前视频支持的最高画质", "播放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
-        Item("double_tap_comment", "双击打开评论", "替换双击点赞", "手势", note = "7.4.2.32 评论分发待适配"),
+        Item("double_tap_comment", "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
         Item("pull_refresh", "禁用下拉刷新", "关闭刷新手势与提示", "手势"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),

@@ -87,7 +87,7 @@ object Hooks {
     private const val DEFAULT_SPEED_PREF = "default_speed"
     private const val DEFAULT_SPEED_VALUE_PREF = "default_speed_value"
     private val DEFAULT_SPEED_OPTIONS = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f)
-    private var gDoubleTapCommentOn = false
+    private var gDisableDoubleTapOn = false
 
     private var gOledProtectOn = false
 
@@ -121,10 +121,6 @@ object Hooks {
     )
 
     private val gRightViewAgencies = mutableListOf<java.lang.ref.WeakReference<Any>>()
-    @Volatile private var gLastDoubleTapCommentAt = 0L
-
-    @Volatile private var gSuppressDoubleTapLikeUntil = 0L
-
     private val gForcedShortMaskVisibility = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Int>()
     )
@@ -265,7 +261,7 @@ object Hooks {
      */
     private var hookInitializationObserved = false
     private var nativeContractObserved = false
-    private var commentBindingReady = false
+    private var doubleTapBindingReady = false
     private var oledBindingReady = false
     private var maxQualityBindingCount = 0
     private var speedBindingReady = false
@@ -340,7 +336,7 @@ object Hooks {
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
-        gDoubleTapCommentOn = commentBindingReady && prefs.getBoolean("double_tap_comment", false)
+        gDisableDoubleTapOn = doubleTapBindingReady && prefs.getBoolean("double_tap_comment", false) // Retain the legacy preference key for upgrades.
         gOledProtectOn = oledBindingReady && prefs.getBoolean("oled_protect", false)
         gNotificationMenuOn = prefs.getBoolean("notification_menu", false)
         gDownloadLimitUnlimitOn = prefs.getBoolean(DOWNLOAD_LIMIT_PREF, false)
@@ -2280,41 +2276,6 @@ object Hooks {
                 rightView.windowToken === currentToken && rightView.isAttachedToWindow
             }
         } catch (_: Throwable) { false }
-    }
-
-    private fun openCurrentCommentFromDoubleTap(): Boolean {
-        if (!gMasterOn || !gDoubleTapCommentOn) return false
-        val snapshot = rightViewAgencySnapshot()
-        if (snapshot.isEmpty()) return false
-
-        val currentWindow = snapshot.filter { isAgencyInCurrentActivityWindow(it) }.asReversed()
-        val visibleFallback = snapshot.filter { isRightViewAgencyVisible(it) }.asReversed()
-        val candidates = if (currentWindow.isNotEmpty()) currentWindow else visibleFallback
-
-        for (agency in candidates) {
-            try {
-                var clazz: Class<*>? = agency.javaClass
-                var method: java.lang.reflect.Method? = null
-                while (clazz != null && method == null) {
-                    method = try {
-                        clazz.getDeclaredMethod(
-                            gNames.rightViewAgencyEventMethod,
-                            android.os.Bundle::class.java,
-                            String::class.java,
-                        ).apply { isAccessible = true }
-                    } catch (_: Throwable) { null }
-                    clazz = clazz.superclass
-                }
-                if (method == null) continue
-                method.invoke(agency, android.os.Bundle(), "show_comment_dialog")
-                LogUtil.incr("doubleTapOpenComment")
-                LogUtil.info("双击评论事件已发送 | profile=${gNames.profileId} | agency=${agency.javaClass.name}.${gNames.rightViewAgencyEventMethod}")
-                return true
-            } catch (e: Throwable) {
-                LogUtil.warn("双击打开评论区失败(${agency.javaClass.name}): $e")
-            }
-        }
-        return false
     }
 
     private fun registerShortSeriesFragment(fragment: Any?) {
@@ -4450,7 +4411,7 @@ object Hooks {
         AudioFocusCoordinator.install(module)
         val runtimeCapabilities = RuntimeCapabilities.inspect(classLoader, pkg, detected.first)
         nativeContractObserved = runtimeCapabilities.any { it.name == "Native transport" && it.available }
-        commentBindingReady = false
+        doubleTapBindingReady = false
         oledBindingReady = false
         maxQualityBindingCount = 0
         speedBindingReady = false
@@ -4717,7 +4678,6 @@ object Hooks {
             }
         }
 
-        var agencyBindingReady = false
         if (gNames.rightViewAgency.isNotBlank() && gNames.rightViewAgencyEventMethod.isNotBlank()) try {
             val agencyClass = Class.forName(gNames.rightViewAgency, false, classLoader)
             hac(agencyClass, "rightViewAgencyCtor") { chain ->
@@ -4726,104 +4686,42 @@ object Hooks {
                 result
             }
 
-            val agencyCount = ham(agencyClass, gNames.rightViewAgencyEventMethod, "rightViewAgencyEvent") { chain ->
+            ham(agencyClass, gNames.rightViewAgencyEventMethod, "rightViewAgencyEvent") { chain ->
                 registerRightViewAgency(chain.thisObject)
                 chain.proceed()
             }
-            agencyBindingReady = agencyCount > 0
             LogUtil.info("  ✓ 评论区 Agency ${gNames.rightViewAgency}.${gNames.rightViewAgencyEventMethod}")
         } catch (e: Throwable) {
             LogUtil.warn("  评论区 Agency Hook 失败: $e")
         }
 
+        // Consume the native double-tap callbacks before they dispatch a like,
+        // animation or alternative double-tap action. No comment dependency,
+        // global GestureDetector hook or time-window suppression of manual likes.
+        val doubleTapCandidates = if (pkg == TargetNames.CN_PACKAGE &&
+            detected.first == NativeHookContract.APK_VERSION) NativeDoubleTapContract.latest
+            else gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
         var doubleTapHookCount = 0
-        for ((handlerIndex, handlerName) in gNames.doubleTapHandlers.withIndex()) {
+        for ((index, entry) in doubleTapCandidates.distinctBy { it.className }.withIndex()) {
             try {
-                val doubleTapClass = Class.forName(handlerName, false, classLoader)
-                val methods = doubleTapClass.declaredMethods.filter {
-                    it.name == "onDoubleTap" && it.parameterCount == 1 &&
-                        it.parameterTypes[0] == android.view.MotionEvent::class.java
-                }
-                for ((methodIndex, method) in methods.withIndex()) {
-                    module.hook(method).setId("doubleTapComment_${handlerIndex}_${methodIndex}")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            if (!gMasterOn || !gDoubleTapCommentOn) return@Hooker chain.proceed()
-                            val now = android.os.SystemClock.uptimeMillis()
-
-                            gSuppressDoubleTapLikeUntil = maxOf(gSuppressDoubleTapLikeUntil, now + 1500L)
-
-                            if (now - gLastDoubleTapCommentAt > 350L) {
-                                gLastDoubleTapCommentAt = now
-                                val opened = openCurrentCommentFromDoubleTap()
-                                LogUtil.incr(if (opened) "doubleTapOpenCommentOK" else "doubleTapOpenCommentNoAgency")
-                                if (!opened) {
-                                    gSuppressDoubleTapLikeUntil = 0L
-                                    gLastDoubleTapCommentAt = 0L
-                                    return@Hooker chain.proceed()
-                                }
-                            } else {
-                                LogUtil.incr("doubleTapDuplicateConsumed")
-                            }
-
-                            LogUtil.incr("doubleTapLikeBlocked")
+                val method = NativeDoubleTapContract.resolve(classLoader, entry) ?: continue
+                module.hook(method).setId("disableVideoDoubleTap_$index")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        if (gMasterOn && gDisableDoubleTapOn) {
+                            LogUtil.incr("videoDoubleTapConsumed")
                             true
-                        })
-                    doubleTapHookCount++
-                    LogUtil.info("  ✓ 双击评论 $handlerName.onDoubleTap")
-                }
+                        } else chain.proceed()
+                    })
+                doubleTapHookCount++
+                LogUtil.info("  ✓ 禁用视频双击: " + entry.className + ".onDoubleTap(MotionEvent)")
             } catch (e: Throwable) {
-                LogUtil.warn("  双击处理器 $handlerName Hook 失败: $e")
+                LogUtil.warn("  视频双击 Hook 注册失败: " + entry.className + ": " + e)
             }
         }
-        commentBindingReady = doubleTapHookCount > 0 && agencyBindingReady
-        if (!commentBindingReady) LogUtil.warn("  双击评论：当前版本没有已验证的评论分发绑定，保留原生手势")
-
-        if (gNames.doubleTapLikeView.isNotBlank()) {
-            try {
-                val likeViewClass = Class.forName(gNames.doubleTapLikeView, false, classLoader)
-                likeViewClass.declaredMethods.filter {
-                    it.name == "a" && it.parameterCount == 1 &&
-                        it.parameterTypes[0].name == "kotlin.Pair" && it.returnType == Void.TYPE
-                }.forEachIndexed { index, method ->
-                    module.hook(method).setId("doubleTapDiggBlock_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val now = android.os.SystemClock.uptimeMillis()
-                            if (gMasterOn && gDoubleTapCommentOn && now <= gSuppressDoubleTapLikeUntil) {
-                                LogUtil.incr("doubleTapDiggActionBlocked")
-                                null
-                            } else chain.proceed()
-                        })
-                }
-                LogUtil.info("  ✓ 双击点赞动作兜底 ${gNames.doubleTapLikeView}.a(Pair)")
-            } catch (e: Throwable) {
-                LogUtil.warn("  双击点赞动作兜底安装失败: $e")
-            }
-        }
-
-        if (gNames.doubleTapHolderLikeMethod.isNotBlank()) {
-            try {
-                val holderClass = Class.forName(gNames.shortHolder, false, classLoader)
-                holderClass.declaredMethods.filter {
-                    it.name == gNames.doubleTapHolderLikeMethod &&
-                        it.parameterCount == 0 && it.returnType == Void.TYPE
-                }.forEachIndexed { index, method ->
-                    module.hook(method).setId("doubleTapHolderLikeBlock_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val now = android.os.SystemClock.uptimeMillis()
-                            if (gMasterOn && gDoubleTapCommentOn && now <= gSuppressDoubleTapLikeUntil) {
-                                LogUtil.incr("doubleTapHolderLikeBlocked")
-                                null
-                            } else chain.proceed()
-                        })
-                }
-                LogUtil.info("  ✓ 双击最终点赞兜底 ${gNames.shortHolder}.${gNames.doubleTapHolderLikeMethod}()")
-            } catch (e: Throwable) {
-                LogUtil.warn("  双击最终点赞兜底安装失败: $e")
-            }
-        }
+        doubleTapBindingReady = doubleTapHookCount > 0
+        LogUtil.info("视频双击 Hook: $doubleTapHookCount/" + doubleTapCandidates.size + " 已注册；实际拦截查看 videoDoubleTapConsumed")
+        if (!doubleTapBindingReady) LogUtil.warn("禁用视频双击：未找到匹配原生回调，保留官方行为")
 
         // Universal: bind at the SDK model boundary confirmed in 7.3.5.32.
         // This is shared by home feed, series and their preloaded engines.
@@ -6692,7 +6590,7 @@ object Hooks {
 
         bindingAudit.report()
         val availability = RuntimeCapabilities.featureEvidence(runtimeCapabilities, TargetNames.isUniversal(gNames),
-            commentBindingReady, oledBindingReady, maxQualityBindingCount, speedBindingReady,
+            doubleTapBindingReady, oledBindingReady, maxQualityBindingCount, speedBindingReady,
             swipeBindingReady, bindingAudit.count("downloadLimitAB"), NativePlaybackHooks.installedTransportCount,
             longPressBindings, touchBindingReady, resumeBindingReady, bindingAudit)
         com.yagay.xhongguo.FeatureAvailabilityRegistry.publishLocal(availability)
