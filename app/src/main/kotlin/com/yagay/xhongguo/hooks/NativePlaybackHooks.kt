@@ -26,7 +26,8 @@ internal object NativePlaybackHooks {
                         val candidate = chain.thisObject
                         val activity = foreground()
                         val replacingPause = method.name == "pause" &&
-                            InAppPlaybackContinuity.isHandoffPause(candidate)
+                            (InAppPlaybackContinuity.isHandoffPause(candidate) ||
+                                InAppPlaybackContinuity.isNativeBusinessPause())
                         val blocked = when (method.name) {
                             "play", "start" -> FeatureFaultGuard.test("continuity-retired-start") {
                                 InAppPlaybackContinuity.blocksRetiredStart(candidate,activity)

@@ -4377,6 +4377,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
+        InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
         NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
@@ -5221,7 +5222,7 @@ object Hooks {
                     .setId("xhNativeVideoTransport_$i")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
-                        if (method.name == "pause" &&
+                        if (method.name == "pause" && !InAppPlaybackContinuity.isNativeBusinessPause() &&
                             SystemMediaBridge.shouldSuppressLifecyclePause(chain.thisObject)) {
                             return@Hooker null
                         }
@@ -5540,10 +5541,12 @@ object Hooks {
                 module.hook(method).setId("miniHoldPause_" + index)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
-                        if (InAppMiniPlayer.shouldKeepPlaying(chain.thisObject)) {
+                        if (!InAppPlaybackContinuity.isNativeBusinessPause() &&
+                            InAppMiniPlayer.shouldKeepPlaying(chain.thisObject)) {
                             LogUtil.incr("inAppMiniPauseIntercept")
                             null
-                        } else if (SystemMediaBridge.shouldSuppressLifecyclePause(chain.thisObject)) {
+                        } else if (!InAppPlaybackContinuity.isNativeBusinessPause() &&
+                            SystemMediaBridge.shouldSuppressLifecyclePause(chain.thisObject)) {
                             null
                         } else {
                             val result = chain.proceed()

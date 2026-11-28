@@ -47,6 +47,134 @@ internal object InAppPlaybackContinuity {
     @Volatile private var retired: Retired? = null
     private val handoffPause = ThreadLocal<Any?>()
     fun isHandoffPause(candidate: Any?): Boolean = candidate != null && handoffPause.get() === candidate
+    // J2 is the official feed-to-series business transition, not a generic
+    // lifecycle event. q() is scoped to the current adapter only.
+    private data class NativeEntry(val adapter: Any, val engine: Any?, var shared: Boolean = false)
+    private val nativeEntry = ThreadLocal<NativeEntry?>()
+    private val nativeBusinessPause = ThreadLocal<Boolean>()
+    fun isNativeBusinessPause() = nativeBusinessPause.get() == true
+    private fun pauseForLaunch(old: Any, wrapper: Any?, reason: String) {
+        if (!NativePlaybackSession.playing(old) || NativeSeriesMiniBridge.ownsEngine(old)) return
+        safely("native-launch-pause") {
+            val c = contract
+            val prior = handoffPause.get()
+            handoffPause.set(old)
+            try {
+                if (c != null && wrapper != null && c.engine.invoke(wrapper) === old) {
+                    wrapper.javaClass.getMethod("pause").invoke(wrapper)
+                } else old.javaClass.getMethod("pause").invoke(old)
+                LogUtil.incr("continuityNativeLaunchPause")
+                log("不同剧集启动前暂停原会话 reason=$reason engine=" + System.identityHashCode(old))
+            } finally {
+                if (prior == null) handoffPause.remove() else handoffPause.set(prior)
+            }
+        }
+    }
+    private fun knownSeriesId(owner: Activity?, engine: Any): String? {
+        val cached = FullSeriesMediaInfo.observedForEngine(engine).seriesId
+        if (!cached.isNullOrBlank()) return cached
+        return when (NativeBusinessResolver.page(owner,engine)) {
+            NativeBusinessResolver.Page.FEED -> HomeFeedMediaInfo.read(owner,engine).seriesId
+            NativeBusinessResolver.Page.SERIES -> FullSeriesMediaInfo.read(owner,engine).seriesId
+            else -> null
+        }
+    }
+
+    /** Independent of optional visibility hooks. No static singleton reads. */
+    fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit) {
+        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        try {
+            fun load(s: String) = Class.forName(s,false,loader)
+            fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
+                type.getDeclaredMethod(name,*args).apply { require(returnType == result); isAccessible = true }
+            val base = "com.dragon.read.component.shortvideo.impl.v2.view.adapter."
+            val adapter = load(base+"a")
+            val feed = load(base+"e")
+            val handler = load(base+"PlayerHandlerExt")
+            val wrapper = load("l65.f")
+            val getHandler = method(adapter,"C3",handler)
+            val wrapperField = handler.getDeclaredField("f").apply { require(type == wrapper); isAccessible = true }
+            val getEngine = method(wrapper,"I",load(NativeHookContract.ENGINE))
+            val bool = Boolean::class.javaPrimitiveType!!
+            val int = Int::class.javaPrimitiveType!!
+            val entry = method(feed,"J2",Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
+                bool,java.lang.Integer::class.java,java.lang.Boolean::class.java,java.lang.Boolean::class.java)
+            val pause = method(adapter,"q",Void.TYPE)
+            val cache = method(adapter,"Z2",Void.TYPE,int,String::class.java,String::class.java,bool,bool)
+            val restore = method(adapter,"Y4",bool,bool)
+            fun actual(obj: Any?): Any? = runCatching {
+                if (obj == null || !adapter.isInstance(obj)) null
+                else wrapperField.get(getHandler.invoke(obj))?.let { getEngine.invoke(it) }
+            }.getOrNull()
+            fun hook(m: Method,name: String,block: (XposedInterface.Chain)->Any?) =
+                audit.attempt(name,m.toGenericString()) {
+                    module.hook(m).setId(name).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(Hooker { chain -> block(chain) })
+                }
+            var ready = false
+            val e = hook(entry,"continuity-native-series-entry") { chain ->
+                val obj = chain.thisObject
+                if (!ready || !enabled || !onMain() || obj == null) chain.proceed()
+                else {
+                    val previous = nativeEntry.get()
+                    val scope = NativeEntry(obj,actual(obj))
+                    nativeEntry.set(scope)
+                    try {
+                        // Let the native implementation decide whether to cache
+                        // the current VID, including its SurfaceView transition.
+                        chain.proceed()
+                    } finally {
+                        log("官方 J2 结束 shared=" + scope.shared)
+                        if (previous == null) nativeEntry.remove() else nativeEntry.set(previous)
+                    }
+                }
+            }
+            val q = hook(pause,"continuity-native-adapter-pause") { chain ->
+                val scope = nativeEntry.get()
+                val selected = ready && enabled && scope != null && scope.adapter === chain.thisObject
+                if (!selected) chain.proceed()
+                else {
+                    val old = actual(chain.thisObject)
+                    if (held?.engine === old) clear("official-adapter-q")
+                    if (drawerEngine.get() === old) clearDrawer()
+                    val previous = handoffPause.get()
+                    val previousBusiness = nativeBusinessPause.get()
+                    nativeBusinessPause.set(true)
+                    if (old != null) handoffPause.set(old)
+                    try {
+                        LogUtil.incr("continuityNativeAdapterPause")
+                        log("放行官方 J2 -> q 主动暂停 shared=" + scope?.shared)
+                        chain.proceed()
+                    } finally {
+                        if (previous == null) handoffPause.remove() else handoffPause.set(previous)
+                        if (previousBusiness == null) nativeBusinessPause.remove() else nativeBusinessPause.set(previousBusiness)
+                    }
+                }
+            }
+            val z = hook(cache,"continuity-native-share-cache") { chain ->
+                val scope = nativeEntry.get()
+                val selected = ready && enabled && scope != null && scope.adapter === chain.thisObject &&
+                    chain.getArg(1) == "share_current_player"
+                val result = chain.proceed()
+                if (selected && scope != null) {
+                    scope.shared = true
+                    LogUtil.incr("continuityNativeShareCache")
+                    log("官方 Z2 共享缓存路径已执行；不主动暂停原共享实例")
+                }
+                result
+            }
+            val y = hook(restore,"continuity-native-share-restore") { chain ->
+                val result = chain.proceed()
+                if (ready && enabled && result == true) {
+                    LogUtil.incr("continuityNativeShareRestored")
+                    log("官方 Y4 共享恢复成功 engine=" + actual(chain.thisObject)?.let { System.identityHashCode(it) })
+                }
+                result
+            }
+            ready = e && q && z && y
+            log("官方刷剧进入全集交接合同 ready=$ready")
+        } catch (e: Throwable) { LogUtil.error("官方刷剧进入全集交接合同绑定失败",e) }
+    }
 
     /** A new engine has actually started, not merely been allocated/preloaded.
      * Pause the exact previous engine, even if navigation already cleared its Hold.
@@ -156,7 +284,8 @@ internal object InAppPlaybackContinuity {
         log("结束导航保护 reason=$reason previous=" + h.reason)
     }
     private fun begin(a: Activity, reason: String) {
-        if (!enabled || !onMain() || !valid(a) || !playerPage(a) || userLeaving ||
+        if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() ||
+            !valid(a) || !playerPage(a) || userLeaving ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             SystemClock.uptimeMillis() < playerNavigationUntil || NativeSeriesMiniBridge.busy()) return
         val e = currentEngine(a) ?: return
@@ -185,9 +314,24 @@ internal object InAppPlaybackContinuity {
         val type = runCatching { Class.forName(target.className,false,a.classLoader) }.getOrNull()
         if (NativeBusinessResolver.knownPage(type) != NativeBusinessResolver.Page.UNKNOWN ||
             target.className in setOf(NativeHookContract.MAIN,NativeHookContract.SERIES)) {
+            val previous = held
+            val scope = nativeEntry.get()
             clearDrawer()
             clear("native-player-launch")
             playerNavigationUntil = SystemClock.uptimeMillis() + 5000L
+            // J2 already decides same-VID reuse and calls q itself. Never
+            // interfere with a shared player. For other explicit series
+            // routes, only pre-pause a held session if IDs prove different.
+            if (scope == null && previous != null && onMain() &&
+                NativeBusinessResolver.knownPage(type) == NativeBusinessResolver.Page.SERIES &&
+                NativePlaybackSession.engine() === previous.engine) {
+                val targetId = runCatching { intent.getStringExtra("short_series_id") }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
+                val oldId = runCatching { knownSeriesId(previous.owner,previous.engine) }.getOrNull()
+                if (targetId != null && oldId != null && targetId != oldId) {
+                    pauseForLaunch(previous.engine,previous.wrapper,"different-series-id")
+                } else log("非 J2 全集入口身份未证明不同；保留原生共享及确认后接管兜底")
+            }
             return
         }
         internalUntil = SystemClock.uptimeMillis() + 2500L
@@ -247,7 +391,8 @@ internal object InAppPlaybackContinuity {
     }
     fun keepLifecyclePause(candidate: Any?): Boolean {
         val h = held ?: return false
-        if (!enabled || userLeaving || candidate !== h.engine || !valid(h.owner) ||
+        if (!enabled || nativeEntry.get() != null || isNativeBusinessPause() || isHandoffPause(candidate) ||
+            userLeaving || candidate !== h.engine || !valid(h.owner) ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             SystemMediaBridge.userTransportActive() || SystemClock.uptimeMillis() < playerNavigationUntil ||
             !NativePlaybackSession.playing(h.engine) || !lifecycleStack()) return false
