@@ -37,7 +37,7 @@ internal object RuntimeCapabilities {
         all["status_bar"] = evidence(if (resumeHook) ready else partial, "Activity 恢复 Hook=$resumeHook；Window 状态需实测")
         all["nav_bar_off"] = evidence(partial, "仅手势导航适用；Activity 恢复 Hook=$resumeHook")
         all["video_longpress_settings"] = evidence(if (longPressHooks > 0) ready else partial,
-            "菜单 Hook=$longPressHooks；触摸 Hook=$touchHook")
+            "原生菜单 / 旧版列表 Hook=$longPressHooks；实际入口与点击需验证")
         for (key in listOf("control_hide", "player_bar", "progress_off", "hide_mine_shortcuts"))
             all[key] = evidence(partial, "界面观察 Hook=$viewHooks；依赖当前页面及控件结构")
         all["restore_controls_pause"] = evidence(partial, "原生播放 Hook=$transportHooks；依赖控件隐藏选项")

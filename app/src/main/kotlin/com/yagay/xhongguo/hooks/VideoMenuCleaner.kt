@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object VideoMenuCleaner {
     @Volatile private var selected = emptySet<String>()
     fun configure(ids: Set<String>) { selected = ids.toSet() }
-    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit): Boolean {
+    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
+                settingsEnabled: () -> Boolean, openSettings: () -> Unit): Boolean {
         if (pkg != TargetNames.CN_PACKAGE || version != "7.4.2.32") return false
         return try {
             fun load(name: String) = Class.forName(name, false, loader)
@@ -46,13 +47,15 @@ internal object VideoMenuCleaner {
                 model, Long::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!,
                 Boolean::class.javaPrimitiveType!!, f0, f1, f1, Long::class.javaPrimitiveType!!,
                 load("androidx.compose.ui.graphics.g1"), f1).apply { isAccessible = true }
+            val settings = NativeVideoMenuEntry.bind(loader,item,f0,f1)
             val disabled = AtomicBoolean(false)
             var lastSignature = ""
             audit.attempt("video-menu-cleaner", ctor.toGenericString()) {
                 module.hook(ctor).setId("xh_video_menu_presentation").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         val selection = selected
-                        if (selection.isEmpty() || disabled.get()) return@Hooker chain.proceed()
+                        val addSettings = settings != null && settingsEnabled()
+                        if ((selection.isEmpty() && !addSettings) || disabled.get()) return@Hooker chain.proceed()
                         val replacement = try {
                             val original = chain.getArg(3)
                             if (original == null || original.javaClass != model) null else {
@@ -71,11 +74,15 @@ internal object VideoMenuCleaner {
                                     }
                                     if (filtered.size == source.size) source else filtered
                                 }
-                                if (removed.isEmpty()) null else {
-                                    val filteredModel = copy.newInstance(lists[0], lists[1], lists[2], lists[3], lists[4], metadata.get(original))
+                                val updated = lists.toMutableList()
+                                val settingsArgs = if (addSettings) settings?.append(updated[3],chain.getArg(7),chain.getArg(12),settingsEnabled,openSettings) else null
+                                if (settingsArgs != null) updated[3] = settingsArgs.items
+                                if (removed.isEmpty() && settingsArgs == null) null else {
+                                    val filteredModel = copy.newInstance(updated[0], updated[1], updated[2], updated[3], updated[4], metadata.get(original))
                                     require(chain.args.size == ctor.parameterCount)
                                     val args = chain.args.toTypedArray()
                                     args[3] = filteredModel
+                                    if (settingsArgs != null) args[12] = settingsArgs.callback
                                     val sig = observed.sorted().joinToString(",") + ":" + removed.sorted().joinToString(",")
                                     synchronized(this) {
                                         if (sig != lastSignature) {
@@ -92,11 +99,11 @@ internal object VideoMenuCleaner {
                         }
                         if (replacement == null) chain.proceed() else {
                             val result = chain.proceed(replacement)
-                            LogUtil.incr("videoMenuPresentationFiltered")
+                            if (selection.isNotEmpty()) LogUtil.incr("videoMenuPresentationFiltered")
                             result
                         }
                     })
-            }.also { if (it) LogUtil.info("播放器菜单清理: 原生 MorePanelScreen 构造 Hook 已注册") }
+            }.also { if (it) LogUtil.info("播放器菜单清理: 原生 MorePanelScreen 构造 Hook 已注册；列表末尾设置入口=" + (settings != null)) }
         } catch (e: Throwable) {
             LogUtil.error("播放器菜单清理: APK 合同绑定失败", e)
             false

@@ -3878,6 +3878,7 @@ object Hooks {
 
     private fun observeVideoLongPress(ev: android.view.MotionEvent?, act: Activity?) {
         val activity = act ?: return
+        if (gPkg == TargetNames.CN_PACKAGE && gTargetVersionName == NativeHookContract.APK_VERSION) return
         if (!gVideoLongPressSettingsOn || ev == null || !isLikelyVideoScreen(activity)) return
 
         // A full-series Activity can override dispatchTouchEvent and call super.
@@ -3932,6 +3933,8 @@ object Hooks {
     }
 
     private fun isInLongPressMenuWindow(): Boolean {
+        // Audited Compose menu uses native data insertion only; no view overlays.
+        if (gPkg == TargetNames.CN_PACKAGE && gTargetVersionName == NativeHookContract.APK_VERSION) return false
         if (!gVideoLongPressSettingsOn || !isLikelyVideoScreen(gCurrentActivity)) return false
         val owner = gVideoLongPressOwner?.get() ?: return false
         if (owner !== gCurrentActivity || owner.isFinishing) return false
@@ -4022,7 +4025,7 @@ object Hooks {
                 includeFontPadding = false
             }, LinearLayout.LayoutParams(dp(act, 32f), ViewGroup.LayoutParams.MATCH_PARENT))
             addView(TextView(act).apply {
-                text = "Xhongguo 设置"
+                text = "小红果设置"
                 textSize = 15f
                 setTextColor(textColor)
                 gravity = Gravity.CENTER_VERTICAL
@@ -4036,88 +4039,12 @@ object Hooks {
     }
 
     /**
-     * Full-series menus are sometimes rendered as a ConstraintLayout,
-     * RecyclerView or Compose-based BottomSheet rather than the vertical
-     * menu used on the feed. Add one small entry inside the *popup window*,
-     * never reparent the native menu or change its layout/insets.
-     */
-    private fun attachFullSeriesPopupEntry(root: View?, dismissMenu: () -> Unit): Boolean {
-        val act = gCurrentActivity ?: return false
-        if (!isFullSeriesVideoScreen(act) || !isInLongPressMenuWindow() ||
-            root == null || containsVideoMenuEntry(root)) return false
-
-        var host: FrameLayout? = root as? FrameLayout
-        if (host == null) {
-            fun findFrame(view: View?, depth: Int): FrameLayout? {
-                if (view == null || depth > 12) return null
-                if (view is FrameLayout && view.isShown &&
-                    (view.width > act.resources.displayMetrics.widthPixels / 2 ||
-                        view.measuredWidth > act.resources.displayMetrics.widthPixels / 2)) {
-                    return view
-                }
-                if (view is ViewGroup) {
-                    for (i in 0 until view.childCount) {
-                        val found = findFrame(view.getChildAt(i), depth + 1)
-                        if (found != null) return found
-                    }
-                }
-                return null
-            }
-            host = findFrame(root, 0)
-        }
-        val target = host ?: return false
-        if (target.width <= 0 || target.height <= dp(act, 54f)) return false
-        if (containsVideoMenuEntry(target)) return true
-        synchronized(gVideoMenuInjected) {
-            if (gVideoMenuInjected.containsKey(target)) return true
-            gVideoMenuInjected[target] = true
-        }
-        return try {
-            val chip = TextView(act).apply {
-                tag = VIDEO_LONG_PRESS_SETTINGS_TAG
-                text = "⚙ Xhongguo 设置"
-                textSize = 13f
-                setTextColor(Color.WHITE)
-                setPadding(dp(act, 14f), dp(act, 9f), dp(act, 14f), dp(act, 9f))
-                gravity = Gravity.CENTER
-                background = roundedBg(act, Color.argb(245, 40, 41, 46), 14f)
-                elevation = dp(act, 10f).toFloat()
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    try { dismissMenu() } catch (_: Throwable) {}
-                    openLongPressModuleSettings(act)
-                }
-            }
-            // The popup's own root often occupies only the bottom-sheet bounds;
-            // keep the chip near its top, not at the OS navigation-button area.
-            val position = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(act, 42f),
-                Gravity.TOP or Gravity.END,
-            ).apply {
-                rightMargin = dp(act, 12f)
-                topMargin = dp(act, 10f)
-            }
-            target.addView(chip, position)
-            LogUtil.info("全集视频长按菜单：使用原生弹窗内部入口，host=" +
-                target.javaClass.simpleName)
-            LogUtil.incr("videoFullSeriesMenuInjected")
-            true
-        } catch (e: Throwable) {
-            synchronized(gVideoMenuInjected) { gVideoMenuInjected.remove(target) }
-            LogUtil.warn("全集视频弹窗入口失败: " + e.message)
-            false
-        }
-    }
-
-    /**
      * Prefer append-only injection into the native vertical command container.
      * Other RecyclerView/ConstraintLayout menus are left untouched rather than
      * shifting the series selector or modifying system bars to make room.
      */
     private fun injectLongPressMenuRoot(
-        root: View?, dismissMenu: () -> Unit = {}, allowPopupOverlay: Boolean = false,
+        root: View?, dismissMenu: () -> Unit = {},
     ): Boolean {
         if (root == null || !isInLongPressMenuWindow()) return false
         val act = gCurrentActivity ?: return false
@@ -4136,15 +4063,7 @@ object Hooks {
             }
         }
         find(root, 0)
-        val menu = best ?: run {
-            if (allowPopupOverlay && isFullSeriesVideoScreen(act)) {
-                return attachFullSeriesPopupEntry(root, dismissMenu)
-            }
-            // A full-series in-activity sheet may use non-vertical views; when
-            // it contains multiple video actions we can add a popup-only chip.
-            // Never put a chip directly on an unrecognized video view.
-            return false
-        }
+        val menu = best ?: return false
         if (containsVideoMenuEntry(menu)) return true
         synchronized(gVideoMenuInjected) {
             if (gVideoMenuInjected.containsKey(menu)) return true
@@ -4168,14 +4087,13 @@ object Hooks {
 
     private fun scheduleLongPressMenuInjection(
         preferredRoot: View? = null, dismissMenu: () -> Unit = {},
-        allowPopupOverlay: Boolean = false,
     ) {
         if (!isInLongPressMenuWindow()) return
         for (delay in longArrayOf(0L, 70L, 190L, 420L, 760L)) {
             mainHandler.postDelayed({
                 if (!isInLongPressMenuWindow()) return@postDelayed
                 if (preferredRoot != null &&
-                    injectLongPressMenuRoot(preferredRoot, dismissMenu, allowPopupOverlay)) return@postDelayed
+                    injectLongPressMenuRoot(preferredRoot, dismissMenu)) return@postDelayed
                 for (root in collectAllWindows()) {
                     if (injectLongPressMenuRoot(root, dismissMenu)) break
                 }
@@ -4454,7 +4372,12 @@ object Hooks {
 
         val bindingAudit = HookBindingAudit()
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
-        VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit)
+        if (VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit,
+                { gVideoLongPressSettingsOn }, {
+                    val activity = gCurrentActivity
+                    if (activity != null && !activity.isFinishing && !activity.isDestroyed)
+                        openLongPressModuleSettings(activity)
+                })) longPressBindings++
         fun ham(clazz: Class<*>, methodName: String, hookId: String, block: (XposedInterface.Chain) -> Any?): Int =
             bindingAudit.methods(clazz, methodName, hookId) { method, index ->
                 module.hook(method).setId("${hookId}_$index")
@@ -4845,7 +4768,6 @@ object Hooks {
                             scheduleLongPressMenuInjection(
                                 dialog.window?.decorView,
                                 { dialog.dismiss() },
-                                allowPopupOverlay = true,
                             )
                         }
                     } catch (e: Throwable) { LogUtil.warn("长按菜单 Dialog 观察失败: " + e.message) }
@@ -4868,7 +4790,6 @@ object Hooks {
                             scheduleLongPressMenuInjection(
                                 instance.contentView,
                                 { instance.dismiss() },
-                                allowPopupOverlay = true,
                             )
                         }
                     } catch (e: Throwable) { LogUtil.warn("长按菜单 Popup 观察失败: " + e.message) }
