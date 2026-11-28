@@ -367,6 +367,13 @@ internal object InAppPlaybackContinuity {
     fun cancelAudioRecovery() { clearDrawer(); clear("audio-interruption") }
     fun observeEngine(engine: Any?, action: String, activity: Activity?) {
         if (!enabled || engine == null) return
+        if (action == "play" && activity != null && NativePlaybackSession.currentFor(activity) === engine) {
+            // A confirmed new owner ends the launch gate immediately. Do not
+            // reject its first five seconds of genuine in-app navigation.
+            playerNavigationUntil = 0L
+            userLeaving = false
+            log("已确认播放页，解除启动导航保护 page=" + activity.javaClass.simpleName)
+        }
         if ((action == "play" || action == "start") && drawerEngine.get() !== engine) clearDrawer()
         if (drawerEngine.get() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))) clearDrawer()
         val h = held ?: return
@@ -467,7 +474,8 @@ internal object InAppPlaybackContinuity {
                 hook(m,label) { chain ->
                     val a = runCatching { owner(chain.thisObject) }.getOrNull()
                     val allowed = contract != null && enabled && onMain() && a != null &&
-                        (a.hasWindowFocus() || SystemClock.uptimeMillis() <= internalUntil) &&
+                        (a.hasWindowFocus() || SystemClock.uptimeMillis() <= internalUntil ||
+                            foreground.get() === a && NativePlaybackSession.currentFor(a) != null) &&
                         !userLeaving && SystemClock.uptimeMillis() >= playerNavigationUntil
                     if (!allowed || a == null) chain.proceed()
                     else {
@@ -513,6 +521,71 @@ internal object InAppPlaybackContinuity {
                     }
                 }
             }
+            // Actual device stack (222040): sw3.f.onDrawerOpened -> r -> adapter.a.q.
+            // classes15.dex sw3.f.a is its Activity, h is the native resume-on-close flag.
+            try {
+                val drawer = load("sw3.f")
+                val owner = drawer.getDeclaredField("a").apply { require(type == Activity::class.java); isAccessible = true }
+                val resumeFlag = drawer.getDeclaredField("h").apply { require(type == bool); isAccessible = true }
+                val opened = hook(method(drawer,"onDrawerOpened",Void.TYPE,android.view.View::class.java),
+                    "continuity-main-drawer-open") { chain ->
+                    val obj = chain.thisObject
+                    val a = runCatching { owner.get(obj) as? Activity }.getOrNull()
+                    val e = currentEngine(a)
+                    val can = contract != null && enabled && onMain() && a != null &&
+                        NativeBusinessResolver.knownPage(a.javaClass) == NativeBusinessResolver.Page.FEED &&
+                        e != null && NativePlaybackSession.playing(e) && !userLeaving &&
+                        !AudioFocusCoordinator.blocksPauseProtection() && PlaybackCoordinator.permitsAutomaticPlayback()
+                    if (!can || a == null || e == null) chain.proceed()
+                    else {
+                        clearDrawer()
+                        drawerOwner = WeakReference(a)
+                        drawerEngine = WeakReference(e)
+                        drawerOpenedAt = SystemClock.uptimeMillis()
+                        internalUntil = drawerOpenedAt + 2500L
+                        safely("actual-drawer-open") { begin(a,"native-main-drawer") }
+                        invisibleDepth++
+                        try {
+                            val result = chain.proceed()
+                            if (held?.engine === e && NativePlaybackSession.playing(e)) safely("drawer-resume-flag") {
+                                // Native r sets h when requesting pause. We did not
+                                // actually pause, so onDrawerClosed must not resume
+                                // a later manual pause or audio interruption.
+                                resumeFlag.setBoolean(obj,false)
+                                LogUtil.incr("continuityActualDrawerProtected")
+                                log("官方主侧栏已保护 sw3.f.onDrawerOpened")
+                            }
+                            result
+                        } finally { invisibleDepth-- }
+                    }
+                }
+                val closed = hook(method(drawer,"onDrawerClosed",Void.TYPE,android.view.View::class.java),
+                    "continuity-main-drawer-close") { chain ->
+                    val a = runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
+                    try { chain.proceed() } finally {
+                        if (a != null && drawerOwner.get() === a) {
+                            clearDrawer()
+                            if (held?.owner === a && held?.reason == "native-main-drawer") clear("main-drawer-closed")
+                        }
+                    }
+                }
+                log("官方主侧栏合同 open=$opened close=$closed")
+            } catch (e: Throwable) { LogUtil.error("官方主侧栏合同失败",e) }
+            // Detail is an internal pager/fragment, not necessarily a new Activity.
+            // Arm the same engine before the official fragment dispatches invisible.
+            try {
+                val sf = invisible(method(fragment,"onInvisible",Void.TYPE),"continuity-series-fragment-invisible") {
+                    NativeMetadataAccess.call(it,"getActivity") as? Activity
+                }
+                val sv = hook(method(fragment,"onVisible",Void.TYPE),"continuity-series-fragment-visible") { chain ->
+                    val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
+                    val result = chain.proceed()
+                    if (a != null && held?.owner === a &&
+                        held?.reason?.startsWith("continuity-series") == true) clear("series-fragment-visible")
+                    result
+                }
+                log("全集内部 Fragment 可见性合同 invisible=$sf visible=$sv")
+            } catch (e: Throwable) { LogUtil.error("全集内部 Fragment 可见性合同失败",e) }
             val f = invisible(method(feed,"U0",Void.TYPE),"continuity-feed-invisible") {
                 NativeMetadataAccess.call(it,"getActivity") as? Activity
             }

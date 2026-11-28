@@ -134,6 +134,12 @@ internal object NativeSeriesMiniBridge {
                 method(fragment,"Ah",seriesAdapter),method(adapter,"C3",handler),field(handler,"f",wrapper),
                 field(video,"vid",String::class.java),field(video,"seriesId",String::class.java))
             val finish = method(series,"finish",void)
+            // vh() reads launch context Bundle directly before finish, and otherwise
+            // pauses via T0(). Scope the official share/audio flags to this call.
+            val exitPrepare = method(fragment,"vh",void)
+            val fragmentContext = field(load("com.dragon.read.component.shortvideo.impl.AbsSeriesFragment"),"b",load("i95.n"))
+            val launchContext = method(load("i95.b"),"e",load("nq4.t"))
+            val launchBundle = field(load("g95.a"),"d",Bundle::class.java)
             val extras = method(series,"S3",Bundle::class.java)
             val ph = method(fragment,"ph",void)
             val eh = method(fragment,"Eh",bool)
@@ -146,6 +152,36 @@ internal object NativeSeriesMiniBridge {
                 }
             // Gate all callbacks until the complete exit contract is installed.
             val hooks = listOf(
+                hook(exitPrepare,"series-native-prepare-exit") { chain ->
+                    val f = chain.thisObject
+                    val owner = NativeMetadataAccess.call(f,"getActivity") as? Activity
+                    val current = NativePlaybackSession.currentFor(owner)
+                    val selected = contract != null && (InAppPlaybackContinuity.enabled || InAppMiniPlayer.enabled) &&
+                        onMain() && owner != null && alive(owner) && current != null &&
+                        NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
+                        !AudioFocusCoordinator.blocksPauseProtection() && !busy()
+                    val bundle = if (selected && f != null) runCatching {
+                        val adapterObject = c.adapter.invoke(f)
+                        val w = c.handlerWrapper.get(c.handler.invoke(adapterObject))
+                        if (engine(c,w) !== current || wrapper(c) != null) null
+                        else launchBundle.get(launchContext.invoke(fragmentContext.get(f))) as? Bundle
+                    }.getOrNull() else null
+                    if (bundle == null) chain.proceed()
+                    else {
+                        val hadShare = bundle.containsKey(SHARE)
+                        val oldShare = bundle.getBoolean(SHARE,false)
+                        val hadAudio = bundle.containsKey(AUDIO)
+                        val oldAudio = bundle.getBoolean(AUDIO,false)
+                        bundle.putBoolean(SHARE,true)
+                        bundle.putBoolean(AUDIO,true)
+                        LogUtil.incr("seriesNativeExitPrepare")
+                        log("全集 vh: 在原生 T0 暂停前选择官方共享退出路径")
+                        try { chain.proceed() } finally {
+                            if (hadShare) bundle.putBoolean(SHARE,oldShare) else bundle.remove(SHARE)
+                            if (hadAudio) bundle.putBoolean(AUDIO,oldAudio) else bundle.remove(AUDIO)
+                        }
+                    }
+                },
                 hook(extras,"series-mini-exit-extras") { chain ->
                     val result = chain.proceed()
                     val e = exit
