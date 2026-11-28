@@ -14,6 +14,13 @@ class SettingsSchemaTest {
             "audio_external_resume_delay_ms", "default_speed_value", "ui_theme", "ui_density", "ui_color",
             "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")))
     }
+    @Test fun mainLegacyAccountOptionsAreVisibleAndOptIn() {
+        for (key in listOf("vip_unlock", "vip_icon")) {
+            assertEquals(1, SettingsSchema.items.count { it.key == key })
+            assertEquals(SettingsCatalog.Page.CONTENT, SettingsCatalog.page(key))
+            assertFalse(SettingsCatalog.definition(key).defaultEnabled)
+        }
+    }
     @Test fun legacyVisibilitySwitchesNoLongerAppear() {
         val keys = SettingsSchema.items.map { it.key }.toSet()
         assertTrue(keys.containsAll(listOf("oled_protect", "app_playback_mode", "double_tap_comment")))

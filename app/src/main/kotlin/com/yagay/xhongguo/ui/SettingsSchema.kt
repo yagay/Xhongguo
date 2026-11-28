@@ -51,6 +51,8 @@ internal object SettingsSchema {
         Item("mine_hide_membership", "隐藏会员中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_game_center", "隐藏游戏中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
+        Item("vip_unlock", "解锁 VIP", "main 原有功能，默认关闭；最新版客户端效果待验证", "账号与会员", note = "历史兼容功能"),
+        Item("vip_icon", "显示 VIP 图标", "保留 main 原有配置；原版未实现独立图标 Hook", "账号与会员", note = "仅保存设置，暂无独立显示效果"),
         Item(AdCleanupPolicy.MASTER, "广告清理总开关", "统一管理已适配广告；关闭后保留各分类选择，建议重启红果", "广告清理"),
         Item("ui_theme", "主题", "浅色、深色、纯黑或跟随系统", "外观", Kind.THEME),
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),

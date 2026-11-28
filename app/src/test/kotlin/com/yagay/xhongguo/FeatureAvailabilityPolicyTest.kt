@@ -26,6 +26,9 @@ class FeatureAvailabilityPolicyTest {
         assertTrue(SettingsCatalog.definition("show_experimental").defaultEnabled)
         assertEquals("default_speed", FeatureAvailabilityPolicy.key("default_speed_value"))
         assertEquals("audio_external_pause", FeatureAvailabilityPolicy.key("audio_external_resume_delay_ms"))
-        assertTrue("vip_icon" in FeatureAvailabilityPolicy.retired)
+        assertFalse("vip_icon" in FeatureAvailabilityPolicy.retired)
+        assertFalse("vip_unlock" in FeatureAvailabilityPolicy.retired)
+        assertFalse(SettingsCatalog.definition("vip_unlock").defaultEnabled)
+        assertFalse(SettingsCatalog.definition("vip_icon").defaultEnabled)
     }
 }

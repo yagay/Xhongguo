@@ -8,8 +8,8 @@ internal object FeatureAvailabilityPolicy {
     }
     data class Evidence(val state: State, val reason: String)
     val local = setOf("master_on", "ui_theme", "ui_density", "ui_color",
-        "auto_hide_unsupported", "show_unsupported", "show_experimental")
-    val retired = setOf("vip_unlock", "vip_icon")
+        "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon")
+    val retired = emptySet<String>()
     val experimental = setOf("oled_protect", "in_app_mini_player")
     val dependencies = mapOf("default_speed_value" to "default_speed",
         "audio_external_auto_resume" to "audio_external_pause",
