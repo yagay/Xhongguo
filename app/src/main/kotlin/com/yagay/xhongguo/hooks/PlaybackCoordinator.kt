@@ -26,6 +26,7 @@ internal object PlaybackCoordinator {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var lifecycleEpoch = 0L
     @Volatile private var appBackground = false
+    fun isAppBackground() = appBackground
     private var lastDecision: String? = null
 
     /** The mode switches are independent, but ownership and pause arbitration are not. */

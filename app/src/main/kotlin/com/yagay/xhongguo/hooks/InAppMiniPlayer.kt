@@ -25,7 +25,10 @@ import com.yagay.xhongguo.LogUtil
  * only as long as the native lifecycle allows; never suppress release.
  */
 internal object InAppMiniPlayer {
-    @Volatile var enabled = false
+    @Volatile var enabled = false // legacy view reparenting, disabled in V3
+    @Volatile var displayEnabled = false
+    data class DisplayActions(val playing: () -> Boolean, val toggle: () -> Unit,
+                              val expand: () -> Unit, val close: () -> Unit)
     private val main = Handler(Looper.getMainLooper())
     private const val FLOAT_TAG = "XHONGGUO_IN_APP_VIDEO_WINDOW"
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
@@ -40,7 +43,7 @@ internal object InAppMiniPlayer {
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
         var returnRequested: Boolean = false,
         var controls: List<View> = emptyList(), var playButton: TextView? = null,
-        var controlsGeneration: Int = 0
+        var controlsGeneration: Int = 0, val actions: DisplayActions? = null
     )
     @Volatile private var session: Session? = null
     @Volatile private var engineRef = WeakReference<Any>(null)
@@ -91,7 +94,11 @@ internal object InAppMiniPlayer {
 
     /** Observed even when the optional system-media feature is disabled. */
     fun onEngineCommand(engine: Any?, action: String, activity: Activity?) {
-        if (!enabled || engine == null) return
+        if (engine == null) return
+        val shown = session
+        if (shown?.transferred == true && shown.engine === engine && action in setOf("play","pause"))
+            main.post { updatePlayButton(shown) }
+        if (!enabled) return
         val current = session
         if (current?.transferred == true || NativeSeriesMiniBridge.ownsEngine(engine)) return
         if (action == "play") {
@@ -271,8 +278,9 @@ internal object InAppMiniPlayer {
 
     /** Same controls and layout, but the native manager owns this renderer.
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
-    fun mountTransferred(activity: Activity, engine: Any, bind: (FrameLayout) -> Boolean): Boolean {
-        if (!enabled || !onMain() || !isAlive(activity)) return false
+    fun mountTransferred(activity: Activity, engine: Any, actions: DisplayActions? = null,
+                         bind: (FrameLayout) -> Boolean): Boolean {
+        if ((!displayEnabled && !enabled) || !onMain() || !isAlive(activity)) return false
         val old = session
         if (old?.transferred == true && old.display === activity && old.engine === engine &&
             old.overlay.isAttachedToWindow) return true
@@ -288,7 +296,7 @@ internal object InAppMiniPlayer {
             isClickable = true
         }
         val next = Session(activity, source, null, -1, null, overlay, engine, transferred = true,
-            display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false)
+            display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false, actions = actions)
         return try {
             overlay.addView(source, FrameLayout.LayoutParams(-1,-1))
             addControls(next)
@@ -311,8 +319,8 @@ internal object InAppMiniPlayer {
             false
         }
     }
-    fun unmountTransferred() {
-        val old = session?.takeIf { it.transferred } ?: return
+    fun unmountTransferred(engine: Any? = null) {
+        val old = session?.takeIf { it.transferred && (engine == null || it.engine === engine) } ?: return
         session = null
         transitionUntil = 0L
         transitionPause = false
@@ -428,7 +436,7 @@ internal object InAppMiniPlayer {
     }
     private fun updatePlayButton(s: Session) {
         if (session !== s) return
-        val playing = if (s.transferred) NativeSeriesMiniBridge.playing() else isPlaying(s.engine) == true
+        val playing = s.actions?.playing?.invoke() ?: if (s.transferred) NativeSeriesMiniBridge.playing() else isPlaying(s.engine) == true
         s.playButton?.text = if (playing) "Ⅱ" else "▶"
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
@@ -450,7 +458,7 @@ internal object InAppMiniPlayer {
         val gesture = View(a).apply { isClickable = true; contentDescription = "点击显示控制，拖动小窗" }
         overlay.addView(gesture, FrameLayout.LayoutParams(-1, -1))
         val expand = button(a, "⤢", "返回播放页")
-        val close = button(a, "×", "关闭并暂停")
+        val close = button(a, "×", if (s.transferred && displayEnabled) "关闭小窗，继续音频" else "关闭并暂停")
         val play = button(a, "Ⅱ", "暂停")
         s.playButton = play
         val size = dp(a, 40f)
@@ -461,12 +469,13 @@ internal object InAppMiniPlayer {
         s.controls.forEach { it.visibility = View.GONE }
         expand.setOnClickListener { returnToVideo() }
         close.setOnClickListener {
-            if (s.transferred) NativeSeriesMiniBridge.close("user-close")
+            if (s.actions != null) s.actions.close()
+            else if (s.transferred) NativeSeriesMiniBridge.dismissDisplay()
             else { command(s.engine, false); restore() }
         }
         play.setOnClickListener {
             if (s.transferred) {
-                NativeSeriesMiniBridge.togglePlayback()
+                if (s.actions != null) s.actions.toggle() else NativeSeriesMiniBridge.togglePlayback()
                 main.postDelayed({ updatePlayButton(s) }, 160L)
                 showControls(s, true)
                 return@setOnClickListener
@@ -535,7 +544,7 @@ internal object InAppMiniPlayer {
     fun restore(): Boolean {
         val old = session ?: return false
         if (old.transferred) {
-            NativeSeriesMiniBridge.close("restore-or-disabled")
+            if (old.actions != null) old.actions.close() else NativeSeriesMiniBridge.hideDisplay("restore-or-disabled")
             return true
         }
         session = null
@@ -562,7 +571,10 @@ internal object InAppMiniPlayer {
     fun returnToVideo() {
         val s = session ?: return
         val display = s.display ?: return
-        if (s.transferred) { NativeSeriesMiniBridge.expand(display); return }
+        if (s.transferred) {
+            if (s.actions != null) s.actions.expand() else NativeSeriesMiniBridge.expand(display)
+            return
+        }
         if (display === s.activity) {
             restore()
             if (display.javaClass.name == MAIN) openHomeTab?.invoke(display)

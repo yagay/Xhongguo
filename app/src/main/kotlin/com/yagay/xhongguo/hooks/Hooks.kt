@@ -305,9 +305,11 @@ object Hooks {
         VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
         gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
+        InAppMiniPlayer.displayEnabled = gMasterOn && gMiniPlayerOn
+        InAppMiniPlayer.enabled = false
         InAppPlaybackContinuity.configure(ctx, gMasterOn &&
-            prefs.getBoolean("in_app_continuous_playback", false))
-        InAppMiniPlayer.enabled = gMasterOn && gMiniPlayerOn && !InAppPlaybackContinuity.enabled
+            (prefs.getBoolean("in_app_continuous_playback", false) || gMiniPlayerOn))
+        InAppPlaybackContinuity.onDisplayModeChanged()
         gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
         SystemMediaBridge.configure(ctx, gMasterOn && gSystemMediaOn)
         configureAudioFocus(ctx)
@@ -368,7 +370,7 @@ object Hooks {
                         if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
                         gNextMineUiScanAt = 0L
                         NativeSeriesMiniBridge.onModeChanged()
-                        if (!InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
+                        if (!InAppMiniPlayer.displayEnabled && !InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
                         if (isShoppingMallDisabled()) {
                             gNextShoppingTabScanAt = 0L
                             mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
@@ -429,11 +431,13 @@ object Hooks {
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
             if (com.yagay.xhongguo.SettingsCatalog.otherMode(key) != null) {
                 gMiniPlayerOn = gPrefs?.getBoolean("in_app_mini_player", false) == true
+                InAppMiniPlayer.displayEnabled = gMasterOn && gMiniPlayerOn
+                InAppMiniPlayer.enabled = false
                 InAppPlaybackContinuity.configure(it, gMasterOn &&
-                    gPrefs?.getBoolean("in_app_continuous_playback", false) == true)
-                InAppMiniPlayer.enabled = gMasterOn && gMiniPlayerOn && !InAppPlaybackContinuity.enabled
+                    (gPrefs?.getBoolean("in_app_continuous_playback", false) == true || gMiniPlayerOn))
+                InAppPlaybackContinuity.onDisplayModeChanged()
                 NativeSeriesMiniBridge.onModeChanged()
-                if (!InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
+                if (!InAppMiniPlayer.displayEnabled && !InAppMiniPlayer.enabled) InAppMiniPlayer.restore()
             }
             if (key in setOf("master_on", "system_media_playback", "audio_focus_pause",
                     "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume",
@@ -4379,6 +4383,7 @@ object Hooks {
         val bindingAudit = HookBindingAudit()
         InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
+        PageMiniPresentation.install(classLoader,pkg,detected.first)
         NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
         if (VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit,

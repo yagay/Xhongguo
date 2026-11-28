@@ -303,6 +303,8 @@ internal object InAppPlaybackContinuity {
     private fun clear(reason: String) {
         val h = held ?: return
         held = null
+        if (reason != "native-pause" && reason != "audio-interruption")
+            PageMiniPresentation.hide(reason,h.engine)
         safely("restore-without-surface") {
             val w = h.wrapper
             val c = contract
@@ -329,10 +331,22 @@ internal object InAppPlaybackContinuity {
         safely("initial-wrapper") { bindWrapper(h,wrapperRef.get()) }
         LogUtil.incr("inAppContinuityNavigation")
         log("已确认原生播放会话 reason=$reason")
+        schedulePageMini(h)
+    }
+    private fun schedulePageMini(h: Hold) {
+        if (!InAppMiniPlayer.displayEnabled || h.wrapper == null) return
+        PageMiniPresentation.schedule(h.owner,h.engine,h.wrapper!!,
+            { foreground.get() ?: h.owner },
+            { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine },
+            h.reason)
+    }
+    fun onDisplayModeChanged() {
+        if (!InAppMiniPlayer.displayEnabled) PageMiniPresentation.hide("audio-mode")
+        else held?.let { schedulePageMini(it) }
     }
     fun beforeTab(a: Activity, tab: String) {
         if (!enabled) return
-        if (tab == "首页") { clearDrawer(); clear("home-tab") }
+        if (tab == "首页") { PageMiniPresentation.hide("home-tab"); clearDrawer(); clear("home-tab") }
         else {
             internalUntil = SystemClock.uptimeMillis() + 2500L
             begin(a,"tab:$tab")
@@ -347,6 +361,8 @@ internal object InAppPlaybackContinuity {
             target.className in setOf(NativeHookContract.MAIN,NativeHookContract.SERIES)) {
             val previous = held
             val scope = nativeEntry.get()
+            PageMiniPresentation.hide("native-player-launch")
+            NativeSeriesMiniBridge.hideDisplay("native-player-launch")
             clearDrawer()
             clearDetail()
             clear("native-player-launch")
@@ -387,11 +403,14 @@ internal object InAppPlaybackContinuity {
         if (retired?.owner?.get() === a) retired = null
         userLeaving = false
         if (!enabled) return
+        PageMiniPresentation.onResumed(a)
         val h = held ?: return
         if (a === h.owner && h.reason.startsWith("activity:")) clear("owner-resumed")
         else if (a !== h.owner && playerPage(a)) clear("another-player-page")
+        else schedulePageMini(h)
     }
     fun onDestroyed(a: Activity?) {
+        if (a != null) PageMiniPresentation.onDestroyed(a)
         if (foreground.get() === a) foreground.clear()
         if (drawerOwner.get() === a) clearDrawer()
         if (held?.owner === a) { clearDetail(); clear("owner-destroyed") }
@@ -401,6 +420,8 @@ internal object InAppPlaybackContinuity {
     /** Transfer internal navigation protection to the existing background
      * backend. Never resume here: it owns its single recovery budget. */
     fun onProcessBackground(backgroundEnabled: Boolean) {
+        PageMiniPresentation.hide("background")
+        NativeSeriesMiniBridge.hideDisplay("background")
         userLeaving = true
         internalUntil = 0L
         clearDrawer()
@@ -424,6 +445,7 @@ internal object InAppPlaybackContinuity {
     }
     fun observeEngine(engine: Any?, action: String, activity: Activity?) {
         if (!enabled || engine == null) return
+        PageMiniPresentation.onEngine(engine,action,activity)
         if (action == "play" && activity != null && NativePlaybackSession.currentFor(activity) === engine) {
             playerNavigationUntil = 0L
             userLeaving = false
@@ -527,7 +549,10 @@ internal object InAppPlaybackContinuity {
                     else PlaybackCoordinator.PauseDecision.ALLOW
                 if (decision != PlaybackCoordinator.PauseDecision.ALLOW) {
                     if (decision == PlaybackCoordinator.PauseDecision.IN_APP)
-                        held?.let { safely("wrapper-pause-flag") { bindWrapper(it,obj) } }
+                        held?.let {
+                            safely("wrapper-pause-flag") { bindWrapper(it,obj) }
+                            schedulePageMini(it)
+                        }
                     LogUtil.incr("continuityWrapperPause")
                     null
                 } else chain.proceed()
@@ -590,6 +615,7 @@ internal object InAppPlaybackContinuity {
                     if (selected) {
                         invisibleDepth--
                         clearDrawer()
+                        PageMiniPresentation.returnedToPlayer(a)
                         if (held?.owner === a && held?.reason == "feed-drawer") clear("drawer-closed")
                         log("刷剧原生侧栏关闭 E4")
                     }
@@ -639,6 +665,7 @@ internal object InAppPlaybackContinuity {
                     try { chain.proceed() } finally {
                         if (a != null && drawerOwner.get() === a) {
                             clearDrawer()
+                            PageMiniPresentation.returnedToPlayer(a)
                             if (held?.owner === a && held?.reason == "native-main-drawer") clear("main-drawer-closed")
                         }
                     }
@@ -655,6 +682,7 @@ internal object InAppPlaybackContinuity {
                     val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
                     val result = chain.proceed()
                     if (detailFragment.get() === chain.thisObject) clearDetail()
+                    if (a != null) PageMiniPresentation.returnedToPlayer(a)
                     if (a != null && held?.owner === a &&
                         held?.reason?.startsWith("continuity-series") == true) clear("series-fragment-visible")
                     result
