@@ -68,7 +68,7 @@ internal object FeatureAvailabilityRegistry {
         }
     }
     fun forUi(ctx: Context): Map<String, Evidence> {
-        val targets = if (ctx.packageName in packages) listOf(ctx.packageName) else packages
+        val targets = if (ctx.packageName in packages) listOf(ctx.packageName) else VerifiedVersionDisplay.clients.map { it.second }
         val snapshots = targets.map { snapshot(ctx, it) }.filter { it.isNotEmpty() }
         val all = features.associateWith { key ->
             FeatureAvailabilityPolicy.aggregate(snapshots.mapNotNull { it[key] })

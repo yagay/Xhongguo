@@ -3551,22 +3551,19 @@ object Hooks {
     }
 
     private fun targetCompatLabel(ctx: Context): String {
-        try {
+        if (gPkg != TargetNames.CN_PACKAGE) return ""
+        val display = com.yagay.xhongguo.VerifiedVersionDisplay
+        val version = runCatching {
             @Suppress("DEPRECATION")
             val pi = ctx.packageManager.getPackageInfo(gPkg, 0)
-            val version = pi.versionName ?: gTargetVersionName
+            val current = pi.versionName ?: gTargetVersionName
             @Suppress("DEPRECATION")
             val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
-            gTargetVersionName = version
+            gTargetVersionName = current
             gTargetVersionCode = code
-            val state = if (TargetNames.isUniversal(gNames))
-                "通用 Hook · 未使用旧版本配置"
-                else if (TargetNames.isSupported(gPkg, version)) "精确版本映射"
-                else "待验证"
-            return "$version  ·  versionCode $code  ·  $state\n${gNames.profileId}"
-        } catch (_: Throwable) {
-            return "$gTargetVersionName  ·  versionCode $gTargetVersionCode\n${gNames.profileId}"
-        }
+            current
+        }.getOrDefault(gTargetVersionName)
+        return display.title + "：" + display.summary + "\n当前版本：" + version + " · " + display.state(version)
     }
 
     private var activeSettingsPanel: java.lang.ref.WeakReference<Dialog>? = null

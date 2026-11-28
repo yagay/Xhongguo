@@ -228,7 +228,7 @@ open class MainActivity : Activity() {
     }
     private fun renderHome(c: DashboardCards) {
         val t = c.theme
-        val installed = targets().filter { packageInfo(it.second) != null }
+        val installed = VerifiedVersionDisplay.clients.filter { packageInfo(it.second) != null }
         val master = prefs.getBoolean("master_on", false)
         val observed = installed.any { RuntimeStatus.describe(this, it.second, "hook_init").startsWith("已观察") }
         val hero = c.hero()
@@ -254,8 +254,9 @@ open class MainActivity : Activity() {
         hero.addView(t.label("管理功能、版本适配与运行证据", 14, t.secondary).apply { setPadding(0, t.dp(5), 0, 0) })
         c.heading("运行概况")
         val overview = c.card()
-        c.clientHeader(overview, "红果短剧", "${installed.size}/2 已安装", if (installed.isNotEmpty()) t.success else t.secondary)
-        for ((name, pkg) in targets()) clientSummary(c, overview, name, pkg)
+        c.clientHeader(overview, "红果短剧", if (installed.isNotEmpty()) "已安装" else "未安装", if (installed.isNotEmpty()) t.success else t.secondary)
+        for ((name, pkg) in VerifiedVersionDisplay.clients) clientSummary(c, overview, name, pkg)
+        c.line(overview, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, "status")
         c.line(overview, "查看运行状态", "Hook 与功能可用性检测", "status") { showTab(STATUS) }
         c.heading("快捷操作")
         c.buttons("检查更新", { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) },
@@ -288,21 +289,21 @@ open class MainActivity : Activity() {
         block.addView(t.label("当前版本 ${pi.versionName} · ${pi.longVersionCode}", 13, t.text).apply {
             setPadding(0, t.dp(7), 0, 0)
         })
-        val profile = TargetNames.namesFor(pkg, pi.versionName)
-        block.addView(t.label(if (TargetNames.isUniversal(profile)) "通用 Hook · 逐项能力检测" else "旧版精确映射 · 运行待验证", 12, t.secondary))
+        block.addView(t.label(VerifiedVersionDisplay.state(pi.versionName), 12, t.secondary))
         block.addView(t.label(pkg, 12, t.secondary).apply { setPadding(0, t.dp(3), 0, 0) })
     }
     private fun renderStatus(c: DashboardCards) {
         val t = c.theme
         val hero = c.hero()
-        hero.addView(t.label("运行与兼容性", 23, t.text, true))
+        hero.addView(t.label("运行状态与版本验证", 23, t.text, true))
         hero.addView(t.label("展示当前安装版本的最近运行证据；不代表进程此刻仍在线。", 13, t.secondary).apply { setPadding(0, t.dp(6), 0, 0) })
         c.heading("设备与模块")
         val device = c.card()
         c.line(device, "Root 权限", rootStatus, "status") { checkRoot() }
         c.line(device, "模块版本", BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_REVISION, "file")
-        c.line(device, "检测基准", "国版 7.4.2.32 已核对 APK 接口；其他版本按实际 Hook 检测", "status")
-        for ((name, pkg) in targets()) {
+        c.line(device, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, "status")
+        c.line(device, "验证说明", VerifiedVersionDisplay.note, "file")
+        for ((name, pkg) in VerifiedVersionDisplay.clients) {
             c.heading(name)
             val group = c.card()
             clientSummary(c, group, name, pkg)
