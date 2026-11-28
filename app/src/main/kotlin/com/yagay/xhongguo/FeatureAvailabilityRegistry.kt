@@ -17,7 +17,7 @@ internal object FeatureAvailabilityRegistry {
         "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "default_speed",
         "double_tap_comment", "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
-        "hide_mine_shortcuts", "hide_all_ads", "notification_menu", "video_longpress_settings",
+        "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
         "oled_protect", "official_playback_probe", "download_limit_unlimit")
     val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("availability").build()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }

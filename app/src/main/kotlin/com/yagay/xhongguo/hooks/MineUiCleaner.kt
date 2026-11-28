@@ -10,146 +10,257 @@ import java.util.Collections
 import java.util.WeakHashMap
 import com.yagay.xhongguo.LogUtil
 
-/**
- * A conservative, reversible UI cleaner for the native Hongguo "我的" tab.
- *
- * Do not depend on obfuscated field names or fixed resource IDs. The shortcut
- * row is identified only when its THREE known labels share a compact, visible
- * container. Hide the whole row (GONE), never the entire Mine fragment.
- *
- * Ad presentation cleanup is restricted to that confirmed Mine page; generic
- * ads elsewhere are handled by their existing dedicated native Hook points.
+/** Scoped, reversible cleanup for Mine shortcut cells and the right drawer.
+ * Never mutates arbitrary adapter data or hides a whole unverified window.
  */
 internal object MineUiCleaner {
-    @Volatile private var hideShortcuts = false
-    @Volatile private var hideAds = false
-
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
-    private val SHORTCUTS = setOf("福利", "订单", "消息")
-    private val rowStates = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val policy = com.yagay.xhongguo.MineMenuPolicy
+    @Volatile private var shortcutSelection = emptySet<String>()
+    @Volatile private var drawerSelection = emptySet<String>()
+    @Volatile private var hideAds = false
+    private data class Saved(val visibility: Int, val label: String, val drawer: Boolean,
+        val height: Int?, val margins: IntArray?, val params: ViewGroup.LayoutParams?,
+        val parentRef: WeakReference<View>)
+    private val rows = WeakHashMap<View, Saved>()
     private val adStates = Collections.synchronizedMap(WeakHashMap<View, Int>())
     private var minePage = WeakReference<ViewGroup>(null)
     private var lastDiagnosticAt = 0L
     private var lastAdScanAt = 0L
-    private var lastHiddenRow: WeakReference<View> = WeakReference(null)
-
-    fun configure(shortcuts: Boolean, ads: Boolean) {
-        if (hideShortcuts && !shortcuts) restore(rowStates)
-        if (hideAds && !ads) restore(adStates)
-        hideShortcuts = shortcuts
+    private var lastDrawerSignature = ""
+    private var lastShortcutSignature = ""
+    fun active(): Boolean = shortcutSelection.isNotEmpty() || drawerSelection.isNotEmpty() || hideAds
+    fun isMain(activity: Activity?): Boolean {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return false
+        var type: Class<*>? = activity.javaClass
+        while (type != null) {
+            if (type.name == MAIN) return true
+            type = type.superclass
+        }
+        return false
+    }
+    fun configure(shortcuts: Set<String>, drawer: Set<String>, ads: Boolean) {
+        val changedShortcuts = shortcutSelection != shortcuts
+        val changedDrawer = drawerSelection != drawer
+        val restoreAds = hideAds && !ads
+        shortcutSelection = shortcuts.toSet()
+        drawerSelection = drawer.toSet()
         hideAds = ads
-        if (!shortcuts && !ads) minePage.clear()
+        val restoreAction = Runnable {
+            // Re-evaluate the whole verified group after a selection change,
+            // so the last visible shortcut can still be independently hidden.
+            if (changedShortcuts || changedDrawer) restoreRows { _, saved ->
+                if (saved.drawer) changedDrawer else changedShortcuts
+            }
+            if (restoreAds && !hideAds) restore(adStates)
+            if (!active()) minePage.clear()
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) restoreAction.run()
+        else android.os.Handler(android.os.Looper.getMainLooper()).post(restoreAction)
     }
-
     private fun restore(states: MutableMap<View, Int>) {
-        val snapshot = synchronized(states) {
-            states.entries.map { it.key to it.value }.also { states.clear() }
-        }
-        for ((view, visibility) in snapshot) {
-            try {
-                view.visibility = visibility
-                view.requestLayout()
-                (view.parent as? View)?.requestLayout()
-            } catch (_: Throwable) {}
-        }
-        if (snapshot.isNotEmpty()) {
-            LogUtil.info("我的页面精简: 已恢复 " + snapshot.size + " 个界面节点")
+        val snapshot = synchronized(states) { states.entries.map { it.key to it.value }.also { states.clear() } }
+        for ((view, visibility) in snapshot) runCatching {
+            view.visibility = visibility
+            view.requestLayout()
         }
     }
-
     private fun hide(view: View, states: MutableMap<View, Int>, reason: String) {
         if (view.visibility == View.GONE) return
-        synchronized(states) {
-            if (!states.containsKey(view)) states[view] = view.visibility
+        synchronized(states) { if (!states.containsKey(view)) states[view] = view.visibility }
+        view.visibility = View.GONE
+        view.requestLayout()
+        (view.parent as? View)?.requestLayout()
+        LogUtil.info("我的页面精简: 已隐藏 " + reason)
+        LogUtil.incr("mineUiHidden")
+    }
+    private fun normalized(text: CharSequence?) = policy.normalize(text)
+    private fun isDescendant(child: View, ancestor: ViewGroup): Boolean {
+        var node: View? = child
+        repeat(25) { if (node === ancestor) return true; node = node?.parent as? View }
+        return false
+    }
+    private fun collectVisibleText(root: View, limit: Int = 1800): List<TextView> =
+        collectText(root, limit, false)
+    private fun collectText(root: View, limit: Int, includeHidden: Boolean): List<TextView> {
+        val result = ArrayList<TextView>()
+        val queue = java.util.ArrayDeque<View>()
+        queue.add(root)
+        var inspected = 0
+        while (queue.isNotEmpty() && inspected++ < limit) {
+            val v = queue.removeFirst()
+            if (!includeHidden && (v.visibility != View.VISIBLE || !v.isShown)) continue
+            if (v is TextView && v.text.isNotBlank()) result.add(v)
+            if (v is ViewGroup) for (i in 0 until v.childCount) queue.add(v.getChildAt(i))
+        }
+        return result
+    }
+    private fun rect(v: View): android.graphics.Rect {
+        val xy = IntArray(2)
+        v.getLocationOnScreen(xy)
+        return android.graphics.Rect(xy[0], xy[1], xy[0] + v.width, xy[1] + v.height)
+    }
+    private fun recycler(v: View?): Boolean {
+        var c: Class<*>? = v?.javaClass
+        while (c != null) {
+            if (c.name == "androidx.recyclerview.widget.RecyclerView") return true
+            c = c.superclass
+        }
+        return false
+    }
+    private fun restoreRows(predicate: (View, Saved) -> Boolean) {
+        val snapshot = rows.entries.filter { predicate(it.key, it.value) }.map { it.key to it.value }
+        for ((view, saved) in snapshot) {
+            rows.remove(view)
+            runCatching {
+                val lp = view.layoutParams
+                if (lp != null && lp === saved.params && saved.height != null && lp.height == 0) {
+                    lp.height = saved.height
+                    if (lp is ViewGroup.MarginLayoutParams && saved.margins != null) {
+                        val m = saved.margins
+                        lp.topMargin = m[0]; lp.bottomMargin = m[1]
+                    }
+                    view.layoutParams = lp
+                }
+                if (view.visibility == View.GONE) view.visibility = saved.visibility
+                view.requestLayout()
+            }
+        }
+    }
+    /** Restore a recycled cell BEFORE the host binds its new data. */
+    fun beforeBind(item: View?) {
+        if (item == null || rows.isEmpty()) return
+        restoreRows { view, _ -> view === item || item is ViewGroup && isDescendant(view, item) }
+    }
+    private fun hideRow(view: View, label: String, drawer: Boolean) {
+        if (view.visibility != View.VISIBLE || rows.containsKey(view)) return
+        val lp = view.layoutParams
+        val collapse = recycler(view.parent as? View) && lp != null
+        val margins = if (collapse && lp is ViewGroup.MarginLayoutParams)
+            intArrayOf(lp.topMargin, lp.bottomMargin) else null
+        rows[view] = Saved(view.visibility, label, drawer, if (collapse) lp?.height else null, margins,
+            if (collapse) lp else null, WeakReference(view.parent as? View))
+        if (collapse && lp != null) {
+            lp.height = 0
+            if (lp is ViewGroup.MarginLayoutParams) { lp.topMargin = 0; lp.bottomMargin = 0 }
+            view.layoutParams = lp
         }
         view.visibility = View.GONE
         view.requestLayout()
         (view.parent as? View)?.requestLayout()
-        LogUtil.info("我的页面精简: 已隐藏 " + reason +
-            " class=" + view.javaClass.simpleName +
-            " size=" + view.width + "x" + view.height)
-        LogUtil.incr("mineUiHidden")
+        LogUtil.info("我的页面精简: " + (if (drawer) "右侧菜单" else "快捷入口") +
+            " 已隐藏 " + label + " class=" + view.javaClass.name + " recycler=" + collapse)
+        LogUtil.incr(if (drawer) "mineDrawerHidden" else "mineShortcutHidden")
     }
-
-    private fun normalized(text: CharSequence?): String =
-        text?.toString()?.trim()?.replace(Regex("\\s+"), "") ?: ""
-
-    private fun isDescendant(child: View, ancestor: ViewGroup): Boolean {
-        var current: View? = child
-        for (i in 0..18) {
-            if (current === ancestor) return true
-            current = current?.parent as? View ?: return false
-        }
-        return false
-    }
-
-    private fun boundsMatch(group: ViewGroup, screenWidth: Int, density: Float): Boolean {
-        val width = if (group.width > 0) group.width else group.measuredWidth
-        val height = if (group.height > 0) group.height else group.measuredHeight
-        return width >= screenWidth * .50f &&
-            height >= 26 * density && height <= 220 * density &&
-            group.isShown && group.isAttachedToWindow
-    }
-
-    private fun collectVisibleText(root: View, limit: Int = 1800): List<TextView> {
-        val result = ArrayList<TextView>()
-        val queue = java.util.ArrayDeque<View>()
-        queue.addLast(root)
-        var inspected = 0
-        while (queue.isNotEmpty() && inspected++ < limit) {
-            val node = queue.removeFirst()
-            if (node.visibility != View.VISIBLE) continue
-            if (node is TextView && node.isShown) result.add(node)
-            if (node is ViewGroup) {
-                for (i in 0 until node.childCount)
-                    queue.addLast(node.getChildAt(i))
-            }
+    private fun ancestors(view: View): List<ViewGroup> {
+        val result = ArrayList<ViewGroup>()
+        var p = view.parent as? ViewGroup
+        repeat(20) {
+            val g = p ?: return result
+            result.add(g); p = g.parent as? ViewGroup
         }
         return result
     }
-
-    private fun findShortcutRow(root: View): ViewGroup? {
-        val labels = collectVisibleText(root).filter { normalized(it.text) in SHORTCUTS }
-        if (labels.size < 3 || SHORTCUTS.any { desired ->
-                labels.none { normalized(it.text) == desired }
-            }) return null
-        val width = root.resources.displayMetrics.widthPixels
+    private fun findShortcutContainer(root: View, labels: List<TextView>): ViewGroup? {
+        // Two or more aligned, exact shortcut labels in a compact horizontal group.
+        val known = labels.filter { normalized(it.text) in policy.shortcuts.values }
+        val pageLabels = labels.map { normalized(it.text) }.toSet()
+        val profile = "编辑资料" in pageLabels ||
+            ("我的" in pageLabels && pageLabels.any { it in setOf("我的收藏", "观看历史", "历史", "收藏", "预约") })
+        if (!profile) return null
+        val width = root.width
         val density = root.resources.displayMetrics.density
-        var best: ViewGroup? = null
-        var bestArea = Long.MAX_VALUE
-        for (anchor in labels) {
-            var parent = anchor.parent as? ViewGroup
-            for (i in 0..11) {
-                val group = parent ?: break
-                if (boundsMatch(group, width, density) &&
-                    SHORTCUTS.all { desired ->
-                        labels.any { normalized(it.text) == desired &&
-                            isDescendant(it, group) }
-                    }) {
-                    val area = group.width.toLong() * group.height
-                    if (area > 0L && area < bestArea) {
-                        bestArea = area
-                        best = group
-                    }
+        if (width <= 0) return null
+        return known.flatMap { ancestors(it) }.distinct().filter { group ->
+            group.width >= width * .45f && group.height in (26*density).toInt()..(220*density).toInt() &&
+                group.isShown && group.isAttachedToWindow &&
+                policy.confirmedShortcuts(known.filter { isDescendant(it, group) }.map { normalized(it.text) }.toSet()) &&
+                known.filter { isDescendant(it, group) }.let { inside ->
+                    val bounds = inside.map(::rect)
+                    bounds.maxOf { it.centerY() } - bounds.minOf { it.centerY() } < 38*density &&
+                        bounds.maxOf { it.centerX() } - bounds.minOf { it.centerX() } > 25*density
                 }
-                parent = group.parent as? ViewGroup
-            }
+        }.minByOrNull { it.width.toLong() * it.height }
+    }
+    private fun findMinePage(row: ViewGroup, screenHeight: Int, screenWidth: Int): ViewGroup? =
+        ancestors(row).firstOrNull { it.width >= screenWidth * .65f && it.height >= screenHeight * .45f &&
+            it.javaClass.name != "com.android.internal.policy.DecorView" } ?: row.parent as? ViewGroup
+    private fun shortcutCell(label: TextView, container: ViewGroup): View? {
+        val density = label.resources.displayMetrics.density
+        var best: View? = null
+        for (group in ancestors(label)) {
+            if (group === container || !isDescendant(group, container)) break
+            val known = collectText(group, 160, true).map { normalized(it.text) }
+                .filter { it in policy.shortcuts.values }.distinct()
+            if (known.size != 1 || group.width > container.width * .78f || group.height > 220*density) break
+            if (group.width >= 30*density && group.height >= 24*density &&
+                (group.isClickable || group.parent === container || group.childCount > 1)) best = group
         }
         return best
     }
-
-    private fun findMinePage(row: ViewGroup, screenHeight: Int, screenWidth: Int): ViewGroup? {
-        var parent = row.parent as? ViewGroup
-        for (i in 0..15) {
-            val group = parent ?: break
-            if (group.width >= screenWidth * .65f &&
-                group.height >= screenHeight * .45f &&
-                group.javaClass.name != "com.android.internal.policy.DecorView") {
-                return group
-            }
-            parent = group.parent as? ViewGroup
+    private fun cleanShortcuts(decor: View, labels: List<TextView>) {
+        val container = findShortcutContainer(decor, labels) ?: return
+        findMinePage(container, decor.height, decor.width)?.let { minePage = WeakReference(it) }
+        val inside = labels.filter { isDescendant(it, container) && normalized(it.text) in policy.shortcuts.values }
+        val signature = inside.map { normalized(it.text) }.distinct().sorted().joinToString(",")
+        if (signature != lastShortcutSignature) {
+            lastShortcutSignature = signature
+            LogUtil.info("我的页面精简: 快捷入口识别=" + signature)
         }
-        return row.parent as? ViewGroup
+        val candidates = inside.filter { normalized(it.text) in shortcutSelection }.mapNotNull { label ->
+            shortcutCell(label, container)?.let { it to normalized(label.text) }
+        }.distinctBy { it.first }
+        for ((view, label) in candidates) hideRow(view, label, false)
+    }
+    private fun findDrawer(screen: android.graphics.Rect, labels: List<TextView>): ViewGroup? {
+        val known = labels.filter { policy.drawerLabel(it.text) in policy.protectedDrawer || policy.drawerLabel(it.text) in policy.drawer.values }
+        if (!policy.confirmedDrawer(known.map { policy.drawerLabel(it.text) }.toSet())) return null
+        return known.flatMap { ancestors(it) }.distinct().filter { group ->
+            if (!group.isShown || !group.isAttachedToWindow) return@filter false
+            val bounds = rect(group)
+            if (bounds.width() < screen.width() * .30f || bounds.width() > screen.width() * .86f ||
+                bounds.height() < screen.height() * .27f || bounds.left < screen.left + screen.width() * .12f ||
+                kotlin.math.abs(bounds.right - screen.right) > screen.width() * .16f) return@filter false
+            val inside = known.filter { isDescendant(it, group) }
+            if (!policy.confirmedDrawer(inside.map { policy.drawerLabel(it.text) }.toSet())) return@filter false
+            val points = inside.map(::rect)
+            val density = group.resources.displayMetrics.density
+            points.maxOf { it.left } - points.minOf { it.left } < 40*density &&
+                points.maxOf { it.centerY() } - points.minOf { it.centerY() } > 75*density
+        }.maxByOrNull { it.width.toLong() * it.height }
+    }
+    private fun drawerRow(label: TextView, panel: ViewGroup): View? {
+        val density = label.resources.displayMetrics.density
+        var best: View? = null
+        for (group in ancestors(label)) {
+            if (group === panel || !isDescendant(group, panel)) break
+            val labels = collectText(group, 180, true).map { policy.drawerLabel(it.text) }
+                .filter { it in policy.protectedDrawer || it in policy.drawer.values }.distinct()
+            if (labels.size != 1 || group.height > 135*density) break
+            if (group.width >= panel.width * .63f && group.height >= 32*density &&
+                (group.isClickable || group.childCount > 1 || recycler(group.parent as? View))) best = group
+        }
+        return best
+    }
+    private fun cleanDrawer(screen: android.graphics.Rect, labels: List<TextView>) {
+        if (drawerSelection.isEmpty()) return
+        val panel = findDrawer(screen, labels) ?: return
+        val inside = labels.filter { isDescendant(it, panel) }
+        val known = inside.map { policy.drawerLabel(it.text) }.filter { it in policy.protectedDrawer || it in policy.drawer.values }
+        val signature = known.distinct().sorted().joinToString(",")
+        if (signature != lastDrawerSignature) {
+            lastDrawerSignature = signature
+            LogUtil.info("我的页面精简: 右侧菜单识别=" + signature + " panel=" + panel.javaClass.name)
+        }
+        for (label in inside.filter { policy.drawerLabel(it.text) in drawerSelection }) {
+            val text = policy.drawerLabel(label.text)
+            val row = drawerRow(label, panel)
+            if (row != null) hideRow(row, text, true)
+            else if (SystemClock.uptimeMillis() - lastDiagnosticAt > 3000L) {
+                lastDiagnosticAt = SystemClock.uptimeMillis()
+                LogUtil.warn("我的页面精简: 右侧菜单未确认整行 " + text + " parent=" + label.parent?.javaClass?.name)
+            }
+        }
     }
 
     private fun adLabel(text: String): Boolean {
@@ -224,7 +335,9 @@ internal object MineUiCleaner {
             if (node.visibility != View.VISIBLE) continue
             if (node !== page && adResource(node)) {
                 val candidate = findAdCard(node, page) ?: node
-                if (seen.add(candidate)) {
+                if (seen.add(candidate) && collectVisibleText(candidate, 120).none {
+                    normalized(it.text) in setOf("设置", "我的收藏", "观看历史", "历史", "我的", "账号与隐私", "账号设置")
+                }) {
                     hide(candidate, adStates, "原生广告容器")
                     removed++
                 }
@@ -236,39 +349,51 @@ internal object MineUiCleaner {
         if (removed > 0) LogUtil.incr("mineAdCardsHidden")
     }
 
-    fun scan(activity: Activity?) {
-        if ((!hideShortcuts && !hideAds) || activity?.javaClass?.name != MAIN ||
-            activity.isFinishing || activity.isDestroyed) return
+    fun scan(activity: Activity?, roots: List<View>) {
+        if (!active() || !isMain(activity) || activity == null) return
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return
         try {
             val decor = activity.window?.decorView ?: return
-            val row = findShortcutRow(decor)
-            if (row != null) {
-                val page = findMinePage(row, decor.resources.displayMetrics.heightPixels,
-                    decor.resources.displayMetrics.widthPixels)
-                if (page != null) minePage = WeakReference(page)
-                if (hideShortcuts) {
-                    lastHiddenRow = WeakReference(row)
-                    hide(row, rowStates, "福利 / 订单 / 消息整排")
+            if (!decor.isAttachedToWindow || !decor.isShown) return
+            val valid = (listOf(decor) + roots).distinct().filter { it.isAttachedToWindow && it.isShown }
+            // A focusable popup can own focus while the underlying Activity does not.
+            if (!activity.hasWindowFocus() && valid.none { it.hasWindowFocus() }) return
+            val screen = rect(decor)
+            if (screen.width() <= 0 || screen.height() <= 0) return
+            restoreRows { view, saved ->
+                val texts = collectText(view, 180, true).map { if (saved.drawer) policy.drawerLabel(it.text) else normalized(it.text) }
+                val known = if (saved.drawer) policy.drawer.values.toSet() + policy.protectedDrawer
+                    else policy.shortcuts.values.toSet()
+                val parentChanged = view.parent != null && view.parent !== saved.parentRef.get()
+                parentChanged || saved.label !in texts || texts.any { it in known && it != saved.label }
+            }
+            // The host can set a previously verified row visible again. Keep
+            // it hidden only while it still has the same label and parent.
+            for ((view, saved) in rows.entries.map { it.key to it.value }) {
+                if (!view.isAttachedToWindow || view.parent !== saved.parentRef.get() || view.visibility != View.VISIBLE) continue
+                if (saved.label !in (if (saved.drawer) drawerSelection else shortcutSelection)) continue
+                val lp = view.layoutParams
+                if (saved.height != null && lp === saved.params && lp != null) {
+                    lp.height = 0
+                    if (lp is ViewGroup.MarginLayoutParams) { lp.topMargin = 0; lp.bottomMargin = 0 }
+                    view.layoutParams = lp
                 }
-            } else {
-                val now = SystemClock.uptimeMillis()
-                if (lastHiddenRow.get() == null && now - lastDiagnosticAt > 12000L) {
-                    lastDiagnosticAt = now
-                    LogUtil.info("我的页面精简: 未找到同时包含福利/订单/消息的紧凑整排，跳过以免误删")
-                }
+                view.visibility = View.GONE
+                view.requestLayout()
+            }
+            val labels = collectVisibleText(decor)
+            if (shortcutSelection.isNotEmpty() || hideAds) cleanShortcuts(decor, labels)
+            if (drawerSelection.isNotEmpty()) {
+                for (root in valid) cleanDrawer(screen, if (root === decor) labels else collectVisibleText(root))
             }
             val page = minePage.get()
-            if (hideAds && page != null && page.isShown && page.isAttachedToWindow) {
-                hideMineAds(page)
-            }
+            if (hideAds && page != null && page.isShown && page.isAttachedToWindow) hideMineAds(page)
         } catch (e: Throwable) {
-            LogUtil.warn("我的页面精简: 扫描失败 " +
-                e.javaClass.simpleName + ": " + e.message)
+            LogUtil.warn("我的页面精简: 扫描失败 " + e.javaClass.simpleName + ": " + e.message)
         }
     }
-
     fun restoreAll() {
-        restore(rowStates)
+        restoreRows { _, _ -> true }
         restore(adStates)
         minePage.clear()
     }

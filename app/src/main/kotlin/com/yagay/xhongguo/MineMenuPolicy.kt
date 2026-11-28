@@ -1,0 +1,29 @@
+package com.yagay.xhongguo
+
+/** Shared exact labels and configuration keys, no obfuscated resource assumptions. */
+internal object MineMenuPolicy {
+    val shortcuts = linkedMapOf("mine_hide_benefits" to "福利", "mine_hide_orders" to "订单", "mine_hide_messages" to "消息", "mine_hide_games" to "游戏", "mine_hide_following" to "追更")
+    val drawer = linkedMapOf("mine_hide_creator" to "创作者中心", "mine_hide_wallet" to "我的钱包", "mine_hide_membership" to "会员中心", "mine_hide_game_center" to "游戏中心")
+    val protectedDrawer = setOf("添加好友", "设置", "扫一扫", "看剧偏好", "我的下载", "我的评论", "用户反馈",
+        "账号与隐私", "个人信息清单", "三方信息共享清单")
+    fun normalize(text: CharSequence?): String = text?.toString()?.trim()?.replace(Regex("\\s+"), "") ?: ""
+    fun drawerLabel(text: CharSequence?): String {
+        val value = normalize(text)
+        return when (value) {
+            "创作中心" -> "创作者中心"
+            "钱包" -> "我的钱包"
+            else -> value
+        }
+    }
+    fun confirmedDrawer(labels: Set<String>): Boolean =
+        labels.count { it in protectedDrawer } >= 2 &&
+            labels.count { it in protectedDrawer || it in drawer.values } >= 3 &&
+            labels.any { it in setOf("设置", "看剧偏好", "我的下载", "我的评论", "用户反馈") }
+    fun confirmedShortcuts(labels: Set<String>): Boolean =
+        labels.count { it in shortcuts.values } >= 2
+    fun parent(key: String): String? = when (key) {
+        in shortcuts -> "hide_mine_shortcuts"
+        in drawer -> "hide_mine_drawer"
+        else -> null
+    }
+}

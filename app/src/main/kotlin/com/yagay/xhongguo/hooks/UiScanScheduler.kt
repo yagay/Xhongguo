@@ -8,7 +8,8 @@ import com.yagay.xhongguo.LogUtil
 
 /** Event-coalesced UI scanning, active only on the current visible activity. */
 internal class UiScanScheduler(private val handler: Handler,
-    private val enabled: () -> Boolean, private val scan: () -> Unit) {
+    private val enabled: () -> Boolean, private val scan: () -> Unit,
+    private val scanFocusedPopup: () -> Unit = {}) {
     private var activity = WeakReference<Activity>(null)
     private var observer: ViewTreeObserver? = null
     private var pending = false
@@ -17,8 +18,8 @@ internal class UiScanScheduler(private val handler: Handler,
         pending = false
         val a = activity.get()
         if (!running || a == null || a.isDestroyed || a.isFinishing ||
-            !a.hasWindowFocus() || !enabled()) return@Runnable
-        scan()
+            !enabled()) return@Runnable
+        if (a.hasWindowFocus()) scan() else scanFocusedPopup()
     }
     private val fallback = object : Runnable {
         override fun run() {

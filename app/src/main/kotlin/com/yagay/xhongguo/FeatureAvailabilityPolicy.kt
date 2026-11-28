@@ -17,7 +17,9 @@ internal object FeatureAvailabilityPolicy {
         "audio_call_auto_resume" to "audio_call_pause",
         "audio_focus_auto_resume" to "audio_focus_pause",
         "audio_focus_pause_duck" to "audio_focus_pause",
-        "download_limit_values" to "download_limit_unlimit")
+        "download_limit_values" to "download_limit_unlimit") +
+        MineMenuPolicy.shortcuts.keys.associateWith { "hide_mine_shortcuts" } +
+        MineMenuPolicy.drawer.keys.associateWith { "hide_mine_drawer" }
     fun visible(state: State, autoHide: Boolean, showUnsupported: Boolean): Boolean =
         state != State.UNSUPPORTED || !autoHide || showUnsupported
     fun aggregate(values: List<Evidence>): Evidence {

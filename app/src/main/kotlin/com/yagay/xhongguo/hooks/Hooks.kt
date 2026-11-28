@@ -314,7 +314,11 @@ object Hooks {
         // ad_block provider key for compatibility, but use one new UI toggle.
         gAdOn = prefs.getBoolean("hide_all_ads", true)
         gMineShortcutsOff = prefs.getBoolean("hide_mine_shortcuts", true)
-        MineUiCleaner.configure(gMasterOn && gMineShortcutsOff, gMasterOn && gAdOn)
+        val shortcutSelection = if (gMasterOn && gMineShortcutsOff)
+            com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { prefs.getBoolean(it, true) }.values.toSet() else emptySet()
+        val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
+            com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, true) }.values.toSet() else emptySet()
+        MineUiCleaner.configure(shortcutSelection, drawerSelection, gMasterOn && gAdOn)
         gRefreshOff = prefs.getBoolean("pull_refresh", false)
         gTopZoneOn = prefs.getBoolean("top_zone", false)
         gNavBarOff = prefs.getBoolean("nav_bar_off", false)
@@ -2773,11 +2777,23 @@ object Hooks {
         } catch (_: Throwable) {}
         return roots
     }
+    private var mineScanPending = false
+    private val mineCoalescedScan = Runnable {
+        mineScanPending = false
+        scanMineUiIfNeeded(force = true)
+    }
+    private fun requestMineWindowScan() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return
+        if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity) || mineScanPending) return
+        mineScanPending = true
+        mainHandler.postDelayed(mineCoalescedScan, 180L)
+    }
     private fun scanMineUiIfNeeded(force: Boolean = false) {
+        if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity)) return
         val now = android.os.SystemClock.uptimeMillis()
         if (!force && now < gNextMineUiScanAt) return
         gNextMineUiScanAt = now + 750L
-        MineUiCleaner.scan(gCurrentActivity)
+        MineUiCleaner.scan(gCurrentActivity, collectAllWindows())
     }
 
     private fun scanAllWindows() {
@@ -2815,14 +2831,14 @@ object Hooks {
 
     private val uiScanScheduler by lazy {
         UiScanScheduler(mainHandler, { gMasterOn && (gControlOn || gPlayerOn ||
-            gProgressOff || gRefreshOff || gRestoreControlsOnPause || gMineShortcutsOff ||
-            gAdOn || gDisableShoppingMall) }, ::scanVisibleUi)
+            gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
+            gAdOn || gDisableShoppingMall) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     private fun scanVisibleUi() {
         try {
             val roots by lazy { collectAllWindows() }
             scanShoppingTabIfNeeded(gCurrentActivity)
-            if (gMasterOn && (gMineShortcutsOff || gAdOn))
+            if (gMasterOn && MineUiCleaner.active())
                 scanMineUiIfNeeded()
             if (gMasterOn && gRestoreControlsOnPause && gVideoPaused) {
                 forcePauseRestoreControls()
@@ -2851,7 +2867,7 @@ object Hooks {
     
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
-    private fun stopPeriodicScan() { uiScanScheduler.stop() }
+    private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mineScanPending = false }
     private fun applyToCurrent() {
         mainHandler.post {
             scanAllWindows()
@@ -4903,6 +4919,7 @@ object Hooks {
                     val result = chain.proceed()
                     try {
                         val dialog = chain.thisObject as? Dialog
+                        if (dialog != null) requestMineWindowScan()
                         if (dialog != null && isInLongPressMenuWindow()) {
                             scheduleLongPressMenuInjection(
                                 dialog.window?.decorView,
@@ -4925,6 +4942,7 @@ object Hooks {
                     val result = chain.proceed()
                     try {
                         val instance = chain.thisObject as? android.widget.PopupWindow
+                        if (instance != null) requestMineWindowScan()
                         if (instance != null && isInLongPressMenuWindow()) {
                             scheduleLongPressMenuInjection(
                                 instance.contentView,
@@ -6101,7 +6119,7 @@ object Hooks {
 
                 val result = chain.proceed()
                 try {
-                    if (v != null) installSeriesToolbarGuardsInTree(v)
+                    if (v != null) { installSeriesToolbarGuardsInTree(v); requestMineWindowScan() }
                     if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham result
                     LogUtil.incr("addView")
                     if (v != null) {
@@ -6129,7 +6147,13 @@ object Hooks {
                     module.hook(method).setId("xhRecyclerBind_$index")
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
+                            val mineItem = runCatching {
+                                chain.thisObject?.javaClass?.getField("itemView")?.get(chain.thisObject) as? View
+                            }.getOrNull()
+                            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                                MineUiCleaner.beforeBind(mineItem)
                             val result = chain.proceed()
+                            requestMineWindowScan()
                             FeatureFaultGuard.run("native-recycler-bind") {
                                 val activity = gCurrentActivity
                                 if (gMasterOn && activity?.hasWindowFocus() == true) {

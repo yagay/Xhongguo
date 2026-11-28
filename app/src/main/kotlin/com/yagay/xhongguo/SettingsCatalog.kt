@@ -18,6 +18,7 @@ internal object SettingsCatalog {
         Page.DISPLAY, Page.CONTENT, Page.MODULE, Page.ADVANCED, Page.TOOLS)
 
     fun page(key: String): Page = when (key) {
+        in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
         "system_media_playback" -> Page.BACKGROUND
         "ui_theme", "ui_density", "ui_color", "notification_menu", "video_longpress_settings",
@@ -44,6 +45,8 @@ internal object SettingsCatalog {
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "auto_hide_unsupported")
     fun definition(key: String): Definition {
         val parents = when (key) {
+            in MineMenuPolicy.shortcuts -> listOf("hide_mine_shortcuts")
+            in MineMenuPolicy.drawer -> listOf("hide_mine_drawer")
             "audio_external_auto_resume" -> listOf("audio_external_pause")
             "audio_external_resume_delay_ms" -> listOf("audio_external_pause", "audio_external_auto_resume")
             "audio_focus_auto_resume", "audio_focus_pause_duck" -> listOf("audio_focus_pause")
@@ -52,7 +55,7 @@ internal object SettingsCatalog {
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
         }
-        return Definition(key, page(key), rank(key), key in defaultOn, parents,
+        return Definition(key, page(key), rank(key), (key in defaultOn || key == "hide_mine_drawer" || MineMenuPolicy.parent(key) != null), parents,
             key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe"))
     }
 
