@@ -12,7 +12,11 @@ import java.util.concurrent.TimeUnit
 import com.yagay.xhongguo.hooks.TargetNames
 import com.yagay.xhongguo.ui.SettingsSurface
 import com.yagay.xhongguo.ui.UiTheme
-import com.yagay.xhongguo.ui.UiIcon
+import android.content.res.ColorStateList
+import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /** Standalone shell. All feature settings share the renderer used by the injected panel. */
@@ -20,7 +24,9 @@ open class MainActivity : Activity() {
     private val prefs by lazy { ModuleSettingsStore.prefs(this) }
     private lateinit var shell: LinearLayout
     private lateinit var body: FrameLayout
-    private lateinit var navigation: LinearLayout
+    private lateinit var navigation: BottomNavigationView
+    private var updatingNavigation = false
+    private val navigationIds = intArrayOf(101, 102, 103)
     private lateinit var settings: SettingsSurface
     private var tab = 0
     private var rootStatus = "未检测"
@@ -48,7 +54,31 @@ open class MainActivity : Activity() {
         tab = savedInstanceState?.getInt("tab", 0)?.coerceIn(0, 2) ?: 0
         shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body = FrameLayout(this)
-        navigation = LinearLayout(this)
+        // This Activity uses the platform-fitted content area. Do not add
+        // another navigation inset on top of the framework's safe area.
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        navigation = BottomNavigationView(this).apply {
+            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+            isItemHorizontalTranslationEnabled = false
+            itemIconSize = theme().dp(24)
+            isItemActiveIndicatorEnabled = true
+            elevation = 0f
+            menu.add(0, navigationIds[0], 0, "功能").setIcon(R.drawable.ic_nav_features)
+            menu.add(0, navigationIds[1], 1, "状态").setIcon(R.drawable.ic_nav_status)
+            menu.add(0, navigationIds[2], 2, "工具").setIcon(R.drawable.ic_nav_tools)
+            setOnItemSelectedListener { item ->
+                val index = navigationIds.indexOf(item.itemId)
+                if (index < 0) false else {
+                    if (!updatingNavigation && tab != index) showTab(index)
+                    true
+                }
+            }
+            // Material's built-in edge-to-edge padding is not needed in a
+            // decor-fitted window. Use one inset owner, not two.
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets -> insets }
+            setPadding(0, 0, 0, 0)
+        }
         shell.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         shell.addView(navigation, LinearLayout.LayoutParams(-1, -2))
         setContentView(shell)
@@ -109,19 +139,25 @@ open class MainActivity : Activity() {
     private fun renderNavigation() {
         val t = theme()
         shell.setBackgroundColor(t.page)
-        navigation.removeAllViews(); navigation.setBackgroundColor(t.surface)
-        listOf("功能", "状态", "工具").forEachIndexed { i, name ->
-            val col = t.column().apply {
-                gravity = Gravity.CENTER; minimumHeight = t.dp(64); background = t.clickBackground(t.surface)
-                isFocusable = true; setOnClickListener { showTab(i) }
-                contentDescription = name + if (tab == i) "，已选中" else ""
-            }
-            val icon = UiIcon(this, listOf("tune", "status", "tools")[i], if (tab == i) t.accent else t.secondary)
-            if (tab == i) icon.background = t.shape(t.accentSoft, 18)
-            col.addView(icon, LinearLayout.LayoutParams(t.dp(44), t.dp(30)))
-            col.addView(t.label(name, 12, if (tab == i) t.accent else t.secondary, tab == i))
-            navigation.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        val colors = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(t.accent, t.secondary))
+        navigation.backgroundTintList = ColorStateList.valueOf(t.surface)
+        navigation.itemIconTintList = colors
+        navigation.itemTextColor = colors
+        navigation.itemActiveIndicatorColor = ColorStateList.valueOf(t.accentSoft)
+        navigation.itemRippleColor = ColorStateList.valueOf(t.accentSoft)
+        updatingNavigation = true
+        try {
+            // Keep the menu views and their geometry stable on theme or
+            // preference refresh. Only update selection and colors.
+            val id = navigationIds[tab]
+            if (navigation.selectedItemId != id) navigation.selectedItemId = id
+        } finally {
+            updatingNavigation = false
         }
+        window.navigationBarColor = t.surface
+        window.isNavigationBarContrastEnforced = false
     }
     private fun showTab(index: Int) {
         tab = index.coerceIn(0, 2); body.removeAllViews()
