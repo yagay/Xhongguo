@@ -21,18 +21,49 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     val compact = prefs?.getInt("ui_density", 0) == 1
     val dark = mode == 2 || mode == 3 || mode == 0 &&
         (context.resources.configuration.uiMode and 0x30) == 0x20
-    val page = if (mode == 3) Color.BLACK else if (dark) 0xff141416.toInt() else 0xfffaf8f7.toInt()
-    val surface = if (mode == 3) 0xff111113.toInt() else if (dark) 0xff202024.toInt() else Color.WHITE
-    val muted = if (dark) 0xff2c2b30.toInt() else 0xfff0eeec.toInt()
-    val text = if (dark) 0xfff3eff0.toInt() else 0xff201b1a.toInt()
-    val secondary = if (dark) 0xffc1b8b7.toInt() else 0xff625b5a.toInt()
+    val page = if (mode == 3) Color.BLACK else if (dark) 0xff0d1014.toInt() else 0xfff5f6f8.toInt()
+    val surface = if (mode == 3) 0xff111317.toInt() else if (dark) 0xff15191f.toInt() else Color.WHITE
+    val muted = if (dark) 0xff222730.toInt() else 0xffedf0f4.toInt()
+    val inset = if (dark) 0xff10141a.toInt() else 0xfff4f6f9.toInt()
+    val outline = if (dark) 0xff2b323d.toInt() else 0xffe0e4ea.toInt()
+    val text = if (dark) 0xfff4f6fa.toInt() else 0xff19212b.toInt()
+    val secondary = if (dark) 0xffa9b2bf.toInt() else 0xff596574.toInt()
+    val success = if (dark) 0xff9ad7b4.toInt() else 0xff23734b.toInt()
+    val warning = if (dark) 0xffebc17e.toInt() else 0xff885813.toInt()
+    val danger = if (dark) 0xfff3aaa5.toInt() else 0xffa62f29.toInt()
     val accent = if (prefs?.getInt("ui_color", 0) == 1 && Build.VERSION.SDK_INT >= 31)
         runCatching {
             context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_700)
         }.getOrDefault(brand()) else brand()
     val onAccent = if (dark) Color.BLACK else Color.WHITE
-    val accentSoft = if (dark) 0xff382c2c.toInt() else 0xfff8e5df.toInt()
-    private fun brand() = if (dark) 0xffffb4a0.toInt() else 0xffaa3926.toInt()
+    val accentSoft = blend(surface, accent, if (dark) .16f else .10f)
+    private fun brand() = if (dark) 0xffe9bc74.toInt() else 0xff946018.toInt()
+    private fun blend(a: Int, b: Int, f: Float): Int = Color.rgb(
+        (Color.red(a) * (1-f) + Color.red(b) * f).toInt(),
+        (Color.green(a) * (1-f) + Color.green(b) * f).toInt(),
+        (Color.blue(a) * (1-f) + Color.blue(b) * f).toInt())
+    fun card(radius: Int = 22, color: Int = surface) = shape(color, radius).apply { setStroke(dp(1), outline) }
+    fun hero() = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        intArrayOf(blend(surface, accent, if (dark) .11f else .08f), surface, blend(surface, accent, .035f))).apply {
+        cornerRadius = dp(24).toFloat(); setStroke(dp(1), outline)
+    }
+    fun pill(value: String, tint: Int = secondary): TextView = label(value, 12, tint, true).apply {
+        background = shape(blend(surface, tint, .13f), 50).apply { setStroke(dp(1), blend(surface, tint, .24f)) }
+        setPadding(dp(10), dp(5), dp(10), dp(5)); gravity = Gravity.CENTER
+    }
+    fun sectionTitle(value: String): LinearLayout = row().apply {
+        setPadding(dp(2), dp(if (compact) 14 else 22), dp(2), dp(9))
+        addView(View(context).apply { background = shape(accent, 5) }, LinearLayout.LayoutParams(dp(4), dp(16)).apply { marginEnd = dp(8) })
+        addView(label(value, 14, secondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+    }
+    fun button(value: String, primary: Boolean = false, onClick: () -> Unit): TextView =
+        label(value, 14, if (primary) onAccent else text, true).apply {
+            gravity = Gravity.CENTER; minimumHeight = dp(52)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = if (primary) clickBackground(accent, 16) else
+                RippleDrawable(ColorStateList.valueOf(if (dark) 0x24ffffff else 0x16000000), card(16), shape(Color.WHITE, 16))
+            isFocusable = true; setOnClickListener { onClick() }
+        }
     fun dp(value: Int) = (context.resources.displayMetrics.density * value + .5f).toInt()
     fun shape(color: Int, radius: Int = 16) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()

@@ -43,7 +43,7 @@ internal object SettingsSchema {
         Item("show_experimental", "显示实验性功能", "已启用的功能仍保留入口", "功能可见性"),
         Item("ui_theme", "主题", "浅色、深色、纯黑或跟随系统", "外观", Kind.THEME),
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),
-        Item("ui_color", "主题颜色", "品牌红色或系统取色", "外观", Kind.COLOR),
+        Item("ui_color", "主题颜色", "控制台金色或系统取色", "外观", Kind.COLOR),
         Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单中添加模块设置", "快捷入口"),
         Item("oled_protect", "OLED 亮度保护", "实验性亮度拦截", "实验", note = "最新 APK 待适配"),

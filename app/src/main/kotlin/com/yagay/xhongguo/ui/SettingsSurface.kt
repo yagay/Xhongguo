@@ -121,33 +121,31 @@ internal class SettingsSurface(
         view.removeAllViews(); view.setBackgroundColor(theme.page)
         rows.clear()
         header = theme.row().apply {
-            setPadding(theme.dp(4), 0, theme.dp(4), 0); minimumHeight = theme.dp(56)
+            setPadding(theme.dp(8), 0, theme.dp(8), 0); minimumHeight = theme.dp(58)
             if (page != SettingsCatalog.Page.HOME)
                 addView(theme.action("‹") { back() }.apply { contentDescription = "返回" })
-            addView(theme.label(if (page == SettingsCatalog.Page.HOME) "Xhongguo" else page.title, 22, theme.text, true),
+            addView(theme.label(if (page == SettingsCatalog.Page.HOME) "功能设置" else page.title, 22, theme.text, true),
                 LinearLayout.LayoutParams(0, -2, 1f))
             addView(theme.action("搜索") { showSearch() })
             if (!standalone) addView(theme.action("关闭", close))
         }
         view.addView(header, LinearLayout.LayoutParams(-1, -2))
         scroll = ScrollView(activity).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
-        content = theme.column().apply { setPadding(theme.dp(12), theme.dp(4), theme.dp(12), theme.dp(20)) }
+        content = theme.column().apply { setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(24)) }
         scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
         view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         if (page == SettingsCatalog.Page.HOME) home() else category()
     }
     private fun title(parent: LinearLayout, value: String) {
-        parent.addView(theme.label(value, 13, theme.accent, true).apply {
-            setPadding(theme.dp(10), theme.dp(14), 0, theme.dp(6))
-        })
+        parent.addView(theme.sectionTitle(value))
     }
     private fun group(parent: LinearLayout): LinearLayout = theme.column().apply {
-        background = theme.shape(theme.surface, 18); clipToOutline = true
+        background = theme.card(); clipToOutline = true
         parent.addView(this, LinearLayout.LayoutParams(-1, -2))
     }
     private fun separator(parent: LinearLayout) {
         if (parent.childCount == 0) return
-        parent.addView(View(activity).apply { setBackgroundColor(theme.muted) },
+        parent.addView(View(activity).apply { setBackgroundColor(theme.outline) },
             LinearLayout.LayoutParams(-1, theme.dp(1)).apply { marginStart = theme.dp(14); marginEnd = theme.dp(14) })
     }
     private fun entry(parent: LinearLayout, name: String, desc: String, value: String = "",
@@ -170,6 +168,15 @@ internal class SettingsSurface(
         return row
     }
     private fun home() {
+        val overview = theme.column().apply {
+            background = theme.hero()
+            setPadding(theme.dp(16), theme.dp(16), theme.dp(16), theme.dp(16))
+            addView(theme.label("功能管理", 21, theme.text, true))
+            addView(theme.label("按分类调整播放、音频与界面 · 不支持的功能自动隐藏", 13, theme.secondary).apply {
+                setPadding(0, theme.dp(5), 0, 0)
+            })
+        }
+        content.addView(overview, LinearLayout.LayoutParams(-1, -2))
         title(content, "常用功能")
         val common = group(content)
         SettingsSchema.items.filter { it.key == "master_on" || it.key in pinned }.filter(::visible)
@@ -191,7 +198,8 @@ internal class SettingsSurface(
                 SettingsCatalog.Page.CONTENT -> "grid"
                 else -> "tune"
             }, theme.accent)
-            row.addView(icon, 0, LinearLayout.LayoutParams(theme.dp(36), theme.dp(36)).apply { marginEnd = theme.dp(8) })
+            icon.background = theme.shape(theme.accentSoft, 12)
+            row.addView(icon, 0, LinearLayout.LayoutParams(theme.dp(40), theme.dp(40)).apply { marginEnd = theme.dp(12) })
         }
         if (!standalone) {
             title(content, "工具")
@@ -204,6 +212,9 @@ internal class SettingsSurface(
     }
     private fun category() {
         val list = SettingsSchema.items.filter { it.page == page && visible(it) }
+        content.addView(theme.label(page.summary, 13, theme.secondary).apply {
+            setPadding(theme.dp(3), theme.dp(4), theme.dp(3), theme.dp(2))
+        })
         for ((name, items) in list.groupBy { it.group }) {
             title(content, name)
             val g = group(content)
@@ -258,9 +269,12 @@ internal class SettingsSurface(
                         locate: (() -> Unit)? = null) {
         val status = availability[item.key]
         val desc = listOf(item.summary, item.note,
-            if (status?.state in setOf(FeatureAvailabilityPolicy.State.PARTIAL, FeatureAvailabilityPolicy.State.UNKNOWN,
-                    FeatureAvailabilityPolicy.State.UNSUPPORTED)) status?.reason.orEmpty() else "")
-            .filter { it.isNotBlank() }.distinct().joinToString("\n")
+            when (status?.state) {
+                FeatureAvailabilityPolicy.State.UNSUPPORTED -> status?.reason.orEmpty()
+                FeatureAvailabilityPolicy.State.PARTIAL -> "部分适配 · 实际效果待验证"
+                FeatureAvailabilityPolicy.State.UNKNOWN -> "尚未检测"
+                else -> ""
+            }).filter { it.isNotBlank() }.distinct().joinToString("\n")
         if (!allowed(item.key)) {
             val row = entry(parent, item.title, desc, "不支持") {}
             row.isEnabled = false; row.alpha = .55f
@@ -295,7 +309,7 @@ internal class SettingsSurface(
             SettingsSchema.Kind.DELAY -> "${ModuleSettingsStore.externalResumeDelay(prefs) / 1000.0} 秒"
             SettingsSchema.Kind.THEME -> arrayOf("跟随系统", "浅色", "深色", "纯黑")[int(item.key).coerceIn(0,3)]
             SettingsSchema.Kind.DENSITY -> arrayOf("标准", "紧凑")[int(item.key).coerceIn(0,1)]
-            SettingsSchema.Kind.COLOR -> arrayOf("品牌红", "系统取色")[int(item.key).coerceIn(0,1)]
+            SettingsSchema.Kind.COLOR -> arrayOf("控制台金", "系统取色")[int(item.key).coerceIn(0,1)]
             else -> "设置"
         }
         val row = entry(parent, item.title, desc, "$value ›") { edit(item) }
@@ -324,7 +338,7 @@ internal class SettingsSurface(
             }
             SettingsSchema.Kind.THEME -> choices(item.title, arrayOf("跟随系统", "浅色", "深色", "纯黑"), int(item.key)) { set(mapOf(item.key to it)) }
             SettingsSchema.Kind.DENSITY -> choices(item.title, arrayOf("标准", "紧凑"), int(item.key)) { set(mapOf(item.key to it)) }
-            SettingsSchema.Kind.COLOR -> choices(item.title, arrayOf("品牌红", "系统取色"), int(item.key)) { set(mapOf(item.key to it)) }
+            SettingsSchema.Kind.COLOR -> choices(item.title, arrayOf("控制台金", "系统取色"), int(item.key)) { set(mapOf(item.key to it)) }
             SettingsSchema.Kind.LIMITS -> editLimits()
             else -> Unit
         }
@@ -359,7 +373,7 @@ internal class SettingsSurface(
     fun showSearch() { searching = true; query = ""; renderSearch("") }
     private fun renderSearch(value: String) {
         theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear()
-        val bar = theme.row()
+        val bar = theme.row().apply { setPadding(theme.dp(8), 0, theme.dp(8), 0) }
         bar.addView(theme.action("‹") { back() }.apply { contentDescription = "返回" })
         val input = EditText(theme.dialogContext()).apply {
             hint = "搜索设置"; setSingleLine(true); textSize = 16f; setText(value); setSelection(text.length)
@@ -369,7 +383,7 @@ internal class SettingsSurface(
         bar.addView(theme.action("清除") { input.setText("") })
         view.addView(bar)
         scroll = ScrollView(activity)
-        content = theme.column().apply { setPadding(theme.dp(12), 0, theme.dp(12), theme.dp(16)) }
+        content = theme.column().apply { setPadding(theme.dp(16), 0, theme.dp(16), theme.dp(24)) }
         scroll.addView(content); view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         fun results(q: String) {
             query = q; content.removeAllViews()

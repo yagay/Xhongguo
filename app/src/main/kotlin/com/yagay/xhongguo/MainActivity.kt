@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 import com.yagay.xhongguo.hooks.TargetNames
 import com.yagay.xhongguo.ui.SettingsSurface
 import com.yagay.xhongguo.ui.UiTheme
+import com.yagay.xhongguo.ui.DashboardCards
 import android.content.res.ColorStateList
 import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
@@ -26,7 +27,11 @@ open class MainActivity : Activity() {
     private lateinit var body: FrameLayout
     private lateinit var navigation: BottomNavigationView
     private var updatingNavigation = false
-    private val navigationIds = intArrayOf(101, 102, 103)
+    private val navigationIds = intArrayOf(100, 101, 102, 103)
+    private val scrollOffsets = IntArray(4)
+    private var currentScroll: ScrollView? = null
+    private var dashboardBuilt = false
+    private companion object { const val HOME = 0; const val FEATURES = 1; const val STATUS = 2; const val TOOLS = 3 }
     private lateinit var settings: SettingsSurface
     private var tab = 0
     private var rootStatus = "未检测"
@@ -44,7 +49,7 @@ open class MainActivity : Activity() {
             settings.refresh()
             theme().window(window)
             renderNavigation()
-            if (tab != 0) showTab(tab)
+            if (tab != FEATURES) showTab(tab)
         }
     }
     private val availabilityObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
@@ -54,11 +59,22 @@ open class MainActivity : Activity() {
             }
         }
     }
+    private val runtimeRefresh = Runnable {
+        if (!isFinishing && !isDestroyed && (tab == HOME || tab == STATUS)) showTab(tab)
+    }
+    private val runtimeObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (::shell.isInitialized && (tab == HOME || tab == STATUS)) {
+                shell.removeCallbacks(runtimeRefresh); shell.postDelayed(runtimeRefresh, 250L)
+            }
+        }
+    }
     private fun theme() = UiTheme(this, prefs)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tab = savedInstanceState?.getInt("tab", 0)?.coerceIn(0, 2) ?: 0
+        tab = savedInstanceState?.getInt("dashboard_tab", HOME)?.coerceIn(HOME, TOOLS) ?: HOME
+        savedInstanceState?.getIntArray("dashboard_scroll")?.takeIf { it.size == scrollOffsets.size }?.copyInto(scrollOffsets)
         shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body = FrameLayout(this)
         // This Activity uses the platform-fitted content area. Do not add
@@ -71,9 +87,10 @@ open class MainActivity : Activity() {
             itemIconSize = theme().dp(24)
             isItemActiveIndicatorEnabled = true
             elevation = 0f
-            menu.add(0, navigationIds[0], 0, "功能").setIcon(R.drawable.ic_nav_features)
-            menu.add(0, navigationIds[1], 1, "状态").setIcon(R.drawable.ic_nav_status)
-            menu.add(0, navigationIds[2], 2, "工具").setIcon(R.drawable.ic_nav_tools)
+            menu.add(0, navigationIds[HOME], HOME, "首页").setIcon(R.drawable.ic_nav_home)
+            menu.add(0, navigationIds[FEATURES], FEATURES, "功能").setIcon(R.drawable.ic_nav_features)
+            menu.add(0, navigationIds[STATUS], STATUS, "状态").setIcon(R.drawable.ic_nav_status)
+            menu.add(0, navigationIds[TOOLS], TOOLS, "工具").setIcon(R.drawable.ic_nav_tools)
             setOnItemSelectedListener { item ->
                 val index = navigationIds.indexOf(item.itemId)
                 if (index < 0) false else {
@@ -94,10 +111,10 @@ open class MainActivity : Activity() {
                 if (it) {
                     theme().window(window)
                     renderNavigation()
-                    if (tab != 0) showTab(tab)
+                    if (tab != FEATURES) showTab(tab)
                 }
             }
-        }, { finish() }, true, { showTab(2) }, factory = { context ->
+        }, { finish() }, true, { showTab(TOOLS) }, factory = { context ->
             val palette = theme()
             MaterialSwitch(context).apply {
                 thumbTintList = android.content.res.ColorStateList(
@@ -117,7 +134,7 @@ open class MainActivity : Activity() {
     private fun routeIntent(source: Intent?) {
         if (source?.getBooleanExtra("xhongguo_open_settings", false) == true) {
             source.removeExtra("xhongguo_open_settings")
-            showTab(0); settings.open(SettingsCatalog.Page.HOME)
+            showTab(FEATURES); settings.open(SettingsCatalog.Page.HOME)
         }
     }
     override fun onNewIntent(intent: Intent) {
@@ -127,22 +144,26 @@ open class MainActivity : Activity() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         contentResolver.registerContentObserver(FeatureAvailabilityRegistry.URI, false, availabilityObserver)
+        contentResolver.registerContentObserver(RuntimeStatus.URI, false, runtimeObserver)
         if (::settings.isInitialized) { settings.refresh(); showTab(tab) }
     }
     override fun onPause() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         contentResolver.unregisterContentObserver(availabilityObserver)
-        if (::shell.isInitialized) shell.removeCallbacks(refreshTask)
+        contentResolver.unregisterContentObserver(runtimeObserver)
+        if (::shell.isInitialized) { shell.removeCallbacks(refreshTask); shell.removeCallbacks(runtimeRefresh) }
         super.onPause()
     }
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("tab", tab); outState.putString("page", settings.page.name)
+        currentScroll?.let { scrollOffsets[tab] = it.scrollY }
+        outState.putInt("dashboard_tab", tab); outState.putIntArray("dashboard_scroll", scrollOffsets.copyOf())
+        outState.putString("page", settings.page.name)
         super.onSaveInstanceState(outState)
     }
     @Deprecated("Activity navigation")
     override fun onBackPressed() {
-        if (tab == 0 && settings.back()) return
-        if (tab != 0) { showTab(0); return }
+        if (tab == FEATURES && settings.back()) return
+        if (tab != HOME) { showTab(HOME); return }
         super.onBackPressed()
     }
     private fun renderNavigation() {
@@ -169,91 +190,167 @@ open class MainActivity : Activity() {
         window.isNavigationBarContrastEnforced = false
     }
     private fun showTab(index: Int) {
-        tab = index.coerceIn(0, 2); body.removeAllViews()
+        if (dashboardBuilt) currentScroll?.let { scrollOffsets[tab] = it.scrollY }
+        currentScroll = null
+        tab = index.coerceIn(HOME, TOOLS); body.removeAllViews()
+        dashboardBuilt = true
         val t = theme()
-        if (tab == 0) {
+        if (tab == FEATURES) {
             body.addView(settings.view, FrameLayout.LayoutParams(-1, -1))
         } else {
             val page = t.column()
             val toolbar = t.row().apply {
-                minimumHeight = t.dp(56); setPadding(t.dp(16), 0, t.dp(8), 0)
-                addView(t.label(if (tab == 1) "运行状态" else "工具", 22, t.text, true), LinearLayout.LayoutParams(0, -2, 1f))
-                if (tab == 1) addView(t.action("刷新") { showTab(1) })
+                minimumHeight = t.dp(58); setPadding(t.dp(18), 0, t.dp(10), 0)
+                addView(t.label(when (tab) { HOME -> "Xhongguo"; STATUS -> "运行状态"; else -> "模块工具" }, 23, t.text, true),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                if (tab == HOME || tab == STATUS) addView(t.action("刷新") { showTab(tab) })
             }
-            page.addView(toolbar)
-            val scroll = ScrollView(this)
-            val col = t.column().apply { setPadding(t.dp(12), 0, t.dp(12), t.dp(20)) }
-            scroll.addView(col); page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            page.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
+            val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
+            currentScroll = scroll
+            val col = t.column().apply { setPadding(t.dp(16), t.dp(4), t.dp(16), t.dp(24)) }
+            scroll.addView(col, android.view.ViewGroup.LayoutParams(-1, -2))
+            page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             body.addView(page, FrameLayout.LayoutParams(-1, -1))
-            fun section(name: String): LinearLayout {
-                col.addView(t.label(name, 13, t.accent, true).apply { setPadding(t.dp(10), t.dp(14), 0, t.dp(6)) })
-                return t.column().apply { background = t.shape(t.surface, 18); col.addView(this) }
+            val cards = DashboardCards(t, col)
+            when (tab) {
+                HOME -> renderHome(cards)
+                STATUS -> renderStatus(cards)
+                TOOLS -> renderTools(cards)
             }
-            fun line(group: LinearLayout, title: String, desc: String, action: (() -> Unit)? = null) {
-                if (group.childCount > 0) group.addView(View(this).apply { setBackgroundColor(t.muted) }, LinearLayout.LayoutParams(-1, t.dp(1)))
-                val row = t.row().apply {
-                    minimumHeight = t.dp(if (t.compact) 52 else 64); setPadding(t.dp(14), t.dp(8), t.dp(12), t.dp(8))
-                    val labels = t.column()
-                    labels.addView(t.label(title, 16))
-                    if (desc.isNotBlank()) labels.addView(t.label(desc, 12, t.secondary))
-                    addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-                    if (action != null) {
-                        addView(t.label("›", 23, t.secondary)); background = t.clickBackground(); isFocusable = true
-                        setOnClickListener { action() }
-                    }
-                }
-                group.addView(row)
-            }
-            if (tab == 1) {
-                val g = section("设备与兼容")
-                line(g, "Root 权限", rootStatus) { checkRoot() }
-                line(g, "模块版本", BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_REVISION)
-                for ((name, pkg) in targets()) {
-                    val pi = packageInfo(pkg)
-                    line(g, name, if (pi == null) "未安装" else
-                        "${pi.versionName} · ${pi.longVersionCode}\n" +
-                            if (pkg == TargetNames.CN_PACKAGE && pi.versionName == "7.4.2.32") "APK 签名已核对；运行待验证" else "运行时能力检测")
-                    if (pi == null) continue
-                    val status = section("$name · 最近运行证据")
-                    for ((label, key) in listOf("LSPosed Hook 初始化" to "hook_init", "设置同步" to "settings_sync",
-                        "原生接口签名匹配" to "native_contract", "播放 Hook 注册（至少一项）" to "native_transport",
-                        "系统框架音频快照" to "audio_snapshot", "原生播放确认" to "playback",
-                        "系统媒体元数据" to "media_metadata", "外部音频自动恢复" to "audio_resume"))
-                        line(status, label, RuntimeStatus.describe(this, pkg, key))
-                    val capabilities = section("$name · 功能可用性")
-                    val evidence = FeatureAvailabilityRegistry.snapshot(this, pkg)
-                    val counts = evidence.values.groupingBy { it.state }.eachCount()
-                    val summary = counts.entries.joinToString(" · ") { "${it.key.title} ${it.value}" }
-                    line(capabilities, "查看功能检测详情", summary.ifBlank { "等待目标进程报告" }) {
-                        val titles = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title } +
-                            mapOf("in_app_mini_player" to "应用内小窗", "in_app_continuous_playback" to "应用内持续播放")
-                        val details = evidence.entries.joinToString("\n\n") { (key, value) ->
-                            "${titles[key] ?: key}：${value.state.title}\n${value.reason}"
-                        }
-                        AlertDialog.Builder(theme().dialogContext()).setTitle("$name 功能检测")
-                            .setMessage(details.ifBlank { "尚无检测结果" }).setPositiveButton("关闭", null).show()
-                    }
-                }
-                col.addView(t.label("证据仅表示最近收到的事件，不代表目标进程此刻仍在运行。", 12, t.secondary).apply {
-                    setPadding(t.dp(10), t.dp(14), t.dp(10), 0)
-                })
-            } else {
-                val g = section("红果控制")
-                line(g, "启动红果", "打开已安装的客户端") { chooseTarget { pkg -> launch(pkg) } }
-                line(g, "重新启动红果", if (stopResult.isBlank()) "停止后重新加载 Hook · 需要 Root" else stopResult) { stopTarget(true) }
-                line(g, "强制停止红果", "停止进程，不清除账号或缓存") { stopTarget(false) }
-                val d = section("诊断与配置")
-                line(d, "导出诊断日志", "ZIP · Hook 与运行日志") { ModuleDiagnostics.chooseDestination(this) }
-                line(d, "备份设置", "导出 JSON") { SettingsBackup.choose(this, false) }
-                line(d, "恢复设置", "导入前预览差异") { SettingsBackup.choose(this, true) }
-                line(d, "恢复默认设置", "不清除红果账号或缓存") { settings.confirmReset() }
-                val u = section("版本与关于")
-                line(u, "检查更新", "Test 通道 · GitHub Actions") { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) }
-                line(u, "Xhongguo 项目", BuildConfig.VERSION_NAME) { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
-                line(u, "开源许可证", "保留原项目许可及版权") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
-            }
+            val saved = scrollOffsets[tab]
+            scroll.post { if (currentScroll === scroll) scroll.scrollTo(0, saved) }
         }
         t.window(window); renderNavigation()
+    }
+    private fun openFeatures() {
+        showTab(FEATURES); settings.open(SettingsCatalog.Page.HOME)
+    }
+    private fun renderHome(c: DashboardCards) {
+        val t = c.theme
+        val installed = targets().filter { packageInfo(it.second) != null }
+        val master = prefs.getBoolean("master_on", false)
+        val observed = installed.any { RuntimeStatus.describe(this, it.second, "hook_init").startsWith("已观察") }
+        val hero = c.hero()
+        val top = t.row()
+        top.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher_image)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Xhongguo"
+        }, LinearLayout.LayoutParams(t.dp(60), t.dp(60)).apply { marginEnd = t.dp(14) })
+        val identity = t.column()
+        identity.addView(t.label("Xhongguo", 25, t.text, true))
+        identity.addView(t.label("模块 " + BuildConfig.VERSION_NAME, 12, t.secondary))
+        top.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
+        hero.addView(top, LinearLayout.LayoutParams(-1, -2))
+        hero.addView(t.row().apply {
+            setPadding(0, t.dp(13), 0, 0)
+            addView(t.pill(if (master) "模块已开启" else "模块已关闭", if (master) t.success else t.secondary))
+            addView(t.pill(if (observed) "收到 Hook 证据" else "Hook 待验证", if (observed) t.success else t.warning),
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = t.dp(8) })
+        })
+        hero.addView(t.label("模块控制台", 23, t.text, true).apply { setPadding(0, t.dp(18), 0, 0) })
+        hero.addView(t.label("管理功能、版本适配与运行证据", 14, t.secondary).apply { setPadding(0, t.dp(5), 0, 0) })
+        c.heading("运行概况")
+        val overview = c.card()
+        c.clientHeader(overview, "红果短剧", "${installed.size}/2 已安装", if (installed.isNotEmpty()) t.success else t.secondary)
+        for ((name, pkg) in targets()) clientSummary(c, overview, name, pkg)
+        c.line(overview, "查看运行状态", "Hook 与功能可用性检测", "status") { showTab(STATUS) }
+        c.heading("快捷操作")
+        c.buttons("检查更新", { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) },
+            "功能设置", { openFeatures() })
+        c.buttons("打开红果", { chooseTarget { launch(it) } },
+            "重新启动红果", { stopTarget(true) }, false)
+        c.heading("项目与支持")
+        val links = c.card()
+        c.line(links, "GitHub 项目主页", "源码与版本下载", "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
+        c.line(links, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }
+        c.line(links, "更多工具", "备份、恢复及版本管理", "tune") { showTab(TOOLS) }
+    }
+    private fun clientSummary(c: DashboardCards, parent: LinearLayout, name: String, pkg: String) {
+        val t = c.theme
+        val pi = packageInfo(pkg)
+        val block = t.column().apply {
+            background = t.card(16, t.inset)
+            setPadding(t.dp(12), t.dp(12), t.dp(12), t.dp(12))
+        }
+        parent.addView(block, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(t.dp(12), t.dp(6), t.dp(12), t.dp(6))
+        })
+        val row = t.row()
+        row.addView(t.label(name, 15, t.text, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val observed = pi != null && RuntimeStatus.describe(this, pkg, "hook_init").startsWith("已观察")
+        row.addView(t.pill(when { pi == null -> "未安装"; observed -> "已观察"; else -> "待验证" },
+            when { pi == null -> t.secondary; observed -> t.success; else -> t.warning }))
+        block.addView(row)
+        if (pi == null) return
+        block.addView(t.label("当前版本 ${pi.versionName} · ${pi.longVersionCode}", 13, t.text).apply {
+            setPadding(0, t.dp(7), 0, 0)
+        })
+        val profile = TargetNames.namesFor(pkg, pi.versionName)
+        block.addView(t.label(if (TargetNames.isUniversal(profile)) "通用 Hook · 逐项能力检测" else "旧版精确映射 · 运行待验证", 12, t.secondary))
+        block.addView(t.label(pkg, 12, t.secondary).apply { setPadding(0, t.dp(3), 0, 0) })
+    }
+    private fun renderStatus(c: DashboardCards) {
+        val t = c.theme
+        val hero = c.hero()
+        hero.addView(t.label("运行与兼容性", 23, t.text, true))
+        hero.addView(t.label("展示当前安装版本的最近运行证据；不代表进程此刻仍在线。", 13, t.secondary).apply { setPadding(0, t.dp(6), 0, 0) })
+        c.heading("设备与模块")
+        val device = c.card()
+        c.line(device, "Root 权限", rootStatus, "status") { checkRoot() }
+        c.line(device, "模块版本", BuildConfig.VERSION_NAME + " · " + BuildConfig.BUILD_REVISION, "file")
+        c.line(device, "检测基准", "国版 7.4.2.32 已核对 APK 接口；其他版本按实际 Hook 检测", "status")
+        for ((name, pkg) in targets()) {
+            c.heading(name)
+            val group = c.card()
+            clientSummary(c, group, name, pkg)
+            if (packageInfo(pkg) == null) continue
+            val evidence = FeatureAvailabilityRegistry.snapshot(this, pkg)
+            val counts = evidence.values.groupingBy { it.state }.eachCount()
+            c.counts(group, counts)
+            c.line(group, "功能检测详情", "逐项支持状态及原因", "grid") {
+                val titles = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title } +
+                    mapOf("in_app_mini_player" to "应用内小窗", "in_app_continuous_playback" to "应用内持续播放")
+                val latest = FeatureAvailabilityRegistry.snapshot(this, pkg)
+                val details = latest.entries.joinToString("\n\n") { (key, value) ->
+                    "${titles[key] ?: key}：${value.state.title}\n${value.reason}"
+                }
+                AlertDialog.Builder(theme().dialogContext()).setTitle("$name 功能检测")
+                    .setMessage(details.ifBlank { "尚无检测结果" }).setPositiveButton("关闭", null).show()
+            }
+            val recent = c.card()
+            for ((label, key) in listOf("LSPosed Hook 初始化" to "hook_init", "设置同步" to "settings_sync",
+                "原生接口签名匹配" to "native_contract", "播放 Hook 注册（至少一项）" to "native_transport",
+                "系统框架音频快照" to "audio_snapshot", "原生播放确认" to "playback",
+                "系统媒体元数据" to "media_metadata", "外部音频自动恢复" to "audio_resume"))
+                c.evidence(recent, label, RuntimeStatus.describe(this, pkg, key))
+        }
+        c.heading("诊断")
+        c.line(c.card(), "导出诊断日志", "用于核对运行和失效原因", "file") { ModuleDiagnostics.chooseDestination(this) }
+    }
+    private fun renderTools(c: DashboardCards) {
+        val t = c.theme
+        c.hero().apply {
+            addView(t.label("维护与配置", 23, t.text, true))
+            addView(t.label("管理客户端、备份设置和排查问题", 13, t.secondary).apply { setPadding(0, t.dp(6), 0, 0) })
+        }
+        c.heading("红果控制")
+        val g = c.card()
+        c.line(g, "启动红果", "打开已安装的客户端", "play") { chooseTarget { pkg -> launch(pkg) } }
+        c.line(g, "重新启动红果", if (stopResult.isBlank()) "停止后重新加载 Hook · 需要 Root" else stopResult, "refresh") { stopTarget(true) }
+        c.line(g, "强制停止红果", "停止进程，不清除账号或缓存", "status") { stopTarget(false) }
+        c.heading("诊断与配置")
+        val d = c.card()
+        c.line(d, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }
+        c.line(d, "备份设置", "导出 JSON", "file") { SettingsBackup.choose(this, false) }
+        c.line(d, "恢复设置", "导入前预览差异", "refresh") { SettingsBackup.choose(this, true) }
+        c.line(d, "恢复默认设置", "不清除红果账号或缓存", "tune") { settings.confirmReset() }
+        c.heading("版本与关于")
+        val u = c.card()
+        c.line(u, "检查更新", "Test 通道 · GitHub Actions", "refresh") { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) }
+        c.line(u, "Xhongguo 项目", BuildConfig.VERSION_NAME, "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
+        c.line(u, "开源许可证", "保留原项目许可及版权", "file") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
     }
     private fun targets() = listOf("红果国版" to TargetNames.CN_PACKAGE, "红果国际版" to TargetNames.OVERSEA_PACKAGE)
     private fun packageInfo(pkg: String): PackageInfo? = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()
@@ -276,14 +373,14 @@ open class MainActivity : Activity() {
             AlertDialog.Builder(theme().dialogContext()).setTitle(if (relaunch) "重新启动红果" else "强制停止红果")
                 .setMessage("会中断当前播放，需要 Root，不清除账号或缓存。")
                 .setNegativeButton("取消", null).setPositiveButton("确认") { _, _ ->
-                    busy = true; stopResult = "正在执行…"; showTab(2)
+                    busy = true; stopResult = "正在执行…"; showTab(TOOLS)
                     Thread {
                         val success = runCatching { root("id -u").let { it.first == 0 && it.second.trim() == "0" } &&
                             root("am force-stop $pkg").first == 0 }.getOrDefault(false)
                         runOnUiThread {
                             busy = false; stopResult = if (success) "已停止" else "操作失败，请检查 Root 授权"
                             if (isDestroyed || isFinishing) return@runOnUiThread
-                            if (tab == 2) showTab(2)
+                            if (tab == TOOLS) showTab(TOOLS)
                             if (success && relaunch) launch(pkg)
                         }
                     }.start()
@@ -299,13 +396,13 @@ open class MainActivity : Activity() {
     }
     private fun checkRoot() {
         if (checkingRoot) return
-        checkingRoot = true; rootStatus = "正在检测…"; showTab(1)
+        checkingRoot = true; rootStatus = "正在检测…"; showTab(STATUS)
         Thread {
             val result = runCatching { root("id -u") }.getOrNull()
             runOnUiThread {
                 checkingRoot = false
                 rootStatus = if (result?.first == 0 && result.second.trim() == "0") "已授权" else "未获得 Root"
-                if (!isFinishing && !isDestroyed && tab == 1) showTab(1)
+                if (!isFinishing && !isDestroyed && tab == STATUS) showTab(STATUS)
             }
         }.start()
     }

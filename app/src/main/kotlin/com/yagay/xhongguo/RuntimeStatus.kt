@@ -12,10 +12,17 @@ internal object RuntimeStatus {
     private val last = HashMap<String, Long>()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("runtime_evidence_v1", Context.MODE_PRIVATE)
+    val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("runtime").build()
+    @Suppress("DEPRECATION")
+    private fun identity(ctx: Context, pkg: String): String? = runCatching {
+        val pi = ctx.packageManager.getPackageInfo(pkg, 0)
+        "${pi.longVersionCode}:${pi.lastUpdateTime}:${BuildConfig.BUILD_REVISION}"
+    }.getOrNull()
     fun report(ctx: Context?, key: String) {
         if (ctx == null || key !in keys ||
             ctx.packageName !in setOf("com.phoenix.read", "com.phoenix.read.oversea.gp") ||
             Application.getProcessName() != ctx.packageName) return
+        val id = identity(ctx, ctx.packageName) ?: return
         val now = SystemClock.elapsedRealtime()
         synchronized(last) {
             if (last[key]?.let { now - it in 0L..15_000L } == true) return
@@ -25,7 +32,7 @@ internal object RuntimeStatus {
         executor.execute {
             val ok = runCatching {
                 app.contentResolver.call(ModuleSettingsStore.URI, "runtime_status", null,
-                    Bundle().apply { putString("key", key); putString("package", app.packageName) })?.getBoolean("ok") == true
+                    Bundle().apply { putString("key", key); putString("package", app.packageName); putString("identity", id) })?.getBoolean("ok") == true
             }.getOrDefault(false)
             if (!ok) synchronized(last) { last.remove(key) }
         }
@@ -36,12 +43,20 @@ internal object RuntimeStatus {
         val callers = ctx.packageManager.getPackagesForUid(android.os.Binder.getCallingUid()).orEmpty()
         val ok = key in keys && pkg in setOf("com.phoenix.read", "com.phoenix.read.oversea.gp") &&
             pkg in callers
-        if (ok) prefs(ctx).edit().putLong("$pkg:$key", SystemClock.elapsedRealtime())
-            .putLong("$pkg:$key:wall", System.currentTimeMillis()).apply()
+        if (ok) {
+            val id = identity(ctx, pkg) ?: return Bundle().apply { putBoolean("ok", false) }
+            if (data?.getString("identity") != id) return Bundle().apply { putBoolean("ok", false) }
+            prefs(ctx).edit().putLong("$pkg:$key", SystemClock.elapsedRealtime())
+                .putLong("$pkg:$key:wall", System.currentTimeMillis())
+                .putString("$pkg:$key:identity", id).apply()
+            ctx.contentResolver.notifyChange(URI, null)
+        }
         return Bundle().apply { putBoolean("ok", ok) }
     }
     fun describe(ctx: Context, pkg: String, key: String): String {
         val p = prefs(ctx)
+        val id = identity(ctx, pkg) ?: return "尚未收到证据"
+        if (p.getString("$pkg:$key:identity", null) != id) return "尚未收到当前版本证据"
         val at = p.getLong("$pkg:$key", -1L)
         val wall = p.getLong("$pkg:$key:wall", 0L)
         val age = SystemClock.elapsedRealtime() - at

@@ -16,6 +16,22 @@ internal class UiIcon(context: Context, private val kind: String, tint: Int) : V
         val s = minOf(width, height) * .75f / 24f
         canvas.save(); canvas.translate((width - 24*s)/2, (height - 24*s)/2); canvas.scale(s,s)
         when (kind) {
+            "home" -> {
+                canvas.drawPath(Path().apply { moveTo(3f,11f); lineTo(12f,3f); lineTo(21f,11f) },paint)
+                canvas.drawPath(Path().apply { moveTo(5f,10f); lineTo(5f,21f); lineTo(10f,21f); lineTo(10f,15f); lineTo(14f,15f); lineTo(14f,21f); lineTo(19f,21f); lineTo(19f,10f) },paint)
+            }
+            "refresh" -> {
+                canvas.drawArc(4f,4f,20f,20f,45f,285f,false,paint)
+                canvas.drawPath(Path().apply { moveTo(14f,4f); lineTo(20f,4f); lineTo(20f,10f) },paint)
+            }
+            "file" -> {
+                canvas.drawRoundRect(5f,3f,19f,21f,2f,2f,paint)
+                for (y in listOf(9f,13f,17f)) canvas.drawLine(8f,y,16f,y,paint)
+            }
+            "link" -> {
+                canvas.drawPath(Path().apply { moveTo(8f,16f); lineTo(16f,8f); moveTo(10f,8f); lineTo(16f,8f); lineTo(16f,14f) },paint)
+                canvas.drawRoundRect(3f,3f,21f,21f,3f,3f,paint)
+            }
             "tune" -> for ((y,x) in listOf(6f to 8f, 12f to 16f, 18f to 10f)) {
                 canvas.drawLine(3f,y,x-3,y,paint); canvas.drawLine(x+3,y,21f,y,paint); canvas.drawCircle(x,y,2.5f,paint)
             }
