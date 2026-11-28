@@ -1,6 +1,5 @@
 package com.yagay.xhongguo.hooks
 
-import android.os.Looper
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.MineMenuPolicy
@@ -8,10 +7,10 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
-/** CN 74232: filter only the UI lambda's captured presentation, before native
- * empty-list handling, measurement and LazyRow creation. Never change the
- * ViewModel, original list, Composer arguments or dirty masks. */
+/** CN 74232: copy the presentation before the UI lambda is constructed.
+ * No writes to final fields, no Compose masks, no ViewModel mutation. */
 internal object MineShortcutCleaner {
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                 selection: () -> Set<String>): Boolean {
@@ -31,7 +30,6 @@ internal object MineShortcutCleaner {
             val prompt = load("oz5.j")
             val lambda = load("com.dragon.read.kmp.mine.page.ui.w0\$a")
             require(enumType.isEnum && base.isAssignableFrom(group) && base.isAssignableFrom(single))
-            val capture = field(lambda, "a", presentation)
             val title = field(model, "b", String::class.java)
             val id = field(model, "a", enumType)
             val groupItems = field(group, "a", List::class.java)
@@ -40,91 +38,106 @@ internal object MineShortcutCleaner {
             val promptField = field(presentation, "b", prompt)
             val groupCtor = group.getDeclaredConstructor(List::class.java).apply { isAccessible = true }
             val copyCtor = presentation.getDeclaredConstructor(List::class.java, prompt).apply { isAccessible = true }
-            val render = lambda.getDeclaredMethod("invoke", Any::class.java, Any::class.java, Any::class.java)
-            require(!Modifier.isStatic(render.modifiers) && render.returnType == Any::class.java)
-            render.isAccessible = true
+            val more = load("oz5.h\$c")
+            require(base.isAssignableFrom(more)) { "more model not assignable to base" }
+            val f0 = load("kotlin.jvm.functions.Function0")
+            val f1 = load("kotlin.jvm.functions.Function1")
+            val f2 = load("kotlin.jvm.functions.Function2")
+            val state = load("androidx.compose.runtime.State")
+            val ctor = lambda.getDeclaredConstructor(presentation, load("oz5.b0"),
+                load("kotlinx.coroutines.flow.StateFlow"), load("com.dragon.read.kmp.mine.page.ui.z4"),
+                state, state, f1, load("com.dragon.read.kmp.mine.page.model.MineForegroundTone"),
+                f1, f2, f2, f2, f2, f0).apply { isAccessible = true }
             val disabled = AtomicBoolean(false)
+            val failures = AtomicInteger()
+            val seenUnknown = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             var lastSignature = ""
-            fun disable(reason: String, e: Throwable) {
-                if (disabled.compareAndSet(false, true)) {
-                    LogUtil.error("我的页面精简: 快捷入口首次异常保护停用 $reason", e)
-                    LogUtil.incr("mineShortcutProtectionDisabled")
-                }
+            fun unknown(stage: String, item: Any?) {
+                val type = item?.javaClass?.name ?: "null"
+                if (seenUnknown.add("$stage:$type"))
+                    LogUtil.warn("我的页面精简: 保留未知入口 stage=$stage type=$type")
             }
-            val bound = audit.attempt("mine-native-shortcuts", render.toGenericString()) {
-                module.hook(render).setId("xh_mine_shortcut_ui_capture").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            val bound = audit.attempt("mine-native-shortcuts", ctor.toGenericString()) {
+                module.hook(ctor).setId("xh_mine_shortcut_ui_constructor").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         val selected = selection()
-                        val receiver = chain.thisObject
-                        if (disabled.get() || selected.isEmpty() || receiver == null ||
-                            receiver.javaClass != lambda || Looper.myLooper() != Looper.getMainLooper())
-                            return@Hooker chain.proceed()
-                        var original: Any? = null
-                        var replaced = false
-                        try {
-                            original = capture.get(receiver)
-                            require(original != null && original.javaClass == presentation)
-                            val source = items.get(original) as? List<*> ?: error("missing presentation list")
-                            require(source.all { it != null && base.isInstance(it) })
-                            val removed = ArrayList<String>()
-                            val observed = ArrayList<String>()
-                            fun keep(item: Any?): Boolean {
-                                require(item != null && item.javaClass == model)
-                                val label = MineMenuPolicy.shortcutLabel((id.get(item) as? Enum<*>)?.name,
-                                    title.get(item) as? String) ?: return true
-                                observed.add(label)
-                                if (label !in selected) return true
-                                removed.add(label)
-                                return false
-                            }
-                            val filtered = ArrayList<Any?>()
-                            for (entry in source) {
-                                when (entry?.javaClass) {
-                                    group -> {
-                                        val children = groupItems.get(entry) as? List<*> ?: error("missing group")
-                                        val kept = children.filter(::keep)
-                                        if (kept.isNotEmpty()) filtered.add(if (kept.size == children.size) entry else groupCtor.newInstance(kept))
+                        if (disabled.get() || selected.isEmpty()) return@Hooker chain.proceed()
+                        val replacement = try {
+                            val original = chain.getArg(0)
+                            if (original == null) {
+                                LogUtil.incr("mineShortcutNullPresentation")
+                                null
+                            } else {
+                                require(original.javaClass == presentation) { "presentation type=" + original.javaClass.name }
+                                val source = items.get(original) as? List<*> ?: error("presentation.a is not List")
+                                val removed = ArrayList<String>()
+                                val observed = ArrayList<String>()
+                                fun keep(item: Any?): Boolean {
+                                    if (item == null || item.javaClass != model) {
+                                        unknown("child", item)
+                                        return true
                                     }
-                                    single -> if (keep(singleItem.get(entry))) filtered.add(entry)
-                                    else -> filtered.add(entry)
+                                    val label = MineMenuPolicy.shortcutLabel((id.get(item) as? Enum<*>)?.name,
+                                        title.get(item) as? String) ?: return true
+                                    observed.add(label)
+                                    if (label !in selected) return true
+                                    removed.add(label)
+                                    return false
                                 }
-                            }
-                            if (removed.isNotEmpty()) {
-                                val copy = copyCtor.newInstance(filtered, promptField.get(original))
-                                require(copy.javaClass == presentation)
-                                // This synthetic field belongs only to the renderer lambda.
-                                // Its nested LazyRow lambda captures the copied model.
-                                capture.set(receiver, copy)
-                                replaced = true
-                                check(capture.get(receiver) === copy)
-                                val sig = observed.sorted().joinToString(",") + ":" + removed.sorted().joinToString(",")
-                                if (sig != lastSignature) {
-                                    lastSignature = sig
-                                    LogUtil.info("我的页面精简: UI列表过滤 observed=$observed removed=$removed groups=${source.size}->${filtered.size} nativeEmpty=${filtered.isEmpty()}")
+                                val filtered = ArrayList<Any?>()
+                                for (entry in source) {
+                                    when (entry?.javaClass) {
+                                        group -> {
+                                            val children = groupItems.get(entry) as? List<*>
+                                            if (children == null) {
+                                                unknown("group-list", entry)
+                                                filtered.add(entry)
+                                            } else {
+                                                val kept = children.filter(::keep)
+                                                if (kept.size == children.size) filtered.add(entry)
+                                                else if (kept.isNotEmpty()) filtered.add(groupCtor.newInstance(kept))
+                                            }
+                                        }
+                                        single -> if (keep(singleItem.get(entry))) filtered.add(entry)
+                                        more -> filtered.add(entry)
+                                        else -> { unknown("entry", entry); filtered.add(entry) }
+                                    }
                                 }
-                                LogUtil.incr("mineShortcutPresentationPrepared")
+                                if (removed.isEmpty()) null else {
+                                    val copy = copyCtor.newInstance(filtered, promptField.get(original))
+                                    require(copy.javaClass == presentation) { "copy type=" + copy.javaClass.name }
+                                    require(chain.args.size == ctor.parameterCount) { "constructor argument count=" + chain.args.size }
+                                    val args = chain.args.toTypedArray()
+                                    args[0] = copy
+                                    val sig = observed.sorted().joinToString(",") + ":" + removed.sorted().joinToString(",") + ":" + filtered.size
+                                    synchronized(this) {
+                                        if (sig != lastSignature) {
+                                            lastSignature = sig
+                                            LogUtil.info("我的页面精简: 构造展示模型 observed=$observed removed=$removed groups=${source.size}->${filtered.size} nativeEmpty=${filtered.isEmpty()}")
+                                        }
+                                    }
+                                    LogUtil.incr("mineShortcutPresentationPrepared")
+                                    args
+                                }
                             }
                         } catch (e: Throwable) {
-                            if (replaced) {
-                                try { capture.set(receiver, original); replaced = false }
-                                catch (restore: Throwable) { disable("restore", restore); throw restore }
-                            }
-                            disable("prepare", e)
+                            val count = failures.incrementAndGet()
+                            LogUtil.error("我的页面精简: 构造展示模型准备失败 count=$count", e)
+                            if (count >= 3 && disabled.compareAndSet(false, true))
+                                LogUtil.incr("mineShortcutProtectionDisabled")
+                            null
                         }
-                        // Never retry a Compose invocation or suppress a host exception.
-                        try {
-                            val result = chain.proceed()
-                            if (replaced) LogUtil.incr("mineShortcutPresentationFiltered")
+                        // Call original constructor exactly once. Its final capture
+                        // owns the independent model for all subsequent recompositions.
+                        if (replacement == null) chain.proceed() else {
+                            val result = chain.proceed(replacement)
+                            failures.set(0)
+                            LogUtil.incr("mineShortcutPresentationFiltered")
                             result
-                        } finally {
-                            if (replaced) {
-                                try { capture.set(receiver, original) }
-                                catch (e: Throwable) { disable("restore", e); throw e }
-                            }
                         }
                     })
             }
-            if (bound) LogUtil.info("我的页面精简: 原生快捷入口 Hook 已注册 w0\$a.invoke UI capture")
+            if (bound) LogUtil.info("我的页面精简: 原生快捷入口 Hook 已注册 w0\$a constructor")
             bound
         } catch (e: Throwable) {
             LogUtil.error("我的页面精简: 快捷入口绑定失败", e)
