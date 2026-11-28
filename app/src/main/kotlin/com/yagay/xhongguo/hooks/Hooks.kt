@@ -4025,7 +4025,7 @@ object Hooks {
                 includeFontPadding = false
             }, LinearLayout.LayoutParams(dp(act, 32f), ViewGroup.LayoutParams.MATCH_PARENT))
             addView(TextView(act).apply {
-                text = "小红果设置"
+                text = "Xhongguo 设置"
                 textSize = 15f
                 setTextColor(textColor)
                 gravity = Gravity.CENTER_VERTICAL
