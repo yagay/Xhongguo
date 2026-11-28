@@ -3,6 +3,8 @@ package com.yagay.xhongguo
 import org.junit.Assert.*
 import org.junit.Test
 import com.yagay.xhongguo.ui.SettingsSchema
+import com.yagay.xhongguo.ui.SettingsGroups
+import com.yagay.xhongguo.ui.AccordionState
 
 class SettingsSchemaTest {
     @Test fun allOriginalVisibleSettingsHaveAUniqueDefinition() {
@@ -64,6 +66,43 @@ class SettingsSchemaTest {
         val item = SettingsSchema.items.single { it.key == "app_playback_mode" }
         assertEquals(mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false), SettingsSchema.defaults(item))
         assertEquals(SettingsCatalog.Page.BACKGROUND, item.page)
+    }
+    @Test fun accordionCoversAllSettingsAndDoesNotDuplicateRows() {
+        val items = SettingsSchema.items
+        for (page in SettingsCatalog.categories) {
+            val expected=items.filter { it.page==page }.map { it.key }.toSet()
+            val direct=items.filter { it.page==page && SettingsGroups.direct(it) }.map { it.key }
+            val groups=if (page==SettingsCatalog.Page.CONTROLS)
+                SettingsGroups.scopes.flatMap { SettingsGroups.groups(page,it,items) }.distinctBy { it.id }
+            else SettingsGroups.groups(page,PlayerControlPolicy.Scope.HOME,items)
+            val actual=direct+groups.flatMap { it.items }.map { it.key }
+            assertEquals(expected,actual.toSet())
+            assertEquals(actual.size,actual.distinct().size)
+        }
+        assertEquals(4,SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items).size)
+    }
+    @Test fun accordionOpensOnlyOneSiblingAndBackCollapses() {
+        val state=AccordionState()
+        state.togglePage(SettingsCatalog.Page.CONTROLS)
+        state.toggleGroup("top")
+        state.toggleGroup("right")
+        assertEquals("right",state.group)
+        state.selectScope(PlayerControlPolicy.Scope.SERIES)
+        assertNull(state.group)
+        state.toggleGroup("right")
+        state.togglePage(SettingsCatalog.Page.ADS)
+        assertNull(state.group)
+        assertEquals(SettingsCatalog.Page.ADS,state.page)
+        assertTrue(state.back())
+        assertEquals(SettingsCatalog.Page.HOME,state.page)
+        assertFalse(state.back())
+    }
+    @Test fun copyScopeOnlyChangesSharedDestinationKeys() {
+        val values=SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }
+        assertTrue(values.isNotEmpty())
+        assertTrue(values.keys.all { it.startsWith("player_control_series_") })
+        assertTrue(values.values.all { it })
+        assertTrue(PlayerControlPolicy.MASTER !in values)
     }
     @Test fun searchUsesMultipleTermsAndAliases() {
         assertTrue(SettingsSchema.search("小窗 保活").any { it.key == "app_playback_mode" })

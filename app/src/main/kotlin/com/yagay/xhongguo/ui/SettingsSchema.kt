@@ -97,7 +97,7 @@ internal object SettingsSchema {
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         return items.filter { item ->
-            val all = "${item.title} ${item.summary} ${item.page.title} ${item.group} ${item.aliases} ${item.key}"
+            val all = "${item.title} ${item.summary} ${item.page.title} ${item.group} ${SettingsGroups.groupName(item)} ${item.aliases} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }
     }

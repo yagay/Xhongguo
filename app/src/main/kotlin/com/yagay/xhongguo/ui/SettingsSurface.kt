@@ -18,6 +18,10 @@ import com.yagay.xhongguo.SettingsCatalog
 import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.FeatureAvailabilityRegistry
 import com.yagay.xhongguo.FeatureAvailabilityPolicy
+import com.yagay.xhongguo.PlayerControlPolicy
+import com.yagay.xhongguo.AdCleanupPolicy
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 
 /** Shared native renderer: settings behavior and layouts cannot diverge between the two hosts. */
 internal class SettingsSurface(
@@ -30,8 +34,8 @@ internal class SettingsSurface(
     private val factory: ((Context) -> CompoundButton)? = null,
     private val statusNote: () -> String = { "" }
 ) {
-    var page = SettingsCatalog.Page.HOME
-        private set
+    private val accordion = AccordionState()
+    val page get() = accordion.page
     private var searching = false
     private var query = ""
     private var searchRefresh: (() -> Unit)? = null
@@ -41,7 +45,11 @@ internal class SettingsSurface(
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
     private val rows = linkedMapOf<String, View>()
-    private val offsets = mutableMapOf<SettingsCatalog.Page, Int>()
+    private val pageRows = linkedMapOf<SettingsCatalog.Page, View>()
+    private val groupRows = linkedMapOf<String, View>()
+    private val bindings = mutableListOf<() -> Unit>()
+    private var boundKeys = emptySet<String>()
+    private var updating = false
     private val history = activity.getSharedPreferences("ui_search_history", Context.MODE_PRIVATE)
     private val favorites = activity.getSharedPreferences("ui_favorites", Context.MODE_PRIVATE)
     private val pinned = linkedSetOf("system_media_playback").apply {
@@ -58,10 +66,9 @@ internal class SettingsSurface(
     // Availability and dependencies affect interaction, never visibility.
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
-            (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off").any { enabled(it) && allowed(it) })
+            (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.items.any { it.page == target }
     private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {
-        // Resets may turn an unsupported setting off, never on.
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
             Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
             refresh()
@@ -69,34 +76,57 @@ internal class SettingsSurface(
         }
         if (!write(values)) {
             Toast.makeText(activity, "保存或同步失败，原设置保留", Toast.LENGTH_LONG).show()
-            if (rebuild) refresh()
+            refresh()
             return false
         }
         if (rebuild) refresh()
         return true
     }
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
+    private fun refreshBindings() {
+        updating = true
+        try { bindings.toList().forEach { it() } } finally { updating = false }
+    }
     fun refresh() {
         com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys)
         availability = FeatureAvailabilityRegistry.forUi(activity)
+        val nextTheme = UiTheme(activity,prefs)
+        val keys = SettingsSchema.items.map { it.key }.toSet()
+        val styleChanged = nextTheme.mode != theme.mode || nextTheme.compact != theme.compact ||
+            nextTheme.accent != theme.accent || nextTheme.dark != theme.dark
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
-        if (searching) searchRefresh?.invoke() ?: renderSearch(query)
-        else { render(); scroll.post { scroll.scrollTo(0, pos) } }
+        if (searching) {
+            if (styleChanged) renderSearch(query) else refreshBindings()
+        } else if (styleChanged || keys != boundKeys) {
+            render()
+            scroll.post { scroll.scrollTo(0,pos) }
+        } else refreshBindings()
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
-        if (::scroll.isInitialized && !searching) offsets[page] = scroll.scrollY
-        searching = false; page = target
-        render()
+        val item = SettingsSchema.items.firstOrNull { it.key == key }
+        item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
+        val group = item?.let { value -> SettingsGroups.groups(target,accordion.scope,SettingsSchema.items)
+            .firstOrNull { g -> g.items.any { it.key == value.key } }?.id }
+        accordion.open(target, group)
+        val wasSearching = searching
+        searching = false
+        if (wasSearching || !::content.isInitialized) render() else renderTree(false)
+        focusRow(key?.let(rows::get) ?: pageRows[target], key != null)
+        if (target == SettingsCatalog.Page.HOME && key == null) scroll.scrollTo(0,0)
+    }
+    private fun focusRow(row: View?, highlight: Boolean = false) {
+        if (row == null) return
         scroll.post {
-            val row = key?.let(rows::get)
-            if (row != null) {
-                val rect = android.graphics.Rect()
-                row.getDrawingRect(rect)
-                content.offsetDescendantRectToMyCoords(row, rect)
-                scroll.smoothScrollTo(0, (rect.top - theme.dp(12)).coerceAtLeast(0))
+            if (!row.isAttachedToWindow) return@post
+            val rect = android.graphics.Rect()
+            row.getDrawingRect(rect)
+            content.offsetDescendantRectToMyCoords(row,rect)
+            scroll.smoothScrollTo(0,(rect.top-theme.dp(8)).coerceAtLeast(0))
+            if (highlight) {
+                val original = row.background
                 row.background = theme.clickBackground(theme.accentSoft)
-                row.postDelayed({ row.background = theme.clickBackground(theme.surface) }, 1700L)
-            } else scroll.scrollTo(0, offsets[target] ?: 0)
+                row.postDelayed({ row.background = original },1700L)
+            }
         }
     }
     fun back(): Boolean {
@@ -105,31 +135,42 @@ internal class SettingsSurface(
                 ?.hideSoftInputFromWindow(view.windowToken, 0)
             searching = false; render(); return true
         }
-        if (page != SettingsCatalog.Page.HOME) { open(SettingsCatalog.Page.HOME); return true }
-        return false
+        val oldPage = page
+        val oldGroup = accordion.group
+        if (!accordion.back()) return false
+        renderTree(true)
+        focusRow(if (oldGroup != null) groupRows[oldGroup] else pageRows[oldPage])
+        return true
     }
     private fun render() {
         searchRefresh = null
         availability = FeatureAvailabilityRegistry.forUi(activity)
-        if (page != SettingsCatalog.Page.HOME && !availablePage(page)) page = SettingsCatalog.Page.HOME
-        theme = UiTheme(activity, prefs)
+        if (page != SettingsCatalog.Page.HOME && !availablePage(page)) accordion.open(SettingsCatalog.Page.HOME)
+        theme = UiTheme(activity,prefs)
         view.removeAllViews(); view.setBackgroundColor(theme.page)
-        rows.clear()
         header = theme.row().apply {
             setPadding(theme.dp(8), 0, theme.dp(8), 0); minimumHeight = theme.dp(58)
-            if (page != SettingsCatalog.Page.HOME)
-                addView(theme.action("‹") { back() }.apply { contentDescription = "返回" })
-            addView(theme.label(if (page == SettingsCatalog.Page.HOME) "功能设置" else page.title, 22, theme.text, true),
-                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(theme.label("功能设置",22,theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
             addView(theme.action("搜索") { showSearch() })
             if (!standalone) addView(theme.action("关闭", close))
         }
-        view.addView(header, LinearLayout.LayoutParams(-1, -2))
+        view.addView(header,LinearLayout.LayoutParams(-1,-2))
         scroll = ScrollView(activity).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
-        content = theme.column().apply { setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(24)) }
-        scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
-        view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (page == SettingsCatalog.Page.HOME) home() else category()
+        content = theme.column().apply { setPadding(theme.dp(16),theme.dp(4),theme.dp(16),theme.dp(24)) }
+        scroll.addView(content,ViewGroup.LayoutParams(-1,-2))
+        view.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        renderTree(false)
+    }
+    private fun renderTree(animate: Boolean) {
+        if (animate && content.isLaidOut) {
+            TransitionManager.endTransitions(content)
+            TransitionManager.beginDelayedTransition(content,AutoTransition().apply { duration = 200L })
+        }
+        rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear()
+        boundKeys = SettingsSchema.items.map { it.key }.toSet()
+        content.removeAllViews()
+        home()
+        refreshBindings()
     }
     private fun title(parent: LinearLayout, value: String) {
         parent.addView(theme.sectionTitle(value))
@@ -182,65 +223,123 @@ internal class SettingsSurface(
             setPadding(theme.dp(10), theme.dp(8), theme.dp(10), 0)
         })
         title(content, "功能分类")
-        val categories = group(content)
-        for (category in SettingsCatalog.categories.filter { it != SettingsCatalog.Page.TOOLS && availablePage(it) }) {
-            val row = entry(categories, category.title, category.summary, "›") { open(category) }
-            val icon = UiIcon(activity, when (category) {
+        val categories = theme.column().also { content.addView(it) }
+        for (category in SettingsCatalog.categories.filter(::availablePage)) {
+            val expanded = page == category
+            val container = theme.column().apply {
+                background = theme.shape(if (expanded) theme.inset else theme.surface, 14)
+                clipToOutline = true
+            }
+            categories.addView(container,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = theme.dp(6) })
+            val row = theme.row().apply {
+                minimumHeight = theme.dp(if (theme.compact) 56 else 64)
+                setPadding(theme.dp(12),theme.dp(8),theme.dp(12),theme.dp(8))
+                background = theme.clickBackground(if (expanded) theme.accentSoft else theme.surface)
+                isFocusable = true
+                setOnClickListener { accordion.togglePage(category); renderTree(true); focusRow(pageRows[category]) }
+            }
+            val icon = UiIcon(activity,when (category) {
                 SettingsCatalog.Page.BACKGROUND -> "layers"
                 SettingsCatalog.Page.AUDIO -> "audio"
                 SettingsCatalog.Page.PLAYER -> "play"
                 SettingsCatalog.Page.DISPLAY -> "display"
                 SettingsCatalog.Page.CONTENT -> "grid"
                 else -> "tune"
-            }, theme.accent)
-            icon.background = theme.shape(theme.accentSoft, 12)
-            row.addView(icon, 0, LinearLayout.LayoutParams(theme.dp(40), theme.dp(40)).apply { marginEnd = theme.dp(12) })
-        }
-        if (!standalone) {
-            title(content, "工具")
-            entry(group(content), "模块工具与运行状态", "打开 Xhongguo 独立 App", "›", tools)
-        }
-        if (availablePage(SettingsCatalog.Page.TOOLS)) {
-            title(content, "更多设置")
-            entry(group(content), "下载设置", "下载数量及缓存限制", "›") { open(SettingsCatalog.Page.TOOLS) }
-        }
-    }
-    private fun category() {
-        val list = SettingsSchema.items.filter { it.page == page }
-        content.addView(theme.label(page.summary, 13, theme.secondary).apply {
-            setPadding(theme.dp(3), theme.dp(4), theme.dp(3), theme.dp(2))
-        })
-        for ((name, items) in list.groupBy { it.group }) {
-            title(content, name)
-            val g = group(content)
-            items.forEach { item ->
-                if (item.kind == SettingsSchema.Kind.MODE) {
-                    rows[item.key] = g
-                    for ((index, title) in listOf("关闭", "持续播放（无小窗）", "小窗播放").withIndex()) {
-                        val desc = listOf("使用红果原生行为", "切换应用内页面时保留声音", "切换页面时显示视频小窗")[index]
-                        val row = entry(g, title, desc) {}
-                        val radio = RadioButton(theme.dialogContext()).apply {
-                            isChecked = mode() == index
-                            buttonTintList = ColorStateList.valueOf(theme.accent)
-                            contentDescription = title
-                            minimumHeight = theme.dp(48)
-                            isClickable = false; isFocusable = false
-                        }
-                        row.addView(radio)
-                        val key = if (index == 1) "in_app_continuous_playback" else "in_app_mini_player"
-                        if (index != 0 && !allowed(key)) {
-                            row.alpha = .55f; row.isEnabled = false; radio.isEnabled = false
-                            row.addView(theme.label("不支持", 12, theme.secondary))
-                        } else row.setOnClickListener { set(mapOf("in_app_continuous_playback" to (index == 1),
-                            "in_app_mini_player" to (index == 2))) }
-                    }
-                } else addItem(g, item)
+            },if (expanded) theme.accent else theme.secondary)
+            row.addView(icon,LinearLayout.LayoutParams(theme.dp(32),theme.dp(32)).apply { marginEnd=theme.dp(10) })
+            val labels = theme.column()
+            labels.addView(theme.label(category.title,17,if (expanded) theme.accent else theme.text,true))
+            labels.addView(theme.label(category.summary,12,theme.secondary))
+            row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+            val total = theme.label("",12,theme.secondary)
+            row.addView(total)
+            bindings.add { total.text = countLabel(SettingsSchema.items.filter { it.page == category }) }
+            row.addView(theme.label(if (expanded) "⌃" else "⌄",20,theme.secondary,true).apply { setPadding(theme.dp(8),0,0,0) })
+            row.contentDescription = category.title + if (expanded) "，已展开" else "，已收起"
+            container.addView(row); pageRows[category] = row
+            if (expanded) {
+                val lineRow = theme.row().apply {
+                    gravity=Gravity.TOP
+                    setPadding(theme.dp(18),theme.dp(4),theme.dp(8),theme.dp(8))
+                }
+                lineRow.addView(View(activity).apply { background=theme.shape(theme.accent,2) },LinearLayout.LayoutParams(theme.dp(2),-1).apply { marginEnd=theme.dp(10) })
+                val body = theme.column()
+                lineRow.addView(body,LinearLayout.LayoutParams(0,-2,1f))
+                container.addView(lineRow)
+                category(body,category)
             }
         }
-        title(content, "管理")
-        entry(group(content), "重置本分类", "仅恢复此分类的默认值", "›") {
-            confirmReset(SettingsSchema.items.filter { it.page == page }, "重置本分类")
+        if (!standalone) {
+            title(content,"工具")
+            entry(group(content),"模块工具与运行状态","打开 Xhongguo 独立 App","›",tools)
         }
+    }
+    private fun countLabel(items: List<SettingsSchema.Item>): String {
+        val switches = items.filter { it.kind == SettingsSchema.Kind.SWITCH }
+        return if (switches.isEmpty()) "${items.size} 项" else "${switches.count { enabled(it.key) }}/${switches.size}"
+    }
+    private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
+        val list = SettingsSchema.items.filter { it.page == category }
+        list.filter(SettingsGroups::direct).forEach { addItem(parent,it) }
+        if (category == SettingsCatalog.Page.CONTROLS) {
+            val tabs = theme.row().apply { setPadding(0,theme.dp(6),0,theme.dp(6)) }
+            for (scope in SettingsGroups.scopes) {
+                val current = scope == accordion.scope
+                tabs.addView(theme.label(scope.title,14,if (current) theme.accent else theme.secondary,true).apply {
+                    gravity=Gravity.CENTER; minimumHeight=theme.dp(48); isFocusable=true
+                    background=theme.clickBackground(if (current) theme.accentSoft else theme.muted)
+                    setOnClickListener { accordion.selectScope(scope); renderTree(true); focusRow(pageRows[category]) }
+                },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=theme.dp(4) })
+            }
+            parent.addView(tabs)
+            val destination = SettingsGroups.scopes.first { it != accordion.scope }
+            parent.addView(theme.action("复制当前配置到" + destination.title) {
+                val values = SettingsGroups.copyScope(accordion.scope,::enabled).filterKeys(::allowed)
+                AlertDialog.Builder(theme.dialogContext()).setTitle("复制控件配置")
+                    .setMessage("覆盖" + destination.title + "中共有控件的选择；其他控件和总开关不变。")
+                    .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.show()
+            })
+            parent.addView(theme.label("原有整组清屏、选集隐藏及全局进度条优先；独立配置会保留。",12,theme.secondary))
+        }
+        for (g in SettingsGroups.groups(category,accordion.scope,list)) {
+            val expanded = accordion.group == g.id
+            val row = theme.row().apply {
+                minimumHeight=theme.dp(48); setPadding(theme.dp(6),0,theme.dp(8),0)
+                background=theme.clickBackground(if (expanded) theme.accentSoft else theme.inset)
+                isFocusable=true
+                setOnClickListener { accordion.toggleGroup(g.id); renderTree(true); focusRow(groupRows[g.id]) }
+            }
+            row.addView(theme.label(g.title,15,if (expanded) theme.accent else theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
+            val count = theme.label("",12,theme.secondary)
+            row.addView(count)
+            bindings.add { count.text=countLabel(g.items) }
+            row.addView(theme.label(if (expanded) "⌃" else "⌄",18,theme.secondary,true).apply { setPadding(theme.dp(8),0,0,0) })
+            row.contentDescription = g.title + if (expanded) "，已展开" else "，已收起"
+            parent.addView(row); groupRows[g.id]=row
+            if (expanded) {
+                val body = theme.column().apply {
+                    background=theme.shape(theme.surface,10)
+                    setPadding(theme.dp(10),0,theme.dp(4),theme.dp(5))
+                }
+                parent.addView(body,LinearLayout.LayoutParams(-1,-2).apply { marginStart=theme.dp(8); bottomMargin=theme.dp(4) })
+                val selectable = g.items.filter(SettingsGroups::compact)
+                if (selectable.size > 1) {
+                    val actions = theme.row()
+                    fun bulk(label: String, value: (SettingsSchema.Item) -> Boolean) {
+                        val action = theme.action(label) {
+                            val changes = selectable.filter { allowed(it.key) && dependencyReady(it) }.associate { it.key to value(it) }
+                            if (changes.isNotEmpty()) set(changes)
+                        }
+                        actions.addView(action,LinearLayout.LayoutParams(0,-2,1f))
+                        bindings.add { action.isEnabled=selectable.any { allowed(it.key) && dependencyReady(it) }; action.alpha=if (action.isEnabled) 1f else .5f }
+                    }
+                    bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { !enabled(it.key) }
+                    body.addView(actions)
+                }
+                g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
+            }
+        }
+        entry(parent,"重置本分类","仅恢复此分类默认值","›") { confirmReset(list,"重置本分类") }
     }
     fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = "恢复默认设置") {
         AlertDialog.Builder(theme.dialogContext()).setTitle(heading)
@@ -256,66 +355,97 @@ internal class SettingsSurface(
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
             .setNegativeButton("取消", null).setPositiveButton("保存") { _, _ ->
                 pinned.removeAll { com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it) || it in options.map { option -> option.key } }; pinned.addAll(options.filterIndexed { i, _ -> draft[i] }.map { it.key })
-                favorites.edit().putStringSet("keys", pinned.toSet()).apply(); refresh()
+                favorites.edit().putStringSet("keys", pinned.toSet()).apply(); renderTree(false)
             }.show()
     }
-    private fun addItem(parent: LinearLayout, item: SettingsSchema.Item, remember: Boolean = true,
-                        locate: (() -> Unit)? = null) {
+    private fun description(item: SettingsSchema.Item): String {
         val status = availability[FeatureAvailabilityPolicy.key(item.key)]
-        val desc = listOf(item.summary, item.note,
+        val conflict = item.key in PlayerControlPolicy.keys && listOf("control_hide","player_bar","progress_off").any(::enabled)
+        return listOf(item.summary,item.note,
             if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
             if (!dependencyReady(item)) "需开启上级功能；原设置保留" else "",
+            if (conflict) "原有清屏优先，当前选择暂不执行" else "",
             when (status?.state) {
-                FeatureAvailabilityPolicy.State.UNSUPPORTED -> status?.reason.orEmpty()
+                FeatureAvailabilityPolicy.State.UNSUPPORTED -> status.reason
                 FeatureAvailabilityPolicy.State.PARTIAL -> "部分适配 · 实际效果待验证"
                 FeatureAvailabilityPolicy.State.UNKNOWN -> "尚未检测"
                 else -> ""
             }).filter { it.isNotBlank() }.distinct().joinToString("\n")
-        if (!allowed(item.key)) {
-            val row = entry(parent, item.title, desc, "不支持") {}
-            row.isEnabled = false; row.alpha = .55f
-            if (remember) rows[item.key] = row
-            return
+    }
+    private fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
+        SettingsSchema.Kind.MODE -> arrayOf("关闭","持续播放","小窗播放")[mode()]
+        SettingsSchema.Kind.SPEED -> "${prefs.getFloat(item.key,1f)}×"
+        SettingsSchema.Kind.DELAY -> "${ModuleSettingsStore.externalResumeDelay(prefs)/1000.0} 秒"
+        SettingsSchema.Kind.THEME -> arrayOf("跟随系统","浅色","深色","纯黑")[int(item.key).coerceIn(0,3)]
+        SettingsSchema.Kind.DENSITY -> arrayOf("标准","紧凑")[int(item.key).coerceIn(0,1)]
+        SettingsSchema.Kind.COLOR -> arrayOf("控制台金","系统取色")[int(item.key).coerceIn(0,1)]
+        else -> "设置"
+    }
+    private fun addItem(parent: LinearLayout,item: SettingsSchema.Item,remember: Boolean = true,
+                        locate: (() -> Unit)? = null,compact: Boolean = false) {
+        separator(parent)
+        val row = theme.row().apply {
+            minimumHeight=theme.dp(if (compact || theme.compact) 48 else 60)
+            setPadding(theme.dp(8),theme.dp(if (compact) 3 else 7),theme.dp(6),theme.dp(if (compact) 3 else 7))
+            background=theme.clickBackground()
+            isFocusable=true
         }
-        if (item.kind == SettingsSchema.Kind.SWITCH) {
-            val row = entry(parent, item.title, desc) {}
-            val sw = factory?.invoke(activity) ?: Switch(activity).apply {
-                thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(theme.onAccent, theme.secondary))
-                trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(theme.accent, theme.muted))
+        val labels=theme.column()
+        labels.addView(theme.label(item.title,if (compact) 14 else 15,theme.text,false))
+        val detail=theme.label("",12,theme.secondary)
+        labels.addView(detail)
+        row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+        val status=theme.label("",11,theme.secondary)
+        row.addView(status)
+        val control: CompoundButton? = if (item.kind == SettingsSchema.Kind.SWITCH) {
+            val button = if (compact) CheckBox(theme.dialogContext()).apply {
+                buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(theme.accent,theme.secondary))
+            } else factory?.invoke(activity) ?: Switch(activity).apply {
+                thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(theme.onAccent,theme.secondary))
+                trackTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(theme.accent,theme.muted))
                 setShowText(false)
             }
-            sw.isChecked = enabled(item.key)
-            sw.contentDescription = item.title
-            sw.minimumHeight = theme.dp(48)
-            row.addView(sw, LinearLayout.LayoutParams(-2, -2))
-            sw.setOnCheckedChangeListener { _, checked ->
-                if (searching) recordQuery(query)
-                set(mapOf(item.key to checked))
+            button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
+            row.addView(button,LinearLayout.LayoutParams(-2,-2))
+            button.setOnCheckedChangeListener { _, checked ->
+                if (!updating && allowed(item.key) && dependencyReady(item)) {
+                    if (searching) recordQuery(query)
+                    set(mapOf(item.key to checked))
+                }
             }
-            row.setOnClickListener { sw.isChecked = !sw.isChecked }
-            if (!dependencyReady(item)) {
-                row.isEnabled = false
-                sw.isEnabled = false
-                row.alpha = .55f
+            row.setOnClickListener { if (button.isEnabled) button.isChecked=!button.isChecked }
+            button
+        } else {
+            row.setOnClickListener { if (allowed(item.key) && dependencyReady(item)) edit(item) }
+            null
+        }
+        if (compact) {
+            val info=theme.label("ⓘ",17,theme.secondary).apply {
+                gravity=Gravity.CENTER; minimumWidth=theme.dp(40); minimumHeight=theme.dp(48)
+                contentDescription=item.title+"的说明"; isFocusable=true
+                setOnClickListener {
+                    AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)
+                        .setMessage(description(item)).setPositiveButton("关闭",null).show()
+                }
             }
-            if (locate != null) row.addView(theme.action("›", locate).apply { contentDescription = "定位到设置" })
-            if (remember) rows[item.key] = row
-            return
+            row.addView(info)
+        } else if (locate != null) row.addView(theme.action("›",locate).apply { contentDescription="定位到设置" })
+        val update = {
+            val supported=allowed(item.key)
+            val ready=supported && dependencyReady(item)
+            detail.text=description(item)
+            detail.visibility=if (compact) View.GONE else View.VISIBLE
+            status.text=if (!supported) "不支持" else if (!ready) "未启用上级" else if (control==null) displayValue(item)+" ›" else ""
+            status.visibility=if (status.text.isEmpty()) View.GONE else View.VISIBLE
+            row.alpha=if (ready) 1f else .65f
+            control?.let { it.isEnabled=ready; it.isChecked=enabled(item.key) }
+            Unit
         }
-        val value = when (item.kind) {
-            SettingsSchema.Kind.MODE -> arrayOf("关闭", "持续播放", "小窗播放")[mode()]
-            SettingsSchema.Kind.SPEED -> "${prefs.getFloat(item.key, 1f)}×"
-            SettingsSchema.Kind.DELAY -> "${ModuleSettingsStore.externalResumeDelay(prefs) / 1000.0} 秒"
-            SettingsSchema.Kind.THEME -> arrayOf("跟随系统", "浅色", "深色", "纯黑")[int(item.key).coerceIn(0,3)]
-            SettingsSchema.Kind.DENSITY -> arrayOf("标准", "紧凑")[int(item.key).coerceIn(0,1)]
-            SettingsSchema.Kind.COLOR -> arrayOf("控制台金", "系统取色")[int(item.key).coerceIn(0,1)]
-            else -> "设置"
-        }
-        val row = entry(parent, item.title, desc, "$value ›") { if (dependencyReady(item)) edit(item) }
-        if (!dependencyReady(item)) { row.isEnabled = false; row.alpha = .55f }
-        if (remember) rows[item.key] = row
+        bindings.add(update)
+        updating=true
+        try { update() } finally { updating=false }
+        parent.addView(row)
+        if (remember) rows[item.key]=row
     }
     private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback")) 1 else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 2 else 0
     private fun choices(title: String, labels: Array<String>, checked: Int, apply: (Int) -> Unit) {
@@ -374,7 +504,7 @@ internal class SettingsSurface(
     }
     fun showSearch() { searching = true; query = ""; renderSearch("") }
     private fun renderSearch(value: String) {
-        theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear()
+        theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear()
         val bar = theme.row().apply { setPadding(theme.dp(8), 0, theme.dp(8), 0) }
         bar.addView(theme.action("‹") { back() }.apply { contentDescription = "返回" })
         val input = EditText(theme.dialogContext()).apply {
@@ -388,7 +518,7 @@ internal class SettingsSurface(
         content = theme.column().apply { setPadding(theme.dp(16), 0, theme.dp(16), theme.dp(24)) }
         scroll.addView(content); view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         fun results(q: String) {
-            query = q; content.removeAllViews()
+            query = q; content.removeAllViews(); bindings.clear()
             if (q.isBlank()) {
                 val recent = history.getString("recent", "").orEmpty().split("\n").filter { it.isNotBlank() }
                 if (recent.isNotEmpty()) {
@@ -408,7 +538,7 @@ internal class SettingsSurface(
                     open(item.page, item.key)
                 }
                 if (!allowed(item.key)) {
-                    addItem(g, item, false)
+                    entry(g,item.title,item.page.title + " · " + description(item),"定位 ›",go)
                 } else if (item.kind == SettingsSchema.Kind.SWITCH && dependencyReady(item)) {
                     addItem(g, item.copy(summary = "${item.page.title} · ${item.summary}"), false, go)
                 } else entry(g, item.title, "${item.page.title} · ${item.summary}" +
