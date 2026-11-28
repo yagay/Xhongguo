@@ -20,8 +20,6 @@ import com.yagay.xhongguo.FeatureAvailabilityRegistry
 import com.yagay.xhongguo.FeatureAvailabilityPolicy
 import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.AdCleanupPolicy
-import android.transition.AutoTransition
-import android.transition.TransitionManager
 
 /** Shared native renderer: settings behavior and layouts cannot diverge between the two hosts. */
 internal class SettingsSurface(
@@ -114,6 +112,17 @@ internal class SettingsSurface(
         focusRow(key?.let(rows::get) ?: pageRows[target], key != null)
         if (target == SettingsCatalog.Page.HOME && key == null) scroll.scrollTo(0,0)
     }
+    private fun revealRow(row: View?) {
+        if (row == null) return
+        scroll.post {
+            if (!row.isAttachedToWindow) return@post
+            val rect = android.graphics.Rect()
+            row.getDrawingRect(rect)
+            content.offsetDescendantRectToMyCoords(row,rect)
+            if (rect.top < scroll.scrollY) scroll.scrollTo(0,rect.top.coerceAtLeast(0))
+            else if (rect.bottom > scroll.scrollY + scroll.height) scroll.scrollTo(0,(rect.bottom-scroll.height).coerceAtLeast(0))
+        }
+    }
     private fun focusRow(row: View?, highlight: Boolean = false) {
         if (row == null) return
         scroll.post {
@@ -155,22 +164,28 @@ internal class SettingsSurface(
             if (!standalone) addView(theme.action("关闭", close))
         }
         view.addView(header,LinearLayout.LayoutParams(-1,-2))
-        scroll = ScrollView(activity).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
+        scroll = ScrollView(activity).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; setBackgroundColor(theme.page) }
         content = theme.column().apply { setPadding(theme.dp(16),theme.dp(4),theme.dp(16),theme.dp(24)) }
         scroll.addView(content,ViewGroup.LayoutParams(-1,-2))
         view.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         renderTree(false)
     }
     private fun renderTree(animate: Boolean) {
-        if (animate && content.isLaidOut) {
-            TransitionManager.endTransitions(content)
-            TransitionManager.beginDelayedTransition(content,AutoTransition().apply { duration = 200L })
-        }
+        // Whole-tree Fade/AutoTransition made the settings surface briefly transparent.
+        // Build the next content off-tree, then swap it synchronously; keep header and scroll.
+        val oldContent = content
+        val previousY = scroll.scrollY
         rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear()
         boundKeys = SettingsSchema.items.map { it.key }.toSet()
-        content.removeAllViews()
+        content = theme.column().apply {
+            setBackgroundColor(theme.page)
+            setPadding(theme.dp(16),theme.dp(4),theme.dp(16),theme.dp(24))
+        }
         home()
         refreshBindings()
+        scroll.removeView(oldContent)
+        scroll.addView(content,ViewGroup.LayoutParams(-1,-2))
+        if (animate) scroll.post { scroll.scrollTo(0,previousY) }
     }
     private fun title(parent: LinearLayout, value: String) {
         parent.addView(theme.sectionTitle(value))
@@ -236,7 +251,7 @@ internal class SettingsSurface(
                 setPadding(theme.dp(12),theme.dp(8),theme.dp(12),theme.dp(8))
                 background = theme.clickBackground(if (expanded) theme.accentSoft else theme.surface)
                 isFocusable = true
-                setOnClickListener { accordion.togglePage(category); renderTree(true); focusRow(pageRows[category]) }
+                setOnClickListener { accordion.togglePage(category); renderTree(true); revealRow(pageRows[category]) }
             }
             val icon = UiIcon(activity,when (category) {
                 SettingsCatalog.Page.BACKGROUND -> "layers"
@@ -288,7 +303,7 @@ internal class SettingsSurface(
                 tabs.addView(theme.label(scope.title,14,if (current) theme.accent else theme.secondary,true).apply {
                     gravity=Gravity.CENTER; minimumHeight=theme.dp(48); isFocusable=true
                     background=theme.clickBackground(if (current) theme.accentSoft else theme.muted)
-                    setOnClickListener { accordion.selectScope(scope); renderTree(true); focusRow(pageRows[category]) }
+                    setOnClickListener { accordion.selectScope(scope); renderTree(true); revealRow(pageRows[category]) }
                 },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=theme.dp(4) })
             }
             parent.addView(tabs)
@@ -307,7 +322,7 @@ internal class SettingsSurface(
                 minimumHeight=theme.dp(48); setPadding(theme.dp(6),0,theme.dp(8),0)
                 background=theme.clickBackground(if (expanded) theme.accentSoft else theme.inset)
                 isFocusable=true
-                setOnClickListener { accordion.toggleGroup(g.id); renderTree(true); focusRow(groupRows[g.id]) }
+                setOnClickListener { accordion.toggleGroup(g.id); renderTree(true); revealRow(groupRows[g.id]) }
             }
             row.addView(theme.label(g.title,15,if (expanded) theme.accent else theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
             val count = theme.label("",12,theme.secondary)

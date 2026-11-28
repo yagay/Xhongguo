@@ -354,16 +354,12 @@ open class MainActivity : Activity() {
         c.line(u, "Xhongguo 项目", BuildConfig.VERSION_NAME, "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
         c.line(u, "开源许可证", "保留原项目许可及版权", "file") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
     }
-    private fun targets() = listOf("红果国版" to TargetNames.CN_PACKAGE, "红果国际版" to TargetNames.OVERSEA_PACKAGE)
+    private fun targets() = VerifiedVersionDisplay.clients
     private fun packageInfo(pkg: String): PackageInfo? = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()
     private fun chooseTarget(action: (String) -> Unit) {
-        val installed = targets().filter { packageInfo(it.second) != null }
-        when (installed.size) {
-            0 -> Toast.makeText(this, "未找到红果", Toast.LENGTH_SHORT).show()
-            1 -> action(installed.single().second)
-            else -> AlertDialog.Builder(theme().dialogContext()).setTitle("选择客户端")
-                .setItems(installed.map { it.first }.toTypedArray()) { _, i -> action(installed[i].second) }.show()
-        }
+        val pkg = TargetNames.CN_PACKAGE
+        if (packageInfo(pkg) == null) Toast.makeText(this, "未找到红果国版", Toast.LENGTH_SHORT).show()
+        else action(pkg)
     }
     private fun launch(pkg: String) {
         val intent = packageManager.getLaunchIntentForPackage(pkg)

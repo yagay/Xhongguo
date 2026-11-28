@@ -24,6 +24,7 @@ internal object PlayerControlCleaner {
     private const val COLLECT = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoCollectPreloadSlot"
     private const val LIKE = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot"
     private const val COMMENT = "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView"
+    private const val SHARE_ADAPTER = "com.dragon.read.component.shortvideo.impl.rightview.ShortVideoShareProductAdapter"
     private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
     private const val SERIES_TITLE_BAR = "com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"
     private const val SERIES_SPEED_LAYOUT = "com.dragon.read.component.seriessdk.ui.titlebar.VideoSpeedLayout"
@@ -186,12 +187,18 @@ internal object PlayerControlCleaner {
                 val slots = if (native.isNotEmpty()) native else
                     listOfNotNull(uniqueLabel(right, fallback)?.let { clickableSlot(it, right) })
                 for (slot in slots) {
-                    add(slot, button)
+                    add(RightControlPacking.slotFor(right,slot), button)
                     // A standalone native numeric TextView can be hidden separately.
                     children(slot).filter(::isCount).singleOrNull()?.let { add(it, count) }
                 }
             }
-            add(uniqueLabel(right, setOf("分享", "分享按钮"))?.let { clickableSlot(it, right) }, Item.SHARE)
+            // The adapter owns the actual share icon/count returned by createShareView.
+            val adapters=sub.filter { type(it,SHARE_ADAPTER) }
+            for (adapter in adapters) add(RightControlPacking.slotFor(right,adapter),Item.SHARE)
+            uniqueLabel(right,setOf("分享","分享按钮"))?.let { label ->
+                val share=clickableSlot(label,right)
+                if (adapters.none { inside(share,it) }) add(RightControlPacking.slotFor(right,share),Item.SHARE)
+            }
         }
         val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
         val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"

@@ -2,6 +2,8 @@ package com.yagay.xhongguo.hooks
 
 import android.view.View
 import android.view.ViewGroup
+import android.view.Gravity
+import android.widget.LinearLayout
 import com.yagay.xhongguo.LogUtil
 import java.lang.reflect.Field
 import java.util.WeakHashMap
@@ -27,7 +29,12 @@ internal object RightControlPacking {
     private val saved = WeakHashMap<View, Change>()
     private val fields = WeakHashMap<Class<*>, Fields>()
     private val logged = WeakHashMap<ViewGroup, Boolean>()
-    fun active(): Boolean = saved.isNotEmpty()
+    private val unmatched = WeakHashMap<View, Boolean>()
+    private data class LinearValues(val height:Int,val weight:Float,val top:Int,val bottom:Int)
+    private data class LinearChange(val original:LinearValues,val applied:LinearValues)
+    private val linearSaved=WeakHashMap<View,LinearChange>()
+    private val gravitySaved=WeakHashMap<LinearLayout,Pair<Int,Int>>()
+    fun active(): Boolean = saved.isNotEmpty() || linearSaved.isNotEmpty() || gravitySaved.isNotEmpty()
     private fun reflect(p: ViewGroup.LayoutParams): Fields? = runCatching {
         if (!NativeMetadataAccess.extendsType(p.javaClass, PARAMS)) return@runCatching null
         fields.getOrPut(p.javaClass) {
@@ -67,11 +74,56 @@ internal object RightControlPacking {
                 if (now.goneBottom == old.applied.goneBottom) old.original.goneBottom else now.goneBottom))
         }
     }
-    fun restoreAll() { saved.keys.toList().forEach(::restore) }
+    private fun readLinear(p:LinearLayout.LayoutParams)=LinearValues(p.height,p.weight,p.topMargin,p.bottomMargin)
+    private fun writeLinear(v:View,value:LinearValues) {
+        val p=v.layoutParams as? LinearLayout.LayoutParams ?: return
+        if(readLinear(p)==value)return
+        p.height=value.height; p.weight=value.weight; p.topMargin=value.top; p.bottomMargin=value.bottom
+        v.layoutParams=p
+    }
+    private fun restoreLinear(v:View) {
+        val change=linearSaved.remove(v) ?: return
+        val p=v.layoutParams as? LinearLayout.LayoutParams ?: return
+        val now=readLinear(p); val old=change.original; val applied=change.applied
+        writeLinear(v,LinearValues(if(now.height==applied.height)old.height else now.height,
+            if(now.weight==applied.weight)old.weight else now.weight,
+            if(now.top==applied.top)old.top else now.top,if(now.bottom==applied.bottom)old.bottom else now.bottom))
+    }
+    private fun restoreGravity(group:LinearLayout) {
+        val change=gravitySaved.remove(group) ?: return
+        if(group.gravity==change.second)group.gravity=change.first
+    }
+    fun restoreAll() {
+        saved.keys.toList().forEach(::restore)
+        linearSaved.keys.toList().forEach(::restoreLinear)
+        gravitySaved.keys.toList().forEach(::restoreGravity)
+    }
     private fun belongs(v: View, root: View): Boolean {
         var p: View? = v
         while (p != null) { if (p === root) return true; p = p.parent as? View }
         return false
+    }
+    private fun nativeGroups(root:View):List<ViewGroup> = listOf("t","u").mapNotNull { name ->
+        runCatching {
+            val field=root.javaClass.getDeclaredField(name).apply { isAccessible=true }
+            if(!ViewGroup::class.java.isAssignableFrom(field.type))return@runCatching null
+            (field.get(root) as? ViewGroup)?.takeIf { it!==root && belongs(it,root) }
+        }.getOrNull()
+    }.distinct()
+    /** Promote only a single-action branch, never a wrapper containing another visible action. */
+    fun slotFor(right:View,target:View):View {
+        for(group in nativeGroups(right)) {
+            if(!belongs(target,group)||target===group)continue
+            var child=target
+            while(child.parent!==group) {
+                val wrapper=child.parent as? ViewGroup ?: break
+                if(wrapper===right || (0 until wrapper.childCount).any {
+                        wrapper.getChildAt(it)!==child && wrapper.getChildAt(it).visibility==View.VISIBLE })break
+                child=wrapper
+            }
+            if(child.parent===group)return child
+        }
+        return target
     }
     private fun groups(root: View): List<ViewGroup> {
         val result = ArrayList<ViewGroup>()
@@ -84,17 +136,20 @@ internal object RightControlPacking {
                 for (i in 0 until v.childCount) v.getChildAt(i)?.let(queue::addLast)
             }
         }
-        return result
+        return (nativeGroups(root)+result).distinct()
     }
     /** Require the host's existing complete reciprocal vertical chain. */
     private fun chain(group: ViewGroup): List<View>? {
-        val children = (0 until group.childCount).map { group.getChildAt(it) }
-        if (children.size !in 2..12 || children.any { it.id <= 0 } ||
-            children.map { it.id }.distinct().size != children.size) return null
-        val byId = children.associateBy { it.id }
-        val lp = children.associateWith { it.layoutParams as? ViewGroup.MarginLayoutParams ?: return null }
-        val fs = lp.mapValues { reflect(it.value) ?: return null }
-        val head = children.singleOrNull { fs.getValue(it).topToTop.getInt(lp.getValue(it)) == 0 } ?: return null
+        val children=(0 until group.childCount).map { group.getChildAt(it) }.filter { it.id>0 }
+        if(children.size !in 2..24 || children.map { it.id }.distinct().size!=children.size)return null
+        val lp=children.mapNotNull { v -> (v.layoutParams as? ViewGroup.MarginLayoutParams)?.takeIf { reflect(it)!=null }?.let { v to it } }.toMap()
+        val fs=lp.mapValues { reflect(it.value) ?: return null }
+        val byId=lp.keys.associateBy { it.id }
+        fun parentId(id:Int)=id==0 || (group.id>0 && id==group.id)
+        val head=lp.keys.singleOrNull {
+            val p=lp.getValue(it); val f=fs.getValue(it)
+            parentId(f.topToTop.getInt(p)) && f.bottomToTop.getInt(p) in byId
+        } ?: return null
         val ordered = ArrayList<View>()
         var current = head
         while (true) {
@@ -103,28 +158,55 @@ internal object RightControlPacking {
             val p = lp.getValue(current); val f = fs.getValue(current)
             val nextId = f.bottomToTop.getInt(p)
             if (nextId <= 0) {
-                if (f.bottomToBottom.getInt(p) != 0) return null
+                if (!parentId(f.bottomToBottom.getInt(p))) return null
                 break
             }
             val next = byId[nextId] ?: return null
             if (fs.getValue(next).topToBottom.getInt(lp.getValue(next)) != current.id) return null
             current = next
         }
-        return ordered.takeIf { it.size == children.size }
+        return ordered.takeIf { it.size>=2 }
     }
     fun update(rights: List<View>, hidden: Set<View>) {
         if (hidden.isEmpty()) { restoreAll(); return }
         val keep = mutableSetOf<View>()
+        val keepLinear=mutableSetOf<View>()
+        val keepGravity=mutableSetOf<LinearLayout>()
         for (right in rights) {
             val relevant = hidden.filter { belongs(it,right) }
             if (relevant.isEmpty()) continue
+            var matched=false
+            val native=nativeGroups(right)
+            val slots=relevant.map { slotFor(right,it) }.toSet()
             for (group in groups(right)) {
-                val ordered = runCatching { chain(group) }.getOrNull() ?: continue
-                // A whole direct interaction slot, not a hidden descendant
-                // such as a label or count, must have disappeared.
-                if (ordered.none { it in relevant && it.visibility == View.GONE }) continue
-                if (ordered.none { it.visibility == View.VISIBLE }) continue
-                val gap = (16f * group.resources.displayMetrics.density).roundToInt()
+                val gap=(16f*group.resources.displayMetrics.density).roundToInt()
+                if(group is LinearLayout && group.orientation==LinearLayout.VERTICAL && group in native) {
+                    val items=(0 until group.childCount).map { group.getChildAt(it) }
+                    if(items.none { it in slots && it.visibility==View.GONE } || items.none { it.visibility==View.VISIBLE })continue
+                    matched=true; keepGravity.add(group)
+                    val nowGravity=group.gravity
+                    val originalGravity=gravitySaved[group]?.takeIf { it.second==nowGravity }?.first ?: nowGravity
+                    val desiredGravity=(originalGravity and Gravity.VERTICAL_GRAVITY_MASK.inv()) or Gravity.BOTTOM
+                    if(nowGravity!=desiredGravity)group.gravity=desiredGravity
+                    gravitySaved[group]=originalGravity to desiredGravity
+                    var previousVisible=false
+                    for(v in items) {
+                        val p=v.layoutParams as? LinearLayout.LayoutParams ?: continue
+                        val now=readLinear(p); val old=linearSaved[v]
+                        val original=old?.takeIf { it.applied==now }?.original ?: now
+                        val visible=v.visibility==View.VISIBLE
+                        val desired=original.copy(height=if(original.weight>0f || original.height==0)ViewGroup.LayoutParams.WRAP_CONTENT else original.height,
+                            weight=0f,top=if(visible && previousVisible)gap else 0,bottom=0)
+                        if(visible)previousVisible=true
+                        keepLinear.add(v); writeLinear(v,desired); linearSaved[v]=LinearChange(original,desired)
+                    }
+                    if(logged.put(group,true)==null)LogUtil.info("右侧控件紧凑排列: native linear slots="+items.size)
+                    continue
+                }
+                val ordered=runCatching { chain(group) }.getOrNull() ?: continue
+                if(ordered.none { it in slots && it.visibility==View.GONE })continue
+                if(ordered.none { it.visibility==View.VISIBLE })continue
+                matched=true
                 for ((i,v) in ordered.withIndex()) {
                     val p = v.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
                     val f = reflect(p) ?: continue
@@ -149,7 +231,31 @@ internal object RightControlPacking {
                 }
                 if (logged.put(group,true) == null) LogUtil.info("右侧控件紧凑排列: native chain slots=" + ordered.size)
             }
+            if(!matched && unmatched.put(right,true)==null) {
+                val route=relevant.joinToString(";") { v ->
+                    var p:View?=v
+                    val names=mutableListOf<String>()
+                    while(p!=null && p!==right && names.size<8) {
+                        val current=p ?: break
+                        names.add(current.javaClass.name+"#"+current.id+"("+current.visibility+")")
+                        p=current.parent as? View
+                    }
+                    names.joinToString(" > ")
+                }
+                val layout=native.joinToString(";") { g ->
+                    g.javaClass.name+"["+(0 until g.childCount).joinToString(",") { i ->
+                        val v=g.getChildAt(i)
+                        val p=v.layoutParams as? ViewGroup.MarginLayoutParams
+                        val f=p?.let(::reflect)
+                        val links=if(p!=null && f!=null) ":T="+f.topToTop.getInt(p)+"/"+f.topToBottom.getInt(p)+":B="+f.bottomToTop.getInt(p)+"/"+f.bottomToBottom.getInt(p) else ""
+                        v.javaClass.simpleName+"#"+v.id+":"+v.visibility+links
+                    }+"]"
+                }
+                LogUtil.info("右侧控件紧凑排列未命中: route="+route+" native="+layout)
+            }
         }
         saved.keys.filter { it !in keep }.toList().forEach(::restore)
+        linearSaved.keys.filter { it !in keepLinear }.toList().forEach(::restoreLinear)
+        gravitySaved.keys.filter { it !in keepGravity }.toList().forEach(::restoreGravity)
     }
 }
