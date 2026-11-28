@@ -29,6 +29,7 @@ internal object MineUiCleaner {
     private var lastAdScanAt = 0L
     private var lastDrawerSignature = ""
     private var lastShortcutSignature = ""
+    private var lastScanEvidenceAt = 0L
     fun active(): Boolean = shortcutSelection.isNotEmpty() || drawerSelection.isNotEmpty() || hideAds
     fun isMain(activity: Activity?): Boolean {
         if (activity == null || activity.isFinishing || activity.isDestroyed) return false
@@ -382,6 +383,12 @@ internal object MineUiCleaner {
                 view.requestLayout()
             }
             val labels = collectVisibleText(decor)
+            val now = SystemClock.uptimeMillis()
+            if (now - lastScanEvidenceAt >= 12000L) {
+                lastScanEvidenceAt = now
+                val known = labels.map { normalized(it.text) }.filter { it in policy.shortcuts.values || it in policy.drawer.values || it in policy.protectedDrawer }.distinct()
+                LogUtil.info("我的页面精简: View扫描 roots=${valid.size} known=$known nativeDrawer=${NativeMineMenu.drawerBound} nativeShortcuts=${NativeMineMenu.shortcutsBound}")
+            }
             if (shortcutSelection.isNotEmpty() || hideAds) cleanShortcuts(decor, labels)
             if (drawerSelection.isNotEmpty()) {
                 for (root in valid) cleanDrawer(screen, if (root === decor) labels else collectVisibleText(root))

@@ -56,7 +56,7 @@ internal object SettingsCatalog {
             else -> emptyList()
         }
         return Definition(key, page(key), rank(key), (key in defaultOn || key == "hide_mine_drawer" || MineMenuPolicy.parent(key) != null), parents,
-            key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe"))
+            (key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null))
     }
 
     fun otherMode(key: String): String? = when (key) {

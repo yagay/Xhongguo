@@ -318,6 +318,7 @@ object Hooks {
             com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { prefs.getBoolean(it, true) }.values.toSet() else emptySet()
         val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
             com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, true) }.values.toSet() else emptySet()
+        NativeMineMenu.configure(shortcutSelection, drawerSelection)
         MineUiCleaner.configure(shortcutSelection, drawerSelection, gMasterOn && gAdOn)
         gRefreshOff = prefs.getBoolean("pull_refresh", false)
         gTopZoneOn = prefs.getBoolean("top_zone", false)
@@ -4474,6 +4475,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
+        NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
         fun ham(clazz: Class<*>, methodName: String, hookId: String, block: (XposedInterface.Chain) -> Any?): Int =
             bindingAudit.methods(clazz, methodName, hookId) { method, index ->
                 module.hook(method).setId("${hookId}_$index")
