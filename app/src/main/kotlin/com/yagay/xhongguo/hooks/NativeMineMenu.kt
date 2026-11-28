@@ -142,45 +142,92 @@ internal object NativeMineMenu {
                 load("com.dragon.read.kmp.mine.page.data.n"), load("com.dragon.read.kmp.mine.page.data.f"),
                 java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
             val idNames = mapOf("Order" to "订单", "Message" to "消息", "GameCenter" to "游戏", "FollowUpdate" to "追更")
-            shortcutsBound = audit.attempt("mine-native-shortcuts", method.toGenericString()) {
-                module.hook(method).setId("xh_mine_native_shortcuts").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        val original = chain.proceed()
-                        try {
-                            val list = original as? List<*> ?: return@Hooker original
-                            if (list.any { it == null || !baseItem.isInstance(it) }) return@Hooker original
-                            val selected = shortcuts
-                            val removed = ArrayList<String>()
-                            fun keep(item: Any?): Boolean {
-                                if (item == null || item.javaClass != model) return true
-                                val name = (id.get(item) as? Enum<*>)?.name
-                                if (name == "Appointment") return true
-                                val text = MineMenuPolicy.normalize(title.get(item) as? String)
-                                val label = idNames[name] ?: text
-                                val drop = label in selected && label in MineMenuPolicy.shortcuts.values
-                                if (drop) removed.add(label)
-                                return !drop
+            // Only accept verified presentation model types; never mutate original lists.
+            fun label(item: Any?): String? {
+                if (item == null || item.javaClass != model) return null
+                val name = (id.get(item) as? Enum<*>)?.name
+                if (name == "Appointment") return null
+                val text = MineMenuPolicy.normalize(title.get(item) as? String)
+                return idNames[name] ?: text
+            }
+            val stageSignatures = mutableMapOf<String, String>()
+            fun filterPresentation(original: Any?, stage: String): Any? {
+                val list = original as? List<*> ?: return original
+                if (list.isEmpty()) return original
+                val direct = list.all { it != null && it.javaClass == model }
+                val wrapped = list.all { it != null && baseItem.isInstance(it) }
+                if (!direct && !wrapped) return original
+                val selected = shortcuts
+                val removed = ArrayList<String>()
+                val observed = ArrayList<String>()
+                fun keep(item: Any?): Boolean {
+                    val value = label(item) ?: return true
+                    if (value in MineMenuPolicy.shortcuts.values) observed.add(value)
+                    val drop = value in selected && value in MineMenuPolicy.shortcuts.values
+                    if (drop) removed.add(value)
+                    return !drop
+                }
+                val filtered = ArrayList<Any?>()
+                if (direct) {
+                    filtered.addAll(list.filter(::keep))
+                } else {
+                    for (entry in list) {
+                        when (entry?.javaClass) {
+                            group -> {
+                                val items = groupItems.get(entry) as? List<*> ?: return original
+                                if (items.any { it == null || it.javaClass != model }) return original
+                                val kept = items.filter(::keep)
+                                if (kept.isNotEmpty()) filtered.add(if (kept.size == items.size) entry else groupConstructor.newInstance(kept))
                             }
-                            val filtered = ArrayList<Any?>()
-                            for (entry in list) {
-                                when (entry?.javaClass) {
-                                    group -> {
-                                        val items = groupItems.get(entry) as? List<*> ?: return@Hooker original
-                                        if (items.any { it == null || it.javaClass != model }) return@Hooker original
-                                        val kept = items.filter(::keep)
-                                        if (kept.isNotEmpty()) filtered.add(if (kept.size == items.size) entry else groupConstructor.newInstance(kept))
-                                    }
-                                    single -> if (keep(singleItem.get(entry))) filtered.add(entry)
-                                    else -> filtered.add(entry)
-                                }
-                            }
-                            report(false, list.size, removed)
-                            if (removed.isEmpty()) original else filtered
-                        } catch (e: Throwable) {
-                            LogUtil.warn("我的页面精简: 原生快捷入口过滤失败 " + e.javaClass.simpleName)
-                            original
+                            single -> if (keep(singleItem.get(entry))) filtered.add(entry)
+                            else -> filtered.add(entry)
                         }
-                    })
+                    }
+                }
+                if (observed.isNotEmpty()) {
+                    val signature = observed.sorted().joinToString(",") + ":" + removed.sorted().joinToString(",")
+                    synchronized(stageSignatures) {
+                        if (stageSignatures[stage] != signature) {
+                            stageSignatures[stage] = signature
+                            LogUtil.info("我的页面精简: 快捷入口阶段=$stage observed=$observed removed=$removed remaining=" +
+                                observed.filterNot { it in removed })
+                            val callers = Throwable().stackTrace.filter { !it.className.startsWith("com.yagay.xhongguo") }
+                                .take(10).joinToString(" > ") { it.className + "." + it.methodName }
+                            LogUtil.info("我的页面精简: 快捷入口调用链 $stage $callers")
+                        }
+                    }
+                }
+                if (stage == "producer") report(false, list.size, removed)
+                else if (removed.isNotEmpty()) LogUtil.incr("mineShortcutPresentationFiltered")
+                return if (removed.isEmpty()) original else filtered
+            }
+            fun installListRead(candidate: java.lang.reflect.Method, stage: String, hookId: String): Boolean =
+                audit.attempt("mine-native-shortcuts", candidate.toGenericString()) {
+                    candidate.isAccessible = true
+                    module.hook(candidate).setId(hookId).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(Hooker { chain ->
+                            val original = chain.proceed()
+                            try { filterPresentation(original, stage) }
+                            catch (e: Throwable) {
+                                LogUtil.warn("我的页面精简: 快捷入口阶段失败 $stage " + e.javaClass.simpleName)
+                                original
+                            }
+                        })
+                }
+            shortcutsBound = installListRead(method, "producer", "xh_mine_native_shortcuts")
+            // Cover consumers reading cached presentation wrappers, not just the
+            // original producer. Restrict to exact verified classes and List getters.
+            val presentationTypes = listOf(group, producer,
+                load("com.dragon.read.kmp.mine.page.data.n"), load("com.dragon.read.kmp.mine.page.data.f"))
+            for ((typeIndex, type) in presentationTypes.withIndex()) {
+                val candidates = type.declaredMethods.filter {
+                    it != method && it.parameterCount == 0 && it.returnType == List::class.java &&
+                        !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers)
+                }.sortedBy { it.toGenericString() }
+                for ((index, candidate) in candidates.withIndex()) {
+                    if (installListRead(candidate, type.name + "." + candidate.name, "xh_mine_read_${typeIndex}_$index"))
+                        LogUtil.info("我的页面精简: 快捷入口数据读取 Hook " + candidate.toGenericString())
+                }
             }
             if (shortcutsBound) LogUtil.info("我的页面精简: 原生快捷入口 Hook 已注册 MineFunctionList")
         } catch (e: Throwable) { LogUtil.warn("我的页面精简: 原生快捷入口绑定失败 " + e.javaClass.simpleName) }

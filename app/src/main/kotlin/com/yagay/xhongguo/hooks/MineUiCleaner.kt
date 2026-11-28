@@ -388,6 +388,21 @@ internal object MineUiCleaner {
                 lastScanEvidenceAt = now
                 val known = labels.map { normalized(it.text) }.filter { it in policy.shortcuts.values || it in policy.drawer.values || it in policy.protectedDrawer }.distinct()
                 LogUtil.info("我的页面精简: View扫描 roots=${valid.size} known=$known nativeDrawer=${NativeMineMenu.drawerBound} nativeShortcuts=${NativeMineMenu.shortcutsBound}")
+                if (shortcutSelection.isNotEmpty() && known.none { it in policy.shortcuts.values }) {
+                    val queue = java.util.ArrayDeque<View>()
+                    queue.add(decor)
+                    val hosts = ArrayList<String>()
+                    var count = 0
+                    while (queue.isNotEmpty() && count++ < 1800 && hosts.size < 12) {
+                        val node = queue.removeFirst()
+                        if (!node.isShown) continue
+                        if (node.javaClass.name.contains("compose", ignoreCase = true)) {
+                            if (node.javaClass.name !in hosts) hosts.add(node.javaClass.name)
+                        }
+                        if (node is ViewGroup) for (i in 0 until node.childCount) queue.add(node.getChildAt(i))
+                    }
+                    LogUtil.info("我的页面精简: 快捷入口渲染宿主 compose=$hosts; 普通TextView未确认")
+                }
             }
             if (shortcutSelection.isNotEmpty() || hideAds) cleanShortcuts(decor, labels)
             if (drawerSelection.isNotEmpty()) {
