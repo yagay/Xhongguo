@@ -14,7 +14,10 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
-import android.widget.TextView
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.InsetDrawable
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import com.yagay.xhongguo.LogUtil
@@ -42,7 +45,7 @@ internal object InAppMiniPlayer {
         var display: Activity? = null,
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
         var returnRequested: Boolean = false,
-        var controls: List<View> = emptyList(), var playButton: TextView? = null,
+        var controls: List<View> = emptyList(), var playButton: MiniIconButton? = null,
         var controlsGeneration: Int = 0, val actions: DisplayActions? = null
     )
     @Volatile private var session: Session? = null
@@ -425,19 +428,88 @@ internal object InAppMiniPlayer {
             s.display = null
         }
     }
-    private fun button(a: Activity, label: String, description: String): TextView = TextView(a).apply {
-        text = label; textSize = 18f; setTextColor(Color.WHITE)
-        gravity = Gravity.CENTER; contentDescription = description
-        background = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x33ffffff),
-            shape(Color.argb(200, 16, 17, 19), dp(a, 24f).toFloat()),
-            shape(Color.WHITE, dp(a, 24f).toFloat()))
-        isClickable = true; isFocusable = true
+    private enum class MiniGlyph { EXPAND, CLOSE, PLAY, PAUSE }
+
+    /** Density-independent vector controls: full touch area, compact optical
+     * circle, consistent rounded strokes. No font-dependent symbol glyphs. */
+    private class MiniIconButton(a: Activity, initial: MiniGlyph, description: String,
+                                 primary: Boolean = false) : View(a) {
+        var glyph = initial
+            set(value) {
+                if (field == value) return
+                field = value
+                invalidate()
+            }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            strokeWidth = 2.0f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val path = Path()
+        private val glyphSize = dp(a, if (primary) 22f else 17f).toFloat()
+        init {
+            contentDescription = description
+            isClickable = true
+            isFocusable = true
+            val radius = dp(a, 24f).toFloat()
+            val bubble = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (primary) 0xA6191C22.toInt() else 0x88191C22.toInt())
+                setStroke(dp(a, 0.5f).coerceAtLeast(1), 0x24FFFFFF)
+            }
+            val mask = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                cornerRadius = radius
+            }
+            val ripple = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x44FFFFFF), bubble, mask)
+            // Preserve 40/48dp touch targets while the visible discs are 28/36dp.
+            background = InsetDrawable(ripple, dp(a, 6f))
+        }
+        override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val save = canvas.save()
+            canvas.translate((width - glyphSize) / 2f, (height - glyphSize) / 2f)
+            canvas.scale(glyphSize / 24f, glyphSize / 24f)
+            paint.style = Paint.Style.STROKE
+            path.reset()
+            when (glyph) {
+                MiniGlyph.EXPAND -> {
+                    path.moveTo(14f, 4f); path.lineTo(20f, 4f); path.lineTo(20f, 10f)
+                    path.moveTo(20f, 4f); path.lineTo(13f, 11f)
+                    path.moveTo(10f, 20f); path.lineTo(4f, 20f); path.lineTo(4f, 14f)
+                    path.moveTo(4f, 20f); path.lineTo(11f, 13f)
+                    canvas.drawPath(path, paint)
+                }
+                MiniGlyph.CLOSE -> {
+                    canvas.drawLine(6f, 6f, 18f, 18f, paint)
+                    canvas.drawLine(18f, 6f, 6f, 18f, paint)
+                }
+                MiniGlyph.PLAY -> {
+                    paint.style = Paint.Style.FILL
+                    path.moveTo(8f, 5f); path.lineTo(20f, 12f); path.lineTo(8f, 19f)
+                    path.close()
+                    canvas.drawPath(path, paint)
+                }
+                MiniGlyph.PAUSE -> {
+                    paint.style = Paint.Style.FILL
+                    canvas.drawRoundRect(6f, 5f, 10f, 19f, 1.3f, 1.3f, paint)
+                    canvas.drawRoundRect(14f, 5f, 18f, 19f, 1.3f, 1.3f, paint)
+                }
+            }
+            canvas.restoreToCount(save)
+        }
     }
+    private fun button(a: Activity, glyph: MiniGlyph, description: String,
+                       primary: Boolean = false): MiniIconButton =
+        MiniIconButton(a, glyph, description, primary)
     private fun updatePlayButton(s: Session) {
         if (session !== s) return
         val playing = s.actions?.playing?.invoke() ?: if (s.transferred) NativeSeriesMiniBridge.playing() else isPlaying(s.engine) == true
-        s.playButton?.text = if (playing) "Ⅱ" else "▶"
+        s.playButton?.glyph = if (playing) MiniGlyph.PAUSE else MiniGlyph.PLAY
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
     private fun showControls(s: Session, visible: Boolean) {
@@ -457,13 +529,17 @@ internal object InAppMiniPlayer {
         val overlay = s.overlay
         val gesture = View(a).apply { isClickable = true; contentDescription = "点击显示控制，拖动小窗" }
         overlay.addView(gesture, FrameLayout.LayoutParams(-1, -1))
-        val expand = button(a, "⤢", "返回播放页")
-        val close = button(a, "×", if (s.transferred && displayEnabled) "关闭小窗，继续音频" else "关闭并暂停")
-        val play = button(a, "Ⅱ", "暂停")
+        val expand = button(a, MiniGlyph.EXPAND, "返回播放页")
+        val close = button(a, MiniGlyph.CLOSE, if (s.transferred && displayEnabled) "关闭小窗，继续音频" else "关闭并暂停")
+        val play = button(a, MiniGlyph.PAUSE, "暂停", primary = true)
         s.playButton = play
         val size = dp(a, 40f)
-        overlay.addView(expand, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.LEFT))
-        overlay.addView(close, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.RIGHT))
+        overlay.addView(expand, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.LEFT).apply {
+            topMargin = dp(a, 2f); leftMargin = dp(a, 2f)
+        })
+        overlay.addView(close, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.RIGHT).apply {
+            topMargin = dp(a, 2f); rightMargin = dp(a, 2f)
+        })
         overlay.addView(play, FrameLayout.LayoutParams(dp(a, 48f), dp(a, 48f), Gravity.CENTER))
         s.controls = listOf(expand, close, play)
         s.controls.forEach { it.visibility = View.GONE }
