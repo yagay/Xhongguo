@@ -7,7 +7,7 @@ import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Exact APK contracts: gate ad-specific eligibility or display, never fake reward/entitlement. */
 internal object NativeAdCleaner {
-    fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, enabled: () -> Boolean) {
+    fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, verified74232: Boolean, enabled: () -> Boolean) {
         fun bind(owner: String, name: String, params: List<String>, result: Class<*>, id: String, block: Any?) {
             try {
                 val c = Class.forName(owner, false, loader)
@@ -31,6 +31,34 @@ internal object NativeAdCleaner {
         bind(pause, "canShowPauseAd", listOf("iq4.i"), bool, "adPauseEligibilityBlocked", false)
         bind(pause, "enablePauseAd", emptyList(), bool, "adPauseEnabledBlocked", false)
         bind(pause, "enableCoinBox", emptyList(), bool, "adCoinBoxBlocked", false)
+        // The current APK requestAd calls v53.b.a() and exits on the native
+        // disablePlayletAd branch. Preserve the host request/callback path.
+        if (verified74232) {
+        bind("v53.b", "a", emptyList(), bool, "adPauseRequestGateBlocked", false)
+        bind(pause, "onPauseAdShow", listOf("iq4.i", "f83.a"), Void.TYPE, "adPauseShowBlocked", null)
+        val endLayer = "com.dragon.read.pages.video.layers.advideoendlayer.AdVideoEndLayer"
+        val iconLayer = "com.dragon.read.pages.video.layers.adiconlayer.AdIconLayer"
+        bind(endLayer, "F", emptyList(), Void.TYPE, "adEndPresentationBlocked", null)
+        bind(iconLayer, "handleVideoEvent", listOf("hb8.l"), bool, "adIconEventBlocked", false)
+        try {
+            val c = Class.forName(endLayer, false, loader)
+            val event = Class.forName("hb8.l", false, loader)
+            val getType = event.getMethod("getType")
+            val m = c.getDeclaredMethod("handleVideoEvent", event)
+            require(getType.returnType == Integer.TYPE && m.returnType == bool)
+            audit.attempt("adEndEventBlocked", m.toGenericString()) {
+                module.hook(m).setId("xh_ad_end_event").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        val isAdEnd = enabled() && runCatching { getType.invoke(chain.getArg(0)) == 102 }.getOrDefault(false)
+                        if (isAdEnd) {
+                            LogUtil.incr("adEndEventBlocked")
+                            false
+                        } else chain.proceed()
+                    })
+            }
+        } catch (e: Throwable) { LogUtil.warn("广告清理: 片尾事件未绑定 " + e.javaClass.simpleName) }
+        }
+
         bind(motion, "canShowMotionComicPatchAd", listOf("iq4.i"), bool, "adMotionEligibilityBlocked", false)
         bind(motion, "enableMotionComicPatchAd", emptyList(), bool, "adMotionEnabledBlocked", false)
         bind(story, "canInsertInCurrentScene", listOf("iq4.i"), bool, "adStoryEligibilityBlocked", false)
@@ -59,9 +87,8 @@ internal object NativeAdCleaner {
                 val c = Class.forName(owner, false, loader)
                 val field = c.getDeclaredField(fieldName).apply { isAccessible = true }
                 require(android.view.View::class.java.isAssignableFrom(field.type))
-                val event = Class.forName("hb8.l", false, loader)
                 for (m in listOf(c.getDeclaredMethod("onCreateView", android.content.Context::class.java,
-                        android.view.LayoutInflater::class.java), c.getDeclaredMethod("handleVideoEvent", event))) {
+                        android.view.LayoutInflater::class.java))) {
                     audit.attempt(id, m.toGenericString()) {
                         module.hook(m).setId("xh_${id}_${m.name}").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                             .intercept(Hooker { chain ->

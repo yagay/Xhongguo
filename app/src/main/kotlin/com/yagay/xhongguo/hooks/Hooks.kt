@@ -6602,7 +6602,7 @@ object Hooks {
             LogUtil.warn("  暂停广告入口 ${gNames.pauseAdEntryClass}.${gNames.pauseAdEntryMethod} 未找到: $e")
         }
 
-        NativeAdCleaner.install(module, classLoader, bindingAudit) { gMasterOn && gAdOn }
+        NativeAdCleaner.install(module, classLoader, bindingAudit, pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32") { gMasterOn && gAdOn }
 
         // Retired VIP overrides: legacy preference keys are retained for backups only.
 

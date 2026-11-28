@@ -132,6 +132,23 @@
     ],
     "Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/ui/MorePanelScreenKt$a;": [
       "<init>(Lcom/dragon/read/component/shortvideo/ssbiz/panel/more/state/MorePanelPresentation;Landroidx/compose/ui/Modifier;ZLha5/l;JZZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;JLandroidx/compose/ui/graphics/g1;Lkotlin/jvm/functions/Function1;)V"
+    ],
+    "Lcom/dragon/read/ad/onestop/seriespause/impl/SeriesPauseAdImpl;": [
+      "requestAd(Liq4/i;Lf83/a;)V",
+      "onPauseAdShow(Liq4/i;Lf83/a;)V"
+    ],
+    "Lcom/dragon/read/pages/video/layers/advideoendlayer/AdVideoEndLayer;": [
+      "F()V",
+      "handleVideoEvent(Lhb8/l;)Z"
+    ],
+    "Lcom/dragon/read/pages/video/layers/adiconlayer/AdIconLayer;": [
+      "handleVideoEvent(Lhb8/l;)Z"
+    ],
+    "Lv53/b;": [
+      "a()Z"
+    ],
+    "Lhb8/l;": [
+      "getType()I"
     ]
   },
   "fields": {
