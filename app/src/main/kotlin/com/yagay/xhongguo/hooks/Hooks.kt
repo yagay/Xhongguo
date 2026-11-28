@@ -68,7 +68,9 @@ object Hooks {
     private var gMiniPlayerOn = false
     private var gSystemMediaOn = false
     private var gPlayerOn = false
-    private var gAdOn = false
+    @Volatile private var gAdOn = false
+    private fun adEnabled(category: com.yagay.xhongguo.AdCleanupPolicy.Category): Boolean =
+        AdCleanupSettings.enabled(gMasterOn, gAdOn, category)
     private var gMineShortcutsOff = true
     private var gNextMineUiScanAt = 0L
     private var gRefreshOff = false
@@ -313,14 +315,15 @@ object Hooks {
         gPlayerOn = prefs.getBoolean("player_bar", false)
         // Dedicated default-on cleanup for the requested build. Keep the old
         // ad_block provider key for compatibility, but use one new UI toggle.
-        gAdOn = prefs.getBoolean("hide_all_ads", true)
+        gAdOn = prefs.getBoolean(com.yagay.xhongguo.AdCleanupPolicy.MASTER, true)
+        AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key, default -> prefs.getBoolean(key, default) })
         gMineShortcutsOff = prefs.getBoolean("hide_mine_shortcuts", true)
         val shortcutSelection = if (gMasterOn && gMineShortcutsOff)
             com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
         val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
             com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
         NativeMineMenu.configure(shortcutSelection, drawerSelection, ctx.applicationContext)
-        MineUiCleaner.configure(shortcutSelection, drawerSelection, gMasterOn && gAdOn)
+        MineUiCleaner.configure(shortcutSelection, drawerSelection, adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
         gRefreshOff = prefs.getBoolean("pull_refresh", false)
         gTopZoneOn = prefs.getBoolean("top_zone", false)
         gNavBarOff = prefs.getBoolean("nav_bar_off", false)
@@ -5999,10 +6002,10 @@ object Hooks {
             LogUtil.info("  ✓ 下载数量限制对象 Hook xh5.f")
         } catch (_: Throwable) {}
 
-        try { val c = Class.forName("com.dragon.read.component.biz.impl.BsGoldBoxServiceImpl", false, classLoader); ham(c, "tryAttach", "gb") { chain -> if (gMasterOn && gAdOn) null else chain.proceed() }; LogUtil.info("  ✓ goldBox") } catch (e: Exception) { LogUtil.warn("  BsGoldBoxServiceImpl 未找到") }
-        try { val c = Class.forName("com.bytedance.ug.sdk.novel.pendant.PlanPendantServiceImpl", false, classLoader); ham(c, "triggerEvent", "pd") { chain -> if (gMasterOn && gAdOn) null else chain.proceed() }; LogUtil.info("  ✓ pendant") } catch (e: Exception) { LogUtil.warn("  PlanPendantServiceImpl 未找到") }
+        try { val c = Class.forName("com.dragon.read.component.biz.impl.BsGoldBoxServiceImpl", false, classLoader); ham(c, "tryAttach", "gb") { chain -> if (adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.COIN)) { AdRuntimeEvidence.record("adGoldBoxBlocked"); null } else chain.proceed() }; LogUtil.info("  ✓ goldBox") } catch (e: Exception) { LogUtil.warn("  BsGoldBoxServiceImpl 未找到") }
+        try { val c = Class.forName("com.bytedance.ug.sdk.novel.pendant.PlanPendantServiceImpl", false, classLoader); ham(c, "triggerEvent", "pd") { chain -> if (adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.PENDANT)) { AdRuntimeEvidence.record("adPendantBlocked"); null } else chain.proceed() }; LogUtil.info("  ✓ pendant") } catch (e: Exception) { LogUtil.warn("  PlanPendantServiceImpl 未找到") }
 
-        try { var rc: Class<*>? = null; try { rc = Class.forName("com.dragon.read.component.biz.impl.bookmall.holder.video.VideoRedPacketHolder", false, classLoader) } catch (_: Exception) {}; if (rc != null) { hac(rc, "rp") { chain -> if (!gMasterOn || !gAdOn) chain.proceed() else { val r = chain.proceed(); try { val iv = chain.thisObject.javaClass.getField("itemView").get(chain.thisObject) as? View; iv?.visibility = View.GONE; iv?.layoutParams = ViewGroup.LayoutParams(0, 0) } catch (_: Exception) {}; r } }; LogUtil.info("  ✓ redPack") } } catch (e: Exception) { LogUtil.warn("redPack: $e") }
+        try { var rc: Class<*>? = null; try { rc = Class.forName("com.dragon.read.component.biz.impl.bookmall.holder.video.VideoRedPacketHolder", false, classLoader) } catch (_: Exception) {}; if (rc != null) { hac(rc, "rp") { chain -> if (!adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.RED_PACKET)) chain.proceed() else { val r = chain.proceed(); try { val iv = chain.thisObject.javaClass.getField("itemView").get(chain.thisObject) as? View; if (iv?.visibility == View.VISIBLE) AdRuntimeEvidence.record("adRedPacketHidden"); iv?.visibility = View.GONE; iv?.layoutParams = ViewGroup.LayoutParams(0, 0) } catch (_: Exception) {}; r } }; LogUtil.info("  ✓ redPack") } } catch (e: Exception) { LogUtil.warn("redPack: $e") }
 
         if (gNames.shortHolder.isNotBlank() &&
             gNames.shortLandscapeMethod.isNotBlank()) try {
@@ -6596,13 +6599,13 @@ object Hooks {
         if (gNames.pauseAdEntryClass.isNotBlank() &&
             gNames.pauseAdEntryMethod.isNotBlank()) try {
             val c = Class.forName(gNames.pauseAdEntryClass, false, classLoader)
-            ham(c, gNames.pauseAdEntryMethod, "pauseAdEntry") { chain -> if (gMasterOn && gAdOn) null else chain.proceed() }
+            ham(c, gNames.pauseAdEntryMethod, "pauseAdEntry") { chain -> if (adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.PAUSE)) { AdRuntimeEvidence.record("adLegacyPauseBlocked"); null } else chain.proceed() }
             LogUtil.info("  ✓ 暂停广告入口 ${gNames.pauseAdEntryClass}.${gNames.pauseAdEntryMethod}")
         } catch (e: Exception) {
             LogUtil.warn("  暂停广告入口 ${gNames.pauseAdEntryClass}.${gNames.pauseAdEntryMethod} 未找到: $e")
         }
 
-        NativeAdCleaner.install(module, classLoader, bindingAudit, pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32") { gMasterOn && gAdOn }
+        NativeAdCleaner.install(module, classLoader, bindingAudit, pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32") { category -> adEnabled(category) }
 
         // Retired VIP overrides: legacy preference keys are retained for backups only.
 

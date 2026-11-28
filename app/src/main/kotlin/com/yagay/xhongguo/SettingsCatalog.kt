@@ -18,6 +18,7 @@ internal object SettingsCatalog {
         Page.DISPLAY, Page.CONTENT, Page.MODULE, Page.ADVANCED, Page.TOOLS)
 
     fun page(key: String): Page = when (key) {
+        in AdCleanupPolicy.keys -> Page.CONTENT
         VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys -> Page.CONTENT
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
@@ -46,6 +47,7 @@ internal object SettingsCatalog {
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "auto_hide_unsupported")
     fun definition(key: String): Definition {
         val parents = when (key) {
+            in AdCleanupPolicy.keys -> listOf(AdCleanupPolicy.MASTER)
             in VideoMenuPolicy.keys -> listOf(VideoMenuPolicy.MASTER)
             in MineMenuPolicy.shortcuts -> listOf("hide_mine_shortcuts")
             in MineMenuPolicy.drawer -> listOf("hide_mine_drawer")
@@ -57,8 +59,8 @@ internal object SettingsCatalog {
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
         }
-        return Definition(key, page(key), rank(key), (key in defaultOn || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
-            (key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null))
+        return Definition(key, page(key), rank(key), (key in defaultOn || key in AdCleanupPolicy.keys || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
+            (key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null || key == AdCleanupPolicy.MASTER || key in AdCleanupPolicy.keys))
     }
 
     fun otherMode(key: String): String? = when (key) {
