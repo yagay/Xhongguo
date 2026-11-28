@@ -40,7 +40,7 @@ internal object NativeSeriesMiniBridge {
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null),
         var hiddenHost: FrameLayout? = null, var visibleHost: FrameLayout? = null,
         var hiddenSnapshot: NativeVideoHostBridge.Snapshot? = null,
-        var dismissed: Boolean = false, var mountEpoch: Long = 0L)
+        var dismissed: Boolean = false, val mountEpoch: PresentationEpoch = PresentationEpoch())
     private var contract: Contract? = null
     private var exit: Exit? = null
     private var phScope: Any? = null
@@ -61,7 +61,7 @@ internal object NativeSeriesMiniBridge {
     fun hideDisplay(reason: String): Boolean {
         val a = active ?: return true
         val c = contract ?: return false
-        ++a.mountEpoch
+        a.mountEpoch.next()
         val host = a.visibleHost ?: return true
         val hidden = a.hiddenHost
         var restored = false
@@ -439,9 +439,9 @@ internal object NativeSeriesMiniBridge {
     }
 
     private fun scheduleMount(a: Active, attempt: Int) {
-        val ticket = ++a.mountEpoch
+        val ticket = a.mountEpoch.next()
         main.postDelayed({
-            if (active !== a || a.returning || a.dismissed || ticket != a.mountEpoch ||
+            if (active !== a || a.returning || a.dismissed || !a.mountEpoch.valid(ticket) ||
                 !InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground()) return@postDelayed
             val c = contract ?: return@postDelayed
@@ -489,22 +489,15 @@ internal object NativeSeriesMiniBridge {
                     else if (attempt < 4) scheduleMount(a,attempt+1) else close("host-bind-failed")
                 } else {
                     val expected = actual
-                    main.postDelayed({
-                        if (active === a && a.engine === expected && a.display.get() === activity) {
-                            val holder = NativeMetadataAccess.call(a.wrapper,"getSurfaceHolder")
-                            val available = NativeMetadataAccess.call(holder,"isSurfaceAvailable")
-                            log("宿主检测 surfaceAvailable=$available state=" + NativePlaybackSession.state(expected))
+                    val targetHost = a.visibleHost
+                    if (targetHost != null) NativeVideoHostBridge.verify(a.wrapper,expected,targetHost,"manager-mini",
+                        { active === a && a.engine === expected && a.display.get() === activity &&
+                            a.mountEpoch.valid(ticket) && a.visibleHost === targetHost && !a.returning },
+                        { ready ->
                             InAppMiniPlayer.describeTransferred(expected,"manager-host-check")
-                            if (a.audioOnly && available == false) main.postDelayed({
-                                if (active === a && a.engine === expected && a.mountEpoch == ticket &&
-                                    a.visibleHost != null && NativeMetadataAccess.call(
-                                        NativeMetadataAccess.call(a.wrapper,"getSurfaceHolder"),"isSurfaceAvailable") == false) {
-                                    a.dismissed = true
-                                    hideDisplay("surface-unavailable")
-                                }
-                            },950L)
-                        }
-                    },450L)
+                            if (!ready) { a.dismissed = true; hideDisplay("surface-unavailable") }
+                        })
+
                 }
             }
         },if (attempt == 0) 0L else 250L * attempt)

@@ -639,7 +639,8 @@ internal object AudioFocusCoordinator {
     // A lifecycle, focus callback or coordinator pause must not discard a resume ticket.
     fun observeNativePauseIntent(engine: Any?, activity: Activity?) {
         if (!enabled || activity?.hasWindowFocus() != true ||
-            PlaybackTransport.current() !== engine || internalTransport.get() == true) return
+            PlaybackTransport.current() !== engine || internalTransport.get() == true ||
+            PlaybackTransport.inProgress()) return
         val stack = Thread.currentThread().stackTrace
         if (stack.any { it.methodName in setOf("onAudioFocusChange", "onPause", "onStop",
             "onCompletion", "onError", "onHiddenChanged") }) return

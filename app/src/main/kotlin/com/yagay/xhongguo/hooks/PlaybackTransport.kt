@@ -8,8 +8,8 @@ internal object PlaybackTransport {
     enum class Reason { MINI, MEDIA, INTERRUPTION, RECOVERY }
     private val executing = ThreadLocal<Boolean>()
     fun inProgress() = executing.get() == true
-    fun current(): Any? = NativePlaybackSession.engine()
-        ?: NativeSeriesMiniBridge.managerEngine()
+    fun current(): Any? = NativeSeriesMiniBridge.managerEngine()
+        ?: NativePlaybackSession.engine()
         ?: SystemMediaBridge.legacyTransportCandidate()?.takeIf { NativePlaybackSession.isEngine(it) }
     fun user(engine:Any,play:Boolean,reason:Reason):Boolean {
         if (current() !== engine) return false

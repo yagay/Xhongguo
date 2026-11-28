@@ -6069,16 +6069,7 @@ object Hooks {
             LogUtil.info("  ✓ onResume")
             module.hook(c.getDeclaredMethod("onPause")).setId("op").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                 val a = chain.thisObject as? Activity
-                InAppPlaybackContinuity.beforeActivityPause(a)
-                PlaybackCoordinator.onActivityPaused(a)
-                // Probe before native onPause can detach the video engine.
-                try { SystemMediaBridge.onActivityPaused(a) } catch (e: Throwable) {
-                    LogUtil.warn("系统媒体: Activity.onPause 诊断失败: " + e.message)
-                }
-                try { BackgroundSeriesTransitionGuard.onActivityPaused(a) }
-                catch (e: Throwable) {
-                    LogUtil.warn("后台切集守护: onPause 诊断失败 " + e.message)
-                }
+                PlaybackEventHub.pausing(a)
                 if (gCurrentActivity === a) stopPeriodicScan()
                 val result = chain.proceed()
                 mainHandler.postDelayed({
@@ -6095,18 +6086,9 @@ object Hooks {
                     .setId("xhSystemMediaActivityStop")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
-                        try {
-                            SystemMediaBridge.onActivityStopped(chain.thisObject as? Activity)
-                        } catch (e: Throwable) {
-                            LogUtil.warn("系统媒体: Activity.onStop 诊断失败: " + e.message)
-                        }
+                        PlaybackEventHub.stopping(chain.thisObject as? Activity)
                         val result = chain.proceed()
-                        try {
-                            BackgroundSeriesTransitionGuard.onActivityStopped(
-                                chain.thisObject as? Activity)
-                        } catch (e: Throwable) {
-                            LogUtil.warn("后台切集守护: onStop 诊断失败 " + e.message)
-                        }
+                        PlaybackEventHub.stopped(chain.thisObject as? Activity)
                         result
                     })
                 LogUtil.info("  ✓ system media Activity.onStop observer")
@@ -6120,9 +6102,7 @@ object Hooks {
                     .intercept(Hooker { chain ->
                         try {
                             val activity = chain.thisObject as? Activity
-                            InAppPlaybackContinuity.onUserLeave(activity)
-                            BackgroundSeriesTransitionGuard.onUserLeaveHint(activity)
-                            SystemMediaBridge.onUserLeave(activity)
+                            PlaybackEventHub.userLeave(activity)
                         } catch (e: Throwable) {
                             LogUtil.warn("系统媒体后台离开检测异常: " + e.message)
                         }
@@ -6138,11 +6118,7 @@ object Hooks {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
-                            NativeSeriesMiniBridge.onDestroyed(activity)
-                            InAppMiniPlayer.onActivityClosed(activity)
-                            SystemMediaBridge.onActivityDestroyed(activity)
-                            InAppPlaybackContinuity.onDestroyed(activity)
-                            NativePlaybackSession.onDestroyed(activity)
+                            PlaybackEventHub.destroyed(activity)
                         }
                         chain.proceed()
                     })

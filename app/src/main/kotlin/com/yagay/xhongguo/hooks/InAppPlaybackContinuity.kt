@@ -74,13 +74,7 @@ internal object InAppPlaybackContinuity {
         }
     }
     private fun knownSeriesId(owner: Activity?, engine: Any): String? {
-        val cached = FullSeriesMediaInfo.observedForEngine(engine).seriesId
-        if (!cached.isNullOrBlank()) return cached
-        return when (NativeBusinessResolver.page(owner,engine)) {
-            NativeBusinessResolver.Page.FEED -> HomeFeedMediaInfo.read(owner,engine).seriesId
-            NativeBusinessResolver.Page.SERIES -> FullSeriesMediaInfo.read(owner,engine).seriesId
-            else -> null
-        }
+        return MediaMetadataRepository.seriesId(owner,engine)
     }
 
     /** Independent of optional visibility hooks. No static singleton reads. */

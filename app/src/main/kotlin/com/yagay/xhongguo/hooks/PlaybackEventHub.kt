@@ -27,4 +27,28 @@ internal object PlaybackEventHub {
             NativeSeriesMiniBridge.onResumed(a)
         }
     }
+    fun pausing(a:Activity?) {
+        FeatureFaultGuard.run("lifecycle-continuity-pause") { InAppPlaybackContinuity.beforeActivityPause(a) }
+        FeatureFaultGuard.run("lifecycle-process-pause") { PlaybackCoordinator.onActivityPaused(a) }
+        FeatureFaultGuard.run("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(a) }
+        FeatureFaultGuard.run("lifecycle-background-pause") { BackgroundSeriesTransitionGuard.onActivityPaused(a) }
+    }
+    fun stopping(a:Activity?) {
+        FeatureFaultGuard.run("lifecycle-media-stop") { SystemMediaBridge.onActivityStopped(a) }
+    }
+    fun stopped(a:Activity?) {
+        FeatureFaultGuard.run("lifecycle-background-stop") { BackgroundSeriesTransitionGuard.onActivityStopped(a) }
+    }
+    fun userLeave(a:Activity?) {
+        FeatureFaultGuard.run("lifecycle-continuity-leave") { InAppPlaybackContinuity.onUserLeave(a) }
+        FeatureFaultGuard.run("lifecycle-background-leave") { BackgroundSeriesTransitionGuard.onUserLeaveHint(a) }
+        FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
+    }
+    fun destroyed(a:Activity) {
+        FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }
+        FeatureFaultGuard.run("lifecycle-continuity-destroy") { InAppPlaybackContinuity.onDestroyed(a) }
+        FeatureFaultGuard.run("lifecycle-overlay-destroy") { InAppMiniPlayer.onActivityClosed(a) }
+        FeatureFaultGuard.run("lifecycle-media-destroy") { SystemMediaBridge.onActivityDestroyed(a) }
+        FeatureFaultGuard.run("lifecycle-session-destroy") { NativePlaybackSession.onDestroyed(a) }
+    }
 }

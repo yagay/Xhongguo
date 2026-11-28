@@ -21,7 +21,7 @@ internal object PageMiniPresentation {
     private var contract: Contract? = null
     private var lease: Lease? = null
     private var dismissedGeneration = -1L
-    private var epoch = 0L
+    private val mountTicket = PresentationEpoch()
     private var pendingOwner = java.lang.ref.WeakReference<Activity>(null)
     private var dismissedOwner = java.lang.ref.WeakReference<Activity>(null)
     private var returningOwner = java.lang.ref.WeakReference<Activity>(null)
@@ -34,7 +34,7 @@ internal object PageMiniPresentation {
         }
     }
     private fun invalidatePending() {
-        ++epoch
+        mountTicket.invalidate()
         pendingOwner.clear()
     }
     fun hasPresentation(owner: Activity): Boolean =
@@ -84,11 +84,11 @@ internal object PageMiniPresentation {
         if (!InAppMiniPlayer.displayEnabled || contract == null ||
             NativePlaybackSession.generation() == dismissedGeneration ||
             returningOwner.get() === owner || lease?.returning == true) return
-        val ticket = ++epoch
+        val ticket = mountTicket.next()
         pendingOwner = java.lang.ref.WeakReference(owner)
         val gen = NativePlaybackSession.generation()
         main.postDelayed({
-            if (ticket != epoch) return@postDelayed
+            if (!mountTicket.valid(ticket)) return@postDelayed
             pendingOwner.clear()
             if (!InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground() || !current() ||

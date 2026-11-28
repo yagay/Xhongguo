@@ -388,22 +388,6 @@ internal object SystemMediaBridge {
      * getVideoID() or exact engine identity. Unlike UI text heuristics, this
      * cannot accidentally read a recommendation for another video.
      */
-    private fun selectEpisodeLabel(fullSeries: String?, other: String?): String? {
-        if (fullSeries == null) return other
-        val hasCurrent = fullSeries.trim().startsWith("第") ||
-            fullSeries.trim().startsWith("EP", ignoreCase = true)
-        if (hasCurrent) return fullSeries
-        // A verified total ("全80集") must not obscure an exact episode
-        // found on the same active player via its UI or PlayEntity.
-        val alternative = other?.trim()
-        if (alternative != null && (alternative.startsWith("第") ||
-                alternative.startsWith("EP", ignoreCase = true))) {
-            return if (fullSeries.startsWith("全") &&
-                !alternative.contains("全")) alternative + " · " + fullSeries
-                else alternative
-        }
-        return fullSeries
-    }
 
     /**
      * A single metadata resolution pipeline serves home feed and full-series.
@@ -414,28 +398,16 @@ internal object SystemMediaBridge {
     private fun resolveCurrentMedia(
         activity: Activity?, engine: Any, reason: String, includeUi: Boolean
     ): FullSeriesMediaInfo.Info {
-        val isFullSeries = NativeBusinessResolver.page(activity, engine) ==
-            NativeBusinessResolver.Page.SERIES
-        val full = if (isFullSeries) FullSeriesMediaInfo.read(activity, engine)
-            else FullSeriesMediaInfo.Info()
-        val home = if (!isFullSeries) HomeFeedMediaInfo.read(activity, engine)
-            else FullSeriesMediaInfo.Info()
-        val observed = FullSeriesMediaInfo.observedForEngine(engine)
-        val play = NativePlayEntityInfo.readForEngine(engine,
-            videoContext.get(), controller.get(), layer.get())
-        val ui = if (includeUi && activity?.hasWindowFocus() == true)
-            NativeMediaInfo.read(activity) else NativeMediaInfo.Info()
-        val title = if (isFullSeries)
-            full.title ?: observed.title ?: ui.title ?: play.title
-        else home.title ?: observed.title ?: play.title ?: ui.title
-        val episode = selectEpisodeLabel(full.episode ?: home.episode ?: observed.episode,
-            play.episode ?: ui.episode)
-        // Only true native series posters: never use a playing frame still or
-        // the video Surface as Android MediaMetadata art.
-        val artworkUrl = full.artworkUrl ?: home.artworkUrl ?:
-            observed.artworkUrl ?: play.artworkUrl
-        val resolvedSeriesId = full.seriesId ?: home.seriesId ?:
-            observed.seriesId
+        val resolved = MediaMetadataRepository.read(activity,engine,includeUi,
+            videoContext.get(),controller.get(),layer.get())
+        val isFullSeries = resolved.series
+        val full = resolved.full
+        val home = resolved.home
+        val observed = resolved.observed
+        val title = resolved.title
+        val episode = resolved.episode
+        val artworkUrl = resolved.artwork
+        val resolvedSeriesId = resolved.seriesId
         val identityChanged = resolvedSeriesId != null && currentSeriesIdentity != null &&
             resolvedSeriesId != currentSeriesIdentity
         if (identityChanged) {
@@ -465,16 +437,7 @@ internal object SystemMediaBridge {
             episodeTitle = episode
             changed = true
         }
-        val source = when {
-            full.title != null || full.episode != null ||
-                full.artworkUrl != null -> full.source
-            home.title != null || home.artworkUrl != null -> home.source
-            observed.title != null || observed.artworkUrl != null ->
-                observed.source
-            play.title != null || play.episode != null ||
-                play.artworkUrl != null -> play.source
-            else -> ui.source
-        }
+        val source = resolved.source
         val identity = (activity?.javaClass?.simpleName ?: "?") + "|" +
             (title ?: "") + "|" + (episode ?: "")
         if (includeUi && (identity != lastVisibleInfoIdentity ||
@@ -1294,8 +1257,8 @@ internal object SystemMediaBridge {
     internal fun userTransportActive(): Boolean = userCommandInProgress
 
     internal fun audioFocusEngine(): Any? = PlaybackTransport.current()
-    // Compatibility fallback is only usable on non-universal targets. Do
-    // not let a stale discovery reference supersede a confirmed session.
+    // Compatibility discovery fallback, only consulted if neither the
+    // verified manager nor confirmed session supplies an engine.
     internal fun legacyTransportCandidate(): Any? =
         videoEngine.get()
 
