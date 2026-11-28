@@ -48,7 +48,7 @@ internal object RuntimeCapabilities {
         all["hide_mine_shortcuts"] = evidence(if (nativeShortcuts > 0) ready else partial, "原生快捷入口列表 Hook=$nativeShortcuts；界面兜底=$viewHooks")
         val vipHooks = listOf("vipIsVip", "vipAny", "vipRead", "vipSeries", "vipSubType", "vipNoAd", "vipNoAdS", "nsVip", "comicVip", "nvVip", "nvSpec", "nvCenter").sumOf(audit::count)
         all["vip_unlock"] = evidence(if (vipHooks > 0) partial else unknown, "main 历史接口 Hook=$vipHooks；实际客户端效果待验证")
-        all["hide_all_ads"] = evidence(partial, "广告相关 Hook=$adHooks；Feed=$feedHooks/4；直播=$liveHooks/3；注册不等于实际拦截")
+        all["hide_all_ads"] = evidence(partial, "广告相关 Hook=$adHooks；Feed=$feedHooks/4；直播=$liveHooks/4；注册不等于实际拦截")
         all["notification_menu"] = evidence(partial, "依赖目标通知权限及快捷菜单初始化")
         all["official_playback_probe"] = evidence(partial, "独立诊断入口；按需启用，不以零请求判定失效")
         all["audio_call_pause"] = evidence(partial, "通话模式监听按设置注册；需要实际通话验证")

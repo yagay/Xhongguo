@@ -7,7 +7,7 @@ internal object AdCleanupPolicy {
     const val MASTER = "hide_all_ads"
     enum class Category(val key: String, val label: String, val description: String) {
         FEED("ad_hide_feed", "刷剧 Feed 广告", "原生 FeedDraw 广告请求、队列及分发；其他推荐流推广暂未覆盖"),
-        LIVE("ad_hide_live_feed", "刷剧直播", "过滤首页刷剧的原生单列直播项目；不影响普通短剧及手动打开直播"),
+        LIVE("ad_hide_live_feed", "刷剧直播", "转换前过滤原生直播数据，首次加载、刷新及加载更多兜底；纯直播页保守放行"),
         STORY("ad_hide_story", "剧情插入广告", "拦截已适配的剧情广告插入接口"),
         PAUSE("ad_hide_pause", "暂停广告", "暂停广告资格、请求条件及展示"),
         END("ad_hide_end", "片尾广告", "片尾广告事件和展示图层"),

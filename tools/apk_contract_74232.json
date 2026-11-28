@@ -168,6 +168,9 @@
     "Lcom/dragon/read/feed/bookmall/subtab/model/VideoTabSingleLiveModel;": [
       "getVideoData()Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;",
       "getExtraData()Ljava/util/Map;"
+    ],
+    "Lcom/dragon/read/component/biz/impl/bookmall/utils/b;": [
+      "b(Ljava/util/List;)Ljava/util/List;"
     ]
   },
   "fields": {

@@ -12,8 +12,43 @@ internal object LiveFeedCleaner {
     private const val MODEL = "com.dragon.read.feed.bookmall.subtab.model.VideoTabSingleLiveModel"
     private const val DATA = "com.dragon.read.component.shortvideo.data.saas.video.d"
     private const val ROOM = "com.dragon.read.rpc.model.LiveRoomData"
-    val auditIds = listOf("liveFirstData", "liveRefreshData", "liveMoreData")
+    val auditIds = listOf("liveRawData", "liveFirstData", "liveRefreshData", "liveMoreData")
+    // Before VideoFeedTabDataTransformer builds a playable single-column card.
+    private fun installRaw(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, enabled: () -> Boolean) {
+        try {
+            val raw = Class.forName("com.dragon.read.feed.bookmall.subtab.model.VideoLiveModel", false, loader)
+            require(raw.getDeclaredField("roomData").type.name == ROOM)
+            val owner = Class.forName("com.dragon.read.component.biz.impl.bookmall.utils.b", false, loader)
+            val method = owner.getDeclaredMethod("b", List::class.java)
+            require(Modifier.isStatic(method.modifiers) && method.returnType == List::class.java)
+            if (audit.attempt("liveRawData", method.toGenericString()) {
+                module.hook(method).setId("xh_liveRawData")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        if (!enabled()) return@Hooker chain.proceed()
+                        val items = chain.getArg(0) as? List<*> ?: return@Hooker chain.proceed()
+                        val result = LiveFeedPolicy.filter(items, null) { raw.isInstance(it) }
+                        if (result.removed == 0) return@Hooker chain.proceed()
+                        // The transformer iterates its input and builds a new list;
+                        // empty input is valid locally, but native pagination has
+                        // not been verified with an exclusively live page.
+                        if (result.items.isEmpty()) {
+                            AdRuntimeEvidence.record("liveRawDataAllLivePreserved")
+                            return@Hooker chain.proceed()
+                        }
+                        val args = chain.args.toTypedArray()
+                        args[0] = result.items
+                        AdRuntimeEvidence.record("liveRawDataFiltered")
+                        LogUtil.info("直播清理: 转换前过滤 removed=" + result.removed + " remaining=" + result.items.size)
+                        chain.proceed(args)
+                    })
+            }) LogUtil.info("直播清理: 已注册 liveRawData")
+        } catch (e: Throwable) {
+            LogUtil.warn("直播清理: 转换入口未绑定 " + e.javaClass.simpleName)
+        }
+    }
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, enabled: () -> Boolean) {
+        installRaw(module, loader, audit, enabled)
         try {
             fun load(name: String) = Class.forName(name, false, loader)
             val fragment = load(FRAGMENT)
