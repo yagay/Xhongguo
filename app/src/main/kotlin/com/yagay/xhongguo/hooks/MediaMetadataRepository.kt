@@ -155,7 +155,7 @@ internal object MediaMetadataRepository {
             seriesId=candidate.seriesId ?: p.seriesId,
             source=if(candidate.source=="none")"session-retained:"+p.source.removePrefix("session-retained:") else candidate.source)
         if(p==null || p.title!=output.title || p.episode!=output.episode || p.artwork!=output.artwork ||
-            p.seriesId!=output.seriesId || previous.businessId!=businessId && businessId!=null)revision++
+            p.seriesId!=output.seriesId || previous?.businessId!=businessId && businessId!=null)revision++
         retained=Retained(WeakReference(engine),gen,sdk,businessId ?: previous?.businessId,output)
         return output
     }
