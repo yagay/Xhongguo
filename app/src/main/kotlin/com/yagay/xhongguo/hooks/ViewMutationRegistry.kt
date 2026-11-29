@@ -20,6 +20,7 @@ internal object ViewMutationRegistry {
     }
     private fun effective(e:Entry):Int=VisibilityConstraints.resolve(e.desired,e.owners.values)
     fun owns(v:View):Boolean=main() && entries[v]?.owners?.isNotEmpty()==true
+    fun owns(v:View,owner:String):Boolean=main() && entries[v]?.owners?.containsKey(owner)==true
     fun desired(v:View):Int?=if(main())entries[v]?.desired else null
     fun claim(v:View,owner:String,visibility:Int,desired:Int=v.visibility) {
         if(!main())return

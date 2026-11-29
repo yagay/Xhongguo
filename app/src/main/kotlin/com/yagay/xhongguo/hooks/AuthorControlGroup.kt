@@ -48,6 +48,27 @@ internal object AuthorControlGroup {
         val b=rect(badge) ?: return false
         return AuthorGroupPolicy.overlapsBadge(a.left,a.top,a.right,a.bottom,b.left,b.top,b.right,b.bottom)
     }
+    private fun claimedWithin(v:View,right:View):Boolean {
+        var cursor:View?=v
+        while(cursor!=null && cursor!==right) {
+            if(ViewMutationRegistry.owns(cursor,"player-control"))return true
+            cursor=cursor.parent as? View
+        }
+        return false
+    }
+    /** Layout parameters are supplementary evidence before the first layout.
+     * Only a native avatar delegate's own compact bottom-centred FrameLayout
+     * sibling qualifies; generic images and match-parent wrappers do not. */
+    private fun nativeBadgeLayout(anchor:View,badge:View):Boolean {
+        val lp=badge.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return false
+        val ap=anchor.layoutParams ?: return false
+        val aw=anchor.width.takeIf { it>0 } ?: ap.width
+        val ah=anchor.height.takeIf { it>0 } ?: ap.height
+        if(aw<=0 || ah<=0 || lp.width<=0 || lp.height<=0 ||
+            lp.width>aw*.8f || lp.height>ah*.8f)return false
+        return lp.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK==android.view.Gravity.BOTTOM &&
+            lp.gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK==android.view.Gravity.CENTER_HORIZONTAL
+    }
     fun resolve(right:View,nodes:List<View>,index:UiTraversalEngine):List<View> {
         val binding=NativeRightControls.authorBinding(right)
         val anchors=(listOfNotNull(binding?.avatar)+nodes.filter {
@@ -62,7 +83,8 @@ internal object AuthorControlGroup {
         val nextRetained=ArrayList<Retained>()
         fun safe(v:View)=v!==right && !RightControlPacking.isPackingGroup(right,v) &&
             index.children(v).none(::foreign)
-        fun explicit(v:View)=type(v,FOLLOW) || matches(v,followLabels)
+        fun explicit(v:View)=type(v,FOLLOW) ||
+            (matches(v,followLabels) && !matches(v,setOf("+","＋")))
         for(anchor in anchors) {
             targets.add(anchor)
             // Search only the immediate avatar ancestry, stopping at the
@@ -82,18 +104,24 @@ internal object AuthorControlGroup {
                     val delegated=contents.any { it in related && it!==anchor && !inside(anchor,it) }
                     val prior=retained[right].orEmpty().any {
                         it.anchor.get()===anchor && it.badge.get()===sibling && it.parent.get()===parent &&
-                            ViewMutationRegistry.owns(sibling)
+                            claimedWithin(sibling,right)
                     }
                     val geometry=compactBadge(anchor,sibling)
-                    // At a shared action chain boundary, a nameless sibling
-                    // requires both native delegate evidence and badge geometry.
-                    if(labelled || prior || (geometry && (!boundary || delegated)))accepted.add(sibling)
+                    val nativeAnchor=binding?.avatar===anchor || type(anchor,AVATAR)
+                    val explicitPlus=contents.any { matches(it,setOf("+","＋")) }
+                    // A verified native avatar and a unique small overlapping
+                    // sibling may share the action-chain parent; the actual
+                    // overlap (not merely a '+' label) is required there.
+                    val inferred=(geometry && (!boundary || nativeAnchor)) ||
+                        (delegated && nativeBadgeLayout(anchor,sibling)) ||
+                        (!boundary && explicitPlus)
+                    if(labelled || prior || inferred)accepted.add(sibling)
                 }
                 // A non-labelled geometric candidate must be unique: never
                 // guess between two neighbouring anonymous action branches.
                 val inferred=accepted.filter { v->index.children(v).none(::explicit) &&
                     retained[right].orEmpty().none { it.anchor.get()===anchor && it.badge.get()===v &&
-                        it.parent.get()===parent && ViewMutationRegistry.owns(v) } }
+                        it.parent.get()===parent && claimedWithin(v,right) } }
                 val badges=accepted.filter { it !in inferred || inferred.size==1 }
                 for(badge in badges) {
                     targets.add(badge)
@@ -108,6 +136,13 @@ internal object AuthorControlGroup {
                     branch=parent
                 } else break
             }
+        }
+        // A labelled native follow widget may be in a separate wrapper.
+        // Preserve the exact semantic fallback within the verified right root,
+        // but never treat a bare '+' elsewhere in the column as follow.
+        for(node in nodes)if(node!==right && explicit(node) && safe(node)) {
+            val slot=RightControlPacking.slotFor(right,node)
+            targets.add(if(safe(slot))slot else node)
         }
         retained[right]=nextRetained
         val outer=targets.filter { v->targets.none { it!==v && inside(v,it) } }
