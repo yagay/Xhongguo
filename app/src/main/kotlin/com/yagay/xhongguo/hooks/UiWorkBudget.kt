@@ -45,7 +45,7 @@ internal object UiWorkBudget {
             NativeBusinessResolver.knownPage(source.javaClass)!=NativeBusinessResolver.Page.FEED)return
         val now=SystemClock.uptimeMillis()
         val prior=live(now)
-        if(prior?.engine?.get()===engine && prior.source.get()===source)return
+        if(prior!=null && prior.engine.get()===engine && prior.source.get()===source)return
         handoff=Handoff(WeakReference(source),WeakReference(engine),now,now+2200L)
         navigation("native-series-entry")
         LogUtil.info("全集交接保护开始 engine="+System.identityHashCode(engine))
