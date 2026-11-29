@@ -199,7 +199,7 @@ internal object NativePlaybackSession {
             schedule(0)
             return
         }
-        if (action !in setOf("pause", "stop", "releaseAsync", "release")) return
+        if(action!="pause" && action!="stop" && action!="releaseAsync" && action!="release")return
         if (pending.get() === candidate) {
             advanceSerial()
             pending.clear()

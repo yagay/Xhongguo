@@ -27,9 +27,11 @@ internal object PlaybackEventHub {
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_LABEL,32L,uiRefresh)
     }
     fun publish(engine:Any,action:String,activity:Activity?) {
+        val kind=PlaybackEventKind.from(action)
         PlaybackTimelineProvider.invalidate()
-        EpisodeNavigator.invalidateControls()
-        if(action.startsWith("release"))NativePlaybackQuality.onReleased(engine)
+        PlaybackDisplaySnapshot.invalidate()
+        if(kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
+        if(kind==PlaybackEventKind.RELEASE)NativePlaybackQuality.onReleased(engine)
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
         timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
@@ -43,12 +45,13 @@ internal object PlaybackEventHub {
         timed("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         timed("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         timed("audio-coordinator") {
-            if(action=="play" || action=="start") AudioFocusCoordinator.onPlaying(engine,activity)
+            if(kind==PlaybackEventKind.PLAY)AudioFocusCoordinator.onPlaying(engine,activity)
             else AudioFocusCoordinator.onEngineEnded(engine,action)
         }
     }
     fun resumed(a:Activity,preserveBackground:Boolean) {
         EpisodeNavigator.invalidateControls()
+        PlaybackDisplaySnapshot.invalidate()
         FeatureFaultGuard.run("timeline-resume") { PlayerTimelineOverlay.resume(a) }
         FeatureFaultGuard.run("series-episode-label-resume") { SeriesEpisodeLabel.resume(a) }
         PlaybackCoordinator.onActivityResumed(preserveBackground)

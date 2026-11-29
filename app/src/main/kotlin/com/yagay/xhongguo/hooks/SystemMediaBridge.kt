@@ -58,9 +58,7 @@ internal object SystemMediaBridge {
         thread.start()
         Handler(thread.looper)
     }
-    private val metadataTask=LatestMediaPublication()
-    private val stateTask=LatestMediaPublication()
-    private val notificationTask=LatestMediaPublication()
+    private val publication=LatestMediaPublication()
     private var notificationRequested=false
     private var metadataRequest=0L
     private var lastMetadataQueuedEpoch=-1L
@@ -439,7 +437,7 @@ internal object SystemMediaBridge {
         val ticket=++metadataRequest
         val life=publicationLife.get()
         val context=appContext
-        metadataTask.offer(publisher) {
+        publication.offer(publisher,LatestMediaPublication.Slot.METADATA) {
             var success=false
             val started=SystemClock.uptimeMillis()
             try {
@@ -1457,7 +1455,7 @@ internal object SystemMediaBridge {
             val state=builder.build()
             val life=publicationLife.get()
             val epoch=presentationEpoch
-            stateTask.offer(publisher) {
+            publication.offer(publisher,LatestMediaPublication.Slot.STATE) {
                 if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
                 val started=SystemClock.uptimeMillis()
                 try { media.setPlaybackState(state) }
@@ -1488,7 +1486,7 @@ internal object SystemMediaBridge {
         val life=publicationLife.get()
         val epoch=presentationEpoch
         notificationRequested=true
-        notificationTask.offer(publisher) {
+        publication.offer(publisher,LatestMediaPublication.Slot.NOTIFICATION) {
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             val started=SystemClock.uptimeMillis()
             try {
@@ -1592,7 +1590,7 @@ internal object SystemMediaBridge {
         notificationManager=null
         lastMetadataQueuedEpoch=-1L
         if(retired!=null || manager!=null) {
-            metadataTask.clear(publisher);stateTask.clear(publisher);notificationTask.clear(publisher)
+            publication.clear(publisher)
             // Retirement follows any in-flight publish on the same worker.
             // New-session jobs are enqueued after this retirement.
             publisher.post {

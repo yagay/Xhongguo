@@ -29,6 +29,10 @@ import com.yagay.xhongguo.MainHook
  */
 internal object AudioFocusCoordinator {
     private val main = Handler(Looper.getMainLooper())
+    private val focusRetries=EpochTaskGroup(main)
+    private val interruptionTasks=EpochTaskGroup(main)
+    private val externalResumeTasks=EpochTaskGroup(main)
+    private val pauseReleaseTasks=EpochTaskGroup(main)
     @Volatile private var enabled = false
     @Volatile private var pauseFocus = true
     @Volatile private var pauseCall = true
@@ -60,6 +64,8 @@ internal object AudioFocusCoordinator {
     private var lastIgnoredFocusAt = 0L
     private var retryGeneration = 0L
     private var interruptionGeneration = 0L
+    private fun advanceRetry():Long { focusRetries.cancel();return ++retryGeneration }
+    private fun advanceInterruption():Long { interruptionTasks.cancel();return ++interruptionGeneration }
     private var permanentlyInterrupted = false
     @Volatile private var focusOwnerObserved = false
     private var resumeAuthorized = false
@@ -122,6 +128,7 @@ internal object AudioFocusCoordinator {
             }
             configureExternal(ctx.applicationContext)
             if (!enabled) {
+                pauseReleaseTasks.cancel()
                 releaseOwn()
                 unregisterMode()
                 focusLost = false
@@ -130,8 +137,8 @@ internal object AudioFocusCoordinator {
                 ticket = null
                 permanentlyInterrupted = false
                 resumeAuthorized = false
-                ++retryGeneration
-                ++interruptionGeneration
+                advanceRetry()
+                advanceInterruption()
                 lastRequestEngine.clear()
                 PlaybackCoordinator.gate.reset()
                 return@Runnable
@@ -260,6 +267,7 @@ internal object AudioFocusCoordinator {
 
     private fun invalidateExternalSchedule() {
         ++externalResumeGeneration
+        externalResumeTasks.cancel()
         externalResumePending = false
     }
 
@@ -331,7 +339,7 @@ internal object AudioFocusCoordinator {
         val generation = ++externalResumeGeneration
         externalResumePending = true
         LogUtil.info("音频协调: 外部音频停止，等待恢复 delayMs=$wait")
-        main.postDelayed({
+        externalResumeTasks.postDelayed({
             if (generation != externalResumeGeneration) return@postDelayed
             externalResumePending = false
             if (!enabled || externalResumeTicket !== resume ||
@@ -356,11 +364,11 @@ internal object AudioFocusCoordinator {
             resumeAuthorized = false
             permanentlyInterrupted = false
             manualHold = false
-            ++interruptionGeneration
+            advanceInterruption()
             externalResumePending = true
             val sent = isPlaying(target) || transport(target, true)
             LogUtil.info("音频协调: 外部音频恢复指令 sent=$sent attempt=$externalResumeAttempts")
-            main.postDelayed({
+            externalResumeTasks.postDelayed({
                 if (generation != externalResumeGeneration || externalResumeTicket !== resume)
                     return@postDelayed
                 externalResumePending = false
@@ -501,7 +509,7 @@ internal object AudioFocusCoordinator {
                     ticket = ResumeTicket(WeakReference(engine), id, epoch)
                 if (allowResume && ticket != null) resumeAuthorized = true
             }
-            ++retryGeneration
+            advanceRetry()
             LogUtil.info("音频协调: 中断 $reason playing=$playing resume=$allowResume blockers=" +
                 PlaybackCoordinator.gate.description())
             LogUtil.incr("audioFocusInterruption")
@@ -516,7 +524,7 @@ internal object AudioFocusCoordinator {
     // Recheck the confirmed engine, not a stale decoder. Bounded retries only;
     // the native play observer separately catches new episodes during a hold.
     private fun enforcePause(reason: String) {
-        val serial = ++interruptionGeneration
+        val serial = advanceInterruption()
         var confirmed = false
         fun check() {
             if (serial != interruptionGeneration || !interrupted()) return
@@ -537,7 +545,7 @@ internal object AudioFocusCoordinator {
             LogUtil.info("音频协调: 暂停确认 reason=$reason sent=$sent")
         }
         check()
-        for (delay in longArrayOf(160L, 450L, 1100L, 2200L)) main.postDelayed({ check() }, delay)
+        for(delay in longArrayOf(160L,450L,1100L,2200L))interruptionTasks.postDelayed({ check() },delay)
     }
 
     private val internalTransport = ThreadLocal<Boolean>()
@@ -568,15 +576,15 @@ internal object AudioFocusCoordinator {
         if (!validTicket(resume) || target == null || PlaybackTransport.current() !== target ||
             resume.epoch != NativePlaybackSession.generation() ||
             resume.video != NativePlaybackSession.videoId(target)) return
-        val generation = interruptionGeneration
-        main.postDelayed({
+        val generation=interruptionGeneration
+        interruptionTasks.postDelayed({
             if (generation != interruptionGeneration || resume.userEpoch != PlaybackCoordinator.gate.epoch() ||
                 hardInterrupted() || permanentlyInterrupted ||
                 PlaybackTransport.current() !== target ||
                 resume.epoch != NativePlaybackSession.generation() ||
                 resume.video != NativePlaybackSession.videoId(target)) return@postDelayed
             manualHold = false
-            ++interruptionGeneration
+            advanceInterruption()
             if (!NativePlaybackSession.playing(target)) transport(target, true)
             LogUtil.info("音频协调: 恢复同一播放会话 reason=$reason")
         }, 350L)
@@ -593,7 +601,7 @@ internal object AudioFocusCoordinator {
         cancelExternalResume("user-play")
         ticket = null
         resumeAuthorized = false
-        ++interruptionGeneration
+        advanceInterruption()
         if (pauseFocus) {
             val existing = nativeRequest
             if (focusLost && existing != null) {
@@ -628,8 +636,8 @@ internal object AudioFocusCoordinator {
         resumeAuthorized = false
         manualHold = true
         permanentlyInterrupted = true
-        ++retryGeneration
-        ++interruptionGeneration
+        advanceRetry()
+        advanceInterruption()
         lastRequestEngine.clear()
         lastRequestVideo = null
         releaseOwn()
@@ -655,6 +663,7 @@ internal object AudioFocusCoordinator {
             main.post { if (PlaybackTransport.current() === engine) onPlaying(engine, activity, allowForegroundRestart) }
             return
         }
+        pauseReleaseTasks.cancel()
         if (pauseCall) manager?.let { audio ->
             onMode(runCatching { audio.mode }.getOrDefault(AudioManager.MODE_NORMAL))
         }
@@ -676,7 +685,7 @@ internal object AudioFocusCoordinator {
                 externalResumeTicket == null) {
                 manualHold = false
                 permanentlyInterrupted = false
-                ++interruptionGeneration
+                advanceInterruption()
             } else {
                 SystemMediaBridge.onAudioInterruption("native-play-during-interruption")
                 enforcePause("native-play-during-interruption")
@@ -688,18 +697,19 @@ internal object AudioFocusCoordinator {
         if (lastRequestEngine.get() === engine && lastRequestVideo == id) return
         lastRequestEngine = WeakReference(engine)
         lastRequestVideo = id
-        val generation = ++retryGeneration
+        val generation = advanceRetry()
         fun attempt() {
             if (generation != retryGeneration || interrupted() || !enabled || !pauseFocus ||
                 PlaybackTransport.current() !== engine ||
                 !NativePlaybackSession.playing(engine) || own != null || nativeRequest != null) return
             // Do not steal focus with a new background request.
             if (activity?.hasWindowFocus() != true) return
-            if (acquire()) ++retryGeneration
+            if (acquire()) advanceRetry()
         }
         attempt()
-        for (delay in longArrayOf(250L, 800L, 1800L, 3500L)) main.postDelayed({ attempt() }, delay)
-        main.postDelayed({
+        if(generation!=retryGeneration)return
+        for(delay in longArrayOf(250L,800L,1800L,3500L))focusRetries.postDelayed({ attempt() },delay)
+        focusRetries.postDelayed({
             if (generation == retryGeneration && own == null && nativeRequest == null) {
                 lastRequestEngine.clear()
                 LogUtil.warn("音频协调: 补充焦点重试结束，等待新的真实播放事件；后台不抢焦点")
@@ -737,25 +747,34 @@ internal object AudioFocusCoordinator {
         }
         if (changed) main.post {
             lastRequestEngine.clear()
-            ++retryGeneration
+            advanceRetry()
             val engine = PlaybackTransport.current() ?: return@post
             if (isPlaying(engine)) onPlaying(engine, NativePlaybackSession.owner(), false)
         }
     }
     fun onEngineEnded(engine: Any, action: String) {
         if (!enabled) return
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            val ref=WeakReference(engine)
+            main.post { ref.get()?.let { onEngineEnded(it,action) } };return
+        }
         if (action == "stop" || action.startsWith("release")) {
             if (externalResumeTicket?.engine?.get() === engine ||
                 recentFocusTicket?.engine?.get() === engine) cancelExternalResume("engine-ended")
             if (ticket?.engine?.get() === engine) { ticket = null; resumeAuthorized = false }
-            if (lastRequestEngine.get() === engine) lastRequestEngine.clear()
+            if(lastRequestEngine.get()===engine) { lastRequestEngine.clear();advanceRetry() }
+            pauseReleaseTasks.cancel()
             if (PlaybackTransport.current() === engine || PlaybackTransport.current() == null) releaseOwn()
         } else if (action == "pause") {
             // Retain focus briefly for the existing background handoff,
             // but abandon it for a real user/native pause with no recovery.
-            main.postDelayed({
-                if (!interrupted() && PlaybackTransport.current() === engine &&
-                    !NativePlaybackSession.playing(engine)) {
+            pauseReleaseTasks.cancel()
+            val ref=WeakReference(engine)
+            val generation=NativePlaybackSession.generation()
+            pauseReleaseTasks.postDelayed({
+                val target=ref.get() ?: return@postDelayed
+                if(generation==NativePlaybackSession.generation() && !interrupted() && PlaybackTransport.current()===target &&
+                    !NativePlaybackSession.playing(target)) {
                     releaseOwn()
                     lastRequestEngine.clear()
                 }
@@ -764,6 +783,7 @@ internal object AudioFocusCoordinator {
     }
     fun stop() {
         cancelExternalResume("coordinator-stop")
+        pauseReleaseTasks.cancel()
         enabled = false
         externalEnabled = false
         externalContext?.let { configureExternal(it) }
@@ -773,12 +793,12 @@ internal object AudioFocusCoordinator {
         manualHold = false
         permanentlyInterrupted = false
         PlaybackCoordinator.gate.reset()
-        ++interruptionGeneration
+        advanceInterruption()
         releaseOwn()
         ticket = null
         resumeAuthorized = false
         lastRequestEngine.clear()
-        ++retryGeneration
+        advanceRetry()
     }
 
     private fun listenerFor(request: Any): Any? = synchronized(requestListeners) {
