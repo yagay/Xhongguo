@@ -53,19 +53,31 @@ internal object MediaMetadataRepository {
     fun businessIdentity(engine:Any):String? = bindings.firstOrNull { it.engine.get()===engine }?.businessId
     fun boundSeriesId(engine:Any):String? =
         bindings.firstOrNull { it.engine.get()===engine && it.engineId==NativePlaybackSession.videoId(engine) }?.info?.seriesId
-    private fun identity(model:Any?):String? {
-        if(model==null)return null
-        var cls:Class<*>?=model.javaClass
+    private val identityFields=object:LinkedHashMap<Class<*>,Field?>(32,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Field?>)=size>96
+    }
+    @Synchronized private fun identityField(owner:Class<*>):Field? {
+        if(identityFields.containsKey(owner))return identityFields[owner]
+        var cls:Class<*>?=owner
+        var result:Field?=null
         while(cls!=null) {
             val type=cls
             val f=runCatching { type.getDeclaredField("vid") }.getOrNull()
-            if(f!=null)return runCatching {
-                f.isAccessible=true
-                (f.get(model) as? String)?.trim()?.takeIf { it.isNotEmpty() && it!="0" && it!="null" }
-            }.getOrNull()
+            if(f!=null) {
+                if(f.type==String::class.java && !Modifier.isStatic(f.modifiers))
+                    result=runCatching { f.apply { isAccessible=true } }.getOrNull()
+                break
+            }
             cls=type.superclass
         }
-        return null
+        identityFields[owner]=result
+        return result
+    }
+    private fun identity(model:Any?):String? {
+        if(model==null)return null
+        return runCatching {
+            (identityField(model.javaClass)?.get(model) as? String)?.trim()?.takeIf { it.isNotEmpty() && it!="0" && it!="null" }
+        }.getOrNull()
     }
     private fun forget(engine:Any) {
         if(shared?.engine?.get()===engine)shared=null

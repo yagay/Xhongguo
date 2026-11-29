@@ -40,7 +40,7 @@ internal object NativeSeriesMiniBridge {
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null),
         var hiddenHost: FrameLayout? = null, var visibleHost: FrameLayout? = null,
         var hiddenSnapshot: NativeVideoHostBridge.Snapshot? = null,
-        var dismissed: Boolean = false, var feedTakeover:Boolean=false, val mountEpoch: PresentationEpoch = PresentationEpoch(),
+        var dismissed: Boolean = false, var feedTakeover:Boolean=false, val mountEpoch: PresentationTaskScope = PresentationTaskScope(),
         val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle())
     private var contract: Contract? = null
     private var previousEpisodeReady=false
@@ -464,6 +464,7 @@ internal object NativeSeriesMiniBridge {
                                 a.hiddenHost = c.host.invoke(w) as? FrameLayout
                                 if (InAppMiniPlayer.displayEnabled)
                                     a.hiddenSnapshot = a.hiddenHost?.let { NativeVideoHostBridge.snapshot(w,e.engine,it) }
+                                active?.mountEpoch?.invalidate()
                                 active = a
                                 log("原生共享播放器交接成功 audioOnly=" + a.audioOnly)
                                 LogUtil.incr("seriesMiniNativeTransfer")
@@ -577,7 +578,7 @@ internal object NativeSeriesMiniBridge {
             InAppMiniPlayer.isShowingHost(display,a.engine,existing) && NativeVideoHostBridge.bound(a.wrapper,a.engine,existing))return
         if(!a.presentation.requestMini()) return
         val ticket = a.mountEpoch.next()
-        main.postDelayed({
+        a.mountEpoch.postDelayed(ticket,{
             if (active !== a || a.returning || a.dismissed || a.feedTakeover || !a.mountEpoch.valid(ticket) ||
                 !InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground()) return@postDelayed
@@ -766,7 +767,10 @@ internal object NativeSeriesMiniBridge {
     private fun forget(reason: String) {
         val old = active
         active = null
-        if (old != null) InAppMiniPlayer.unmountTransferred(old.engine)
+        if(old!=null) {
+            old.mountEpoch.invalidate()
+            InAppMiniPlayer.unmountTransferred(old.engine)
+        }
         InAppAudioBar.refresh()
         log("会话结束 reason=$reason")
     }

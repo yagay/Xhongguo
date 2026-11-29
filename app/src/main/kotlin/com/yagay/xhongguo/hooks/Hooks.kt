@@ -2710,6 +2710,40 @@ object Hooks {
         MineUiCleaner.scan(gCurrentActivity, collectAllWindows())
     }
 
+    private val dirtyRoots=DirtyRootQueue<View>(48)
+    private val dirtyRootTask=Runnable { runDirtyRoots() }
+    private fun clearDirtyRoots() {
+        dirtyRoots.clear()
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.DIRTY_SUBTREE)
+    }
+    private fun requestDirtyRoot(view:View?) {
+        if(!gMasterOn || view==null)return
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
+        if(activeLegacyMask()==0 && !PlayerTimelineOverlay.active()) { requestFullScan();return }
+        if(!dirtyRoots.offer(view)) { clearDirtyRoots();requestFullScan();return }
+        if(!RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.DIRTY_SUBTREE))
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_SUBTREE,80L,dirtyRootTask)
+    }
+    private fun runDirtyRoots() {
+        val activity=gCurrentActivity
+        if(!gMasterOn || activity==null || activity.isDestroyed || activity.isFinishing || !activity.hasWindowFocus()) {
+            dirtyRoots.clear();return
+        }
+        val started=android.os.SystemClock.uptimeMillis()
+        var fallback=false
+        val mask=activeLegacyMask()
+        // Small batches. Full-window rules still run on layout/lifecycle events.
+        for(view in dirtyRoots.take(4)) {
+            if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
+            if(gPlayerOn)installSeriesToolbarGuardsInTree(view)
+            scanLegacyRules(view,mask)
+            PlayerTimelineOverlay.onViewAdded(view)
+        }
+        if(fallback || PlayerControlCleaner.active() || MineUiCleaner.active() ||
+            SeriesEpisodeLabel.active() || gDisableShoppingMall)requestFullScan()
+        if(!dirtyRoots.isEmpty())RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_SUBTREE,32L,dirtyRootTask)
+        UiWorkBudget.record("dirty-subtrees",started)
+    }
     private var fullScanRunning=false
     private var fullScanRequested=false
     private var lastScanFinished=0L
@@ -2774,11 +2808,9 @@ object Hooks {
             }
             val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
             // A single traversal carries independent subtree rule masks.
-            // A rule matching a parent stops only that rule's descent.
-            val common=(if(clean && gControlOn)LegacyUiRules.QUICK else 0) or
-                (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0) or
-                (if(gMasterOn && gRefreshOff)LegacyUiRules.REFRESH else 0)
-            val toolbar=if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0
+            val mask=activeLegacyMask()
+            val common=mask and LegacyUiRules.TOOLBAR.inv()
+            val toolbar=mask and LegacyUiRules.TOOLBAR
             val roots=allRoots.distinct()
             for(root in roots)scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
             if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
@@ -2797,7 +2829,7 @@ object Hooks {
 
     private val uiScanScheduler by lazy {
         UiScanScheduler(mainHandler, { gMasterOn && (gControlOn || gPlayerOn ||
-            gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
+            gProgressOff || gRefreshOff || gRestoreControlsOnPause || PlayerTimelineOverlay.active() || MineUiCleaner.active() ||
             gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || SeriesEpisodeLabel.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     /** All dirty-layout hints converge on the same settled scan executor.
@@ -2813,7 +2845,7 @@ object Hooks {
         }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
-    private fun stopPeriodicScan() { uiScanScheduler.stop(); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.FULL_UI_SCAN); fullScanRequested=false; mineScanPending = false }
+    private fun stopPeriodicScan() { uiScanScheduler.stop(); clearDirtyRoots(); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.FULL_UI_SCAN); fullScanRequested=false; mineScanPending = false }
     private fun applyToCurrent() {
         mainHandler.post {
             scanAllWindows()
@@ -5800,10 +5832,10 @@ object Hooks {
                 val result = chain.proceed()
                 if (result is ViewGroup && gMasterOn) {
                     if(UiWorkBudget.fastInteractive()) {
-                        UiWorkBudget.deferHotPath(2);requestFullScan();return@ham result
+                        UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return@ham result
                     }
                     LogUtil.incr("inflate")
-                    if(UiWorkBudget.busy()) { requestFullScan();return@ham result }
+                    if(UiWorkBudget.busy()) { requestDirtyRoot(result);return@ham result }
                     installSeriesToolbarGuardsInTree(result)
                     gNames.hideIdNames.forEach { resolveEntryId(it, result) }
                     gNames.progressIdNames.forEach { resolveEntryId(it, result, gProgressIdSet, "进度条资源") }
@@ -5942,10 +5974,10 @@ object Hooks {
                 try {
                     if(v!=null) {
                         if(gMasterOn && UiWorkBudget.fastInteractive()) {
-                            UiWorkBudget.deferHotPath(1);requestFullScan();return@ham result
+                            UiWorkBudget.deferHotPath(1);requestDirtyRoot(v);return@ham result
                         }
                         PlayerTimelineOverlay.onViewAdded(v)
-                        if(UiWorkBudget.busy()) { requestFullScan();return@ham result }
+                        if(UiWorkBudget.busy()) { requestDirtyRoot(v);return@ham result }
                         if(gMasterOn && gPlayerOn)installSeriesToolbarLayoutGuard(v)
                         requestMineWindowScan()
                     }

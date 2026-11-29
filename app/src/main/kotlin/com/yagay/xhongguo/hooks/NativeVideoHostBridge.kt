@@ -378,7 +378,8 @@ internal object NativeVideoHostBridge {
             }
         }
         view.forceLayout();view.requestLayout()
-        (view.parent as? View)?.requestLayout()
+        val parent=view.parent as? View
+        if(parent!==host)parent?.requestLayout()
         host.requestLayout()
         return true
     }

@@ -43,7 +43,7 @@ internal object SeriesEpisodeLabel {
         if(next==enabled)return
         enabled=next
         main.post {
-            if(!enabled) { main.removeCallbacks(task);restore();resetCache() }
+            if(!enabled) { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.EPISODE_LABEL);restore();resetCache() }
             else { lastScan=0L;scan(owner.get()) }
         }
     }
@@ -55,11 +55,12 @@ internal object SeriesEpisodeLabel {
     fun leave(a:Activity?) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { leave(a) };return }
         if(a!=null && owner.get()===a) {
-            main.removeCallbacks(task);restore();resetCache();owner.clear()
+            RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.EPISODE_LABEL);restore();resetCache();owner.clear()
         }
     }
     private fun schedule() {
-        if(!main.hasCallbacks(task))main.postDelayed(task,maxOf(350L,UiWorkBudget.optionalDelay()))
+        if(!RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.EPISODE_LABEL))
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.EPISODE_LABEL,350L,task)
     }
     fun onPlaybackEvent(a:Activity?) {
         if(!enabled || a==null)return

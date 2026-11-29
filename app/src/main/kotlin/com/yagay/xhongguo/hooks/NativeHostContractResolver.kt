@@ -19,9 +19,13 @@ internal object NativeHostContractResolver {
     private const val HANDLER="com.dragon.read.component.shortvideo.impl.v2.view.adapter.PlayerHandlerExt"
     data class Contract(val wrapper:Class<*>,val engine:Field,val host:Field,
         val holder:Field,val bind:Method,val nativeView:Method)
-    private val cache=java.util.WeakHashMap<ClassLoader,WeakReference<Contract>>()
+    // Small process-local cache avoids repeating discovery after GC. The
+    // native hook registration already keeps these host classes alive.
+    private val cache=object:LinkedHashMap<ClassLoader,Contract>(4,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<ClassLoader,Contract>)=size>4
+    }
     @Synchronized fun resolve(loader:ClassLoader):Contract? {
-        cache[loader]?.get()?.let { return it }
+        cache[loader]?.let { return it }
         val contract=runCatching {
             val handler=Class.forName(HANDLER,false,loader)
             val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
@@ -54,7 +58,7 @@ internal object NativeHostContractResolver {
                 holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE).returnType==Void.TYPE)
             Contract(impl,ef,hf,sf,bind,view)
         }.getOrNull()
-        if(contract!=null)cache[loader]=WeakReference(contract)
+        if(contract!=null)cache[loader]=contract
         return contract
     }
     private data class Observed(val wrapper:WeakReference<Any>,val engine:WeakReference<Any>,

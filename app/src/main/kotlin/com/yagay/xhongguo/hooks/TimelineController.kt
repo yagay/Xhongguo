@@ -101,15 +101,18 @@ internal object TimelineController {
             previousData=null
             report("timeline.lifecycle",Stage.CONFIG,"enabled="+config.enabled+" "+config.appearance)
             if(config.enabled) { request();startData() }
-            else { main.removeCallbacks(dataTask);main.removeCallbacks(reconcileTask) }
+            else { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_DATA);RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE) }
         }
     }
     private fun request(delay:Long=40L) {
-        if(config.enabled && activity.get()!=null && !main.hasCallbacks(reconcileTask))
-            main.postDelayed(reconcileTask,maxOf(delay,UiWorkBudget.optionalDelay(),(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)))
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { request(delay) };return }
+        if(config.enabled && activity.get()!=null && !RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE))
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE,
+                maxOf(delay,(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)),reconcileTask)
     }
     private fun startData() {
-        if(config.enabled && activity.get()!=null && !main.hasCallbacks(dataTask))main.post(dataTask)
+        if(config.enabled && activity.get()!=null && !RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.TIMELINE_DATA))
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_DATA,0L,dataTask)
     }
     private fun detachRoot() {
         root.get()?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(global)
@@ -129,7 +132,8 @@ internal object TimelineController {
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post { leave(a) };return}
         if(a!=null && activity.get()===a) {
             release("activity left");detachRoot();activity.clear();touching=false;previousData=null
-            main.removeCallbacks(reconcileTask);main.removeCallbacks(dataTask)
+            RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE)
+            RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_DATA)
         }
     }
     fun onPlaybackEvent(a:Activity?) {
@@ -396,7 +400,11 @@ internal object TimelineController {
                 }
             }
         }finally {
-            if(config.enabled && activity.get()!=null)main.postDelayed(dataTask,500L)
+            val a=activity.get()
+            if(config.enabled && a!=null && !a.isDestroyed && !a.isFinishing) {
+                val delay=if(a.hasWindowFocus() && session!=null)500L else 1200L
+                RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_DATA,delay,dataTask)
+            }
         }
     }
     private fun reconcile() {

@@ -224,7 +224,7 @@ internal object InAppPlaybackContinuity {
             safely("player-handoff-pause") {
                 handoffPause.set(previous)
                 try {
-                    previous.javaClass.getMethod("pause").invoke(previous)
+                    (ContractResolver.method(previous.javaClass,"pause","void") ?: error("verified pause unavailable")).invoke(previous)
                     LogUtil.incr("continuityOldEnginePause")
                     log("新播放器已接管，暂停旧实例 old=" + System.identityHashCode(previous) +
                         " new=" + System.identityHashCode(next))

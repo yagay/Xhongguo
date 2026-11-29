@@ -340,7 +340,7 @@ internal object NativePlaybackQuality {
                         if(candidates.isEmpty() || candidates.none { it===original })return@prepare null
                         val service=c.service.invoke(null) ?: return@prepare null
                         if(c.offline.invoke(service,model)!=null)return@prepare null
-                        val highest=ResolutionPolicy.highest(candidates.toTypedArray()) ?: return@prepare null
+                        val highest=ResolutionPolicy.highest(candidates) ?: return@prepare null
                         val prior=readDecision(model)
                         val infoCache=java.util.IdentityHashMap<Any,Any?>()
                         fun infoFor(r:Any):Any? {
@@ -369,9 +369,17 @@ internal object NativePlaybackQuality {
                             }
                             SMOOTH->{
                                 if(c.cache==null)return@prepare null
-                                val sizes=candidates.map { r->r to ((c.cache.invoke(null,model,r) as? Number)?.toLong() ?: 0L) }
-                                sizes.filter { it.second>0L }.maxWithOrNull(
-                                    compareBy<Pair<Any,Long>> { it.second }.thenBy { ResolutionPolicy.rank((it.first as? Enum<*>)?.name) })?.first
+                                var best:Any?=null
+                                var bytes=0L
+                                var rank=0
+                                for(r in candidates) {
+                                    val size=(c.cache.invoke(null,model,r) as? Number)?.toLong() ?: 0L
+                                    val candidateRank=ResolutionPolicy.rank((r as? Enum<*>)?.name)
+                                    if(size>0L && (size>bytes || size==bytes && candidateRank>rank)) {
+                                        best=r;bytes=size;rank=candidateRank
+                                    }
+                                }
+                                best
                             }
                             else->null
                         } ?: return@prepare null

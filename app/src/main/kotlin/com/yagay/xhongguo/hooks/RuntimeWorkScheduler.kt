@@ -13,6 +13,7 @@ internal class CoalescedWorkQueue<K,V> {
         entries[key]=Entry(minOf(at,entries[key]?.at ?: at),value)
     }
     fun cancel(key:K) { entries.remove(key) }
+    fun contains(key:K)=entries.containsKey(key)
     fun nextAt():Long?=entries.values.minOfOrNull { it.at }
     fun takeReady(now:Long):V? {
         val entry=entries.entries.minByOrNull { it.value.at } ?: return null
@@ -25,7 +26,7 @@ internal class CoalescedWorkQueue<K,V> {
 
 /** Optional work only; never gates native input, transport or audio arbitration. */
 internal object RuntimeWorkScheduler {
-    enum class Route { FULL_UI_SCAN,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
+    enum class Route { FULL_UI_SCAN,MINE_UI_SCAN,DIRTY_LAYOUT,DIRTY_SUBTREE,TIMELINE_LABEL,TIMELINE_RECONCILE,TIMELINE_DATA,EPISODE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
     private val main=Handler(Looper.getMainLooper())
     private val queue=CoalescedWorkQueue<Route,Runnable>()
     private var wakeAt:Long?=null
@@ -36,6 +37,7 @@ internal object RuntimeWorkScheduler {
         queue.put(route,SystemClock.uptimeMillis()+delay.coerceAtLeast(0L),task)
         arm()
     }
+    fun pending(route:Route):Boolean=queue.contains(route)
     fun cancel(route:Route) {
         check(Looper.myLooper()==Looper.getMainLooper())
         queue.cancel(route)

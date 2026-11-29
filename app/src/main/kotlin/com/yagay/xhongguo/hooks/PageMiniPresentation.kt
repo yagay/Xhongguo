@@ -23,7 +23,7 @@ internal object PageMiniPresentation {
     private var contract: Contract? = null
     private var lease: Lease? = null
     private val cycle = VideoPresentationCoordinator.Cycle()
-    private val mountTicket = PresentationEpoch()
+    private val mountTicket = PresentationTaskScope()
     private var deferred: (() -> Unit)? = null
     private var pendingOwner = java.lang.ref.WeakReference<Activity>(null)
     private var dismissedOwner = java.lang.ref.WeakReference<Activity>(null)
@@ -171,7 +171,7 @@ internal object PageMiniPresentation {
         val ticket = mountTicket.next()
         pendingOwner = java.lang.ref.WeakReference(owner)
         val gen = NativePlaybackSession.generation()
-        main.postDelayed({
+        mountTicket.postDelayed(ticket,{
             if (!mountTicket.valid(ticket)) return@postDelayed
             pendingOwner.clear()
             if (!InAppMiniPlayer.displayEnabled ||
