@@ -25,7 +25,8 @@ import com.yagay.xhongguo.LogUtil
 internal object PlayerTimelineOverlay {
     private data class Config(val enabled: Boolean = false, val home: Boolean = true,
         val series: Boolean = true, val preview: Boolean = true, val style: Int = 0,
-        val visibility: Int = 0, val font: Int = 12)
+        val visibility: Int = 0, val font: Int = 12,
+        val hideGlobal: Boolean = false, val hideHome: Boolean = false, val hideSeries: Boolean = false)
     @Volatile private var config = Config()
     private val main = Handler(Looper.getMainLooper())
     private var activity = WeakReference<Activity>(null)
@@ -55,7 +56,10 @@ internal object PlayerTimelineOverlay {
         config = Config(prefs.getBoolean("master_on", false) && prefs.getBoolean("timeline_enabled", true),
             prefs.getBoolean("timeline_home", true), prefs.getBoolean("timeline_series", true),
             prefs.getBoolean("timeline_preview", true), prefs.getInt("timeline_style", 0).coerceIn(0,3),
-            prefs.getInt("timeline_visibility", 0).coerceIn(0,2), prefs.getInt("timeline_font", 12).coerceIn(9,18))
+            prefs.getInt("timeline_visibility", 0).coerceIn(0,2), prefs.getInt("timeline_font", 12).coerceIn(9,18),
+            prefs.getBoolean("progress_off",false),
+            prefs.getBoolean("player_controls_custom",false) && prefs.getBoolean("player_control_home_progress",false),
+            prefs.getBoolean("player_controls_custom",false) && prefs.getBoolean("player_control_series_progress",false))
         if (old != config) main.post {
             report("配置 enabled=${config.enabled} home=${config.home} series=${config.series} style=${config.style} visibility=${config.visibility}")
             if (!config.enabled) clear() else refresh()
@@ -108,16 +112,38 @@ internal object PlayerTimelineOverlay {
     }
     private fun resource(v:View):String = if(v.id == View.NO_ID) "" else
         runCatching { v.resources.getResourceEntryName(v.id).lowercase(java.util.Locale.ROOT) }.getOrDefault("")
+    // 7.4.2.32 exposes a full-player drag frame, not a narrow SeekBar.
+    // Its bottom edge is only a display anchor, never the seek touch area.
+    private fun isDragFrame(v:View):Boolean {
+        var c:Class<*>? = v.javaClass
+        while(c != null) {
+            if(c.simpleName == "ExpandSeekBarDragFrameLayout") return true
+            c=c.superclass
+        }
+        return false
+    }
+    private fun displayBounds(v:View,root:View):Rect? {
+        val r=rect(v,root) ?: return null
+        if(!isDragFrame(v)) return r
+        val d=root.resources.displayMetrics.density
+        if(r.height()<root.height*.55f || r.width()<root.width*.60f) return null
+        val inset=(12*d).toInt()
+        val bottom=r.bottom-(5*d).toInt()
+        if(r.width()<=inset*2 || bottom<=r.top) return null
+        return Rect(r.left+inset,bottom-(2*d).toInt().coerceAtLeast(1),r.right-inset,bottom)
+    }
     private data class Candidate(val view:View,val rect:Rect,val score:Int)
     private fun find(root: ViewGroup): View? {
         val found = ArrayList<Candidate>()
         val observed = LinkedHashSet<String>()
+        val dragFrames=ArrayList<Candidate>()
         val density = root.resources.displayMetrics.density
         fun walk(v: View) {
             if (!v.isShown || v.alpha <= .05f || v.tag == "XHONGGUO_IN_APP_VIDEO_WINDOW") return
             val name = v.javaClass.name
             val lower = name.lowercase(java.util.Locale.ROOT)
             val native = NativeUiContract.isVideoSeekBar(v)
+            if(isDragFrame(v)) displayBounds(v,root)?.let { dragFrames.add(Candidate(v,it,it.bottom)) }
             val standard = v is SeekBar
             val videoNamespace = lower.contains("videoshop") || lower.contains("shortvideo") || lower.contains("ttvideo")
             val semantic = videoNamespace && (lower.contains("seekbar") || lower.contains("progressbar") || lower.contains("progressview") || lower.contains("slider"))
@@ -141,7 +167,28 @@ internal object PlayerTimelineOverlay {
         walk(root)
         val ranked = found.sortedByDescending { it.score }
         val first = ranked.firstOrNull()
-        if (first == null) { report("未找到进度条 root=${root.width}x${root.height} candidates=" + observed.joinToString(",")); return null }
+        if (first == null) {
+            val frame=dragFrames.maxByOrNull { it.score }
+            if(frame != null) {
+                // Multiple live full-player frames can coexist during pager transition.
+                if(dragFrames.any { it.view !== frame.view && !Rect.intersects(it.rect,frame.rect) }) {
+                    report("拖动容器冲突: "+observed.joinToString(",")); return null
+                }
+                if(anchor.get() !== frame.view) {
+                    val details=ArrayList<String>()
+                    fun inspect(v:View,depth:Int) {
+                        if(depth>3 || details.size>=24) return
+                        val r=rect(v,root)
+                        if(r != null && r.bottom >= root.height*.60f) details.add(v.javaClass.simpleName+":"+resource(v)+":"+r.toShortString())
+                        if(v is ViewGroup) for(i in 0 until v.childCount) inspect(v.getChildAt(i),depth+1)
+                    }
+                    inspect(frame.view,0)
+                    report("原生拖动容器底边备用锚点 class="+frame.view.javaClass.name+" rect="+frame.rect+" children="+details.joinToString(","))
+                }
+                return frame.view
+            }
+            report("未找到进度条 root=${root.width}x${root.height} candidates=" + observed.joinToString(",")); return null
+        }
         // Prefer the strongest native contract; overlapping children are part of the same bar.
         if (ranked.drop(1).any { first.score-it.score < 150 && !Rect.intersects(first.rect,it.rect) &&
                     kotlin.math.abs(first.rect.bottom-it.rect.bottom)>density*24 }) {
@@ -158,8 +205,8 @@ internal object PlayerTimelineOverlay {
             val page = NativeBusinessResolver.page(a, engine)
             val root = a.window.decorView as? ViewGroup
             val allowed = when(page) {
-                NativeBusinessResolver.Page.FEED -> config.home
-                NativeBusinessResolver.Page.SERIES -> config.series
+                NativeBusinessResolver.Page.FEED -> config.home && !config.hideGlobal && !config.hideHome
+                NativeBusinessResolver.Page.SERIES -> config.series && !config.hideGlobal && !config.hideSeries
                 else -> false
             }
             if (root == null || !root.isShown || root.windowVisibility != View.VISIBLE || !allowed || engine == null ||
@@ -175,12 +222,12 @@ internal object PlayerTimelineOverlay {
             }
             sample = now
             val clock = SystemClock.uptimeMillis()
-            val cached = anchor.get()?.takeIf { host === root && rect(it,root) != null }
+            val cached = anchor.get()?.takeIf { host === root && displayBounds(it,root) != null }
             val bar = if (cached != null && clock < nextDiscoveryAt) cached else {
                 nextDiscoveryAt = clock + 2000L
                 find(root)
             }
-            val bounds = bar?.let { rect(it,root) }
+            val bounds = bar?.let { displayBounds(it,root) }
             if (bar == null || bounds == null) { detach(); drag = null; return }
             anchor = WeakReference(bar)
             if (host !== root || drawing == null) {
@@ -195,7 +242,7 @@ internal object PlayerTimelineOverlay {
                 setBounds(0,0,root.width,root.height)
                 val density = root.resources.displayMetrics.density
                 val scaled = root.resources.displayMetrics.scaledDensity
-                update(bounds, now, density, scaled, config, drag)
+                update(bounds, now, density, scaled, config, drag, isDragFrame(bar))
                 root.invalidate()
             }
         } finally {
@@ -211,7 +258,9 @@ internal object PlayerTimelineOverlay {
         val root = host ?: return
         val bar = anchor.get() ?: return
         val s = sample ?: return
-        val bounds = rect(bar,root) ?: return
+        val bounds = displayBounds(bar,root) ?: return
+        // A fallback frame has no verified seek geometry. Never guess a target time from the entire screen.
+        if (isDragFrame(bar)) return
         val screen = IntArray(2); root.getLocationOnScreen(screen)
         val x = ev.rawX-screen[0]; val y = ev.rawY-screen[1]
         val left = bounds.left + bar.paddingLeft
@@ -225,7 +274,7 @@ internal object PlayerTimelineOverlay {
             MotionEvent.ACTION_MOVE -> if (drag != null && dragGeneration == s.generation && dragVideo == s.videoId) drag = fraction()
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> drag = null
         }
-        drawing?.update(bounds,s,root.resources.displayMetrics.density,root.resources.displayMetrics.scaledDensity,config,drag)
+        drawing?.update(bounds,s,root.resources.displayMetrics.density,root.resources.displayMetrics.scaledDensity,config,drag,false)
     }
 
     private class TimelineDrawable : Drawable() {
@@ -237,8 +286,9 @@ internal object PlayerTimelineOverlay {
         private var density = 1f
         private var cfg = Config()
         private var fraction: Float? = null
-        fun update(r: Rect, s: PlaybackTimelineProvider.Sample, d: Float, scaled: Float, c: Config, f: Float?) {
-            bar = Rect(r); current = s; density = d; cfg = c; fraction = f
+        private var estimated = false
+        fun update(r: Rect, s: PlaybackTimelineProvider.Sample, d: Float, scaled: Float, c: Config, f: Float?, fallback: Boolean) {
+            bar = Rect(r); current = s; density = d; cfg = c; fraction = f; estimated = fallback
             paint.textSize = c.font * scaled
             paint.setShadowLayer(2f*d,0f,d,Color.BLACK)
             invalidateSelf()
@@ -255,7 +305,7 @@ internal object PlayerTimelineOverlay {
             val total = PlaybackTimelineProvider.format(s.duration)
             val combined = "$now / $total"
             val gap = 4f*density
-            val y = bar.top - gap - paint.descent()
+            val y = bar.top - gap - paint.descent() - if(estimated) 3f*density else 0f
             if (y + paint.ascent() < 0) return
             fun text(t:String,x:Float,baseline:Float,align:Paint.Align) {
                 paint.textAlign = align; canvas.drawText(t,x,baseline,paint)
