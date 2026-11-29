@@ -280,6 +280,7 @@ internal object InAppPlaybackContinuity {
             internalUntil = 0L
             playerNavigationUntil = 0L
         }
+        if(enabled!=requested)log("应用内持续播放配置 enabled=$requested")
         enabled = requested
     }
 
@@ -314,9 +315,14 @@ internal object InAppPlaybackContinuity {
     }
     private fun begin(a: Activity, reason: String) {
         if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() ||
-            !valid(a) || !playerPage(a) || userLeaving ||
+            !valid(a) || userLeaving ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback()) return
         val e = currentEngine(a) ?: return
+        // Album activities may lose the visible fragment during navigation;
+        // the exact confirmed owner still identifies that native playback page.
+        if(!playerPage(a) && !(NativePlaybackSession.currentFor(a)===e &&
+            NativeMetadataAccess.extendsType(a.javaClass,
+                "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"))) return
         if (!NativePlaybackSession.confirmedPlaying(e) || NativeSeriesMiniBridge.ownsEngine(e)) return
         val explicit=reason.startsWith("tab:") || reason.startsWith("activity:") ||
             reason.contains("drawer") || reason.startsWith("continuity-series")
@@ -339,13 +345,15 @@ internal object InAppPlaybackContinuity {
         schedulePageMini(h)
     }
     private fun schedulePageMini(h: Hold) {
-        if(h.wrapper==null) return
+        // Audio presentation needs only the confirmed engine, not a video
+        // Surface transfer contract. Keep those two capabilities independent.
         if(InAppAudioBar.enabled) {
             InAppAudioBar.requestPage(h.owner,h.engine,h.reason)
             return
         }
+        val wrapper=h.wrapper ?: return
         if (!InAppMiniPlayer.displayEnabled) return
-        PageMiniPresentation.schedule(h.owner,h.engine,h.wrapper!!,
+        PageMiniPresentation.schedule(h.owner,h.engine,wrapper,
             { foreground.get() ?: h.owner },
             { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine },
             h.reason)
@@ -541,9 +549,53 @@ internal object InAppPlaybackContinuity {
             " hold=" + (held?.engine === candidate) + " stack=" + trace)
     }
 
+    /** Newer APKs: use the discovered concrete wrapper and its existing engine
+     * field. No guessed boolean setter, lazy getter, or Surface reparenting. */
+    private fun installDynamicPause(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
+        val c=NativeHostContractResolver.resolve(loader)
+        if(c==null) {
+            log("新版持续播放: version=$version 原生包装器未验证，保留通用引擎生命周期保护")
+            return
+        }
+        val pause=runCatching {
+            c.wrapper.getMethod("pause").apply {
+                require(returnType==Void.TYPE && parameterCount==0 &&
+                    !java.lang.reflect.Modifier.isStatic(modifiers) &&
+                    !java.lang.reflect.Modifier.isAbstract(modifiers) && !isBridge && !isSynthetic)
+            }
+        }.getOrNull()
+        if(pause==null) {
+            log("新版持续播放: 未验证 pause()，保留通用引擎生命周期保护")
+            return
+        }
+        val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
+            module.hook(pause).setId("xh_continuity_dynamic_wrapper_pause")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    val obj=chain.thisObject
+                    val engine=if(enabled && onMain() && obj!=null && c.wrapper.isInstance(obj))
+                        runCatching { c.engine.get(obj) }.getOrNull() else null
+                    val protect=engine!=null && NativePlaybackSession.engine()===engine &&
+                        FeatureFaultGuard.test("continuity-dynamic-wrapper-pause") {
+                            PlaybackCoordinator.protectPause(obj,PlaybackCoordinator.PauseLayer.WRAPPER,engine)
+                        }
+                    if(protect) {
+                        LogUtil.incr("continuityWrapperPause")
+                        held?.takeIf { it.engine===engine }?.let { schedulePageMini(it) }
+                        null
+                    }else chain.proceed()
+                })
+        }
+        log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound; 未修改未验证的 Surface 标志")
+    }
+
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                 front: () -> Activity?) {
-        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        if (pkg != TargetNames.CN_PACKAGE) return
+        if(version!=NativeHookContract.APK_VERSION) {
+            safely("dynamic-continuity-install") { installDynamicPause(module,loader,audit,version) }
+            return
+        }
         try {
             fun load(s: String) = Class.forName(s,false,loader)
             fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
