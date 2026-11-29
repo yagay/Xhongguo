@@ -5,20 +5,25 @@ import com.yagay.xhongguo.LogUtil
 
 /** Ordered event fanout, not another playback state cache. */
 internal object PlaybackEventHub {
+    private fun timed(route:String,action:()->Unit) {
+        val started=android.os.SystemClock.uptimeMillis()
+        try { FeatureFaultGuard.run(route,action) }
+        finally { UiWorkBudget.record("playback-event:"+route,started) }
+    }
     fun publish(engine:Any,action:String,activity:Activity?) {
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
-        FeatureFaultGuard.run("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
-        FeatureFaultGuard.run("continuity-observer") { InAppPlaybackContinuity.observeEngine(engine,action,activity) }
-        FeatureFaultGuard.run("mini-observer") {
+        timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
+        timed("continuity-observer") { InAppPlaybackContinuity.observeEngine(engine,action,activity) }
+        timed("mini-observer") {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
-        FeatureFaultGuard.run("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(activity) }
-        FeatureFaultGuard.run("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(activity) }
-        FeatureFaultGuard.run("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
-        FeatureFaultGuard.run("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
-        FeatureFaultGuard.run("audio-coordinator") {
+        timed("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(activity) }
+        timed("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(activity) }
+        timed("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
+        timed("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
+        timed("audio-coordinator") {
             if(action=="play" || action=="start") AudioFocusCoordinator.onPlaying(engine,activity)
             else AudioFocusCoordinator.onEngineEnded(engine,action)
         }

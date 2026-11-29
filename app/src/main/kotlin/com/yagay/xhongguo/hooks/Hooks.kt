@@ -5982,6 +5982,10 @@ object Hooks {
                                 MineUiCleaner.beforeBind(mineItem)
                             val result = chain.proceed()
                             requestMineWindowScan()
+                            if(UiWorkBudget.busy()) {
+                                requestFullScan()
+                                return@Hooker result
+                            }
                             FeatureFaultGuard.run("native-recycler-bind") {
                                 val activity = gCurrentActivity
                                 if (gMasterOn && activity?.hasWindowFocus() == true) {
@@ -6003,6 +6007,34 @@ object Hooks {
             LogUtil.info("  ✓ verified recycler bind overloads=" + methods.size)
         } catch (e: Throwable) { LogUtil.warn("  Native recycler bind unavailable: " + e.javaClass.simpleName) }
 
+        // Observe only the actual vertical pager RecyclerView. Never alter
+        // scroll state, intercept gestures or scan the hierarchy on a frame.
+        runCatching {
+            val rv=Class.forName("androidx.recyclerview.widget.RecyclerView",false,classLoader)
+            val pager=Class.forName("androidx.viewpager2.widget.ViewPager2",false,classLoader)
+            val orientation=pager.getMethod("getOrientation").apply { require(returnType==Integer.TYPE) }
+            val scroll=rv.getDeclaredMethod("dispatchOnScrollStateChanged",Integer.TYPE).apply {
+                require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
+                isAccessible=true
+            }
+            bindingAudit.attempt("vertical-pager-scroll-budget",scroll.toGenericString()) {
+                module.hook(scroll).setId("xh_vertical_pager_scroll_budget")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        val view=chain.thisObject as? View
+                        val state=chain.getArg(0) as? Int
+                        if(view!=null && state!=null && android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
+                            FeatureFaultGuard.run("vertical-pager-scroll-budget") {
+                                val owner=gCurrentActivity
+                                val parent=view.parent
+                                if(gMasterOn && owner!=null && owner.hasWindowFocus() &&
+                                    NativeBusinessResolver.knownPage(owner.javaClass)!=NativeBusinessResolver.Page.UNKNOWN &&
+                                    pager.isInstance(parent) && orientation.invoke(parent)==1 &&
+                                    isInsideCurrentActivityDecor(view))UiWorkBudget.scrollState(view,owner,state)
+                            }
+                        chain.proceed()
+                    })
+            }
+        }.onFailure { LogUtil.warn("竖屏滑动状态观察不可用 "+it.javaClass.simpleName) }
         try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); module.hook(c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java)).setId("sw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gRefreshOff) false else chain.proceed() }); swipeBindingReady = true; LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
 
         if (gNames.topZoneTouch.isNotBlank()) try { val c = Class.forName(gNames.topZoneTouch, false, classLoader); module.hook(c.getDeclaredMethod("onTouchEvent", android.view.MotionEvent::class.java)).setId("tz1").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gTopZoneOn && handleTopZoneEvent(chain.getArg(0) as? android.view.MotionEvent)) true else chain.proceed() }); LogUtil.info("  ✓ ${gNames.topZoneTouch}") } catch (e: Exception) { LogUtil.warn("  ${gNames.topZoneTouch} 未找到") }

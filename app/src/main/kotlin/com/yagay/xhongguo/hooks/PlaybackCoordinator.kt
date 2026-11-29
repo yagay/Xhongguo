@@ -62,7 +62,7 @@ internal object PlaybackCoordinator {
         val transport=PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive()
         val audio=AudioFocusCoordinator.blocksPauseProtection() || !permitsAutomaticPlayback()
         val cleanup=PlaybackStopPolicy.cleanup(stack,operation)
-        val lifecycle=InAppPlaybackContinuity.lifecycleStack(engine,operation)
+        val lifecycle=InAppPlaybackContinuity.lifecycleStack(engine,operation,stack)
         val gesture=PlaybackStopPolicy.userGesture(stack) && !lifecycle
         val verified=engine!=null && NativePlaybackSession.engine()===engine &&
             NativePlaybackSession.confirmedPlaying(engine)
@@ -90,7 +90,7 @@ internal object PlaybackCoordinator {
         val permission=PlaybackStopPolicy.decide(evidence)
         if(permission.protect && FeatureFaultGuard.test("continuity-pause") {
             InAppPlaybackContinuity.keepLifecyclePause(engine,
-                permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation)
+                permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation,lifecycle)
         }) {
             reportPermission(layer,operation,engine,permission.reason,true)
             return PauseDecision.IN_APP

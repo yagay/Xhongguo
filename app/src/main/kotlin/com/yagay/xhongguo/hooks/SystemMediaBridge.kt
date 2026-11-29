@@ -174,16 +174,48 @@ internal object SystemMediaBridge {
     private var lastMetadataSignature: String? = null
     private var lastMetadataArt: Bitmap? = null
     private var metadataSyncGeneration = 0L
+    private var collectingPresentation=false
+    private val pendingPresentation=Runnable { flushPresentation() }
+    /** Ownership and play/pause state are still processed synchronously.
+     * Coalesce only the expensive metadata, timeline and platform UI calls
+     * during foreground navigation; background and explicit transport bypass. */
+    private fun deferPresentation():Boolean {
+        if(collectingPresentation)return true
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() ||
+            !enabled || requestedBackgroundPlayback || userCommandInProgress ||
+            PlaybackTransport.inProgress() || AudioFocusCoordinator.interrupted() ||
+            foregroundActivity.get()?.isDestroyed!=false || !UiWorkBudget.busy())return false
+        if(!handler.hasCallbacks(pendingPresentation))
+            handler.postDelayed(pendingPresentation,maxOf(100L,UiWorkBudget.delay()))
+        return true
+    }
+    private fun flushPresentation() {
+        if(!enabled || deferPresentation())return
+        val started=SystemClock.uptimeMillis()
+        collectingPresentation=true
+        try {
+            if(videoEngine.get()!=null) {
+                captureNativePlayEntity("settled")
+                readCurrentTimeline()
+            }
+        } finally { collectingPresentation=false }
+        updateSessionMetadata()
+        if(knownPlaying || reportedCard)updateMediaNotification(knownPlaying)
+        else updateSessionState(knownPlaying)
+        if(knownPlaying)scheduleTimelinePoll(900L)
+        UiWorkBudget.record("media-settled-batch",started)
+        LogUtil.incr("systemMediaSettledBatch")
+    }
     private val delayedMetadataSync = Runnable {
-        if (!enabled || session == null) return@Runnable
+        if (!enabled || session == null || deferPresentation()) return@Runnable
         if (seriesTitle == null && episodeTitle == null && coverArt == null)
             return@Runnable
         // The ShortSeriesActivity's model often arrives AFTER the initial
         // engine.play / notification. Publish the settled metadata once more,
         // keeping the same MediaSession and notification ID.
-        updateSessionMetadata(force = true)
-        updateSessionState(knownPlaying)
+        updateSessionMetadata()
         if (reportedCard) updateMediaNotification(knownPlaying)
+        else updateSessionState(knownPlaying)
         try {
             val snapshot = session?.controller?.metadata
             val publishedTitle = snapshot?.getString(
@@ -212,15 +244,18 @@ internal object SystemMediaBridge {
         override fun run() {
             progressPolling = false
             if (!enabled || session == null) return
+            if(deferPresentation()) {
+                if(knownPlaying)scheduleTimelinePoll(600L)
+                return
+            }
             readCurrentTimeline()
             captureNativePlayEntity("periodic")
             updateSessionMetadata()
-            updateSessionState(knownPlaying)
             val available = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (available != lastEpisodeControls && reportedCard) {
                 lastEpisodeControls = available
-                updateMediaNotification(knownPlaying)
-            }
+                updateMediaNotification(knownPlaying,available)
+            } else updateSessionState(knownPlaying,available)
             val activeActivity = foregroundActivity.get()
             val now = SystemClock.uptimeMillis()
             if (knownPlaying && activeActivity?.hasWindowFocus() == true &&
@@ -357,6 +392,7 @@ internal object SystemMediaBridge {
     }
 
     private fun updateSessionMetadata(force: Boolean = false) {
+        if(deferPresentation())return
         val media = session ?: return
         val artwork = coverArt
         val snapshot = MediaCardSnapshot(
@@ -477,7 +513,7 @@ internal object SystemMediaBridge {
     }
 
     private fun captureNativePlayEntity(reason: String) {
-        if (!enabled) return
+        if (!enabled || (!collectingPresentation && deferPresentation())) return
         val engine = videoEngine.get() ?: return
         val now = SystemClock.uptimeMillis()
         if (reason == "periodic" && now - lastNativeMetaProbeAt < 4000L &&
@@ -518,7 +554,7 @@ internal object SystemMediaBridge {
     }
 
     private fun captureVisibleMediaInfo(activity: Activity?) {
-        if (!enabled || activity == null) return
+        if (!enabled || activity == null || deferPresentation()) return
         val engine = videoEngine.get() ?: return
         val isFullSeries = NativeBusinessResolver.page(activity, engine) ==
             NativeBusinessResolver.Page.SERIES
@@ -696,20 +732,24 @@ internal object SystemMediaBridge {
         if (action == "play") {
             lastLifecyclePauseWasPlaying = false
             onNativePlayback(true, "TTVideoEngine#play", candidate)
-            captureNativePlayEntity("engine-play")
-            readCurrentTimeline()
-            updateSessionMetadata()
-            updateSessionState(true)
-            scheduleTimelinePoll(600L)
-            // The native Activity can still be drawing its title/episode overlay.
-            val act = foregroundActivity.get()
-            for (delay in longArrayOf(600L, 1600L, 3000L)) {
-                handler.postDelayed({
-                    if (foregroundActivity.get() === act && act != null &&
-                        !act.isFinishing && act.hasWindowFocus())
-                        captureVisibleMediaInfo(act)
-                }, delay)
+            if(!deferPresentation()) {
+                captureNativePlayEntity("engine-play")
+                readCurrentTimeline()
+                updateSessionMetadata()
+                updateSessionState(true)
             }
+            scheduleTimelinePoll(600L)
+            // One identity-checked late metadata pass; no three stale jobs
+            // for every video while the user is rapidly swiping.
+            val act = foregroundActivity.get()
+            val generation=NativePlaybackSession.generation()
+            handler.postDelayed({
+                if (enabled && videoEngine.get()===candidate &&
+                    NativePlaybackSession.generation()==generation &&
+                    foregroundActivity.get() === act && act != null &&
+                    !act.isFinishing && act.hasWindowFocus())
+                    captureVisibleMediaInfo(act)
+            }, 850L)
         } else if (action == "pause" || action == "stop") {
             onNativePlayback(false, "TTVideoEngine#$action", candidate)
         } else if (action.startsWith("release") && videoEngine.get() === candidate) {
@@ -992,9 +1032,11 @@ internal object SystemMediaBridge {
             // playback. The callback is the live player, not a new session.
             if (stateChanged || !reportedCard) updateMediaNotification(true)
         } else {
-            readCurrentTimeline()
-            updateSessionMetadata()
-            updateSessionState(false)
+            if(!deferPresentation()) {
+                readCurrentTimeline()
+                updateSessionMetadata()
+                updateSessionState(false)
+            }
             lastPauseAt = SystemClock.uptimeMillis()
             if (requestedBackgroundPlayback && backgroundResumeBudget > 0 &&
                 !AudioFocusCoordinator.interrupted() &&
@@ -1311,7 +1353,8 @@ internal object SystemMediaBridge {
         } finally { userCommandInProgress = false }
     }
 
-    private fun updateSessionState(playing: Boolean) {
+    private fun updateSessionState(playing: Boolean,controls:EpisodeNavigator.Controls?=null) {
+        if(deferPresentation())return
         val media = session ?: return
         try {
             val canSeek = durationMs > 0L && positionMs >= 0L &&
@@ -1319,7 +1362,7 @@ internal object SystemMediaBridge {
             var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
             if (canSeek) actions = actions or PlaybackState.ACTION_SEEK_TO
-            val episode = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
+            val episode = controls ?: EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (episode.previous)
                 actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             if (episode.next)
@@ -1340,19 +1383,20 @@ internal object SystemMediaBridge {
         }
     }
 
-    private fun updateMediaNotification(playing: Boolean) {
-        if (!enabled) return
+    private fun updateMediaNotification(playing: Boolean,controls:EpisodeNavigator.Controls?=null) {
+        if (!enabled || deferPresentation()) return
         ensureSession()
         val ctx = appContext ?: return
         val media = session ?: return
-        updateSessionState(playing)
+        val episode = controls ?: EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
+        lastEpisodeControls=episode
+        updateSessionState(playing,episode)
         try {
             val action = Intent(TOGGLE_ACTION).setPackage(ctx.packageName)
             val toggleIntent = PendingIntent.getBroadcast(ctx, 790114, action,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val icon = if (playing) android.R.drawable.ic_media_pause
                 else android.R.drawable.ic_media_play
-            val episode = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
             val notification = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(seriesTitle ?: "红果短剧")
@@ -1417,6 +1461,7 @@ internal object SystemMediaBridge {
     }
 
     fun stop() {
+        handler.removeCallbacks(pendingPresentation)
         if (backgroundFlagApplied && originalBackgroundFlag != null) {
             setNativeBackgroundAllowance(originalBackgroundFlag == true)
         }

@@ -393,8 +393,10 @@ internal object TimelineController {
         val a=activity.get() ?: run { release("no activity");return }
         val r=root.get() ?: run { release("no root");return }
         if(!config.enabled || a.isDestroyed || a.isFinishing || !a.hasWindowFocus()) { release("not foreground");return }
-        val engine=NativePlaybackSession.currentFor(a) ?: run { release("no playback owner");report("timeline.session",Stage.BLOCKED,"no confirmed owner");return }
+        // A missing owner between release and the next play is transient.
+        // Do not restore padding and remeasure during a pager animation.
         if(UiWorkBudget.busy()) { request(UiWorkBudget.delay());return }
+        val engine=NativePlaybackSession.currentFor(a) ?: run { release("no playback owner");report("timeline.session",Stage.BLOCKED,"no confirmed owner");return }
         if(hidden(a,engine)) { if(session!=null)release("player page hidden");return }
         val sample=PlaybackTimelineProvider.read(engine) ?: run { release("sample unavailable");report("timeline.data",Stage.BLOCKED,"duration/position unavailable");return }
         val p=page(a,engine)

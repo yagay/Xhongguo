@@ -567,8 +567,8 @@ internal object InAppPlaybackContinuity {
                 it.methodName=="dispatchOnScrollStateChanged"
         }
     }
-    internal fun lifecycleStack(candidate:Any?,operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE): Boolean {
-        val stack = Thread.currentThread().stackTrace
+    internal fun lifecycleStack(candidate:Any?,operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
+                                stack:Array<StackTraceElement> = Thread.currentThread().stackTrace): Boolean {
         if (stack.any { it.methodName in setOf("onAudioFocusChange","onCompletion","onError","release","playNext") ||
             (operation==PlaybackStopPolicy.Operation.PAUSE && it.methodName=="stop") ||
             (it.className == NativeHookContract.SERIES && it.methodName in setOf("finish","onCreate","onResume")) }) return false
@@ -598,12 +598,13 @@ internal object InAppPlaybackContinuity {
         return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }
     fun keepLifecyclePause(candidate: Any?, allowUnclassified:Boolean=false,
-                           operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE): Boolean {
+                           operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
+                           lifecycleEvidence:Boolean?=null): Boolean {
         if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() || isHandoffPause(candidate) ||
             userLeaving || candidate == null || !NativePlaybackSession.confirmedPlaying(candidate) ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             SystemMediaBridge.userTransportActive() || SystemClock.uptimeMillis() < playerNavigationUntil ||
-            (!allowUnclassified && !lifecycleStack(candidate,operation))) return false
+            (!allowUnclassified && !(lifecycleEvidence ?: lifecycleStack(candidate,operation)))) return false
         if(!canProtectCurrent(candidate))return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
         val owner = NativePlaybackSession.owner() ?: return false

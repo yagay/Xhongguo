@@ -151,6 +151,7 @@ internal object NativePlaybackSession {
                 val kind = if (before?.engine?.get() === actual && before.owner.get() === a)
                     before.ownership else Ownership.PAGE
                 current = Snapshot(WeakReference(actual), WeakReference(a), vid, true, epoch,kind)
+                UiWorkBudget.episodeConfirmed(actual,vid)
                 FeatureFaultGuard.run("continuity-handoff") {
                     PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                         actual,a,before?.videoId)
@@ -173,8 +174,12 @@ internal object NativePlaybackSession {
         }
         val active = current ?: return
         if (active.engine.get() !== candidate) return
-        if (action.startsWith("release")) current = null
-        else current = active.copy(playing = false)
+        if (action.startsWith("release")) {
+            // Keep optional UI work out of the old-release/new-play gap.
+            if(active.playing || active.owner.get()?.hasWindowFocus()==true)
+                UiWorkBudget.navigation("active-engine-release")
+            current = null
+        } else current = active.copy(playing = false)
         if (action != "pause" || active.playing)
             emit(candidate, action, active.owner.get())
     }

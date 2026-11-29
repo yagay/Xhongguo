@@ -31,7 +31,43 @@ internal object UiWorkBudget {
         var framedEngine=WeakReference<Any>(null)
     }
     private var handoff:Handoff?=null
-    private class Episode(val engine:WeakReference<Any>,val vid:String?,val started:Long,val deadline:Long)
+    // Hold optional layout/media work across drag AND settling. The
+    // observer is restricted to a vertical ViewPager2's own RecyclerView.
+    private var scrollView=WeakReference<View>(null)
+    private var scrollOwner=WeakReference<Activity>(null)
+    private var scrollUntil=0L
+    fun scrollState(view:View,owner:Activity,state:Int) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val now=SystemClock.uptimeMillis()
+        if(state==0) {
+            if(scrollView.get()===view) {
+                scrollView.clear();scrollOwner.clear();scrollUntil=0L
+                until=maxOf(until,now+160L)
+                LogUtil.info("滑动保护结束 state=idle")
+            }
+            return
+        }
+        if(state!=1 && state!=2)return
+        if(scrollView.get()!==view || scrollUntil<=now) {
+            navigation("native-vertical-pager")
+            LogUtil.info("滑动保护开始 state=$state")
+        }
+        scrollView=WeakReference(view);scrollOwner=WeakReference(owner)
+        scrollUntil=now+6000L
+    }
+    private fun scrollDelay(now:Long):Long {
+        val view=scrollView.get() ?: return 0L
+        val owner=scrollOwner.get()
+        if(now>=scrollUntil || !view.isAttachedToWindow || owner==null || owner.isDestroyed || !owner.hasWindowFocus()) {
+            scrollView.clear();scrollOwner.clear();scrollUntil=0L
+            return 0L
+        }
+        return minOf(scrollUntil,now+150L)
+    }
+    private class Episode(val engine:WeakReference<Any>,val vid:String?,val started:Long,val deadline:Long) {
+        var framed=false
+        var confirmed=false
+    }
     private var episode:Episode?=null
     private var lastEpisodeEngine=WeakReference<Any>(null)
     private var lastEpisodeVid:String?=null
@@ -51,9 +87,21 @@ internal object UiWorkBudget {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         val e=episode ?: return
         if(e.engine.get()!==engine || e.vid!=NativePlaybackSession.videoId(engine))return
+        e.framed=true
+        finishEpisode(e)
+    }
+    fun episodeConfirmed(engine:Any,vid:String?) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val e=episode ?: return
+        if(e.engine.get()!==engine || e.vid!=vid)return
+        e.confirmed=true
+        finishEpisode(e)
+    }
+    private fun finishEpisode(e:Episode) {
+        if(episode!==e || !e.framed || !e.confirmed)return
         episode=null
-        until=maxOf(until,SystemClock.uptimeMillis()+100L)
-        LogUtil.info("切集保护结束 reason=native-render elapsed="+(SystemClock.uptimeMillis()-e.started)+"ms")
+        until=maxOf(until,SystemClock.uptimeMillis()+180L)
+        LogUtil.info("切集保护结束 reason=native-render-and-owner elapsed="+(SystemClock.uptimeMillis()-e.started)+"ms")
     }
     private fun episodeDelay(now:Long):Long {
         val e=episode ?: return 0L
@@ -121,7 +169,7 @@ internal object UiWorkBudget {
         val now=SystemClock.uptimeMillis()
         val h=live(now)
         val deadline=if(h!=null)minOf(h.deadline,now+150L) else 0L
-        return (maxOf(until,deadline,episodeDelay(now))-now).coerceAtLeast(0L)
+        return (maxOf(until,deadline,episodeDelay(now),scrollDelay(now))-now).coerceAtLeast(0L)
     }
     fun busy()=delay()>0L
     fun navigation(reason:String) {
