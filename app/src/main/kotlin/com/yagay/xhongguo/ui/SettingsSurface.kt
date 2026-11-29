@@ -20,8 +20,7 @@ import com.yagay.xhongguo.FeatureAvailabilityRegistry
 import com.yagay.xhongguo.FeatureAvailabilityPolicy
 import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.AdCleanupPolicy
-import com.yagay.xhongguo.hooks.NativeTimelineRow
-import com.yagay.xhongguo.hooks.PlaybackTimelineProvider
+import com.yagay.xhongguo.TimelinePreferences
 
 /** Shared native renderer: settings behavior and layouts cannot diverge between the two hosts. */
 internal class SettingsSurface(
@@ -385,12 +384,7 @@ internal class SettingsSurface(
                     bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(it.key)==0 else !enabled(it.key) }
                     body.addView(actions)
                 }
-                if (g.items.any { it.key=="timeline_enabled" }) {
-                    g.items.filter { it.key=="timeline_enabled" }.forEach { addItem(body,it) }
-                    addTimelinePreview(body)
-                    g.items.filter { it.key !in setOf("timeline_enabled","timeline_font","timeline_thickness") }
-                        .forEach { addItem(body,it) }
-                } else g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
+                g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
             }
         }
         entry(parent,"重置本分类","仅恢复此分类默认值","›") { confirmReset(SettingsSchema.items.filter { it.page == category },"重置本分类") }
@@ -431,8 +425,7 @@ internal class SettingsSurface(
         SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","隐藏数字","全部隐藏")[actionMode(item.key)]
         SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${prefs.getFloat("default_speed_value",1f)}×" else "关闭"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
-        SettingsSchema.Kind.TIMELINE_FONT -> "${int(item.key,11).coerceIn(9,18)}sp"
-        SettingsSchema.Kind.TIMELINE_THICKNESS -> "${int(item.key,2).coerceIn(1,5)}dp"
+        SettingsSchema.Kind.TIMELINE_PARAMETER -> TimelinePreferences.spec(item.key).let { it.label(int(it.key,it.default)) }
         SettingsSchema.Kind.MINI_RATIO -> arrayOf("自动适配","固定 9:16","裁剪填充")[int(item.key).coerceIn(0,2)]
         SettingsSchema.Kind.DELAY -> "${ModuleSettingsStore.externalResumeDelay(prefs)/1000.0} 秒"
         SettingsSchema.Kind.THEME -> arrayOf("跟随系统","浅色","深色","纯黑")[int(item.key).coerceIn(0,3)]
@@ -506,151 +499,6 @@ internal class SettingsSurface(
         parent.addView(row)
         if (remember) rows[item.key]=row
     }
-    /** The preview uses the real player row, not a second rendering implementation.
-     * Preview time is local; only appearance sliders save to module preferences. */
-    private fun addTimelinePreview(parent:LinearLayout) {
-        val panel=theme.column().apply {
-            background=theme.card(16)
-            setPadding(theme.dp(12),theme.dp(12),theme.dp(12),theme.dp(10))
-        }
-        parent.addView(panel,LinearLayout.LayoutParams(-1,-2).apply {
-            topMargin=theme.dp(8);bottomMargin=theme.dp(8)
-        })
-        panel.addView(theme.label("实时布局预览",14,theme.text,true))
-        val tabs=theme.row().apply { setPadding(0,theme.dp(8),0,theme.dp(8)) }
-        panel.addView(tabs)
-        var series=false
-        var position=86
-        var font=int("timeline_font",11).coerceIn(9,18)
-        var thickness=int("timeline_thickness",2).coerceIn(1,5)
-        var syncing=false
-        fun duration()=if(series)188 else 288
-        val tabViews=listOf("首页刷剧","全集播放").map { title ->
-            theme.label(title,14,theme.secondary,true).apply {
-                gravity=Gravity.CENTER;minimumHeight=theme.dp(40);isFocusable=true
-                tabs.addView(this,LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=theme.dp(4) })
-            }
-        }
-        val mock=theme.column().apply {
-            background=theme.shape(0xff343439.toInt(),10);clipToOutline=true
-        }
-        panel.addView(mock,LinearLayout.LayoutParams(-1,-2))
-        val video=theme.column().apply {
-            background=android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xff626267.toInt(),0xff38383d.toInt()))
-        }
-        mock.addView(video,LinearLayout.LayoutParams(-1,-2))
-        val upper=theme.label("",12,Color.WHITE).apply {
-            setPadding(theme.dp(14),theme.dp(12),theme.dp(14),theme.dp(10))
-            minHeight=theme.dp(50)
-        }
-        val title=theme.label("",12,Color.WHITE).apply {
-            setPadding(theme.dp(14),theme.dp(8),theme.dp(14),theme.dp(8))
-            background=theme.shape(0x16ffffff,0)
-            maxLines=2
-        }
-        video.addView(upper);video.addView(title)
-        val nav=theme.label("",13,0xffdddddd.toInt(),true).apply {
-            gravity=Gravity.CENTER_VERTICAL;setPadding(theme.dp(14),0,theme.dp(14),0)
-            background=theme.shape(0xff202024.toInt(),0)
-            minimumHeight=theme.dp(44)
-        }
-        val progress=SeekBar(theme.dialogContext())
-        val progressValue=theme.label("",12,theme.secondary)
-        lateinit var preview:NativeTimelineRow
-        fun renderTime() {
-            syncing=true
-            try {
-                position=position.coerceIn(0,duration())
-                progress.max=duration()
-                progress.progress=position
-                progressValue.text=PlaybackTimelineProvider.format(position*1000L)
-                preview.update(PlaybackTimelineProvider.Sample(if(series)2L else 1L,
-                    "settings-preview",position*1000L,duration()*1000L,false))
-            } finally { syncing=false }
-        }
-        preview=NativeTimelineRow(activity,font,thickness) { fraction ->
-            position=(duration()*fraction).toInt()
-            renderTime()
-            false // never issue a seek to the real player from settings
-        }.apply { elevation=0f }
-        video.addView(preview,LinearLayout.LayoutParams(-1,theme.dp(24)))
-        mock.addView(nav,LinearLayout.LayoutParams(-1,-2))
-        fun renderPage() {
-            tabViews.forEachIndexed { index,v ->
-                val selected=(index==1)==series
-                v.setTextColor(if(selected)theme.accent else theme.secondary)
-                v.background=theme.clickBackground(if(selected)theme.accentSoft else theme.muted)
-            }
-            upper.text=if(series)"我有一块通天宝鉴 ›" else "@天桥短剧\n剧情介绍……展开"
-            title.text=if(series)"热评：小阳阳" else "短剧 我有一块通天宝鉴 · 全73集"
-            nav.text=if(series)"选集 · 已完结 · 全73集     ⌃" else "首页                 剧场                 我的"
-            nav.gravity=if(series)Gravity.CENTER_VERTICAL else Gravity.CENTER
-            renderTime()
-        }
-        tabViews.forEachIndexed { index,v -> v.setOnClickListener { series=index==1;renderPage() } }
-        fun heading(label:String,value:TextView):LinearLayout=theme.row().apply {
-            setPadding(0,theme.dp(12),0,0)
-            addView(theme.label(label,14,theme.text),LinearLayout.LayoutParams(0,-2,1f))
-            addView(value)
-        }
-        fun tint(slider:SeekBar) {
-            slider.progressTintList=ColorStateList.valueOf(theme.accent)
-            slider.progressBackgroundTintList=ColorStateList.valueOf(theme.muted)
-            slider.thumbTintList=ColorStateList.valueOf(theme.accent)
-            slider.minimumHeight=theme.dp(44)
-        }
-        panel.addView(heading("播放进度（预览）",progressValue))
-        tint(progress)
-        panel.addView(progress,LinearLayout.LayoutParams(-1,-2))
-        progress.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar:SeekBar,value:Int,fromUser:Boolean) {
-                if(fromUser && !syncing) { position=value;renderTime() }
-            }
-            override fun onStartTrackingTouch(bar:SeekBar) {}
-            override fun onStopTrackingTouch(bar:SeekBar) {}
-        })
-        fun appearanceSlider(key:String,label:String,low:Int,high:Int,unit:String,default:Int,
-                             applyPreview:(Int)->Unit) {
-            val value=theme.label("",12,theme.secondary)
-            val line=heading(label,value)
-            panel.addView(line)
-            val slider=SeekBar(theme.dialogContext()).apply { max=high-low;contentDescription=label }
-            tint(slider)
-            panel.addView(slider,LinearLayout.LayoutParams(-1,-2))
-            rows[key]=line
-            var tracking=false
-            fun previewValue(v:Int) { value.text="$v$unit";applyPreview(v);preview.configureAppearance(font,thickness) }
-            fun commit(v:Int) {
-                if(v!=int(key,default))set(mapOf(key to v))
-            }
-            slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) {
-                    if(!fromUser)return
-                    previewValue(p+low)
-                    if(!tracking)commit(p+low)
-                }
-                override fun onStartTrackingTouch(bar:SeekBar) { tracking=true }
-                override fun onStopTrackingTouch(bar:SeekBar) { tracking=false;commit(bar.progress+low) }
-            })
-            val sync={
-                if(!tracking) {
-                    val v=int(key,default).coerceIn(low,high)
-                    slider.progress=v-low;previewValue(v)
-                }
-                slider.isEnabled=enabled("timeline_enabled") && allowed(key)
-                line.alpha=if(slider.isEnabled)1f else .65f
-                Unit
-            }
-            bindings.add(sync)
-            sync()
-        }
-        appearanceSlider("timeline_font","时间字体",9,18,"sp",11) { font=it }
-        appearanceSlider("timeline_thickness","进度条粗细",1,5,"dp",2) { thickness=it }
-        panel.addView(theme.label("拖动预览进度不会影响正在播放的视频；字体与粗细在松手时保存。",11,theme.secondary))
-        renderPage()
-    }
     private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"))
         if(rawEnabled("in_app_audio_bar")) 2 else 1
         else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 3 else 0
@@ -685,8 +533,7 @@ internal class SettingsSurface(
                 val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - ModuleSettingsStore.externalResumeDelay(prefs)) } ?: 0
                 choices(item.title, options.map { "${it / 1000} 秒" }.toTypedArray(), selected) { i -> set(mapOf(item.key to options[i])) }
             }
-            SettingsSchema.Kind.TIMELINE_FONT -> choices(item.title,(9..18).map { "${it}sp" }.toTypedArray(),int(item.key,11).coerceIn(9,18)-9) { set(mapOf(item.key to it+9)) }
-            SettingsSchema.Kind.TIMELINE_THICKNESS -> choices(item.title,(1..5).map { "${it}dp" }.toTypedArray(),int(item.key,2).coerceIn(1,5)-1) { set(mapOf(item.key to it+1)) }
+            SettingsSchema.Kind.TIMELINE_PARAMETER -> editTimelineParameter(item)
             SettingsSchema.Kind.MINI_RATIO -> choices(item.title,arrayOf("自动适配","固定 9:16","裁剪填充"),int(item.key).coerceIn(0,2)) { set(mapOf(item.key to it)) }
             SettingsSchema.Kind.THEME -> choices(item.title, arrayOf("跟随系统", "浅色", "深色", "纯黑"), int(item.key)) { set(mapOf(item.key to it)) }
             SettingsSchema.Kind.DENSITY -> choices(item.title, arrayOf("标准", "紧凑"), int(item.key)) { set(mapOf(item.key to it)) }
@@ -694,6 +541,39 @@ internal class SettingsSurface(
             SettingsSchema.Kind.LIMITS -> editLimits()
             else -> Unit
         }
+    }
+    private fun editTimelineParameter(item:SettingsSchema.Item) {
+        val spec=TimelinePreferences.spec(item.key)
+        val initial=spec.normalize(int(spec.key,spec.default))
+        if(spec.labels.isNotEmpty()) {
+            choices(item.title,spec.labels.toTypedArray(),initial-spec.values.first) { set(mapOf(spec.key to it+spec.values.first)) }
+            return
+        }
+        val box=theme.column().apply { setPadding(theme.dp(20),theme.dp(12),theme.dp(20),theme.dp(8)) }
+        val value=theme.label(spec.label(initial),18,theme.text,true).apply { gravity=Gravity.CENTER }
+        box.addView(value)
+        val slider=SeekBar(theme.dialogContext()).apply {
+            max=spec.values.last-spec.values.first
+            progress=initial-spec.values.first
+            progressTintList=ColorStateList.valueOf(theme.accent)
+            thumbTintList=ColorStateList.valueOf(theme.accent)
+            contentDescription=item.title
+        }
+        box.addView(slider,LinearLayout.LayoutParams(-1,-2))
+        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) { value.text=spec.label(p+spec.values.first) }
+            override fun onStartTrackingTouch(bar:SeekBar) {}
+            override fun onStopTrackingTouch(bar:SeekBar) {}
+        })
+        box.addView(theme.label(item.summary,12,theme.secondary))
+        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(item.title).setView(box)
+            .setNegativeButton("取消",null)
+            .setNeutralButton("默认",null)
+            .setPositiveButton("保存") { _,_->set(mapOf(spec.key to slider.progress+spec.values.first)) }.create()
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            slider.progress=spec.default-spec.values.first
+        } }
+        dialog.show()
     }
     private fun editLimits(combined:Boolean=false) {
         val box = theme.column().apply { setPadding(theme.dp(20), 0, theme.dp(20), 0) }

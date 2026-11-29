@@ -14,12 +14,14 @@ import android.widget.SeekBar
 import java.lang.ref.WeakReference
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.PlayerControlPolicy
+import com.yagay.xhongguo.TimelinePreferences
 
 /** One lifecycle-bound inline row. Only the verified native progress host is
  * visually suppressed; unrelated gestures and playback lifecycle stay native. */
 internal object PlayerTimelineOverlay {
     private data class Config(val enabled:Boolean=false,val home:Boolean=true,val series:Boolean=true,
-        val font:Int=11,val thickness:Int=2,val hideHome:Boolean=false,val hideSeries:Boolean=false,
+        val appearance:TimelinePreferences.Appearance=TimelinePreferences.read { _,default->default },
+        val hideHome:Boolean=false,val hideSeries:Boolean=false,
         val restoreOnPause:Boolean=false)
     @Volatile private var config=Config()
     private val main=Handler(Looper.getMainLooper())
@@ -51,14 +53,14 @@ internal object PlayerTimelineOverlay {
             selected.any { it.scope==scope && it.item==PlayerControlPolicy.Item.PROGRESS }
         val next=Config(prefs.getBoolean("master_on",false) && prefs.getBoolean("timeline_enabled",true),
             prefs.getBoolean("timeline_home",true),prefs.getBoolean("timeline_series",true),
-            prefs.getInt("timeline_font",11).coerceIn(9,18),prefs.getInt("timeline_thickness",2).coerceIn(1,5),
+            TimelinePreferences.read { key,default->prefs.getInt(key,default) },
             hidden(PlayerControlPolicy.Scope.HOME),hidden(PlayerControlPolicy.Scope.SERIES),
             prefs.getBoolean("restore_controls_pause",false))
         if(next==config)return
         config=next
         main.post {
             detach()
-            report("统一时间行配置 enabled=${config.enabled} font=${config.font} thickness=${config.thickness}")
+            report("统一时间行配置 enabled=${config.enabled} appearance=${config.appearance}")
             if(config.enabled && activity.get()!=null) kick()
             else main.removeCallbacks(ticker)
         }
@@ -154,7 +156,7 @@ internal object PlayerTimelineOverlay {
             val info=unique("acl")
             val controls=unique("hg2")
             val toolbar=unique("hh")
-            val rowHeight=(24*d).toInt().coerceAtLeast(1)
+            val rowHeight=(config.appearance.height*d).toInt().coerceAtLeast(1)
             val bottom=vp.bottom
             val row=Rect(vp.left,bottom-rowHeight,vp.right,bottom)
             if(row.top<=vp.top || (page==NativeBusinessResolver.Page.SERIES &&
@@ -165,7 +167,7 @@ internal object PlayerTimelineOverlay {
                 if(v==null || delta>=-.5f)return true
                 if(within(native,v) || within(viewport,v) || within(frame,v))return false
                 val r=rect(v,root) ?: return false
-                if(r.top+delta<vp.top || -delta>36*d)return false
+                if(r.top+delta<vp.top || -delta>48*d)return false
                 if(moves.any { within(v,it.view) || within(it.view,v) })return false
                 moves.add(Move(v,delta)); return true
             }
@@ -215,7 +217,7 @@ internal object PlayerTimelineOverlay {
         if(!NativeTimelineRow.canSeek(engine)) { report("原生 seekTo 不可用，保留官方进度条");return }
         val original=p.host.native.alpha
         val shifts=p.moves.map { Shift(it.view,it.view.translationY,it.view.translationY+it.delta) }
-        val row=NativeTimelineRow(a,config.font,config.thickness) { f->seek(engine,s,f) }
+        val row=NativeTimelineRow(a,config.appearance) { f->seek(engine,s,f) }
         row.update(s)
         val created=Binding(root,p,row,engine,s.generation,s.videoId,shifts,original)
         try {
@@ -242,6 +244,8 @@ internal object PlayerTimelineOverlay {
             (page==NativeBusinessResolver.Page.FEED && !config.home) ||
             (page==NativeBusinessResolver.Page.SERIES && !config.series)) { detach();return }
         val s=PlaybackTimelineProvider.read(engine) ?: run { detach();return }
+        if((config.appearance.timing==1 && !s.playing) ||
+            (config.appearance.timing==2 && s.playing)) { detach();return }
         val hidden=if(page==NativeBusinessResolver.Page.FEED)config.hideHome else config.hideSeries
         if(hidden && !(config.restoreOnPause && !s.playing)) { detach();return }
         val old=binding

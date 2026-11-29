@@ -10,12 +10,13 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.TimelinePreferences
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
 /** A single 24dp row, shared by feed and series. No native-view scaling,
  * second player, or alternate floating label. Only the middle track seeks. */
-internal class NativeTimelineRow(context:Context,private var font:Int,private var thickness:Int,
+internal class NativeTimelineRow(context:Context,private val appearance:TimelinePreferences.Appearance,
     private val onSeek:(Float)->Boolean):View(context) {
     private val density=resources.displayMetrics.density
     private val scaled=resources.displayMetrics.scaledDensity
@@ -29,6 +30,7 @@ internal class NativeTimelineRow(context:Context,private var font:Int,private va
     private var awaitUntil=0L
     private var trackLeft=0f
     private var trackRight=0f
+    private var touchPadding=0f
     private var pointer=-1
     private var consumedDown=-1L
     init {
@@ -37,12 +39,6 @@ internal class NativeTimelineRow(context:Context,private var font:Int,private va
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES
         elevation=4*density
         setLayerType(LAYER_TYPE_SOFTWARE,null)
-    }
-    /** Shared preview and player use exactly the same drawing code. */
-    fun configureAppearance(fontSp:Int, thicknessDp:Int) {
-        font=fontSp.coerceIn(9,18)
-        thickness=thicknessDp.coerceIn(1,5)
-        invalidate()
     }
     fun update(s:PlaybackTimelineProvider.Sample) {
         if(sample?.generation!=s.generation || sample?.videoId!=s.videoId) {
@@ -58,37 +54,62 @@ internal class NativeTimelineRow(context:Context,private var font:Int,private va
     override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
         val s=sample ?: return
-        paint.textSize=font*scaled
+        paint.typeface=when(appearance.weight) {
+            0 -> Typeface.create("sans-serif-light",Typeface.NORMAL)
+            2 -> Typeface.create("sans-serif",Typeface.BOLD)
+            else -> Typeface.create("sans-serif",Typeface.NORMAL)
+        }
+        paint.textSize=appearance.font*scaled
         val h=paint.descent()-paint.ascent()
         if(h>height-4*density)paint.textSize*=((height-4*density).coerceAtLeast(1f)/h)
         val total=PlaybackTimelineProvider.format(s.duration)
         val f=drag ?: awaiting ?: (s.position.toDouble()/s.duration).toFloat().coerceIn(0f,1f)
         val current=PlaybackTimelineProvider.format(PlaybackTimelineProvider.target(s.duration,f))
-        val margin=14*density
-        val reserve=paint.measureText(total)
-        val layout=TimelineBandGeometry.inlineLayout(margin.toInt(),(width-margin).toInt(),reserve,density)
-            ?: run { trackLeft=0f;trackRight=0f;return }
+        val margin=appearance.margin*density
+        // Reserve the maximum digit width to prevent the track shifting as time changes.
+        fun labelWidth():Float {
+            val pattern=if(s.duration>=3600000L) "88:88:88" else "88:88"
+            return maxOf(paint.measureText(pattern),paint.measureText(current),paint.measureText(total))
+        }
+        var reserve=labelWidth()
+        val effectiveGap=maxOf(appearance.gap.toFloat(),appearance.thumb/2f,appearance.thickness/2f)
+        var layout=TimelineBandGeometry.inlineLayout(margin.toInt(),(width-margin).toInt(),reserve,density,effectiveGap)
+        while(layout==null && paint.textSize>6*scaled) {
+            paint.textSize=(paint.textSize-scaled).coerceAtLeast(6*scaled)
+            reserve=labelWidth()
+            layout=TimelineBandGeometry.inlineLayout(margin.toInt(),(width-margin).toInt(),reserve,density,effectiveGap)
+        }
+        if(layout==null) { trackLeft=0f;trackRight=0f;touchPadding=0f;return }
         trackLeft=layout.lineLeft.toFloat();trackRight=layout.lineRight.toFloat()
+        touchPadding=minOf(appearance.touch*density, (effectiveGap*density-2*density).coerceAtLeast(0f))
         val cy=height/2f
         val baseline=cy-(paint.ascent()+paint.descent())/2
         paint.style=Paint.Style.FILL
-        paint.setShadowLayer(density,0f,density,Color.BLACK)
-        paint.color=0xeaffffff.toInt()
+        paint.clearShadowLayer()
+        if(appearance.background>0) {
+            val inset=minOf(2*density,effectiveGap*density/2)
+            paint.color=Color.argb(appearance.background*255/100,0,0,0)
+            canvas.drawRoundRect(margin-inset,baseline+paint.ascent(),margin+paint.measureText(current)+inset,baseline+paint.descent(),2*density,2*density,paint)
+            canvas.drawRoundRect(width-margin-paint.measureText(total)-inset,baseline+paint.ascent(),width-margin+inset,baseline+paint.descent(),2*density,2*density,paint)
+        }
+        val rgb=when(appearance.color) { 1->Color.BLACK;2->0xffcccccc.toInt();3->0xffffe2a1.toInt();else->Color.WHITE }
+        paint.setShadowLayer(density,0f,density,if(appearance.color==1)Color.WHITE else Color.BLACK)
+        paint.color=(rgb and 0x00ffffff) or ((appearance.opacity*255/100) shl 24)
         paint.textAlign=Paint.Align.LEFT
         canvas.drawText(current,margin,baseline,paint)
         paint.textAlign=Paint.Align.RIGHT
         canvas.drawText(total,width-margin,baseline,paint)
         paint.clearShadowLayer()
-        paint.strokeWidth=thickness*density
+        paint.strokeWidth=appearance.thickness*density
         paint.color=0x66ffffff
         canvas.drawLine(trackLeft,cy,trackRight,cy,paint)
         val x=trackLeft+(trackRight-trackLeft)*f
         paint.color=Color.WHITE
         if(x>trackLeft)canvas.drawLine(trackLeft,cy,x,cy,paint)
-        canvas.drawCircle(x,cy,3*density,paint)
+        canvas.drawCircle(x,cy,minOf(appearance.thumb*density/2f,height/2f),paint)
     }
     private fun hit(x:Float,y:Float)=trackRight>trackLeft &&
-        x>=trackLeft-4*density && x<=trackRight+4*density && y>=0 && y<=height
+        x>=trackLeft-touchPadding && x<=trackRight+touchPadding && y>=0 && y<=height
     fun ownsTouch(event:MotionEvent):Boolean {
         if(pointer!=-1 && event.downTime==consumedDown)return true
         if(event.actionMasked!=MotionEvent.ACTION_DOWN)return false

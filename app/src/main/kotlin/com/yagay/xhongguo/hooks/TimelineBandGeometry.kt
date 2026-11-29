@@ -12,9 +12,9 @@ internal object TimelineBandGeometry {
         if(bottom-safe.top<density*8f) return null
         return Band(safe.left,safe.top,safe.right,bottom)
     }
-    fun inlineLayout(left:Int,right:Int,labelWidth:Float,density:Float):InlineLayout? {
-        if(!labelWidth.isFinite() || labelWidth<0 || !density.isFinite() || density<=0f) return null
-        val reserve=kotlin.math.ceil(labelWidth+6*density).toInt()
+    fun inlineLayout(left:Int,right:Int,labelWidth:Float,density:Float,gapDp:Float=8f):InlineLayout? {
+        if(!labelWidth.isFinite() || labelWidth<0 || !density.isFinite() || density<=0f || !gapDp.isFinite() || gapDp<0f) return null
+        val reserve=kotlin.math.ceil(labelWidth+gapDp*density).toInt()
         val l=left+reserve
         val r=right-reserve
         return if(r-l>=density*64 && r-l>=(right-left)*.35f) InlineLayout(l,r) else null
