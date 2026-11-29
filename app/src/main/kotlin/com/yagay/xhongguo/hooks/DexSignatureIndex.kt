@@ -229,6 +229,33 @@ internal object DexSignatureIndex {
             val (ret,args)=proto(u16(o+2))
             return Call(descriptor(u16(o)),ascii(u32(o+4)),ret,args)
         }
+        // One validated instruction decoder for all three evidence collectors.
+        private val opcodeWidths=IntArray(256) { op->
+            when {
+                op==0x18->5
+                op in 0xfa..0xfb->4
+                op in setOf(3,6,9,0x14,0x17,0x1b,0x24,0x25,0x26,0x2a,0x2b,0x2c,0xfc,0xfd) ||
+                    op in 0x6e..0x72 || op in 0x74..0x78->3
+                op in setOf(2,5,8,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0xfe,0xff) ||
+                    op in 0x2d..0x3d || op in 0x44..0x6d || op in 0x90..0xaf || op in 0xd0..0xe2->2
+                op in 0x3e..0x43 || op==0x73 || op in 0x79..0x7a || op in 0xe3..0xf9->0
+                else->1
+            }
+        }
+        private fun instructionWidth(word:Int,at:Int,size:Int,end:Int):Int? {
+            val width=when(word) {
+                0x100->{require(at.toLong()+4<=end);4+2*u16(at+2)}
+                0x200->{require(at.toLong()+4<=end);2+4*u16(at+2)}
+                0x300->{
+                    require(at.toLong()+8<=end)
+                    val n=u16(at+2).toLong()*u32(at+4)
+                    require(n in 0..(2L*size));4+((n+1)/2).toInt()
+                }
+                else->opcodeWidths[word and 255].takeIf { it!=0 } ?: return null
+            }
+            require(width>0 && at.toLong()+width*2L<=end)
+            return width
+        }
         private data class PopupHit(val method:Call,val states:Set<String>,val providers:Set<String>)
         // DEX instruction boundaries matter: payload words are not opcodes.
         private fun popupCode(code:Int,tag:Int,marker:Int):Pair<Set<String>,Set<String>>? {
@@ -241,20 +268,7 @@ internal object DexSignatureIndex {
             val interaction="Lcom/dragon/community/kmp_video_danmaku/engine/interaction/"
             while(at<end) {
                 val word=u16(at);val op=word and 255
-                val width=when {
-                    word==0x100->4+2*u16(at+2)
-                    word==0x200->2+4*u16(at+2)
-                    word==0x300->{val n=u16(at+2).toLong()*u32(at+4);require(n in 0..(2L*size));4+((n+1)/2).toInt()}
-                    op==0x18->5
-                    op in 0xfa..0xfb->4
-                    op in setOf(3,6,9,0x14,0x17,0x1b,0x24,0x25,0x26,0x2a,0x2b,0x2c,0xfc,0xfd) ||
-                        op in 0x6e..0x72 || op in 0x74..0x78->3
-                    op in setOf(2,5,8,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0xfe,0xff) ||
-                        op in 0x2d..0x3d || op in 0x44..0x6d || op in 0x90..0xaf || op in 0xd0..0xe2->2
-                    op in 0x3e..0x43 || op==0x73 || op in 0x79..0x7a || op in 0xe3..0xf9->return null
-                    else->1
-                }
-                require(width>0 && at.toLong()+width*2L<=end)
+                val width=instructionWidth(word,at,size,end) ?: return null
                 if(op==0x1a || op==0x1b) {
                     val index=if(op==0x1a)u16(at+2) else u32(at+2)
                     if(index==tag)hasTag=true
@@ -325,20 +339,7 @@ internal object DexSignatureIndex {
             val end=code+16+size*2;var at=code+16;var result=0
             while(at<end) {
                 val word=u16(at);val op=word and 255
-                val width=when {
-                    word==0x100->4+2*u16(at+2)
-                    word==0x200->2+4*u16(at+2)
-                    word==0x300->{val n=u16(at+2).toLong()*u32(at+4);require(n in 0..(2L*size));4+((n+1)/2).toInt()}
-                    op==0x18->5
-                    op in 0xfa..0xfb->4
-                    op in setOf(3,6,9,0x14,0x17,0x1b,0x24,0x25,0x26,0x2a,0x2b,0x2c,0xfc,0xfd) ||
-                        op in 0x6e..0x72 || op in 0x74..0x78->3
-                    op in setOf(2,5,8,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0xfe,0xff) ||
-                        op in 0x2d..0x3d || op in 0x44..0x6d || op in 0x90..0xaf || op in 0xd0..0xe2->2
-                    op in 0x3e..0x43 || op==0x73 || op in 0x79..0x7a || op in 0xe3..0xf9->return 0
-                    else->1
-                }
-                require(width>0 && at.toLong()+width*2L<=end)
+                val width=instructionWidth(word,at,size,end) ?: return 0
                 if(op==0x1a || op==0x1b) {
                     val index=if(op==0x1a)u16(at+2) else u32(at+2)
                     if(index in play)result=result or 1
@@ -389,20 +390,7 @@ internal object DexSignatureIndex {
             val calls=ArrayList<Call>();val engineFields=linkedSetOf<String>();val logs=linkedSetOf<Int>()
             while(at<end) {
                 val word=u16(at);val op=word and 255
-                val width=when {
-                    word==0x100->4+2*u16(at+2)
-                    word==0x200->2+4*u16(at+2)
-                    word==0x300->{val n=u16(at+2).toLong()*u32(at+4);require(n in 0..(2L*size));4+((n+1)/2).toInt()}
-                    op==0x18->5
-                    op in 0xfa..0xfb->4
-                    op in setOf(3,6,9,0x14,0x17,0x1b,0x24,0x25,0x26,0x2a,0x2b,0x2c,0xfc,0xfd) ||
-                        op in 0x6e..0x72 || op in 0x74..0x78->3
-                    op in setOf(2,5,8,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0xfe,0xff) ||
-                        op in 0x2d..0x3d || op in 0x44..0x6d || op in 0x90..0xaf || op in 0xd0..0xe2->2
-                    op in 0x3e..0x43 || op==0x73 || op in 0x79..0x7a || op in 0xe3..0xf9->return null
-                    else->1
-                }
-                require(width>0 && at.toLong()+width*2L<=end)
+                val width=instructionWidth(word,at,size,end) ?: return null
                 if(op in 0x6e..0x72 || op in 0x74..0x78)calls.add(call(u16(at+2)))
                 if(op==0x54) {
                     val f=u16(at+2);require(f in 0 until fields)

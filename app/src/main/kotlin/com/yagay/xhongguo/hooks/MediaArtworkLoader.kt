@@ -55,9 +55,9 @@ internal object MediaArtworkLoader {
             synchronized(memory) {
                 if(inflight[key]!==pending)return@synchronized
                 pending.subscribers.removeAll { it.token.cancelled }
-                if(!pending.running && pending.subscribers.isEmpty()) {
+                if(pending.subscribers.isEmpty()) {
                     inflight.remove(key)
-                    pending.work?.let(io::remove)
+                    if(!pending.running)pending.work?.let(io::remove)
                 }
             }
         }
@@ -161,9 +161,10 @@ internal object MediaArtworkLoader {
         } catch (_: Throwable) { }
     }
 
-    private fun download(url: String): ByteArray? {
+    private fun download(url: String, wanted:()->Boolean): ByteArray? {
         var next = url
         for (attempt in 0..2) {
+            if(!wanted())return null
             val conn = (URL(next).openConnection() as? HttpURLConnection)
                 ?: return null
             try {
@@ -173,6 +174,7 @@ internal object MediaArtworkLoader {
                 conn.setRequestProperty("Accept", "image/avif,image/webp,image/jpeg,image/png,image/*")
                 conn.setRequestProperty("User-Agent", "Xhongguo-MediaArtwork/1.0")
                 val status = conn.responseCode
+                if(!wanted())return null
                 if (status in 300..399) {
                     val redirect = conn.getHeaderField("Location")
                         ?: return null
@@ -191,6 +193,7 @@ internal object MediaArtworkLoader {
                     val output = ByteArrayOutputStream()
                     val buf = ByteArray(16 * 1024)
                     while (true) {
+                        if(!wanted())return@use null
                         val n = input.read(buf)
                         if (n < 0) break
                         if (output.size() + n > MAX_IMAGE_BYTES) return@use null
@@ -243,13 +246,17 @@ internal object MediaArtworkLoader {
                 }
                 pending.running=true
             }
+            fun wanted()=synchronized(memory) {
+                inflight[key]===pending && pending.subscribers.any { !it.token.cancelled }
+            }
+            val app=ctx.applicationContext ?: ctx
             var outcome = "disk-cache"
             val art = runCatching {
-                localImage(ctx, key) ?: run {
+                if(!wanted())null else localImage(app, key) ?: run {
                     outcome = "network"
-                    val bytes = download(url)
-                    if (bytes == null) null else decode(bytes)?.also {
-                        rememberDisk(ctx, key, bytes)
+                    val bytes = download(url,::wanted)
+                    if (bytes == null || !wanted()) null else decode(bytes)?.also {
+                        if(wanted())rememberDisk(app, key, bytes)
                     }
                 }
             }.getOrNull()

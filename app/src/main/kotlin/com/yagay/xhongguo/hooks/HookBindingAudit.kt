@@ -38,6 +38,13 @@ internal class HookBindingAudit {
     private val registrations = HashSet<Pair<String,String>>()
     @Synchronized fun hasEquivalent(signature:String,ids:Set<String>):Boolean =
         registrations.any { it.second==signature && it.first in ids }
+    @Synchronized fun shared(id:String,signature:String,owner:String) {
+        if((owner to signature) !in registrations)return
+        if(!registrations.add(id to signature))return
+        NativeContractRegistry.mark(id,signature,NativeContractRegistry.State.REGISTERED)
+        FeatureTrace.route(id,Stage.REGISTERED,signature+" shared="+owner)
+        counts[id]=count(id)+1
+    }
     @Synchronized fun attempt(id: String, signature: String, install: () -> Unit): Boolean {
         return try {
         val key = id to signature

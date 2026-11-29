@@ -20,13 +20,14 @@ internal object PlaybackEventHub {
         timed("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(a) }
         timed("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(a) }
     }
-    private fun queueUi(activity:Activity?) {
-        if(activity==null)return
+    private fun queueUi(activity:Activity?,generation:Long) {
+        if(activity==null || generation!=NativePlaybackSession.generation())return
         pendingOwner=java.lang.ref.WeakReference(activity)
-        pendingGeneration=NativePlaybackSession.generation()
+        pendingGeneration=generation
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_LABEL,32L,uiRefresh)
     }
     fun publish(engine:Any,action:String,activity:Activity?) {
+        val generation=NativePlaybackSession.generation()
         val kind=PlaybackEventKind.from(action)
         PlaybackTimelineProvider.invalidate()
         PlaybackDisplaySnapshot.invalidate()
@@ -40,8 +41,8 @@ internal object PlaybackEventHub {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
-        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(activity)
-        else main.post { queueUi(activity) }
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(activity,generation)
+        else main.post { queueUi(activity,generation) }
         timed("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         timed("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         timed("audio-coordinator") {

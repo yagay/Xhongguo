@@ -113,6 +113,16 @@ internal object NativeHostContractResolver {
         if(!c.wrapper.isInstance(value))return null
         return runCatching { c.engine.get(value) }.getOrNull()
     }
+    // Shared with the metadata hook only when the same native signature was
+    // successfully registered. Host observation does not depend on model fields.
+    fun observeRender(wrapper:Any,engine:Any) {
+        val c=resolve(wrapper.javaClass.classLoader ?: return) ?: return
+        if(!c.wrapper.isInstance(wrapper))return
+        val work=Runnable {
+            FeatureFaultGuard.run("dynamic-native-host-render") { remember(c,wrapper,engine) }
+        }
+        if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+    }
     fun installObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         val c=resolve(loader) ?: return
         audit.attempt("dynamic-native-host-observe",c.bind.toGenericString()) {
@@ -132,18 +142,15 @@ internal object NativeHostContractResolver {
         runCatching {
             val render=c.wrapper.getDeclaredMethod("onRenderStart",c.engine.type)
             require(render.returnType==Void.TYPE && !Modifier.isStatic(render.modifiers))
-            audit.attempt("dynamic-native-host-render",render.toGenericString()) {
+            if(audit.hasEquivalent(render.toGenericString(),setOf("media-native-render-model"))) {
+                audit.shared("dynamic-native-host-render",render.toGenericString(),"media-native-render-model")
+            } else audit.attempt("dynamic-native-host-render",render.toGenericString()) {
                 module.hook(render).setId("xh_dynamic_native_host_render")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                         val w=chain.thisObject
                         val e=chain.getArg(0)
                         val result=chain.proceed()
-                        if(w!=null && e!=null) {
-                            val work=Runnable {
-                                FeatureFaultGuard.run("dynamic-native-host-render") { remember(c,w,e) }
-                            }
-                            if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
-                        }
+                        if(w!=null && e!=null)observeRender(w,e)
                         result
                     })
             }

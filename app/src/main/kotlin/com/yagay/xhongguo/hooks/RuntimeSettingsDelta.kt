@@ -18,9 +18,10 @@ internal object RuntimeSettingsDelta {
         MINE(listOf("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*")),
         QUALITY(listOf("max_quality","quality_*")),
         SWIPE(listOf("native_swipe_delayed_release"));
-        fun affected(keys:Set<String>)=keys.any { key->patterns.any { pattern->
+        fun affected(key:String)=patterns.any { pattern->
             if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern
-        } }
+        }
+        fun affected(keys:Set<String>)=keys.any { affected(it) }
     }
     fun configure(keys:Set<String>,full:Boolean):Set<Feature> =
         if(full || "master_on" in keys)Feature.entries.toSet()
@@ -38,12 +39,12 @@ internal object RuntimeSettingsDelta {
             k=="notification_menu"->result.add(Group.NOTIFICATION)
             k in setOf("max_quality","quality_smooth","quality_balanced","native_swipe_delayed_release")->result.add(Group.QUALITY)
             k=="default_speed" || k=="default_speed_value"->result.add(Group.SPEED)
-            Feature.PRESENTATION.affected(setOf(k))->result.add(Group.PRESENTATION)
+            Feature.PRESENTATION.affected(k)->result.add(Group.PRESENTATION)
             k in setOf("control_hide","player_bar","progress_off","pull_refresh","restore_controls_pause",
                 "series_current_episode_label","disable_shopping_mall","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_block") ||
-                k=="player_controls_custom" || k.startsWith("player_control_") || k.startsWith("mine_") ||
-                k.startsWith("timeline_") || k.startsWith("ad_")->result.add(Group.CLEANUP)
-            k=="hide_video_menu_items" || k.startsWith("video_menu_hide_") || k.startsWith("danmaku_click_menu_")->Unit
+                Feature.CONTROLS.affected(k) || Feature.MINE.affected(k) ||
+                Feature.TIMELINE.affected(k) || Feature.AD.affected(k)->result.add(Group.CLEANUP)
+            Feature.VIDEO_MENU.affected(k) || Feature.DANMAKU_MENU.affected(k)->Unit
             k.startsWith("audio_") || k.startsWith("ui_") || k.startsWith("download_limit_")->Unit
             else->result.add(Group.OTHER)
         }
