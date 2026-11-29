@@ -4639,13 +4639,7 @@ object Hooks {
         // known class names are a fast path, not an exhaustive version map.
         if(pkg==TargetNames.CN_PACKAGE) {
             DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,evidence->
-                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality)) {
-                    maxQualityBindingCount=2
-                    com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,"max_quality",
-                        com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
-                            com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL,
-                            "原生正式播放及预加载选择合同已注册；实际画质待验证"))
-                }
+                if(quality!=null)NativePlaybackQuality.install(module,classLoader,bindingAudit,quality)
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
@@ -4658,10 +4652,12 @@ object Hooks {
             }
         }
 
-        // Native selector return values, not post-play configResolution requests.
-        if(pkg==TargetNames.CN_PACKAGE && NativeRuntimeProfile.modern(classLoader) &&
+        // Main-style SDK model binding: highest never mutates native selector
+        // output. Native cached selection is exclusively the smooth policy.
+        maxQualityBindingCount=NativePlaybackQuality.installModelBinding(module,classLoader,bindingAudit)
+        if(pkg==TargetNames.CN_PACKAGE && NativeRuntimeProfile.modern(classLoader))
             NativePlaybackQuality.install(module,classLoader,bindingAudit,
-                DexSignatureIndex.QualitySelector("i15.q\$a","a","c")))maxQualityBindingCount=2
+                DexSignatureIndex.QualitySelector("i15.q\$a","a","c"))
         if (!NativePlaybackQuality.installed() && gNames.resolutionController.isNotBlank()) {
             try {
                 val controllerClass = Class.forName(gNames.resolutionController, false, classLoader)
