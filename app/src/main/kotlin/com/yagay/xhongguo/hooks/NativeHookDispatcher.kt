@@ -31,11 +31,11 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
                 .intercept(Hooker { chain->
                     val pending=ArrayList<Pair<String,()->Unit>>(route.observers.size)
                     for((key,observer) in route.observers) {
-                        val after=FeatureFaultGuard.prepare(key) { observer(chain) }
+                        val after=FeatureFaultGuard.prepare(key+":capture") { observer(chain) }
                         if(after!=null)pending.add(key to after)
                     }
                     val result=chain.proceed()
-                    for((key,after) in pending.asReversed())FeatureFaultGuard.run(key) { after() }
+                    for((key,after) in pending.asReversed())FeatureFaultGuard.run(key+":publish") { after() }
                     result
                 })
         }

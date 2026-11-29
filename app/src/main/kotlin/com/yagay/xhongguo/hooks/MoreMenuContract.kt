@@ -35,6 +35,7 @@ internal class MoreMenuContract private constructor(
             metadata.get(value)===meta }
     }
     companion object {
+        private val key=NativeContractRegistry.Key("more-menu",MoreMenuContract::class.java)
         private val orders=java.util.WeakHashMap<Class<*>,List<String>>()
         fun acceptOrder(loader:ClassLoader,names:List<String>):Boolean {
             val c=resolve(loader) ?: return false
@@ -44,7 +45,9 @@ internal class MoreMenuContract private constructor(
             return true
         }
         private const val PREFIX="com.dragon.read.component.shortvideo.ssbiz.panel.more."
-        fun resolve(loader:ClassLoader):MoreMenuContract?=runCatching {
+        @Synchronized fun resolve(loader:ClassLoader):MoreMenuContract? {
+            NativeContractRegistry.get(loader,key)?.let { return it }
+            return runCatching {
             fun load(n:String)=Class.forName(n,false,loader)
             val key=load(PREFIX+"state.MoreItemKey")
             require(key.isEnum)
@@ -72,6 +75,7 @@ internal class MoreMenuContract private constructor(
             val copy=model.getDeclaredConstructor(List::class.java,List::class.java,List::class.java,
                 List::class.java,List::class.java,meta.type).apply { isAccessible=true }
             MoreMenuContract(ctor,model,key,fields,meta,copy,f0,f1)
-        }.getOrNull()
+            }.getOrNull()?.let { NativeContractRegistry.put(loader,key,it) }
+        }
     }
 }

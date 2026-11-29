@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v13"
+    private const val CACHE_SCHEMA="native-contract-roles-v14"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -179,6 +179,11 @@ internal object DexContractDiscovery {
             }
         }.onFailure { failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
         val outcomes=linkedMapOf<String,DexRoleCache.Outcome>()
+        for(role in reused) {
+            val saved=prefs.getString("outcome:"+role,null)
+            saved?.let { runCatching { DexRoleCache.Outcome.valueOf(it) }.getOrNull() }
+                ?.let { outcomes[role]=it }
+        }
         fun complete(role:String,valid:Boolean,candidates:Int=1,matched:Boolean=valid) {
             val outcome=DexRoleCache.outcome(role in failed,valid,candidates,matched)
             outcomes[role]=outcome
@@ -186,7 +191,7 @@ internal object DexContractDiscovery {
         }
         if("gesture" in requested) {
             verified=if("gesture" in failed)emptyList() else validate(owners)
-            complete("gesture",base!=null && verified.size==owners.size)
+            complete("gesture",base!=null && verified.size==owners.size,if(owners.isEmpty())0 else 1,verified.isNotEmpty())
         }
         if("popup" in requested) {
             popup=popups.singleOrNull()?.takeIf { "popup" !in failed && DanmakuMenuCleaner.validate(loader,it) }
@@ -200,11 +205,12 @@ internal object DexContractDiscovery {
             controller=controllers.singleOrNull()?.takeIf { c->
                 "controller" !in failed && quality?.let { NativePlaybackQuality.validateController(loader,c,it) }==true
             }
-            complete("controller","selector" in done && (controllers.size!=1 || controller!=null || quality==null))
+            complete("controller","selector" in done && (controllers.size!=1 || controller!=null || quality==null),
+                if(quality==null)0 else controllers.size,controller!=null)
         }
         if("prepared" in requested) {
             prepared=if("prepared" in failed)emptyList() else preparedOwners.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
-            complete("prepared",prepared.size==preparedOwners.size)
+            complete("prepared",prepared.size==preparedOwners.size,if(preparedOwners.isEmpty())0 else 1,prepared.isNotEmpty())
         }
         if("menu-layout" in requested) {
             menu=menuLayouts.singleOrNull()?.takeIf { "menu-layout" !in failed && MoreMenuContract.acceptOrder(loader,it) }
@@ -214,7 +220,8 @@ internal object DexContractDiscovery {
         if("live-feed" in requested) {
             val unique=LiveFeedRoutes.unique(liveRoutes)
             live=if("live-feed" in failed)emptyList() else unique.filter { LiveFeedCleaner.resolve(loader,it)!=null }
-            complete("live-feed",live.size==unique.size)
+            complete("live-feed",live.size==unique.size,
+                if(liveRoutes.isEmpty())0 else if(unique.isEmpty())2 else 1,live.isNotEmpty())
         }
         if("sidebar" in requested) {
             sidebar=sidebarModels.singleOrNull()?.takeIf { "sidebar" !in failed && SidebarModelContract.accept(loader,it) }
@@ -228,6 +235,7 @@ internal object DexContractDiscovery {
         }
         val editor=prefs.edit()
         if(!same)editor.clear()
+        for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
             .putStringSet("owners",verified.map { it.declaringClass.name }.toSet())
             .putString("popup",popup?.encode()).putString("quality",quality?.encode())

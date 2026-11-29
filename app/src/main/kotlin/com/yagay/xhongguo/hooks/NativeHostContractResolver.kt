@@ -25,11 +25,9 @@ internal object NativeHostContractResolver {
     }
     // Small process-local cache avoids repeating discovery after GC. The
     // native hook registration already keeps these host classes alive.
-    private val cache=object:LinkedHashMap<ClassLoader,Contract>(4,.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<ClassLoader,Contract>)=size>4
-    }
+    private val key=NativeContractRegistry.Key("host",Contract::class.java)
     @Synchronized fun resolve(loader:ClassLoader):Contract? {
-        cache[loader]?.let { return it }
+        NativeContractRegistry.get(loader,key)?.let { return it }
         val contract=runCatching {
             val handler=Class.forName(HANDLER,false,loader)
             val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
@@ -65,7 +63,7 @@ internal object NativeHostContractResolver {
                 holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE).returnType==Void.TYPE)
             Contract(impl,ef,hf,sf,bind,view,iface,signature.apply { isAccessible=true })
         }.getOrNull()
-        if(contract!=null)cache[loader]=contract
+        if(contract!=null)NativeContractRegistry.put(loader,key,contract)
         return contract
     }
     fun engineRead(loader:ClassLoader,fallback:Method?=null)=

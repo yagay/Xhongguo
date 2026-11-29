@@ -25,9 +25,7 @@ internal object SidebarModelContract {
     data class Binding(val model:Class<*>,val id:Field,val title:Field)
     // Keep the small resolved binding alive in the process; the classloader
     // is already retained by the installed target hook.
-    private val cache=object:LinkedHashMap<ClassLoader,Binding>(2,.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<ClassLoader,Binding>)=size>4
-    }
+    private val key=NativeContractRegistry.Key("sidebar",Binding::class.java)
     fun resolve(loader:ClassLoader,match:Match):Binding?=runCatching {
         require(match.owner.startsWith(PREFIX) && match.fields.size==6 && match.fields.distinct().size==6)
         val model=Class.forName(match.owner,false,loader)
@@ -41,9 +39,9 @@ internal object SidebarModelContract {
     }.getOrNull()
     @Synchronized fun accept(loader:ClassLoader,match:Match):Boolean {
         val value=resolve(loader,match) ?: return false
-        cache[loader]=value
+        NativeContractRegistry.put(loader,key,value)
         return true
     }
-    @Synchronized fun current(loader:ClassLoader)=cache[loader]
+    @Synchronized fun current(loader:ClassLoader)=NativeContractRegistry.get(loader,key)
     fun auditedFallback(loader:ClassLoader)=resolve(loader,Match(PREFIX+"n",listOf("a","b","c","d","e","f")))
 }

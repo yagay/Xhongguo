@@ -16,9 +16,7 @@ internal object NativeModelBinding {
         }
     }
     data class Binding(val engine:Field,val model:Field,val method:Method)
-    private val bindings=object:LinkedHashMap<ClassLoader,Binding>(2,.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<ClassLoader,Binding>)=size>4
-    }
+    private val key=NativeContractRegistry.Key("model-binding",Binding::class.java)
     @Synchronized fun accept(loader:ClassLoader,match:Match):Boolean {
         val result=runCatching {
             val host=NativeHostContractResolver.resolve(loader) ?: error("host")
@@ -33,8 +31,8 @@ internal object NativeModelBinding {
             }
             Binding(host.engine,field,method)
         }.getOrNull() ?: return false
-        bindings[loader]=result
+        NativeContractRegistry.put(loader,key,result)
         return true
     }
-    @Synchronized fun current(loader:ClassLoader)=bindings[loader]
+    @Synchronized fun current(loader:ClassLoader)=NativeContractRegistry.get(loader,key)
 }
