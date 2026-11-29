@@ -130,7 +130,7 @@ internal object PlayerTimelineOverlay {
         action(v)
         if(v is ViewGroup) for(i in 0 until v.childCount)descendants(v.getChildAt(i),depth+1,action)
     }
-    private data class Host(val frame:View,val viewport:View,val band:View,val native:View)
+    private data class Host(val frame:View,val viewport:View,val band:View,val native:View,val direct:Boolean=false)
     private data class Plan(val host:Host,val row:Rect)
     /** Only read geometry. A title container can include empty bottom padding:
      * test its visible content rather than treating its entire background as text. */
@@ -152,6 +152,7 @@ internal object PlayerTimelineOverlay {
     private fun safeRow(root:FrameLayout,host:Host,page:NativeBusinessResolver.Page,
                         ignoreNativeAlpha:Boolean=false):Rect? {
         val d=root.resources.displayMetrics.density
+        if(host.direct)return directRow(root,host,ignoreNativeAlpha)
         val vp=rect(host.viewport,root) ?: return null
         val ignore=if(ignoreNativeAlpha)host.native else null
         val nr=rect(host.native,root,ignore) ?: return null
@@ -210,6 +211,48 @@ internal object PlayerTimelineOverlay {
             config.appearance.height,d) ?: return null
         return Rect(safe.left,safe.top,safe.right,safe.bottom)
     }
+    /** SDK-native progress can be a thin bottom-aligned view, independent of
+     * the video renderer's viewport (notably horizontal videos and album pages).
+     * Find the nearest collision-free inline band around its actual rectangle.
+     * Do not resize/move the native view or its neighbors. */
+    private fun directRow(root:FrameLayout,host:Host,ignoreNativeAlpha:Boolean=false):Rect? {
+        val d=root.resources.displayMetrics.density
+        val r=rect(host.native,root,if(ignoreNativeAlpha)host.native else null) ?: return null
+        if(r.width()<root.width*.6f || r.top<root.height*.55f || r.height()>d*60)return null
+        val h=kotlin.math.ceil(TimelineBandGeometry.COMMON_SAFE_HEIGHT_DP*d).toInt()
+        val rowBottom=r.bottom
+        val row=Rect(r.left,rowBottom-h,r.right,rowBottom)
+        if(row.top<0 || row.bottom>root.height)return null
+        // Inspect actual text/icon content throughout the window, not the full
+        // bounding boxes of empty information containers.
+        var blocked=false
+        descendants(root) { v->
+            if(v===host.native || within(v,host.native) || within(host.native,v))return@descendants
+            if(v !is TextView && v !is ImageView && (v is ViewGroup || v.contentDescription.isNullOrBlank()))return@descendants
+            val other=contentBounds(v,root) ?: return@descendants
+            if(Rect.intersects(row,other))blocked=true
+        }
+        return row.takeUnless { blocked }
+    }
+    private fun directPlan(root:FrameLayout):Plan? {
+        val candidates=ArrayList<View>()
+        descendants(root) { v->
+            if(!NativeUiContract.isVideoSeekBar(v))return@descendants
+            val r=rect(v,root) ?: return@descendants
+            if(r.width()<root.width*.6f || r.top<root.height*.55f || r.height()>root.resources.displayMetrics.density*60)return@descendants
+            candidates.add(v)
+        }
+        val seek=candidates.singleOrNull() ?: run {
+            report("原生进度定位: 候选="+candidates.size+" types="+candidates.take(5).joinToString { it.javaClass.name+":"+resource(it) })
+            return null
+        }
+        val host=Host(root,root,seek,seek,true)
+        val row=directRow(root,host) ?: run {
+            report("原生进度定位: 已识别 "+seek.javaClass.name+" bounds="+rect(seek,root)+"；安全行空间不足")
+            return null
+        }
+        return Plan(host,row)
+    }
     private fun resolve(root:FrameLayout,page:NativeBusinessResolver.Page):Plan? {
         val frames=ArrayList<View>()
         descendants(root) { if(isDragFrame(it) && rect(it,root)!=null)frames.add(it) }
@@ -241,7 +284,7 @@ internal object PlayerTimelineOverlay {
             val row=safeRow(root,host,page) ?: continue
             plans.add(Plan(host,row))
         }
-        return plans.singleOrNull()
+        return plans.singleOrNull() ?: if(plans.isEmpty())directPlan(root) else null
     }
     private class Binding(val root:FrameLayout,val plan:Plan,val row:NativeTimelineRow,
         val engine:Any,val generation:Long,val videoId:String?,val oldAlpha:Float) {
@@ -310,7 +353,7 @@ internal object PlayerTimelineOverlay {
         if(now-lastScan<350L)return
         lastScan=now
         val plan=resolve(root,page)
-        if(plan==null) { report("统一时间行未找到安全原生宿主 page=$page");return }
+        if(plan==null) { if(!lastReason.startsWith("原生进度定位:"))report("统一时间行未找到安全原生宿主 page=$page");return }
         mount(a,root,plan,engine,s)
     }
     fun ownsTouch(a:Activity?,event:MotionEvent?):Boolean {

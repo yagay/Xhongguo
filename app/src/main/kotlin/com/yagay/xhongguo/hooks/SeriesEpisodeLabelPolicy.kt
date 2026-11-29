@@ -2,14 +2,13 @@ package com.yagay.xhongguo.hooks
 
 /** Only replace the leading selector label, never the status or total. */
 internal object SeriesEpisodeLabelPolicy {
-    private val prefix=Regex("^\\s*选集(?=\\s|[·・•|｜]|已完结|连载|更新|全|$)")
+    private val prefix=Regex("^\\s*(选集|合集)(?=\\s|[·・•|｜]|已完结|连载|更新|全|$)")
     private val episode=Regex("^\\s*第\\s*([0-9]{1,4})\\s*集(?:\\s|[·・•/／]|$)")
-    private val total=Regex("全\\s*([0-9]{1,4})\\s*集")
-    private val detail=Regex("(?:全\\s*[0-9]{1,4}\\s*集|已完结|连载中|更新至\\s*[0-9]{1,4}\\s*集)")
+    private val total=Regex("(?:全|更新至\\s*第?)\\s*([0-9]{1,4})\\s*集")
+    private val detail=Regex("(?:全\\s*[0-9]{1,4}\\s*集|已完结|连载中|更新至\\s*第?\\s*[0-9]{1,4}\\s*集)")
     fun prefixRange(text:CharSequence):IntRange? {
         val match=prefix.find(text) ?: return null
-        val start=match.value.indexOf("选集")+match.range.first
-        return start..(start+1)
+        return match.groups[1]?.range
     }
     fun hasDetail(text:CharSequence)=detail.containsMatchIn(text)
     fun current(label:String?,nativeText:CharSequence):Int? {
@@ -19,6 +18,7 @@ internal object SeriesEpisodeLabelPolicy {
         if(count!=null && n>count)return null
         return n
     }
+    fun album(text:CharSequence)=prefix.find(text)?.groupValues?.get(1)=="合集"
     fun replace(text:String,current:Int):String? {
         val range=prefixRange(text) ?: return null
         if(current !in 1..5000)return null

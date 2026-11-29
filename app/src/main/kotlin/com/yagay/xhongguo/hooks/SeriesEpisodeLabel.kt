@@ -28,6 +28,12 @@ internal object SeriesEpisodeLabel {
     private var cachedEpisode:String?=null
     private var lastRead=0L
     private var lastScan=0L
+    private var lastReason=""
+    private var lastReport=0L
+    private fun report(reason:String) {
+        val now=SystemClock.uptimeMillis()
+        if(reason!=lastReason || now-lastReport>=10000L) { lastReason=reason;lastReport=now;LogUtil.info("选集/合集入口: "+reason) }
+    }
     private val task=Runnable { FeatureFaultGuard.run("series-episode-label") { scan(owner.get()) } }
     fun active()=enabled
     fun configure(prefs:SharedPreferences) {
@@ -107,14 +113,14 @@ internal object SeriesEpisodeLabel {
             val label=nativeText(v)
             if(SeriesEpisodeLabelPolicy.prefixRange(label)==null)continue
             val r=rect(v,root) ?: continue
-            if(r.top<root.height*.78f || r.bottom>root.height*.98f)continue
+            if(r.top<root.height*.65f || r.bottom>root.height*.995f)continue
             var p:View?=v
             repeat(6) {
                 val node=p ?: return@repeat
                 p=node.parent as? View
                 val bounds=rect(node,root) ?: return@repeat
-                if(bounds.height()/d !in 26f..72f || bounds.width()<root.width*.60f ||
-                    bounds.top<root.height*.72f || bounds.bottom>root.height*.99f)return@repeat
+                if(bounds.height()/d !in 22f..96f || bounds.width()<root.width*.50f ||
+                    bounds.top<root.height*.65f || bounds.bottom>root.height*.995f)return@repeat
                 val siblings=ArrayList<TextView>()
                 texts(node,result=siblings)
                 val detail=siblings.joinToString(" ") { nativeText(it) }
@@ -135,7 +141,8 @@ internal object SeriesEpisodeLabel {
         if(owner.get()!==a) { restore();resetCache();owner=WeakReference(a) }
         if(!a.hasWindowFocus())return
         val engine=NativePlaybackSession.currentFor(a)
-        if(engine==null || NativeBusinessResolver.page(a,engine)!=NativeBusinessResolver.Page.SERIES ||
+        val page=NativeBusinessResolver.page(a,engine)
+        if(engine==null || page==NativeBusinessResolver.Page.UNKNOWN ||
             NativePlaybackSession.ownership()==NativePlaybackSession.Ownership.AUDIO_MANAGER) { restore();resetCache();return }
         val generation=NativePlaybackSession.generation()
         val vid=NativePlaybackSession.videoId(engine)
@@ -148,16 +155,22 @@ internal object SeriesEpisodeLabel {
         }
         if(!changed && now-lastScan<250L)return
         lastScan=now
-        val (view,detail)=selector(a.window.decorView) ?: run { restore();return }
+        val (view,detail)=selector(a.window.decorView) ?: run { restore();report("未找到可见原生标签 page=$page");return }
+        val album=SeriesEpisodeLabelPolicy.album(nativeText(view))
+        if(page==NativeBusinessResolver.Page.FEED && !album) { restore();return }
         if(edit?.view?.get()!==view)restore()
         if(changed || lastRead==0L || now-lastRead>=1200L) {
-            val info=FullSeriesMediaInfo.read(a,engine)
+            val info=if(page==NativeBusinessResolver.Page.FEED)HomeFeedMediaInfo.read(a,engine) else FullSeriesMediaInfo.read(a,engine)
             if(NativePlaybackSession.currentFor(a)!==engine || NativePlaybackSession.generation()!=generation ||
                 NativePlaybackSession.videoId(engine)!=vid) { restore();resetCache();return }
-            cachedEpisode=info.episode
+            // UGC header owns the exact video model; use only when the model
+            // VID equals the confirmed active engine. Do not infer from the
+            // total, feed position, or an adjacent preloaded video.
+            cachedEpisode=if(album)AlbumEpisodeIdentity.read(a.window.decorView,vid,detail) ?: info.episode else info.episode
+            if(cachedEpisode==null)cachedEpisode=FullSeriesMediaInfo.observedForEngine(engine).episode
             lastRead=now
         }
-        val number=SeriesEpisodeLabelPolicy.current(cachedEpisode,detail) ?: run { restore();return }
+        val number=SeriesEpisodeLabelPolicy.current(cachedEpisode,detail) ?: run { restore();report("标签匹配但当前集数未验证 page=$page album=$album");return }
         val old=edit
         val original=if(old?.view?.get()===view && view.text.toString()==old.applied)old.original
             else SpannedString(view.text)
