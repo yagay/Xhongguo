@@ -47,8 +47,8 @@ internal object AudioFocusCoordinator {
         }
     @Volatile private var resumeExternal = true
     private var externalResumeDelayMs = 1000L
-    private var externalResumeTicket: ResumeTicket? = null
-    private var recentFocusTicket: ResumeTicket? = null
+    private var externalResumeTicket: PlaybackTransport.Ticket? = null
+    private var recentFocusTicket: PlaybackTransport.Ticket? = null
     private var recentFocusAt = 0L
     private var externalQuietSince = 0L
     private var externalResumeGeneration = 0L
@@ -100,9 +100,7 @@ internal object AudioFocusCoordinator {
     private val internalRequest = ThreadLocal<Boolean>()
     private var lastRequestEngine = WeakReference<Any>(null)
     private var lastRequestVideo: String? = null
-    private data class ResumeTicket(val engine: WeakReference<Any>, val video: String?, val epoch: Long,
-        val userEpoch: Long = PlaybackCoordinator.gate.epoch())
-    @Volatile private var ticket: ResumeTicket? = null
+    @Volatile private var ticket: PlaybackTransport.Ticket? = null
 
     fun configure(ctx: Context, active: Boolean, focus: Boolean, calls: Boolean, resume: Boolean,
                   callResume: Boolean, duck: Boolean, external: Boolean,
@@ -253,14 +251,11 @@ internal object AudioFocusCoordinator {
             }, 18_000L)
         } catch (e: Throwable) { LogUtil.warn("音频协调: 高级监听不可用 " + e.javaClass.simpleName) }
     }
-    private fun validTicket(value: ResumeTicket): Boolean {
-        val target = value.engine.get() ?: return false
-        return !value.video.isNullOrBlank() && value.userEpoch == PlaybackCoordinator.gate.epoch() &&
-            PlaybackCoordinator.sameSession(PlaybackTransport.current(), target,
-                value.video, value.epoch)
+    private fun validTicket(value: PlaybackTransport.Ticket): Boolean {
+        return value.generation>=0 && !value.videoId.isNullOrBlank() && PlaybackTransport.valid(value)
     }
 
-    private fun recentExternalCandidate(): ResumeTicket? =
+    private fun recentExternalCandidate(): PlaybackTransport.Ticket? =
         recentFocusTicket?.takeIf {
             SystemClock.elapsedRealtime() - recentFocusAt in 0L..5500L && validTicket(it)
         }
@@ -290,7 +285,7 @@ internal object AudioFocusCoordinator {
         // Focus loss often precedes the system playback event. Only a recent
         // verified session that WAS playing may be promoted to an external ticket.
         val candidate = if (engine != null && epoch >= 0 && isPlaying(engine))
-            ResumeTicket(WeakReference(engine), NativePlaybackSession.videoId(engine), epoch)
+            PlaybackTransport.ticket(engine)?.takeIf { it.generation>=0 }
         else recentExternalCandidate() ?: ticket?.takeIf(::validTicket)
         externalResumeTicket = candidate
         recentFocusTicket = null
@@ -489,12 +484,12 @@ internal object AudioFocusCoordinator {
         val engine = PlaybackTransport.current()
         val playing = isPlaying(engine)
         val epoch = NativePlaybackSession.generation()
-        val id = NativePlaybackSession.videoId(engine)
+        val captured=PlaybackTransport.ticket(engine)?.takeIf { it.generation>=0 && !it.videoId.isNullOrBlank() }
         val task = Runnable {
             if (!enabled) return@Runnable
             if (reason.startsWith("focus:") && externalEnabled && resumeExternal &&
                 playing && engine != null && epoch >= 0 && externalResumeTicket == null) {
-                recentFocusTicket = ResumeTicket(WeakReference(engine), id, epoch)
+                recentFocusTicket = captured?.takeIf(::validTicket)
                 recentFocusAt = SystemClock.elapsedRealtime()
             }
             if (reason.startsWith("call-mode:")) invalidateExternalSchedule()
@@ -506,7 +501,7 @@ internal object AudioFocusCoordinator {
                 // A transient focus callback can precede the call-mode event.
                 // Capture once, then let either enabled policy authorize resume.
                 if (playing && engine != null && ticket == null)
-                    ticket = ResumeTicket(WeakReference(engine), id, epoch)
+                    ticket = captured?.takeIf(::validTicket)
                 if (allowResume && ticket != null) resumeAuthorized = true
             }
             advanceRetry()
@@ -573,16 +568,11 @@ internal object AudioFocusCoordinator {
             return
         }
         val target = resume.engine.get()
-        if (!validTicket(resume) || target == null || PlaybackTransport.current() !== target ||
-            resume.epoch != NativePlaybackSession.generation() ||
-            resume.video != NativePlaybackSession.videoId(target)) return
+        if(!validTicket(resume) || target==null)return
         val generation=interruptionGeneration
         interruptionTasks.postDelayed({
-            if (generation != interruptionGeneration || resume.userEpoch != PlaybackCoordinator.gate.epoch() ||
-                hardInterrupted() || permanentlyInterrupted ||
-                PlaybackTransport.current() !== target ||
-                resume.epoch != NativePlaybackSession.generation() ||
-                resume.video != NativePlaybackSession.videoId(target)) return@postDelayed
+            if(generation!=interruptionGeneration || hardInterrupted() || permanentlyInterrupted ||
+                !validTicket(resume))return@postDelayed
             manualHold = false
             advanceInterruption()
             if (!NativePlaybackSession.playing(target)) transport(target, true)

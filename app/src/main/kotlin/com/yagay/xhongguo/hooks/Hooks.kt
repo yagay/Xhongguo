@@ -4,13 +4,8 @@ import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.app.Dialog
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Rect
@@ -197,7 +192,6 @@ object Hooks {
     private var gLastVideoStateReason = "init"
     private var gLastWindowedMode: Boolean? = null
 
-    private var gReceiverRegistered = false
     private var gCurrentActivity: Activity? = null
 
     private val gTargetIdSet = mutableSetOf<Int>()
@@ -2708,39 +2702,9 @@ object Hooks {
 
     private val legacyQuality by lazy { LegacyQualityController({gNames},{gMasterOn && gMaxQualityOn}) }
 
-    private fun createNotification(ctx: Context) {
-        try {
-            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (!gNotificationMenuOn) {
-                nm.cancel(9999)
-                return
-            }
-            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("lspilot_toggle", "Xhongguo 快捷菜单", NotificationManager.IMPORTANCE_LOW).apply { setSound(null, null) })
-            val flag = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE else PendingIntent.FLAG_UPDATE_CURRENT
-            fun pi(code: Int, action: String) = PendingIntent.getBroadcast(ctx, code, Intent(action).apply { setPackage(gPkg); addFlags(Intent.FLAG_RECEIVER_FOREGROUND) }, flag)
-            val n = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, "lspilot_toggle") else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
-            n.setContentTitle("Xhongguo 模块"); n.setContentText(if (gMasterOn) "已启用" else "已停用"); n.setSmallIcon(android.R.drawable.ic_menu_view); n.setOngoing(true)
-            n.setContentIntent(pi(9999, "$gPkg.LSPilot.TOGGLE"))
-            n.addAction(android.R.drawable.ic_menu_view, if (gMasterOn) "隐藏" else "显示", pi(10001, "$gPkg.LSPilot.TOGGLE"))
-            n.addAction(android.R.drawable.ic_menu_edit, "面板", pi(10002, "$gPkg.LSPilot.OPEN_PANEL"))
-            n.addAction(android.R.drawable.ic_menu_close_clear_cancel, "重启", pi(10003, "$gPkg.LSPilot.RESTART"))
-            nm.notify(9999, n.build())
-        } catch (e: Exception) { LogUtil.error("通知", e) }
-    }
-    private fun ensureReceiver(ctx: Context) {
-        if (gReceiverRegistered) return
-        try {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    try { when (intent.action) { "$gPkg.LSPilot.TOGGLE" -> doToggle(ctx); "$gPkg.LSPilot.OPEN_PANEL" -> openPanel(); "$gPkg.LSPilot.RESTART" -> restartApp(ctx) } } catch (e: Exception) { LogUtil.error("receiver", e) }
-                }
-            }
-            val filter = IntentFilter("$gPkg.LSPilot.TOGGLE").apply { addAction("$gPkg.LSPilot.OPEN_PANEL"); addAction("$gPkg.LSPilot.RESTART") }
-            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else ctx.registerReceiver(receiver, filter)
-            gReceiverRegistered = true
-        } catch (e: Exception) { LogUtil.error("receiver", e) }
-    }
+    private fun createNotification(ctx:Context)=ModuleShortcutNotification.publish(ctx,gNotificationMenuOn,gMasterOn,gPkg)
+    private fun ensureReceiver(ctx:Context)=ModuleShortcutNotification.register(ctx,gPkg,
+        { doToggle(ctx) },::openPanel,{ restartApp(ctx) })
     private fun doToggle(ctx: Context) {
         savePref("master_on", !gMasterOn,ctx)
         LogUtil.info("总开关 → $gMasterOn")

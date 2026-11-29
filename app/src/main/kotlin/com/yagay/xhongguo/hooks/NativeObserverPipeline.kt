@@ -5,6 +5,14 @@ internal object NativeObserverPipeline {
     fun <C,R> invoke(observers:List<Pair<String,(C)->(() -> Unit)?>>,context:C,
                      captureGuard:(String,()->(() -> Unit)?)->(() -> Unit)?,
                      publishGuard:(String,()->Unit)->Unit,native:()->R):R {
+        if(observers.isEmpty())return native()
+        if(observers.size==1) {
+            val (key,observer)=observers[0]
+            val after=captureGuard(key) { observer(context) }
+            val result=native()
+            if(after!=null)publishGuard(key,after)
+            return result
+        }
         val pending=ArrayList<Pair<String,()->Unit>>(observers.size)
         for((key,observer) in observers) {
             val after=captureGuard(key) { observer(context) }

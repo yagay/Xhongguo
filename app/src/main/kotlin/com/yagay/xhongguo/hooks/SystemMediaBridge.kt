@@ -4,14 +4,10 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.graphics.Bitmap
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -39,11 +35,11 @@ internal object SystemMediaBridge {
     @Volatile var enabled: Boolean = false
         private set
 
-    private const val CHANNEL = "xhongguo_system_media"
-    private const val NOTIFICATION_ID = 790112
-    private const val TOGGLE_ACTION = "com.yagay.xhongguo.SYSTEM_MEDIA_TOGGLE"
-    private const val PREVIOUS_ACTION = "com.yagay.xhongguo.SYSTEM_MEDIA_PREVIOUS"
-    private const val NEXT_ACTION = "com.yagay.xhongguo.SYSTEM_MEDIA_NEXT"
+    private const val CHANNEL=MediaSessionPlatform.CHANNEL
+    private const val NOTIFICATION_ID=MediaSessionPlatform.NOTIFICATION_ID
+    private const val TOGGLE_ACTION=MediaSessionPlatform.TOGGLE_ACTION
+    private const val PREVIOUS_ACTION=MediaSessionPlatform.PREVIOUS_ACTION
+    private const val NEXT_ACTION=MediaSessionPlatform.NEXT_ACTION
     private const val BACKGROUND_PAUSE_GUARD_MS = 6500L
 
     private val handler = Handler(Looper.getMainLooper())
@@ -71,7 +67,6 @@ internal object SystemMediaBridge {
     private var lastMetadataQueuedEpoch=-1L
     private fun validPublication(media:MediaSession,life:Long)=
         enabled && session===media && publicationLife.get()==life
-    private var receiver: BroadcastReceiver? = null
     private var lastEpisodeControls = EpisodeNavigator.Controls()
     private var controller = WeakReference<Any>(null)
     private var layer = WeakReference<Any>(null)
@@ -1239,110 +1234,21 @@ internal object SystemMediaBridge {
         }
     }
 
+    private val platform=MediaSessionPlatform(handler)
     private fun ensureSession() {
-        if (!enabled || session != null) return
-        val ctx = appContext ?: return
-        try {
-            val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
-                as? NotificationManager ?: return
-            notificationManager = manager
-            LogUtil.info("系统媒体: 红果通知权限=" +
-                (if (manager.areNotificationsEnabled()) "已允许" else "未允许") +
-                " SDK=" + Build.VERSION.SDK_INT)
-            if (Build.VERSION.SDK_INT >= 26) {
-                manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "红果后台媒体播放",
-                        NotificationManager.IMPORTANCE_LOW).apply {
-                        description = "系统媒体播放控制"
-                        setShowBadge(false)
-                        enableVibration(false)
-                        setSound(null, null)
-                    }
-                )
-            }
-            val media = MediaSession(ctx, "XhongguoVideo")
-            media.setFlags(
-                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
-                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
-            )
-            media.setCallback(object : MediaSession.Callback() {
-                override fun onPlay() {
-                    handler.post { requestTransport(true, "system-control") }
-                }
-                override fun onPause() {
-                    handler.post { requestTransport(false, "system-control") }
-                }
-                override fun onStop() {
-                    handler.post { requestTransport(false, "system-stop") }
-                }
-                override fun onSeekTo(pos: Long) {
-                    handler.post { requestSeek(pos, "system-seek") }
-                }
-                override fun onSkipToPrevious() {
-                    handler.post { requestEpisode(-1, "media-session") }
-                }
-                override fun onSkipToNext() {
-                    handler.post { requestEpisode(1, "media-session") }
-                }
-            }, handler)
-            launchIntent(ctx)?.let { intent ->
-                media.setSessionActivity(
-                    PendingIntent.getActivity(ctx, 790113, intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                )
-            }
-            media.setActive(true)
-            session = media
-            installActionReceiver(ctx)
-            updateSessionMetadata(true)
-            updateSessionState(knownPlaying)
-            LogUtil.info("系统媒体: Android MediaSession 已初始化")
-            LogUtil.incr("systemMediaSessionCreated")
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 创建 MediaSession 失败: " +
-                e.javaClass.simpleName + ": " + e.message)
-        }
-    }
-
-    private fun launchIntent(ctx: Context): Intent? =
-        try {
-            ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
-                // Return to the existing playback task; CLEAR_TOP could
-                // destroy the active full-series Activity and stop the video.
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("xhongguo_return_to_video", true)
-            }
-        } catch (_: Throwable) { null }
-
-    private fun installActionReceiver(ctx: Context) {
-        if (receiver != null) return
-        val r = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    TOGGLE_ACTION -> requestTransport(!knownPlaying, "notification-action")
-                    PREVIOUS_ACTION -> requestEpisode(-1, "notification-action")
-                    NEXT_ACTION -> requestEpisode(1, "notification-action")
-                }
-            }
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(r, IntentFilter(TOGGLE_ACTION).apply {
-                    addAction(PREVIOUS_ACTION)
-                    addAction(NEXT_ACTION)
-                }, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                ctx.registerReceiver(r, IntentFilter(TOGGLE_ACTION).apply {
-                    addAction(PREVIOUS_ACTION)
-                    addAction(NEXT_ACTION)
-                })
-            }
-            receiver = r
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 注册通知按键失败 " + e.message)
-        }
+        if(!enabled || session!=null)return
+        val ctx=appContext ?: return
+        val created=platform.create(ctx,
+            transport={ play,reason->requestTransport(play,reason) },
+            toggle={requestTransport(!knownPlaying,"notification-action")},
+            seek={requestSeek(it,"system-seek")},
+            episode={direction,reason->requestEpisode(direction,reason)}) ?: return
+        notificationManager=created.manager
+        session=created.media
+        updateSessionMetadata(true)
+        updateSessionState(knownPlaying)
+        LogUtil.info("系统媒体: Android MediaSession 已初始化")
+        LogUtil.incr("systemMediaSessionCreated")
     }
 
     /**
@@ -1485,7 +1391,7 @@ internal object SystemMediaBridge {
             if(recentCards.matches(content,started))return@offer
             try {
             val notification=MediaNotificationFactory.build(ctx,CHANNEL,token,title,subtitle,artwork,
-                playing,episode,launchIntent(ctx),TOGGLE_ACTION,PREVIOUS_ACTION,NEXT_ACTION)
+                playing,episode,MediaSessionPlatform.launchIntent(ctx),TOGGLE_ACTION,PREVIOUS_ACTION,NEXT_ACTION)
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             manager.notify(NOTIFICATION_ID, notification)
             recentCards.published(content,SystemClock.uptimeMillis())
@@ -1544,10 +1450,7 @@ internal object SystemMediaBridge {
                 runCatching { retired?.isActive=false;retired?.release() }
             }
         }
-        receiver?.let {
-            try { appContext?.unregisterReceiver(it) } catch (_: Throwable) {}
-        }
-        receiver = null
+        platform.detachReceiver()
         handler.removeCallbacks(timelineTicker)
         if(Looper.myLooper()==Looper.getMainLooper())RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_TICK)
         handler.removeCallbacks(delayedMetadataSync)
