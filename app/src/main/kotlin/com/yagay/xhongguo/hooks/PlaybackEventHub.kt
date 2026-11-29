@@ -8,6 +8,7 @@ internal object PlaybackEventHub {
     fun publish(engine:Any,action:String,activity:Activity?) {
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
+        FeatureFaultGuard.run("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
         FeatureFaultGuard.run("continuity-observer") { InAppPlaybackContinuity.observeEngine(engine,action,activity) }
         FeatureFaultGuard.run("mini-observer") {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
