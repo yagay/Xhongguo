@@ -4638,8 +4638,9 @@ object Hooks {
         // Always discover unknown gesture/popup owners from the actual APK;
         // known class names are a fast path, not an exhaustive version map.
         if(pkg==TargetNames.CN_PACKAGE) {
-            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,evidence->
-                if(quality!=null)NativePlaybackQuality.install(module,classLoader,bindingAudit,quality)
+            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,evidence->
+                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null)
+                    NativePlaybackQuality.installController(module,classLoader,bindingAudit,controller,quality)
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
@@ -4652,8 +4653,8 @@ object Hooks {
             }
         }
 
-        // Main-style SDK model binding: highest never mutates native selector
-        // output. Native cached selection is exclusively the smooth policy.
+        // Install the SDK fallback immediately. A DEX-verified native
+        // prepare scope suppresses this fallback only for its own engine/model.
         maxQualityBindingCount=NativePlaybackQuality.installModelBinding(module,classLoader,bindingAudit)
         if(pkg==TargetNames.CN_PACKAGE && NativeRuntimeProfile.modern(classLoader))
             NativePlaybackQuality.install(module,classLoader,bindingAudit,

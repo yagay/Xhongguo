@@ -33,7 +33,7 @@ internal object SettingsSchema {
         Item("audio_focus_pause", "丢失焦点时暂停", "其他应用抢占音频焦点", "音频焦点"),
         Item("audio_focus_auto_resume", "恢复焦点后播放", "仅临时焦点中断", "音频焦点"),
         Item("audio_focus_pause_duck", "降低音量请求时暂停", "普通提示音默认不暂停", "音频焦点"),
-        Item("max_quality", "播放画质策略", "官方默认、模型绑定时设置最高画质（main方式）或优先使用已有缓存", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
+        Item("max_quality", "播放画质策略", "官方默认、原生准备阶段最高画质（SDK备用）或优先使用已有缓存", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
         Item("series_current_episode_label", "选集入口显示当前集数", "将全集底部的选集替换为第几集，保留完结状态、总集数和原点击功能", "播放器界面", aliases = "全集播放 底部选集 当前集数"),
