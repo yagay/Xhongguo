@@ -18,7 +18,7 @@ internal object NativeFeatureInstaller {
             if(!NativeRuntimeProfile.reference(loader))NativeHostContractResolver.installObserver(module,loader,audit)
         }
         InAppPlaybackContinuity.installNativeEntry(module, loader, pkg, version, audit, publish)
-        InAppPlaybackContinuity.install(module, loader, pkg, version, audit) front
+        InAppPlaybackContinuity.install(module, loader, pkg, version, audit, front)
         NativeVideoHostBridge.install(module,loader,pkg,version,audit)
         SameProductHotspots.install(module,loader,pkg,version,audit)
         PageMiniPresentation.install(loader,pkg,version)
