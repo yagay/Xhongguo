@@ -308,6 +308,7 @@ object Hooks {
         gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
         PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs))
         PlayerTimelineOverlay.configure(prefs)
+        SeriesEpisodeLabel.configure(prefs)
         configureAudioFocus(ctx)
         gPlayerOn = prefs.getBoolean("player_bar", false)
         // Dedicated default-on cleanup for the requested build. Keep the old
@@ -422,6 +423,7 @@ object Hooks {
         if (key == DOWNLOAD_LIMIT_PREF || key == "master_on") editor.commit()
         else editor.apply()
         if (key == "master_on" || key.startsWith("timeline_")) gPrefs?.let { PlayerTimelineOverlay.configure(it) }
+        if (key == "master_on" || key == "series_current_episode_label") gPrefs?.let { SeriesEpisodeLabel.configure(it) }
         appCtx?.let {
             if (!ModuleSettingsStore.pushFromTarget(it, key, value))
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
@@ -1963,7 +1965,7 @@ object Hooks {
     private fun forcePauseEpisodeSelector(root: View?) {
         if (root == null) return
         if (root is TextView) {
-            val text = try { root.text?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
+            val text = try { SeriesEpisodeLabel.nativeText(root).trim() } catch (_: Throwable) { "" }
             val hit = text.contains("选集") || text.equals("Episodes", true) || text.startsWith("Episode", true)
             if (hit) {
                 forceOnePauseRestoreView(root)
@@ -2683,6 +2685,7 @@ object Hooks {
             if (gMasterOn && gRefreshOff) for (root in allRoots) scanTreeRefreshAccessory(root)
             else restoreRefreshAccessories()
             scanIndependentPlayerControls()
+            FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
             syncShortVideoMasks()
             syncCnHomeFragmentMasks()
             if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
@@ -2695,7 +2698,7 @@ object Hooks {
     private val uiScanScheduler by lazy {
         UiScanScheduler(mainHandler, { gMasterOn && (gControlOn || gPlayerOn ||
             gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
-            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || PlayerTimelineOverlay.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
+            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || PlayerTimelineOverlay.active() || SeriesEpisodeLabel.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     private fun scanVisibleUi() {
         FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
@@ -2724,6 +2727,7 @@ object Hooks {
                 for (root in allRoots2) scanTreeProgress(root)
             }
             scanIndependentPlayerControls()
+            FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
             if (gMasterOn && gRefreshOff) {
                 val allRoots3 = roots
                 for (root in allRoots3) scanTreeRefreshAccessory(root)

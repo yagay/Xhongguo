@@ -14,6 +14,7 @@ internal object PlaybackEventHub {
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
         FeatureFaultGuard.run("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(activity) }
+        FeatureFaultGuard.run("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(activity) }
         FeatureFaultGuard.run("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         FeatureFaultGuard.run("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         FeatureFaultGuard.run("audio-coordinator") {
@@ -23,6 +24,7 @@ internal object PlaybackEventHub {
     }
     fun resumed(a:Activity,preserveBackground:Boolean) {
         FeatureFaultGuard.run("timeline-resume") { PlayerTimelineOverlay.resume(a) }
+        FeatureFaultGuard.run("series-episode-label-resume") { SeriesEpisodeLabel.resume(a) }
         PlaybackCoordinator.onActivityResumed(preserveBackground)
         SystemMediaBridge.onActivityResumed(a,preserveBackground)
         if(!preserveBackground) {
@@ -33,6 +35,7 @@ internal object PlaybackEventHub {
     }
     fun pausing(a:Activity?) {
         FeatureFaultGuard.run("timeline-pause") { PlayerTimelineOverlay.leave(a) }
+        FeatureFaultGuard.run("series-episode-label-pause") { SeriesEpisodeLabel.leave(a) }
         FeatureFaultGuard.run("lifecycle-continuity-pause") { InAppPlaybackContinuity.beforeActivityPause(a) }
         FeatureFaultGuard.run("lifecycle-process-pause") { PlaybackCoordinator.onActivityPaused(a) }
         FeatureFaultGuard.run("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(a) }
@@ -53,6 +56,7 @@ internal object PlaybackEventHub {
     }
     fun destroyed(a:Activity) {
         FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
+        FeatureFaultGuard.run("series-episode-label-destroy") { SeriesEpisodeLabel.leave(a) }
         FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }
         FeatureFaultGuard.run("lifecycle-continuity-destroy") { InAppPlaybackContinuity.onDestroyed(a) }
         FeatureFaultGuard.run("lifecycle-overlay-destroy") { InAppMiniPlayer.onActivityClosed(a) }

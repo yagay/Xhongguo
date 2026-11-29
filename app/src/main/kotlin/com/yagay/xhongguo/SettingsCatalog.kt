@@ -34,7 +34,7 @@ internal object SettingsCatalog {
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
         "max_quality", "default_speed", "default_speed_value", "double_tap_comment",
-        "pull_refresh", "top_zone", "timeline_enabled", "timeline_home", "timeline_series",
+        "pull_refresh", "top_zone", "series_current_episode_label", "timeline_enabled", "timeline_home", "timeline_series",
         in TimelinePreferences.keys -> Page.PLAYER
         "status_bar", "nav_bar_off" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block",

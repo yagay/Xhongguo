@@ -26,7 +26,7 @@ object ModuleSettingsStore {
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "official_playback_probe",
         "mine_hide_benefits", "mine_hide_orders", "mine_hide_messages", "mine_hide_games", "mine_hide_following", "mine_hide_creator", "mine_hide_wallet", "mine_hide_membership", "mine_hide_game_center",
         "auto_hide_unsupported", "show_unsupported", "show_experimental",
-        "timeline_enabled", "timeline_home", "timeline_series"
+        "timeline_enabled", "timeline_home", "timeline_series", "series_current_episode_label"
     )
     val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys + VideoMenuPolicy.keys + VideoMenuPolicy.MASTER + AdCleanupPolicy.keys + PlayerControlPolicy.keys + PlayerControlPolicy.MASTER
     // Same default for module UI, target Hook and diagnostic export.
