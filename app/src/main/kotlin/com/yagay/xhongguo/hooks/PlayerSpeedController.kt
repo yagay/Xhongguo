@@ -44,7 +44,7 @@ internal class PlayerSpeedController(
         if(!enabled())return false
         return try {
             val method=setter(player.javaClass,percent) ?: return false
-            if(percent)method.invoke(player,percent(speed())) else method.invoke(player,speed())
+            if(percent)method.invoke(player,Companion.percent(speed())) else method.invoke(player,speed())
             LogUtil.incr(if(percent)"defaultSpeedImmediatePercent" else "defaultSpeedImmediateFloat")
             true
         } catch(e:Throwable) {

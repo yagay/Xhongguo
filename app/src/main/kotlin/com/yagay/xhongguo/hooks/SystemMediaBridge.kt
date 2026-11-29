@@ -196,8 +196,8 @@ internal object SystemMediaBridge {
     @Volatile private var presentationEpoch=0L
     private var capturedEpoch=-1L
     private var presentationPhase=0
-    private var presentationQueued=false
-    private val pendingPresentation=Runnable { presentationQueued=false;flushPresentation() }
+    @Volatile private var presentationQueued=false
+    @Volatile private var pendingPresentation:Runnable?=null
     private fun canDeferForeground():Boolean =
         android.os.Looper.myLooper()==android.os.Looper.getMainLooper() &&
         enabled && !requestedBackgroundPlayback && !PlaybackCoordinator.isAppBackground() &&
@@ -206,9 +206,19 @@ internal object SystemMediaBridge {
     private fun queuePresentation(delay:Long=32L) {
         if(presentationQueued)return
         presentationQueued=true
+        val life=publicationLife.get()
+        val task=object:Runnable {
+            override fun run() {
+                if(pendingPresentation!==this)return
+                pendingPresentation=null
+                presentationQueued=false
+                if(publicationLife.get()==life)flushPresentation()
+            }
+        }
+        pendingPresentation=task
         if(canDeferForeground())
-            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION,delay,pendingPresentation)
-        else handler.postDelayed(pendingPresentation,delay)
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION,delay,task)
+        else handler.postDelayed(task,delay)
     }
     private fun deferPresentation():Boolean {
         if(collectingPresentation)return true
@@ -1540,7 +1550,8 @@ internal object SystemMediaBridge {
     }
 
     fun stop() {
-        handler.removeCallbacks(pendingPresentation)
+        pendingPresentation?.let(handler::removeCallbacks)
+        pendingPresentation=null
         if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
             RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION)
         presentationQueued=false

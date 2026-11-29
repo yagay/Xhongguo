@@ -39,7 +39,11 @@ import io.github.libxposed.api.XposedInterface.Hooker
 object Hooks {
 
     private var gPrefs: SharedPreferences? = null
-    private var gSettingsObserver: android.database.ContentObserver? = null
+    @Volatile private var gSettingsObserver: android.database.ContentObserver? = null
+    @Volatile private var settingsMirrorReady=false
+    private var settingsSyncPending=false
+    private var settingsSyncRunning=false
+    private val settingsSyncTask=Runnable { syncSettingsOnWorker() }
 
     // Capture window state only when the module actually changes the status bar.
     private data class OriginalStatusBar(
@@ -272,7 +276,7 @@ object Hooks {
         if (NativePlaybackHooks.installedTransportCount > 0)
             com.yagay.xhongguo.RuntimeStatus.report(ctx, "native_transport")
     }
-    private fun initPrefs(ctx: Context) {
+    private fun initPrefs(ctx: Context,mirror:Boolean=true) {
         DexGestureDiscovery.attach(ctx)
         reportHookStatus(ctx)
         if (gPrefs == null) {
@@ -281,10 +285,15 @@ object Hooks {
         val prefs = gPrefs ?: return
         if (ctx.packageName == TargetNames.CN_PACKAGE ||
             ctx.packageName == TargetNames.OVERSEA_PACKAGE) {
-            ModuleSettingsStore.importIfEmpty(ctx, prefs.all)
-            if (ModuleSettingsStore.pullIntoTarget(ctx, prefs))
-                com.yagay.xhongguo.RuntimeStatus.report(ctx, "settings_sync")
+            // First read stays synchronous for startup correctness. Once an
+            // observer is installed, later Activity callbacks use the mirrored
+            // preferences rather than repeatedly querying Binder/disk.
             ensureSettingsObserver(ctx)
+            if(mirror && (!settingsMirrorReady || gSettingsObserver==null)) {
+                ModuleSettingsStore.importIfEmpty(ctx,prefs.all)
+                settingsMirrorReady=ModuleSettingsStore.pullIntoTarget(ctx,prefs)
+                if(settingsMirrorReady)com.yagay.xhongguo.RuntimeStatus.report(ctx,"settings_sync")
+            }
         }
 
         // onPackageReady may happen before ActivityThread.currentApplication
@@ -351,57 +360,77 @@ object Hooks {
         // a missing legacy compatibility entry.
     }
 
-    private fun ensureSettingsObserver(ctx: Context) {
-        if (gSettingsObserver != null) return
-        val observer = object : android.database.ContentObserver(mainHandler) {
-            override fun onChange(selfChange: Boolean) {
-                mainHandler.post {
-                    try {
-                        val context = appCtx ?: ctx.applicationContext
-                        val previouslyHiddenControls = gMasterOn && gControlOn
-                        val previouslyHiddenPlayer = gMasterOn && gPlayerOn
-                        val previousQuality = gMaxQualityOn
-                        val previousRestore = gRestoreControlsOnPause
-                        initPrefs(context)
-                        PlayerControlCleaner.restore()
-                        if (previousQuality && !gMaxQualityOn) NativePlaybackQuality.reset()
-                        if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
-                        gNextMineUiScanAt = 0L
-                        NativeSeriesMiniBridge.onModeChanged()
-                        if (isShoppingMallDisabled()) {
-                            gNextShoppingTabScanAt = 0L
-                            mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
-                        } else restoreShoppingTabViews()
-                        if (!gMasterOn || (previouslyHiddenControls && !gControlOn)) {
-                            restoreAllSavedViews()
-                            restoreShortVideoNativeControls()
-                            setVideoToolbarsVisible(true)
-                            restoreNativeBottomWindowColor(gCurrentActivity)
-                        } else if (previouslyHiddenPlayer && !gPlayerOn) {
-                            restoreShortVideoNativeControls()
-                            setVideoToolbarsVisible(true)
-                        }
-                        applyToCurrent()
-                        gCurrentActivity?.let { activity ->
-                            if (gMasterOn && gStatusOn) applyCleanTop(activity) else showStatusBar(activity)
-                            if (gMasterOn && gNavBarOff) applyNavBar(activity) else showNavBar(activity)
-                        }
-                        createNotification(context)
-                        if (gMasterOn && gMaxQualityOn) applyHighestToKnownEngines()
-                        scheduleDefaultSpeedApply("module-settings")
-                        LogUtil.info("模块 App 配置已同步到红果进程")
-                    } catch (e: Throwable) {
-                        LogUtil.warn("模块配置同步失败: " + e.message)
-                    }
-                }
+    private fun ensureSettingsObserver(ctx:Context) {
+        if(gSettingsObserver!=null)return
+        val observer=object:android.database.ContentObserver(mainHandler) {
+            override fun onChange(selfChange:Boolean) {
+                settingsSyncPending=true
+                mainHandler.removeCallbacks(settingsSyncTask)
+                mainHandler.postDelayed(settingsSyncTask,60L)
             }
         }
         try {
-            ctx.contentResolver.registerContentObserver(ModuleSettingsStore.URI, false, observer)
-            gSettingsObserver = observer
-        } catch (e: Throwable) {
-            LogUtil.warn("无法监听模块设置更新: " + e.message)
+            ctx.contentResolver.registerContentObserver(ModuleSettingsStore.URI,false,observer)
+            gSettingsObserver=observer
+        } catch(e:Throwable) {
+            LogUtil.warn("无法监听模块设置更新: "+e.message)
         }
+    }
+    private fun syncSettingsOnWorker() {
+        if(settingsSyncRunning || !settingsSyncPending)return
+        val context=appCtx ?: return
+        val prefs=gPrefs ?: return
+        settingsSyncPending=false
+        settingsSyncRunning=true
+        com.yagay.xhongguo.SettingsWriteDispatcher.submit({
+            ModuleSettingsStore.pullIntoTarget(context,prefs)
+        }) { ok ->
+            settingsSyncRunning=false
+            settingsMirrorReady=ok
+            if(ok) {
+                try { applyMirroredSettings(context) }
+                catch(e:Throwable) { LogUtil.warn("模块配置同步失败: "+e.message) }
+            } else LogUtil.warn("模块配置同步未成功，下次初始化重试")
+            if(settingsSyncPending) {
+                mainHandler.removeCallbacks(settingsSyncTask)
+                mainHandler.post(settingsSyncTask)
+            }
+        }
+    }
+    private fun applyMirroredSettings(context:Context) {
+        com.yagay.xhongguo.RuntimeStatus.report(context,"settings_sync")
+            val previouslyHiddenControls = gMasterOn && gControlOn
+            val previouslyHiddenPlayer = gMasterOn && gPlayerOn
+            val previousQuality = gMaxQualityOn
+            val previousRestore = gRestoreControlsOnPause
+            initPrefs(context,mirror=false)
+            PlayerControlCleaner.restore()
+            if (previousQuality && !gMaxQualityOn) NativePlaybackQuality.reset()
+            if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
+            gNextMineUiScanAt = 0L
+            NativeSeriesMiniBridge.onModeChanged()
+            if (isShoppingMallDisabled()) {
+                gNextShoppingTabScanAt = 0L
+                mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
+            } else restoreShoppingTabViews()
+            if (!gMasterOn || (previouslyHiddenControls && !gControlOn)) {
+                restoreAllSavedViews()
+                restoreShortVideoNativeControls()
+                setVideoToolbarsVisible(true)
+                restoreNativeBottomWindowColor(gCurrentActivity)
+            } else if (previouslyHiddenPlayer && !gPlayerOn) {
+                restoreShortVideoNativeControls()
+                setVideoToolbarsVisible(true)
+            }
+            applyToCurrent()
+            gCurrentActivity?.let { activity ->
+                if (gMasterOn && gStatusOn) applyCleanTop(activity) else showStatusBar(activity)
+                if (gMasterOn && gNavBarOff) applyNavBar(activity) else showNavBar(activity)
+            }
+            createNotification(context)
+            if (gMasterOn && gMaxQualityOn) applyHighestToKnownEngines()
+            scheduleDefaultSpeedApply("module-settings")
+            LogUtil.info("模块 App 配置已同步到红果进程")
     }
 
     private fun configureAudioFocus(ctx: Context) {

@@ -502,11 +502,15 @@ internal class SettingsSurface(
             }
             row.addView(info)
         } else if (locate != null) row.addView(theme.action("›",locate).apply { contentDescription="定位到设置" })
+        var previousStyle:Pair<Boolean,Boolean>?=null
+        var previousClickable:Boolean?=null
         val update = {
             val supported=allowed(item.key)
             val ready=supported && dependencyReady(item)
-            detail.text=description(item)
-            detail.visibility=if (compact && ready) View.GONE else View.VISIBLE
+            val description=description(item)
+            if(detail.text.toString()!=description)detail.text=description
+            val detailVisibility=if(compact && ready)View.GONE else View.VISIBLE
+            if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
             val modified=when(item.kind) {
                 SettingsSchema.Kind.ACTION_VISIBILITY -> actionMode(item.key)!=0
                 SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
@@ -514,16 +518,32 @@ internal class SettingsSurface(
                 SettingsSchema.Kind.DOWNLOAD_MODE -> rawEnabled("download_limit_unlimit")
                 else -> false
             }
-            status.text=if (!supported) "不支持" else if (!ready) "未启用上级" else if (control==null) displayValue(item)+"  ›" else ""
-            status.background=theme.valueBackground(modified,ready)
-            status.setTextColor(if(modified && ready)theme.accent else theme.secondary)
-            status.setOnClickListener(if(control==null && ready && !saving)View.OnClickListener { edit(item) } else null)
-            status.isClickable=control==null && ready && !saving
-            status.isFocusable=control==null && ready && !saving
-            status.visibility=if (status.text.isEmpty()) View.GONE else View.VISIBLE
-            row.alpha=if (ready) 1f else .68f
+            val label=if(!supported)"不支持" else if(!ready)"未启用上级" else if(control==null)displayValue(item)+"  ›" else ""
+            if(status.text.toString()!=label)status.text=label
+            val style=modified to ready
+            if(previousStyle!=style) {
+                previousStyle=style
+                status.background=theme.valueBackground(modified,ready)
+                status.setTextColor(if(modified && ready)theme.accent else theme.secondary)
+            }
+            val clickable=control==null && ready && !saving
+            if(previousClickable!=clickable) {
+                previousClickable=clickable
+                status.setOnClickListener(if(clickable)View.OnClickListener { edit(item) } else null)
+                status.isClickable=clickable
+                status.isFocusable=clickable
+            }
+            val visibility=if(label.isEmpty())View.GONE else View.VISIBLE
+            if(status.visibility!=visibility)status.visibility=visibility
+            val alpha=if(ready)1f else .68f
+            if(row.alpha!=alpha)row.alpha=alpha
             row.isClickable=ready && !saving
-            control?.let { it.isEnabled=ready && !saving; it.isChecked=enabled(item.key) }
+            control?.let { 
+                val active=ready && !saving
+                if(it.isEnabled!=active)it.isEnabled=active
+                val checked=enabled(item.key)
+                if(it.isChecked!=checked)it.isChecked=checked
+            }
             Unit
         }
         bindings.add(update)
