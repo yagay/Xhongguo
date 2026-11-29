@@ -591,7 +591,7 @@ internal object AudioFocusCoordinator {
     }
     /** Called only for explicit media buttons; no automatic reacquisition. */
     fun userPlayAllowed(): Boolean {
-        if (!enabled) return true
+        if (!enabled) { PlaybackCoordinator.gate.userAction();return true }
         if (pauseCall && manager?.let { runCatching { inCall(it.mode) }.getOrDefault(false) } == true)
             return false
         if (callActive || externalActive ||
@@ -629,8 +629,8 @@ internal object AudioFocusCoordinator {
         return true
     }
     fun userPaused() {
-        if (!enabled) return
         PlaybackCoordinator.gate.userAction()
+        if (!enabled) return
         cancelExternalResume("user-pause")
         ticket = null
         resumeAuthorized = false

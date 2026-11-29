@@ -344,7 +344,7 @@ internal object SystemMediaBridge {
             val confirmed=mediaSample?.timeline
             // Legacy fallback is allowed only when no other confirmed engine
             // exists. Never mix its buffer/speed with another engine's timeline.
-            val legacy=NativePlaybackSession.engine()==null
+            val legacy=!PlaybackTransport.authoritative() && NativePlaybackSession.engine()==null
             if(confirmed==null && !legacy)return
             val nativeDuration=confirmed?.duration ?: if(legacy)reflectNumber(engine,"getDuration")?.toLong() else null
             val nativePosition=confirmed?.position ?: if(legacy)
@@ -724,6 +724,7 @@ internal object SystemMediaBridge {
      */
     fun onNativeEngineCommand(candidate: Any?, action: String) {
         if (!enabled || candidate == null || !NativePlaybackSession.isEngine(candidate))return
+        if(PlaybackTransport.authoritative() && action=="play" && NativePlaybackSession.engine()!==candidate)return
         if(action!="play" && videoEngine.get()!==candidate)return
         if(action=="play" || action=="stop" || action.startsWith("release")) {
             lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
@@ -801,7 +802,7 @@ internal object SystemMediaBridge {
         }
         if (action == "play") {
             lastLifecyclePauseWasPlaying = false
-            onNativePlayback(true, "TTVideoEngine#play", candidate)
+            handleNativePlayback(true,"TTVideoEngine#play",candidate)
             if(!deferPresentation()) {
                 captureNativePlayEntity("engine-play")
                 readCurrentTimeline()
@@ -821,10 +822,10 @@ internal object SystemMediaBridge {
                     captureVisibleMediaInfo(act)
             }, 850L)
         } else if (action == "pause" || action == "stop") {
-            onNativePlayback(false, "TTVideoEngine#$action", candidate)
+            handleNativePlayback(false,"TTVideoEngine#$action",candidate)
         } else if (action.startsWith("release") && videoEngine.get() === candidate) {
             videoEngine.clear()
-            onNativePlayback(false, "TTVideoEngine#$action", null)
+            handleNativePlayback(false,"TTVideoEngine#$action",null)
         }
     }
 
@@ -1017,6 +1018,7 @@ internal object SystemMediaBridge {
         val active=NativePlaybackSession.engine()
         if(active!=null && NativePlaybackSession.matches(candidate,active) &&
             NativePlaybackSession.confirmedPlaying(active) && videoEngine.get()===active && knownPlaying)return
+        if(PlaybackTransport.authoritative())return
         if(legacyStartCandidate.get()===candidate)return
         legacyStartTasks.cancel()
         legacyStartCandidate=WeakReference(candidate)
@@ -1056,6 +1058,7 @@ internal object SystemMediaBridge {
 
     private fun activeNativePlayer(): Any? {
         NativePlaybackSession.engine()?.let { return it }
+        if(PlaybackTransport.authoritative())return null
         for (c in listOf(videoContext.get(), controller.get(), layer.get())) {
             if (nativeIsPlaying(c) == true) return c
         }
@@ -1087,6 +1090,14 @@ internal object SystemMediaBridge {
 
     fun onNativePlayback(playing: Boolean, source: String, candidate: Any? = null) {
         if(!enabled)return
+        if(PlaybackTransport.authoritative()) {
+            // These callbacks supply host/metadata evidence only. The confirmed
+            // engine event hub owns playing/paused publication.
+            if(candidate!=null) {
+                rememberVideoContext(candidate);rememberController(candidate);rememberLayer(candidate)
+            }
+            return
+        }
         nativeEventDepth++
         try { handleNativePlayback(playing,source,candidate) }
         finally { nativeEventDepth-- }
@@ -1139,9 +1150,10 @@ internal object SystemMediaBridge {
                 backgroundResumeBudget--
                 resumeAttempts++
                 LogUtil.warn("系统媒体: 后台暂停，单次恢复尝试 #" + resumeAttempts)
+                val recovery=PlaybackTransport.ticket(videoEngine.get())
                 handler.postDelayed({
                     if (enabled && requestedBackgroundPlayback && !knownPlaying &&
-                        !AudioFocusCoordinator.interrupted() &&
+                        PlaybackTransport.valid(recovery) && !AudioFocusCoordinator.interrupted() &&
                         backgroundPauseGuardEngine.get() == null) {
                         requestTransport(true, "background-auto-resume")
                     }
@@ -1388,7 +1400,7 @@ internal object SystemMediaBridge {
             activity.isFinishing || activity.isDestroyed) return null
         val confirmed = NativePlaybackSession.engine()
         if (confirmed != null) return NativePlaybackSession.currentFor(activity)
-        return videoEngine.get()
+        return if(PlaybackTransport.authoritative())null else videoEngine.get()
     }
 
     internal fun userTransportActive(): Boolean = userCommandInProgress
@@ -1440,8 +1452,9 @@ internal object SystemMediaBridge {
             if (!sent) { LogUtil.incr("systemMediaControlUnavailable"); return }
             if (!play) requestedBackgroundPlayback = false
             nativeIsPlaying(target)?.let { knownPlaying = it; updateMediaNotification(it) }
-            handler.postDelayed({
-                if (PlaybackTransport.current() === target)
+            val verification=PlaybackTransport.ticket(target)
+            if(!PlaybackTransport.authoritative())handler.postDelayed({
+                if(PlaybackTransport.valid(verification))
                     nativeIsPlaying(target)?.let { onNativePlayback(it,"transport-confirm:$reason",target) }
             },280L)
             LogUtil.incr("systemMediaControl")

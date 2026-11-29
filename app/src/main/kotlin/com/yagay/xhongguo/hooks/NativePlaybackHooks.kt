@@ -69,9 +69,11 @@ internal object NativePlaybackHooks {
                             val result = chain.proceed()
                             FeatureFaultGuard.run("native-state-confirmation") {
                                 val candidate = chain.getArg(0)
-                                if (NativePlaybackSession.boundEngine(chain.thisObject) === candidate)
+                                if (candidate!=null && NativePlaybackSession.boundEngine(chain.thisObject) === candidate) {
+                                    SystemMediaBridge.rememberController(chain.thisObject)
                                     NativePlaybackSession.observeVerifiedCallback(candidate, method.name,
-                                        foreground, publish)
+                                        foreground, publish,controllerPlaying=method.name=="onPlaybackStateChanged" && chain.getArg(1)==1)
+                                }
                             }
                             result
                         })

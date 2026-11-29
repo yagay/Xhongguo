@@ -227,11 +227,11 @@ internal object NativePlaybackSession {
     }
 
     fun observeVerifiedCallback(candidate: Any?, event: String, foreground: () -> Activity?,
-                                emit: (Any, String, Activity?) -> Unit) {
+                                emit: (Any, String, Activity?) -> Unit,controllerPlaying:Boolean=false) {
         if (candidate == null || !isEngine(candidate)) return
         if (Looper.myLooper() != Looper.getMainLooper()) {
             val ref = WeakReference(candidate)
-            main.post { ref.get()?.let { observeVerifiedCallback(it, event, foreground, emit) } }
+            main.post { ref.get()?.let { observeVerifiedCallback(it,event,foreground,emit,controllerPlaying) } }
             return
         }
         if (NativeSeriesMiniBridge.audioOwned(candidate) && playing(candidate)) {
@@ -241,9 +241,12 @@ internal object NativePlaybackSession {
         val active = current
         val known = active?.engine?.get() === candidate
         val requested = pending.get() === candidate
-        if (!known && !requested) return
-        val activity = if (requested) pendingOwner.get() else active?.owner?.get()
-        val state = state(candidate)
+        // The verified VideoController state callback was formerly a second
+        // hook. Accept its playing evidence here, but not a stray render/preload.
+        val front=foreground()
+        if(!known && !requested && (!controllerPlaying || !player(front,candidate)))return
+        val activity=if(requested)pendingOwner.get() else if(known)active?.owner?.get() else front
+        val state=state(candidate)
         if (state == 1) {
             LogUtil.incr("nativeVerifiedStatePlaying")
             observe(candidate, "play", activity, foreground, emit)

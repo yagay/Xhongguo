@@ -2136,12 +2136,18 @@ object Hooks {
     private fun publishNativeEngine(engine: Any, action: String, activity: Activity?) {
         PlaybackEventHub.publish(engine,action,activity)
         if (action == "play") com.yagay.xhongguo.RuntimeStatus.report(activity ?: appCtx, "playback")
-        if (action == "play" && TargetNames.isUniversal(gNames)) {
+        if (TargetNames.isUniversal(gNames)) {
             if (gCurrentActivity === activity) {
-                setVideoPaused(false, "confirmed-native-engine")
-                scheduleDefaultSpeedApply("confirmed-native-engine")
+                when(PlaybackEventKind.from(action)) {
+                    PlaybackEventKind.PLAY -> {
+                        setVideoPaused(false,"confirmed-native-engine")
+                        scheduleDefaultSpeedApply("confirmed-native-engine")
+                    }
+                    PlaybackEventKind.PAUSE,PlaybackEventKind.STOP -> setVideoPaused(true,"confirmed-native-engine")
+                    else->Unit
+                }
             }
-            NativePlaybackQuality.observe(engine)
+            if(action=="play")NativePlaybackQuality.observe(engine)
         }
     }
 
@@ -4449,22 +4455,6 @@ object Hooks {
                             val current = NativeMetadataAccess.call(chain.thisObject, "getVideoEngine")
                             if (engine == null || current !== engine) return@ham result
                             val nativeState = chain.getArg(1) as? Int
-                            if (TargetNames.isUniversal(gNames)) {
-                                if (nativeState == 1) {
-                                    SystemMediaBridge.rememberController(chain.thisObject)
-                                    observeNativeEngine(engine, "play", gCurrentActivity)
-                                } else if (nativeState == 2 &&
-                                    NativePlaybackSession.engine() === engine &&
-                                    !NativePlaybackSession.playing(engine)) {
-                                    observeNativeEngine(engine, "pause", gCurrentActivity)
-                                    mainHandler.post {
-                                        if (NativePlaybackSession.engine() === engine &&
-                                            !NativePlaybackSession.playing(engine))
-                                            setVideoPaused(true, "confirmed-controller")
-                                    }
-                                }
-                                return@ham result
-                            }
                             nativeState
                         } else chain.args.lastOrNull { it is Int } as? Int
                         when (state) {
@@ -4491,8 +4481,12 @@ object Hooks {
             } catch (e: Throwable) { LogUtil.warn("  playback detector missing: $className: $e") }
         }
 
-        hookPlaybackState("com.ss.android.videoshop.controller.VideoController", "vcState")
-        hookPlaybackState(gNames.playbackState, "nsState")
+        // The universal controller is installed only by NativePlaybackHooks.
+        // Legacy detectors remain confined to a verified legacy profile.
+        if(!TargetNames.isUniversal(gNames)) {
+            hookPlaybackState(NativeHookContract.CONTROLLER,"vcState")
+            hookPlaybackState(gNames.playbackState,"nsState")
+        }
 
         // 7.3.5.32 APK confirms these stable VideoShop APIs. The older
         // obfuscated shortHolder (7.3.3.18) no longer exists, so callback
@@ -4518,12 +4512,12 @@ object Hooks {
                                             chain.thisObject, "VideoContext#$action", true)
                                         SystemMediaBridge.onNativeVideoStart(
                                             chain.thisObject, "VideoContext#$action")
-                                        setVideoPaused(false, "VideoContext#$action")
+                                        if(!TargetNames.isUniversal(gNames))setVideoPaused(false,"VideoContext#$action")
                                     }
                                     "onVideoPause", "onVideoReleased" -> {
                                         SystemMediaBridge.onNativeVideoEvent(
                                             chain.thisObject, "VideoContext#$action", false)
-                                        setVideoPaused(true, "VideoContext#$action")
+                                        if(!TargetNames.isUniversal(gNames))setVideoPaused(true,"VideoContext#$action")
                                     }
                                 }
                             } catch (e: Throwable) {
@@ -4585,6 +4579,7 @@ object Hooks {
 
         // Native transport and actual state confirmation are bound through
         // the audited SDK signatures, independently of obfuscated holders.
+        PlaybackTransport.configureAuthority(TargetNames.isUniversal(gNames))
         NativePlaybackHooks.install(module, classLoader, TargetNames.isUniversal(gNames),
             { gCurrentActivity }, ::publishNativeEngine, ::observeNativeEngine)
 
