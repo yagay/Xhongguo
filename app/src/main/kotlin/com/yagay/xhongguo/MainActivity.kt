@@ -14,6 +14,7 @@ import com.yagay.xhongguo.ui.SettingsSurface
 import com.yagay.xhongguo.ui.UiTheme
 import com.yagay.xhongguo.ui.DashboardCards
 import com.yagay.xhongguo.ui.UiComponents
+import com.yagay.xhongguo.ui.UiMotion
 import com.yagay.xhongguo.ui.showStyled
 import android.content.res.ColorStateList
 import androidx.core.view.WindowCompat
@@ -77,7 +78,7 @@ open class MainActivity : Activity() {
         tab = savedInstanceState?.getInt("dashboard_tab", HOME)?.coerceIn(HOME, TOOLS) ?: HOME
         savedInstanceState?.getIntArray("dashboard_scroll")?.takeIf { it.size == scrollOffsets.size }?.copyInto(scrollOffsets)
         shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body = FrameLayout(this)
+        body = FrameLayout(this).apply { setBackgroundColor(theme().page);clipChildren=true;clipToPadding=true }
         // This Activity uses the platform-fitted content area. Do not add
         // another navigation inset on top of the framework's safe area.
         WindowCompat.setDecorFitsSystemWindows(window, true)
@@ -162,6 +163,7 @@ open class MainActivity : Activity() {
     private fun renderNavigation() {
         val t = theme()
         shell.setBackgroundColor(t.page)
+        body.setBackgroundColor(t.page)
         val colors = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(t.accent, t.secondary))
@@ -184,34 +186,49 @@ open class MainActivity : Activity() {
         window.isNavigationBarContrastEnforced = false
     }
     private fun showTab(index: Int) {
+        val destination=index.coerceIn(HOME,TOOLS)
+        val switching=dashboardBuilt && tab!=destination
         if (dashboardBuilt) currentScroll?.let { scrollOffsets[tab] = it.scrollY }
-        currentScroll = null
-        tab = index.coerceIn(HOME, TOOLS); body.removeAllViews()
-        dashboardBuilt = true
-        val t = theme()
-        if (tab == FEATURES) {
-            body.addView(settings.view, FrameLayout.LayoutParams(-1, -1))
+        val t=theme()
+        // Do not detach the shared settings view for ordinary refresh/onResume.
+        if(dashboardBuilt && !switching && destination==FEATURES && settings.view.parent===body) {
+            t.window(window);renderNavigation();return
+        }
+        currentScroll=null
+        tab=destination
+        dashboardBuilt=true
+        val next:View
+        if(tab==FEATURES) {
+            next=settings.view
         } else {
-            val page = t.column()
+            // Build the destination before removing the old page. The frame
+            // remains opaque and there is no artificial waiting interval.
+            val page=t.column().apply { setBackgroundColor(t.page) }
             val toolbar=UiComponents(t).toolbar(when(tab){ HOME->"Xhongguo";STATUS->"运行状态";else->"模块工具" },
                 action=if(tab==HOME || tab==STATUS)t.action("刷新"){showTab(tab)} else null)
-            page.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
-            val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
-            currentScroll = scroll
-            val col = t.column().apply { setPadding(t.dp(t.pagePadding), t.dp(4), t.dp(t.pagePadding), t.dp(20)) }
-            scroll.addView(col, android.view.ViewGroup.LayoutParams(-1, -2))
-            page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            body.addView(page, FrameLayout.LayoutParams(-1, -1))
-            val cards = DashboardCards(t, col)
-            when (tab) {
-                HOME -> renderHome(cards)
-                STATUS -> renderStatus(cards)
-                TOOLS -> renderTools(cards)
+            page.addView(toolbar,LinearLayout.LayoutParams(-1,-2))
+            val scroll=ScrollView(this).apply { isFillViewport=true;isVerticalScrollBarEnabled=false }
+            currentScroll=scroll
+            val col=t.column().apply { setPadding(t.dp(t.pagePadding),t.dp(4),t.dp(t.pagePadding),t.dp(20)) }
+            scroll.addView(col,android.view.ViewGroup.LayoutParams(-1,-2))
+            page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+            val cards=DashboardCards(t,col)
+            when(tab) {
+                HOME->renderHome(cards)
+                STATUS->renderStatus(cards)
+                TOOLS->renderTools(cards)
             }
-            val saved = scrollOffsets[tab]
-            scroll.post { if (currentScroll === scroll) scroll.scrollTo(0, saved) }
+            val saved=scrollOffsets[tab]
+            scroll.post { if(currentScroll===scroll)scroll.scrollTo(0,saved) }
+            next=page
         }
-        t.window(window); renderNavigation()
+        for(i in 0 until body.childCount)UiMotion.reset(body.getChildAt(i))
+        body.removeAllViews()
+        body.setBackgroundColor(t.page)
+        body.addView(next,FrameLayout.LayoutParams(-1,-1))
+        if(switching)UiMotion.enter(next,UiMotion.Route.TAB)
+        else UiMotion.reset(next)
+        t.window(window);renderNavigation()
     }
     private fun openFeatures() {
         showTab(FEATURES); settings.open(SettingsCatalog.Page.HOME)

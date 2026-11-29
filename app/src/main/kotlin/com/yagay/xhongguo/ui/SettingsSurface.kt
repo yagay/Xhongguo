@@ -50,6 +50,7 @@ internal class SettingsSurface(
     private lateinit var header: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
+    private var expandedBody:View?=null
     private val rows = linkedMapOf<String, View>()
     private val pageRows = linkedMapOf<SettingsCatalog.Page, View>()
     private val groupRows = linkedMapOf<String, View>()
@@ -122,6 +123,7 @@ internal class SettingsSurface(
         } else refreshBindings()
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
+        val previousPage=page
         val primary=key?.let(com.yagay.xhongguo.SettingsConsolidation::primary)
         val item = SettingsSchema.visibleItems.firstOrNull { it.key == primary }
         rememberPosition()
@@ -133,6 +135,7 @@ internal class SettingsSurface(
         val wasSearching = searching
         searching = false
         if (wasSearching || !::content.isInitialized) render() else renderTree(false)
+        if(wasSearching || previousPage!=destination)UiMotion.enter(content,if(destination==SettingsCatalog.Page.HOME)UiMotion.Route.BACK else UiMotion.Route.FORWARD)
         if(key!=null)focusRow(primary?.let(rows::get) ?: group?.let(groupRows::get),true)
         else { val pos=scrollPositions[destination] ?: 0;scroll.post { scroll.scrollTo(0,pos) } }
     }
@@ -166,7 +169,7 @@ internal class SettingsSurface(
         if (searching) {
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
                 ?.hideSoftInputFromWindow(view.windowToken, 0)
-            searching = false; render();val pos=scrollPositions[page] ?: 0;scroll.post { scroll.scrollTo(0,pos) }; return true
+            searching = false; render();val pos=scrollPositions[page] ?: 0;scroll.post { scroll.scrollTo(0,pos) }; UiMotion.enter(content,UiMotion.Route.BACK);return true
         }
         if(page==SettingsCatalog.Page.HOME)return false
         open(SettingsCatalog.Page.HOME)
@@ -186,6 +189,8 @@ internal class SettingsSurface(
         availability = FeatureAvailabilityRegistry.forUi(activity)
         if (page != SettingsCatalog.Page.HOME && !availablePage(page)) accordion.open(SettingsCatalog.Page.HOME)
         theme = UiTheme(activity,prefs)
+        if(::content.isInitialized)UiMotion.reset(content)
+        expandedBody?.let(UiMotion::reset);expandedBody=null
         view.removeAllViews(); view.setBackgroundColor(theme.page)
         header=theme.column()
         view.addView(header,LinearLayout.LayoutParams(-1,-2))
@@ -199,6 +204,8 @@ internal class SettingsSurface(
         // Whole-tree Fade/AutoTransition made the settings surface briefly transparent.
         // Build the next content off-tree, then swap it synchronously; keep header and scroll.
         val oldContent = content
+        UiMotion.reset(oldContent)
+        expandedBody?.let(UiMotion::reset);expandedBody=null
         val previousY = scroll.scrollY
         rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear()
         boundKeys = SettingsSchema.visibleItems.map { it.key }.toSet()
@@ -296,7 +303,10 @@ internal class SettingsSurface(
             for (scope in SettingsGroups.scopes) {
                 val current = scope == accordion.scope
                 tabs.addView(theme.segment(scope.title,current) {
-                    accordion.selectScope(scope); renderTree(true); revealRow(pageRows[category])
+                    if(scope!=accordion.scope) {
+                        accordion.selectScope(scope);renderTree(true)
+                        UiMotion.enter(content,UiMotion.Route.SCOPE)
+                    }
                 },LinearLayout.LayoutParams(0,-2,1f).apply {
                     if(scope==SettingsGroups.scopes.first())marginEnd=theme.dp(4)
                 })
@@ -336,7 +346,11 @@ internal class SettingsSurface(
                 minimumHeight=theme.dp(theme.groupHeight); setPadding(theme.dp(10),theme.dp(3),theme.dp(10),theme.dp(3))
                 background=theme.groupBackground(expanded)
                 isFocusable=true
-                setOnClickListener { accordion.toggleGroup(g.id); renderTree(true); revealRow(groupRows[g.id]) }
+                setOnClickListener {
+                    accordion.toggleGroup(g.id);renderTree(true)
+                    expandedBody?.let { UiMotion.enter(it,UiMotion.Route.GROUP) }
+                    revealRow(groupRows[g.id])
+                }
             }
             val groupIcon=when(g.title) {
                 "顶部控件"->"panel-top";"右侧控件"->"panel-right";"底部导航"->"panel-bottom"
@@ -359,6 +373,7 @@ internal class SettingsSurface(
                     setPadding(theme.dp(4),theme.dp(4),theme.dp(4),theme.dp(4))
                 }
                 groupsCard.addView(body,LinearLayout.LayoutParams(-1,-2))
+                expandedBody=body
                 val selectable = g.items.filter { SettingsGroups.compact(it) || it.kind==SettingsSchema.Kind.ACTION_VISIBILITY }
                 if (selectable.size > 1) {
                     val actions = theme.row()
@@ -663,8 +678,10 @@ internal class SettingsSurface(
         history.edit().putString("recent", (listOf(q) + history.getString("recent", "").orEmpty().split("\n"))
             .filter { it.isNotBlank() }.distinct().take(8).joinToString("\n")).apply()
     }
-    fun showSearch() { rememberPosition();searching = true; query = ""; renderSearch("") }
+    fun showSearch() { rememberPosition();searching = true; query = ""; renderSearch("");UiMotion.enter(content,UiMotion.Route.SEARCH) }
     private fun renderSearch(value: String) {
+        if(::content.isInitialized)UiMotion.reset(content)
+        expandedBody?.let(UiMotion::reset);expandedBody=null
         theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear()
         onNavigationChanged(false)
         val bar = theme.row().apply { setPadding(theme.dp(theme.pagePadding), theme.dp(4), theme.dp(theme.pagePadding), theme.dp(4)) }
