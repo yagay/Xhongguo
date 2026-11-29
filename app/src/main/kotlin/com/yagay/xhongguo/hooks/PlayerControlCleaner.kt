@@ -117,6 +117,24 @@ internal object PlayerControlCleaner {
             ViewMutationRegistry.release(v,"player-control") { state -> setVisibility(v,state) }
         }
     }
+    /** Strict native statement layout; class names and child roles survive
+     * resource ID obfuscation. No coordinate or global icon matching. */
+    private fun aiDeclarationHost(v: View): View? {
+        if(!type(v,BOTTOM) || v !is android.widget.FrameLayout || v.childCount!=1)return null
+        val row=v.getChildAt(0) as? ViewGroup ?: return null
+        if(row.javaClass.name!="androidx.constraintlayout.widget.ConstraintLayout" || row.childCount!=2)return null
+        val parts=(0 until row.childCount).map { row.getChildAt(it) }
+        val icon=parts.filterIsInstance<ImageView>().singleOrNull() ?: return null
+        val label=parts.filterIsInstance<TextView>().singleOrNull() ?: return null
+        val nativeIcon=type(icon,"com.dragon.read.component.shortvideo.api.scale.ShortSeriesScaleImageView")
+        val nativeLabel=type(label,"com.dragon.read.component.shortvideo.api.scale.ShortSeriesScaleTextView")
+        // The verified dedicated native host also supports remotely configured
+        // statement text and recycled/temporarily blank labels.
+        if(nativeIcon && nativeLabel)return v
+        // Older compatible layouts must have the same isolated shape and
+        // exact statement text before the entire container can be hidden.
+        return v.takeIf { AiDeclarationPolicy.matches(ownText(label)) }
+    }
     private fun isCount(v: View): Boolean = v is TextView &&
         Regex("^[0-9]+(?:[.,][0-9]+)?(?:万|亿|[kKwWmM])?$").matches(ownText(v))
     private fun clickableSlot(v: View, boundary: View): View {
@@ -318,13 +336,26 @@ internal object PlayerControlCleaner {
                 }
             }
         }
-        // CN 7.4.2.32 classes4.dex ShortSeriesInfoBottomView.b uses both
-        // "作者声明：内容由AI生成" and "内容由AI生成". Match only the
-        // standalone native text inside that exact playback information view.
+        // 74767 classes18.dex: ShortSeriesInfoBottomView.b registers only
+        // PlayerBaseInfoComponentId.Statement. Its constructor inflates
+        // cw2.xml (0x7f05147e): exactly one ConstraintLayout containing
+        // ShortSeriesScaleImageView (warning icon) + ShortSeriesScaleTextView.
+        // Hide the dedicated native host, not the label or an arbitrary icon.
         if(Item.AI_DECLARATION in chosen) {
-            for(bottom in nodes.filter { type(it,BOTTOM) || type(it,HEADER) || type(it,INFO_PANEL) }) {
-                val labels=children(bottom).filterIsInstance<TextView>().filter {
-                    AiDeclarationPolicy.matches(ownText(it))
+            val declarationHosts=nodes.filter { type(it,BOTTOM) }
+            val covered=mutableListOf<View>()
+            for(bottom in declarationHosts) {
+                val target=aiDeclarationHost(bottom)
+                if(target!=null) {
+                    add(target,Item.AI_DECLARATION)
+                    covered.add(target)
+                }
+            }
+            // Fail open on unverified layouts. Keep the earlier exact-text
+            // compatibility path, without touching unrelated image siblings.
+            for(panel in nodes.filter { type(it,BOTTOM) || type(it,HEADER) || type(it,INFO_PANEL) }) {
+                val labels=children(panel).filterIsInstance<TextView>().filter { label ->
+                    covered.none { inside(label,it) } && AiDeclarationPolicy.matches(ownText(label))
                 }
                 add(labels.singleOrNull(),Item.AI_DECLARATION)
             }
