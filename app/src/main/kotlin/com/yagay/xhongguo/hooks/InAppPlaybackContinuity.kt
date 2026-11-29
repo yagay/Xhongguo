@@ -48,8 +48,7 @@ internal object InAppPlaybackContinuity {
         val videoId: String?
     )
     @Volatile private var retired: Retired? = null
-    private val handoffPause = ThreadLocal<Any?>()
-    fun isHandoffPause(candidate: Any?): Boolean = candidate != null && handoffPause.get() === candidate
+    fun isHandoffPause(candidate:Any?):Boolean=NativeTransitionContext.matches(candidate)
     // J2 is the official feed-to-series business transition, not a generic
     // lifecycle event. q() is scoped to the current adapter only.
     private data class NativeEntry(val adapter: Any, val engine: Any?, var shared: Boolean = false)
@@ -59,17 +58,9 @@ internal object InAppPlaybackContinuity {
     private fun pauseForLaunch(old: Any, wrapper: Any?, reason: String) {
         if (!NativePlaybackSession.playing(old) || NativeSeriesMiniBridge.ownsEngine(old)) return
         safely("native-launch-pause") {
-            val c = contract
-            val prior = handoffPause.get()
-            handoffPause.set(old)
-            try {
-                if (c != null && wrapper != null && c.engine.invoke(wrapper) === old) {
-                    wrapper.javaClass.getMethod("pause").invoke(wrapper)
-                } else old.javaClass.getMethod("pause").invoke(old)
+            if(PlaybackTransport.pauseRetired(old,wrapper,videoId=NativePlaybackSession.videoId(old))) {
                 LogUtil.incr("continuityNativeLaunchPause")
-                log("不同剧集启动前暂停原会话 reason=$reason engine=" + System.identityHashCode(old))
-            } finally {
-                if (prior == null) handoffPause.remove() else handoffPause.set(prior)
+                log("不同剧集启动前暂停原会话 reason=$reason engine="+System.identityHashCode(old))
             }
         }
     }
@@ -221,13 +212,11 @@ internal object InAppPlaybackContinuity {
             // Do not turn a legitimately reused engine back off when its video changed.
             if (record.videoId != null && NativePlaybackSession.videoId(previous) != record.videoId) return
             safely("player-handoff-pause") {
-                handoffPause.set(previous)
-                try {
-                    (ContractResolver.method(previous.javaClass,"pause","void") ?: error("verified pause unavailable")).invoke(previous)
+                if(PlaybackTransport.pauseRetired(previous,successor=next,videoId=record.videoId)) {
                     LogUtil.incr("continuityOldEnginePause")
-                    log("新播放器已接管，暂停旧实例 old=" + System.identityHashCode(previous) +
-                        " new=" + System.identityHashCode(next))
-                } finally { handoffPause.remove() }
+                    log("新播放器已接管，暂停旧实例 old="+System.identityHashCode(previous)+
+                        " new="+System.identityHashCode(next))
+                }
             }
         }
         pausePrevious()
@@ -512,7 +501,8 @@ internal object InAppPlaybackContinuity {
         clear("background-disabled")
         val manager = NativeSeriesMiniBridge.managerEngine()
         if (enabled && NativeSeriesMiniBridge.audioOwned(manager)) {
-            if (NativePlaybackSession.playing(manager)) NativeSeriesMiniBridge.managerTransport(false)
+            if(manager!=null && NativePlaybackSession.playing(manager))
+                PlaybackTransport.send(manager,false,PlaybackTransport.Reason.BACKGROUND)
         } else if(enabled) {
             val current=NativePlaybackSession.engine()
             if(current!=null)pauseForLaunch(current,h?.takeIf { it.engine===current }?.wrapper,"background-disabled")

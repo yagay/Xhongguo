@@ -38,11 +38,12 @@ internal object PlaybackEventHub {
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
         timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
-        timed("continuity-observer") { InAppPlaybackContinuity.observeEngine(engine,action,activity) }
-        timed("mini-observer") {
-            NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
-            InAppMiniPlayer.onEngineCommand(engine,action,activity)
+        if(kind==PlaybackEventKind.PLAY)timed("episode-confirmation") {
+            EpisodeNavigator.onNativePlayback(activity,engine,true)
         }
+        timed("continuity-observer") { InAppPlaybackContinuity.observeEngine(engine,action,activity) }
+        timed("mini-manager-observer") { NativeSeriesMiniBridge.onConfirmedEngine(engine,action) }
+        timed("mini-view-observer") { InAppMiniPlayer.onEngineCommand(engine,action,activity) }
         if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(activity,generation)
         else main.post { queueUi(activity,generation) }
         timed("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }

@@ -242,7 +242,11 @@ internal object EpisodeNavigator {
         return result
     }
 
-    fun navigate(direction: Int, activity: Activity?, engine: Any?): Boolean {
+    fun navigate(direction:Int,activity:Activity?,engine:Any?):Boolean =
+        PlaybackTransport.navigate(engine,activity,direction)
+
+    /** Only the command gateway dispatches an episode transaction. */
+    internal fun dispatch(direction: Int, activity: Activity?, engine: Any?): Boolean {
         invalidateControls()
         if (AudioFocusCoordinator.blocksEpisodeNavigation()) {
             LogUtil.info("系统媒体切集: 音频中断期间禁止切集")
@@ -325,21 +329,28 @@ internal object EpisodeNavigator {
         LogUtil.incr("systemMediaEpisodeDispatched")
         // No auto-retry. Verify the target video is really playing before
         // announcing success or modifying the media card's episode metadata.
-        for (delay in longArrayOf(650L, 1700L, 3600L, TIMEOUT_MS)) {
-            main.postDelayed({ checkPending(p) }, delay)
-        }
+        verification.cancel()
+        for(delay in longArrayOf(650L,1700L,3600L,TIMEOUT_MS))
+            verification.postDelayed({ checkPending(p) },delay)
         return true
     }
 
+    private val verification=EpochTaskGroup(main)
+    private fun settle() {
+        pending=null
+        verification.cancel()
+        invalidateControls()
+        InAppAudioBar.refresh()
+        SystemMediaBridge.onEpisodeNavigationSettled()
+    }
     private fun checkPending(task: Pending) {
         if (pending !== task) return
         if (task.sawNativeStart && finishIfPlayingTarget(task)) return
         if (SystemClock.uptimeMillis() - task.started >= TIMEOUT_MS) {
-            pending = null
+            settle()
             LogUtil.warn("系统媒体切集: 超时，未确认目标视频开始播放" +
                 " targetIndex=${task.destinationIndex} nativeStart=${task.sawNativeStart}")
             LogUtil.incr("systemMediaEpisodeUnconfirmed")
-            SystemMediaBridge.onEpisodeNavigationSettled()
             return
         }
         // Waiting for the real video. Do not inject another play request.
@@ -361,13 +372,12 @@ internal object EpisodeNavigator {
             return false
         }
         if (progress - task.initialProgressMs < 250L) return false
-        pending = null
+        settle()
         LogUtil.info("系统媒体切集: 目标集播放进度确认 " +
             "direction=" + (if (task.direction > 0) "next" else "previous") +
             " targetIndex=" + task.destinationIndex +
             " progressDeltaMs=" + (progress - task.initialProgressMs))
         LogUtil.incr("systemMediaEpisodeConfirmed")
-        SystemMediaBridge.onEpisodeNavigationSettled()
         return true
     }
 
@@ -402,6 +412,7 @@ internal object EpisodeNavigator {
     }
 
     fun reset() {
+        verification.cancel()
         invalidateControls()
         pending = null
         lastCapabilityReason = ""

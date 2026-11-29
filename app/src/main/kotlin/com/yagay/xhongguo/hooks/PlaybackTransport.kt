@@ -5,7 +5,7 @@ import com.yagay.xhongguo.LogUtil
 /** One checked transport entry for module-owned requests. Native callbacks,
  * not a successful reflection invocation, confirm playback. */
 internal object PlaybackTransport {
-    enum class Reason { MINI, AUDIO_BAR, MEDIA, INTERRUPTION, RECOVERY }
+    enum class Reason { MINI, AUDIO_BAR, MEDIA, INTERRUPTION, RECOVERY, HANDOFF, BACKGROUND }
     private val executing = ThreadLocal<Boolean>()
     fun inProgress() = executing.get() == true
     @Volatile private var confirmedAuthority=false
@@ -34,6 +34,50 @@ internal object PlaybackTransport {
         if(current()!==engine || ticket.userEpoch!=PlaybackCoordinator.gate.epoch())return false
         if(ticket.generation>=0)return NativePlaybackSession.matches(engine,engine,ticket.videoId,ticket.generation)
         return !confirmedAuthority && NativePlaybackSession.videoId(engine)==ticket.videoId
+    }
+    /** A single command boundary for the current decoder. The native page
+     * and manager are the two implementation ports, not command authorities. */
+    fun navigate(engine:Any?,owner:android.app.Activity?,direction:Int):Boolean {
+        if(engine==null || current()!==engine || direction !in setOf(-1,1) ||
+            !PlaybackCoordinator.permitsAutomaticPlayback() || AudioFocusCoordinator.blocksEpisodeNavigation())return false
+        val accepted=EpisodeNavigator.dispatch(direction,owner,engine)
+        if(accepted)PlaybackCoordinator.gate.userAction()
+        return accepted
+    }
+    fun seek(engine:Any?,position:Long,legacyDuration:Long=-1L):Boolean {
+        if(engine==null || current()!==engine || AudioFocusCoordinator.blocksEpisodeNavigation())return false
+        val duration=PlaybackTimelineProvider.read(engine)?.duration
+            ?: legacyDuration.takeIf { !confirmedAuthority && it in 1000L..86_400_000L } ?: return false
+        val method=PlaybackSdkContract.seek(engine.javaClass) ?: return false
+        val target=position.coerceIn(0L,duration).toInt()
+        return runCatching {
+            if(method.parameterCount==2) {
+                val type=method.parameterTypes[1]
+                val listener=java.lang.reflect.Proxy.newProxyInstance(type.classLoader,arrayOf(type)) { _,callback,args->
+                    if(callback.name=="onCompletion")LogUtil.incr("nativeSeekCompletion")
+                    null
+                }
+                method.invoke(engine,target,listener)
+            } else method.invoke(engine,target)
+            PlaybackCoordinator.gate.userAction()
+            PlaybackTimelineProvider.invalidate()
+            true
+        }.onFailure { LogUtil.warn("统一进度跳转失败 "+it.javaClass.simpleName) }.getOrDefault(false)
+    }
+    /** A retired engine is never treated as a current transport target.
+     * Only an exact handoff may pause it; no play or seek via this port. */
+    fun pauseRetired(engine:Any,wrapper:Any?=null,successor:Any?=null,videoId:String?=null):Boolean {
+        if(!NativePlaybackSession.isEngine(engine) || !NativePlaybackSession.playing(engine) ||
+            NativeSeriesMiniBridge.ownsEngine(engine))return false
+        if(successor!=null && (successor===engine || current()!==successor))return false
+        if(videoId!=null && NativePlaybackSession.videoId(engine)!=videoId)return false
+        return runCatching {
+            NativeTransitionContext.withOldEngine(engine) {
+                val actual=wrapper?.takeIf { NativePlaybackSession.boundEngine(it)===engine } ?: engine
+                val method=ContractResolver.method(actual.javaClass,"pause","void") ?: return@withOldEngine false
+                method.invoke(actual);true
+            }
+        }.getOrDefault(false)
     }
     fun user(engine:Any,play:Boolean,reason:Reason):Boolean {
         if (current() !== engine) return false

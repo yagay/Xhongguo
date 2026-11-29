@@ -618,53 +618,20 @@ internal object SystemMediaBridge {
         resolveCurrentMedia(activity, engine, "visible", includeUi = true)
     }
 
-    private fun requestSeek(position: Long, reason: String) {
-        PlaybackTimelineProvider.invalidate()
-        if (!enabled || durationMs <= 0L) {
-            LogUtil.warn("系统媒体: 进度跳转未启用（总时长未知）")
-            return
-        }
-        val engine = videoEngine.get() ?: return
-        val target = position.coerceIn(0L, durationMs).toInt()
-        try {
-            val method = engine.javaClass.methods.firstOrNull {
-                it.name == "seekTo" && it.parameterCount == 2 &&
-                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
-                    it.parameterTypes[1].isInterface
-            } ?: engine.javaClass.methods.firstOrNull {
-                it.name == "seekTo" && it.parameterCount == 1 &&
-                    it.parameterTypes[0] == Int::class.javaPrimitiveType
-            } ?: run {
-                LogUtil.warn("系统媒体: TTVideoEngine 未找到可用的 seekTo")
-                return
-            }
-            val arguments: Array<Any?> = if (method.parameterCount == 2) {
-                val listenerType = method.parameterTypes[1]
-                val listener = Proxy.newProxyInstance(
-                    listenerType.classLoader, arrayOf(listenerType)
-                ) { _, callback, args ->
-                    if (callback.name == "onCompletion") {
-                        LogUtil.info("系统媒体: 跳转完成 success=" +
-                            args?.firstOrNull()?.toString())
-                    }
-                    null
-                }
-                arrayOf(target, listener)
-            } else arrayOf(target)
-            method.invoke(engine, *arguments)
-            positionMs = target.toLong()
-            updateSessionState(knownPlaying)
-            handler.postDelayed({
+    private val seekVerification=EpochTaskGroup(handler)
+    private fun requestSeek(position:Long,reason:String) {
+        if(!enabled)return
+        val engine=PlaybackTransport.current() ?: return
+        if(!PlaybackTransport.seek(engine,position,durationMs))return
+        seekVerification.cancel()
+        val ticket=PlaybackTransport.ticket(engine)
+        seekVerification.postDelayed({
+            if(PlaybackTransport.valid(ticket)) {
                 readCurrentTimeline()
                 updateSessionState(knownPlaying)
-            }, 350L)
-            LogUtil.info("系统媒体: 系统进度跳转 reason=$reason posMs=$target")
-            LogUtil.incr("systemMediaSeek")
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 原生 seekTo 调用失败: " +
-                e.javaClass.simpleName + ": " + e.message)
-            LogUtil.incr("systemMediaSeekFailed")
-        }
+            }
+        },350L)
+        LogUtil.incr("systemMediaSeek")
     }
 
     fun configure(ctx: Context, requested: Boolean) {
@@ -687,8 +654,11 @@ internal object SystemMediaBridge {
         val firstActivation = !enabled
         enabled = true
         appContext = ctx.applicationContext
-        if (firstActivation) {
-            LogUtil.info("系统媒体切集: EpisodeNavigator v4 已加载（diagnostic capability probe）")
+        if(firstActivation) {
+            LogUtil.info("系统媒体切集: 统一会话已启用")
+            val engine=NativePlaybackSession.engine()
+            if(engine!=null && NativePlaybackSession.confirmedPlaying(engine))
+                onNativeEngineCommand(engine,"play")
         }
         // Do not advertise an active MediaSession before real playback is observed.
         // Home/splash startup is not evidence of a playing video.
@@ -886,7 +856,8 @@ internal object SystemMediaBridge {
         }
     }
 
-    private data class BackgroundEvidence(val owner:WeakReference<Activity>,val playerPage:Boolean,val wasPlaying:Boolean)
+    private data class BackgroundEvidence(val owner:WeakReference<Activity>,val playerPage:Boolean,
+                                          val wasPlaying:Boolean,val ticket:PlaybackTransport.Ticket?)
     private var pendingBackground:BackgroundEvidence?=null
     fun onActivityPaused(activity: Activity?) {
         if (!enabled || activity == null) return
@@ -905,7 +876,8 @@ internal object SystemMediaBridge {
         val wasPlayingBeforePause = knownPlaying || recentUserLeave
         LogUtil.info("系统媒体: Activity.onPause $name knownPlaying=$knownPlaying" +
             " recentUserLeave=$recentUserLeave")
-        pendingBackground=BackgroundEvidence(WeakReference(activity),isPlayerPage,wasPlayingBeforePause)
+        pendingBackground=BackgroundEvidence(WeakReference(activity),isPlayerPage,wasPlayingBeforePause,
+            PlaybackTransport.ticket(videoEngine.get()))
     }
 
     /** Consume the coordinator's single, epoch-checked process observation. */
@@ -920,7 +892,8 @@ internal object SystemMediaBridge {
         val evidence=pendingBackground ?: return
         if(evidence.owner.get()!==activity)return
         pendingBackground=null
-        if(!enabled || foregroundActivity.get()!==activity || AudioFocusCoordinator.interrupted())return
+        if(!enabled || foregroundActivity.get()!==activity || AudioFocusCoordinator.interrupted() ||
+            (PlaybackTransport.authoritative() && !PlaybackTransport.valid(evidence.ticket)))return
         val isPlayerPage=evidence.playerPage
         val wasPlayingBeforePause=evidence.wasPlaying
         val name=activity.javaClass.simpleName
@@ -930,7 +903,7 @@ internal object SystemMediaBridge {
                 val recentPause = SystemClock.uptimeMillis() - lastLifecyclePauseAt in 0L..1900L
                 val sameEngine = lastLifecyclePauseEngine.get() === videoEngine.get() &&
                     videoEngine.get() != null
-                val shouldRecoverCurrent = isPlayerPage && wasPlayingBeforePause &&
+                val shouldRecoverCurrent = PlaybackTransport.valid(evidence.ticket) && isPlayerPage && wasPlayingBeforePause &&
                     !knownPlaying && lastLifecyclePauseWasPlaying &&
                     recentPause && sameEngine && !userCommandInProgress
                 if (shouldRecoverCurrent) {
@@ -1128,8 +1101,10 @@ internal object SystemMediaBridge {
         val stateChanged = knownPlaying != playing
         if(stateChanged)presentationEpoch++
         knownPlaying = playing
-        if (playing) EpisodeNavigator.onNativePlayback(
-            foregroundActivity.get(), videoEngine.get(), true)
+        // Confirmed episode events are handled by PlaybackEventHub even when
+        // system-media publication is disabled. Legacy probes retain fallback.
+        if(playing && !PlaybackTransport.authoritative())EpisodeNavigator.onNativePlayback(
+            foregroundActivity.get(),videoEngine.get(),true)
         if (playing) {
             scheduleTimelinePoll(900L)
             if (!requestedBackgroundPlayback) resumeAttempts = 0
@@ -1451,7 +1426,7 @@ internal object SystemMediaBridge {
                 else PlaybackTransport.send(target,play,PlaybackTransport.Reason.RECOVERY)
             if (!sent) { LogUtil.incr("systemMediaControlUnavailable"); return }
             if (!play) requestedBackgroundPlayback = false
-            nativeIsPlaying(target)?.let { knownPlaying = it; updateMediaNotification(it) }
+            if(!PlaybackTransport.authoritative())nativeIsPlaying(target)?.let { knownPlaying=it;updateMediaNotification(it) }
             val verification=PlaybackTransport.ticket(target)
             if(!PlaybackTransport.authoritative())handler.postDelayed({
                 if(PlaybackTransport.valid(verification))
@@ -1532,6 +1507,7 @@ internal object SystemMediaBridge {
     fun stop() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { handler.post { stop() };return }
         pendingBackground=null
+        seekVerification.cancel()
         lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
         pendingPresentation?.let(handler::removeCallbacks)
         pendingPresentation=null

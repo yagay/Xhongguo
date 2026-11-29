@@ -2118,8 +2118,9 @@ object Hooks {
         val nativeState=if(TargetNames.isUniversal(gNames))
             NativePlaybackSession.state(NativePlaybackSession.currentFor(gCurrentActivity)) else null
         val nativePaused=when(nativeState) { 1->false;2->true;else->null }
-        val shortState=if(nativePaused==null)detectPausedFromShortVideoHolders() else null
-        val detected=nativePaused ?: shortState ?: detectPausedFromVideoLayers() ?: probe.fallback
+        val universal=TargetNames.isUniversal(gNames)
+        val shortState=if(!universal && nativePaused==null)detectPausedFromShortVideoHolders() else null
+        val detected=if(universal)nativePaused else shortState ?: detectPausedFromVideoLayers() ?: probe.fallback
         if(detected!=null) {
             val source=if(nativePaused!=null)"verified-engine" else if(shortState!=null)"short-holder" else "layer"
             setVideoPaused(detected,probe.reason+"/"+source)
@@ -5031,7 +5032,7 @@ object Hooks {
                 SystemMediaBridge.rememberLayer(chain.thisObject)
                 SystemMediaBridge.onNativeVideoEvent(chain.thisObject,
                     "LayerHostMediaLayout#onVideoPause", false)
-                setVideoPaused(true, "LayerHostMediaLayout#onVideoPause")
+                if(!TargetNames.isUniversal(gNames))setVideoPaused(true,"LayerHostMediaLayout#onVideoPause")
                 result
             }
             ham(c, "onVideoPlay", "videoPlayDirect") { chain ->
@@ -5041,8 +5042,10 @@ object Hooks {
                     "LayerHostMediaLayout#onVideoPlay", true)
                 SystemMediaBridge.onNativeVideoStart(
                     chain.thisObject, "LayerHostMediaLayout#onVideoPlay")
-                setVideoPaused(false, "LayerHostMediaLayout#onVideoPlay")
-                scheduleDefaultSpeedApply("LayerHostMediaLayout#onVideoPlay")
+                if(!TargetNames.isUniversal(gNames)) {
+                    setVideoPaused(false,"LayerHostMediaLayout#onVideoPlay")
+                    scheduleDefaultSpeedApply("LayerHostMediaLayout#onVideoPlay")
+                }
                 result
             }
             ham(c, "onEnginePlayStart", "xhMediaLayerEngineStart") { chain ->
