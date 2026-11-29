@@ -86,6 +86,7 @@ internal object InAppAudioBar {
         var layoutListener:View.OnLayoutChangeListener?=null
     }
     fun configure(value:Boolean,fallback:Boolean=true) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { configure(value,fallback) };return }
         allowFallback=fallback
         if(!InAppMiniPlayer.displayEnabled)clearFallback()
         if(configured==value) return
@@ -173,11 +174,12 @@ internal object InAppAudioBar {
         }
     }
     fun refresh() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { refresh() };return }
         if(!enabled) return
-        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY)
         RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,100L,tick)
     }
     fun hideWindow() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { hideWindow() };return }
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY)
         val old=shown ?: return
         shown=null

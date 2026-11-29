@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import com.yagay.xhongguo.LogUtil
 
 /** One route arbitrates full and dirty passes. A due full pass covers already
  * queued roots; an imminent full pass takes precedence over duplicating work.
@@ -29,6 +30,7 @@ internal class UiCleanupCoordinator(
         arm()
     }
     fun requestDirty(root:View) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestDirty(root) };return }
         if(fullRunning)return
         if(!roots.offer(root,::covers)) {
             roots.clear()
@@ -48,6 +50,7 @@ internal class UiCleanupCoordinator(
         return false
     }
     fun cancel() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { cancel() };return }
         fullAt=null;dirtyAt=null;roots.clear()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_CLEANUP)
     }
@@ -74,10 +77,15 @@ internal class UiCleanupCoordinator(
             return
         }
         dirtyAt=null
-        val fallback=dirty(roots.take(4))
-        if(fallback)requestFull()
-        if(!roots.isEmpty())dirtyAt=SystemClock.uptimeMillis()+32L
-        arm()
+        try {
+            if(dirty(roots.take(4)))requestFull()
+        } catch(e:Exception) {
+            LogUtil.error("dirty cleanup failed; requesting full reconciliation",e)
+            requestFull()
+        } finally {
+            if(!roots.isEmpty())dirtyAt=SystemClock.uptimeMillis()+32L
+            arm()
+        }
     }
 }
 internal object UiCleanupTiming {

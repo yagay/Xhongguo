@@ -551,7 +551,7 @@ internal object NativeVideoHostBridge {
         fun inspect(attempt:Int) {
             val task=Runnable {
                 pending=null
-                if(!stillCurrent()) { finish();return@Runnable }
+                if(!runCatching(stillCurrent).getOrDefault(false)) { finish();return@Runnable }
                 val c=contract
                 var detail="unbound"
                 var geometry=false

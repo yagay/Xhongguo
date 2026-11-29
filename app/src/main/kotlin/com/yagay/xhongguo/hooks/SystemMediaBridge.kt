@@ -660,6 +660,10 @@ internal object SystemMediaBridge {
     }
 
     fun configure(ctx: Context, requested: Boolean) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            val app=ctx.applicationContext
+            handler.post { configure(app,requested) };return
+        }
         val validTarget = ctx.packageName == TargetNames.CN_PACKAGE ||
             ctx.packageName == TargetNames.OVERSEA_PACKAGE
         val mainProcess = try { Application.getProcessName() == ctx.packageName }
@@ -1560,6 +1564,7 @@ internal object SystemMediaBridge {
     }
 
     fun stop() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { handler.post { stop() };return }
         pendingBackground=null
         pendingPresentation?.let(handler::removeCallbacks)
         pendingPresentation=null
