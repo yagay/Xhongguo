@@ -60,13 +60,16 @@ internal object RuntimeCapabilities {
         all["oled_protect"] = binding(oled, if (oled) "亮度 Hook 已注册" else "亮度 Hook 未注册")
         all["pull_refresh"] = evidence(if (swipeHook) ready else partial, "刷新手势 Hook / 界面识别兜底")
         if (universal) {
-            all["max_quality"] = evidence(if (qualityHooks > 0 && has("Native playback resolution")) ready else partial,
-                "已注册模型 Hook=$qualityHooks；分辨率接口匹配=" + has("Native playback resolution"))
+            all["max_quality"] = evidence(partial,
+                "SDK模型 Hook=$qualityHooks；原生选择、预准备及实际画质须由运行证据确认")
             all["default_speed"] = evidence(if (speedHook && has("Native speed control")) ready else partial,
                 "倍速 Hook 注册=$speedHook；接口匹配=" + has("Native speed control"))
         }
         all["download_limit_unlimit"] = evidence(if (downloadHooks > 0 && has("Download limit config")) ready else partial,
             "配置 Hook=$downloadHooks；下载进程实际效果待验证")
+        all["native_swipe_delayed_release"]=evidence(
+            if(audit.count("xh_swipe_native_reset")>0 && audit.count("xh_swipe_release_config")>0)partial else unknown,
+            "原生延迟释放合同；实际 CUSTOM_DELAY 和待释放队列需运行验证")
         all["system_media_playback"]=evidence(partial,"原生 transport Hook=$transportHooks；实际播放待验证")
         val hostObservation=audit.count("dynamic-native-host-observe")
         val lifecycle=audit.count("continuity-wrapper-pause")

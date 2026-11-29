@@ -163,7 +163,9 @@ internal object SeriesEpisodeLabel {
         if(page==NativeBusinessResolver.Page.FEED && !album) { restore();return }
         if(edit?.view?.get()!==view)restore()
         if(changed || lastRead==0L || now-lastRead>=1200L) {
-            val info=if(page==NativeBusinessResolver.Page.FEED)HomeFeedMediaInfo.read(a,engine) else FullSeriesMediaInfo.read(a,engine)
+            val shared=MediaMetadataRepository.sharedNative(a,engine)
+            val info=if(shared!=null)shared.observed else if(page==NativeBusinessResolver.Page.FEED)
+                HomeFeedMediaInfo.read(a,engine) else FullSeriesMediaInfo.read(a,engine)
             if(NativePlaybackSession.currentFor(a)!==engine || NativePlaybackSession.generation()!=generation ||
                 NativePlaybackSession.videoId(engine)!=vid) { restore();resetCache();return }
             // UGC header owns the exact video model; use only when the model

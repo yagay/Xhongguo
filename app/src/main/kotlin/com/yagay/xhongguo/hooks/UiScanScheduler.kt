@@ -25,7 +25,7 @@ internal class UiScanScheduler(private val handler: Handler,
         if(wait>0L) { pending=true;handler.postDelayed(task,wait);return }
         lastScan=android.os.SystemClock.uptimeMillis()
         try { if (a.hasWindowFocus()) scan() else scanFocusedPopup() }
-        finally { UiWorkBudget.finishOptional();UiWorkBudget.record("ui-scan",lastScan) }
+        finally { UiWorkBudget.record("ui-dirty-hint",lastScan) }
     }
     private val fallback = object : Runnable {
         override fun run() {

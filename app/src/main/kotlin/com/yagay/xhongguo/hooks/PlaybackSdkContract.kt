@@ -9,8 +9,15 @@ internal object PlaybackSdkContract {
     private const val RESOLUTION=NativeHookContract.RESOLUTION
     private const val SEEK_CALLBACK="com.ss.ttvideoengine.SeekCompletionListener"
     data class Quality(val model:Method,val current:Method,val supported:Method,val config:Method)
-    fun quality(type:Class<*>?):Quality? {
+    private val qualityCache=object:LinkedHashMap<Class<*>,Quality?>(8,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Quality?>)=size>16
+    }
+    @Synchronized fun quality(type:Class<*>?):Quality? {
         if(type==null)return null
+        if(qualityCache.containsKey(type))return qualityCache[type]
+        return resolveQuality(type).also { qualityCache[type]=it }
+    }
+    private fun resolveQuality(type:Class<*>):Quality? {
         val model=ContractResolver.method(type,"getIVideoModel",VIDEO_MODEL) ?: return null
         val current=ContractResolver.method(type,"getCurrentResolution",RESOLUTION) ?: return null
         // The model is an interface. Resolve its public abstract API here,

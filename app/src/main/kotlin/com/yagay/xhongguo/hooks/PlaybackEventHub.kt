@@ -11,6 +11,7 @@ internal object PlaybackEventHub {
         finally { UiWorkBudget.record("playback-event:"+route,started) }
     }
     fun publish(engine:Any,action:String,activity:Activity?) {
+        PlaybackTimelineProvider.invalidate()
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
         timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }

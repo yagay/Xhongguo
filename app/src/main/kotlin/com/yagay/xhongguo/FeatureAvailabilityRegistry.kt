@@ -14,7 +14,7 @@ import com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence
 internal object FeatureAvailabilityRegistry {
     val packages = listOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)
     val features = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
-        "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "default_speed",
+        "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "native_swipe_delayed_release", "default_speed",
         "double_tap_comment", "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",

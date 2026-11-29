@@ -41,17 +41,33 @@ internal object FeatureTrace {
         }
     }
     fun fingerprint(value:String) { synchronized(lock) { if(value!=fingerprint) { fingerprint=clean(value,128);revision++;scheduleLocked() } } }
+    private data class CounterKey(val route:String,val stage:Stage,val detail:String)
+    private val counters=java.util.concurrent.ConcurrentHashMap<CounterKey,java.util.concurrent.atomic.AtomicLong>()
+    private val drainStarted=java.util.concurrent.atomic.AtomicBoolean()
+    /** Register once at binding; hot calls only increment a counter. The
+     * ledger retains exact counts, aggregated off the UI thread. */
+    fun counter(route:String,stage:Stage,detail:String=""):java.util.concurrent.atomic.AtomicLong {
+        if(drainStarted.compareAndSet(false,true))executor.scheduleWithFixedDelay({
+            runCatching {
+                for((key,value) in counters) {
+                    val n=value.getAndSet(0L)
+                    if(n>0L)record(key.route,"",key.stage,key.detail,n)
+                }
+            }
+        },1,1,TimeUnit.SECONDS)
+        return counters.computeIfAbsent(CounterKey(route,stage,detail)) { java.util.concurrent.atomic.AtomicLong() }
+    }
     fun route(route:String,stage:Stage,detail:String="")=record(route,"",stage,detail)
     fun feature(id:String,stage:Stage,detail:String="",route:String=id)=record(route,id,stage,detail)
-    private fun record(route:String,id:String,stage:Stage,detail:String) {
+    private fun record(route:String,id:String,stage:Stage,detail:String,amount:Long=1L) {
         try {
             val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)
             val key=safeRoute+"|"+safeId+"|"+stage.name+"|"+safe
             synchronized(lock) {
                 val old=events[key]
-                if(old!=null) { old.count++;old.last=System.currentTimeMillis() }
-                else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe)
-                else { dropped++;return }
+                if(old!=null) { old.count+=amount;old.last=System.currentTimeMillis() }
+                else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe,count=amount)
+                else { dropped+=amount;revision++;scheduleLocked();return }
                 revision++;scheduleLocked()
             }
         }catch(_:Exception) {}

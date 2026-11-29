@@ -21,27 +21,11 @@ internal object NativePlaybackQuality {
     @Volatile private var mode=OFFICIAL
     @Volatile private var policyEpoch=0L
     private fun highestPolicy(p:Int)=p==HIGHEST || p==HIGHEST_BALANCED
-    private data class Decision(val model:WeakReference<Any>,val epoch:Long,
-        var preload:Any?=null,var prepared:Any?=null,var play:Any?=null)
-    private val decisions=ArrayList<Decision>()
     private val decisionLock=Any()
-    private fun readDecision(model:Any):Pair<Any?,Any?>?=synchronized(decisionLock) {
-        decisions.firstOrNull { it.model.get()===model && it.epoch==policyEpoch }?.let { it.preload to it.prepared }
-    }
-    private fun recordDecision(model:Any,epoch:Long,stage:Int,resolution:Any):Boolean=synchronized(decisionLock) {
-        if(epoch!=policyEpoch)return@synchronized false
-        decisions.removeAll { it.model.get()==null || it.epoch!=epoch }
-        val record=decisions.firstOrNull { it.model.get()===model } ?: Decision(WeakReference(model),epoch).also {
-            decisions.add(it);while(decisions.size>64)decisions.removeAt(0)
-        }
-        val previous=when(stage) { 0->record.preload;1->record.prepared;else->record.play }
-        when(stage) {
-            0->{ if(previous!==resolution)record.prepared=null;record.preload=resolution }
-            1->record.prepared=resolution
-            else->record.play=resolution
-        }
-        previous!==resolution
-    }
+    private fun readDecision(model:Any)=VideoStreamRepository.read(model,policyEpoch)
+    private fun recordDecision(model:Any,epoch:Long,stage:Int,resolution:Any,info:Any):Boolean =
+        VideoStreamRepository.record(model,epoch,stage,resolution,info)
+    fun geometry(model:Any)=readDecision(model)?.geometry
     private data class PreparedContract(val method:Method,val list:Method,val resolution:Method)
     private fun preparedContract(loader:ClassLoader,ownerName:String):PreparedContract?=runCatching {
         require(ownerName.startsWith("com.dragon.read.component.shortvideo.impl."))
@@ -77,8 +61,8 @@ internal object NativePlaybackQuality {
                                 if(list.none { it===original })return@run
                                 val resolution=c.resolution.invoke(original) ?: return@run
                                 if(ResolutionPolicy.rank((resolution as? Enum<*>)?.name)<=0)return@run
-                                val requested=readDecision(model)?.first
-                                if(recordDecision(model,epoch,1,resolution))
+                                val requested=readDecision(model)?.preload
+                                if(recordDecision(model,epoch,1,resolution,original))
                                     LogUtil.info("画质V4: prepared requested=$requested actual=$resolution matched="+(requested===resolution))
                             }
                         }
@@ -183,7 +167,7 @@ internal object NativePlaybackQuality {
     fun configure(master:Boolean,highest:Boolean,smooth:Boolean,balanced:Boolean=false) {
         val next=if(!master)OFFICIAL else if(smooth)SMOOTH else if(highest && balanced)HIGHEST_BALANCED else if(highest)HIGHEST else OFFICIAL
         synchronized(decisionLock) {
-            if(next!=mode) { policyEpoch++;decisions.clear();mode=next }
+            if(next!=mode) { policyEpoch++;VideoStreamRepository.reset(policyEpoch);mode=next }
         }
     }
     fun installed()=modelHooks>0
@@ -355,7 +339,21 @@ internal object NativePlaybackQuality {
                             // Preserve the native preload budget: do not make
                             // extra high-resolution network requests. Reuse a
                             // verified prepared stream or a matching preload choice.
-                            HIGHEST_BALANCED->ResolutionPolicy.balanced(candidates,original,preload,prior?.second,prior?.first)
+                            HIGHEST_BALANCED->{
+                                // Same-model prepared stream first; for distinct
+                                // instances require the exact SDK file hash,
+                                // dimensions, resolution and existing cache bytes.
+                                val reused=if(!preload && prior?.prepared==null && prior?.preload==null &&
+                                    c.cache!=null && VideoStreamRepository.hasPrepared(epoch))
+                                    candidates.sortedByDescending { ResolutionPolicy.rank((it as? Enum<*>)?.name) }
+                                        .firstOrNull { r->
+                                            val info=c.videoInfo.invoke(model,r) ?: return@firstOrNull false
+                                            c.infoResolution.invoke(info)===r &&
+                                                VideoStreamRepository.wasPrepared(info,r,epoch) &&
+                                                ((c.cache.invoke(null,model,r) as? Number)?.toLong() ?: 0L)>0L
+                                        } else null
+                                ResolutionPolicy.balanced(candidates,original,preload,prior?.prepared ?: reused,prior?.preload)
+                            }
                             SMOOTH->{
                                 if(c.cache==null)return@prepare null
                                 val sizes=candidates.map { r->r to ((c.cache.invoke(null,model,r) as? Number)?.toLong() ?: 0L) }
@@ -369,8 +367,8 @@ internal object NativePlaybackQuality {
                         val info=c.videoInfo.invoke(model,chosen) ?: return@prepare null
                         if(c.infoResolution.invoke(info)!==chosen)return@prepare null
                         if(policy!=mode || epoch!=policyEpoch)return@prepare null
-                        if(recordDecision(model,epoch,if(preload)0 else 2,chosen)) {
-                            LogUtil.info("画质V4: "+(if(preload)"preload" else "play")+" policy=$policy original=$original selected=$chosen highest=$highest prepared="+prior?.second)
+                        if(recordDecision(model,epoch,if(preload)0 else 2,chosen,info)) {
+                            LogUtil.info("画质V4: "+(if(preload)"preload" else "play")+" policy=$policy original=$original selected=$chosen highest=$highest prepared="+prior?.prepared)
                             if(chosen!==original)LogUtil.incr(if(preload)"qualityNativePreloadSelected" else "qualityNativePlaySelected")
                         }
                         chosen
@@ -396,7 +394,7 @@ internal object NativePlaybackQuality {
             if(lastEngine.get()!==engine || lastModel.get()!==model || lastCurrent!==current || lastGeneration!=gen || lastVideoId!=vid) {
                 lastEngine=WeakReference(engine);lastModel=WeakReference(model);lastCurrent=current;lastGeneration=gen;lastVideoId=vid
                 val planned=readDecision(model)
-                LogUtil.info("画质V4: actual=$current sourceHighest=$highest policy=$mode generation=$gen preload="+planned?.first+" prepared="+planned?.second)
+                LogUtil.info("画质V4: actual=$current sourceHighest=$highest policy=$mode generation=$gen preload="+planned?.preload+" prepared="+planned?.prepared+" streamSize="+planned?.geometry)
                 if(current===highest)LogUtil.incr("maxQualityVerified")
             }
             current===highest

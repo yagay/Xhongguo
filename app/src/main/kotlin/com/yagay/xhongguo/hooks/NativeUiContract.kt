@@ -11,6 +11,11 @@ internal object NativeUiContract {
         "com.dragon.read.component.seriessdk.ui.progressbarlayer.SSSeekBarFixed",
         "com.dragon.read.component.seriessdk.ui.progressbarlayer.SeriesProhibitVerticalScrollSeekBar"
     )
-    fun isVideoSeekBar(view: View): Boolean =
-        seekBars.any { NativeMetadataAccess.extendsType(view.javaClass, it) }
+    private val cache=object:LinkedHashMap<Class<*>,Boolean>(32,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Boolean>)=size>96
+    }
+    @Synchronized private fun matches(type:Class<*>):Boolean=cache.getOrPut(type) {
+        seekBars.any { NativeMetadataAccess.extendsType(type,it) }
+    }
+    fun isVideoSeekBar(view: View): Boolean = matches(view.javaClass)
 }

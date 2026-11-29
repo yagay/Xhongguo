@@ -12,6 +12,14 @@ import com.yagay.xhongguo.LogUtil
  * SurfaceView keeps the native attach path because its compositing differs. */
 internal object VideoRenderController {
     data class Plan(val requiresFixed:Boolean,val fixedSize:FixedHostGeometry.Size?)
+    // Both ownership adapters use a single synchronous mutation boundary.
+    // A reentrant callback must not initiate another native transfer.
+    private val transaction=ThreadLocal<Any>()
+    private fun mutate(engine:Any,block:()->Boolean):Boolean {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() || transaction.get()!=null)return false
+        transaction.set(engine)
+        try { return block() } finally { transaction.remove() }
+    }
     fun plan(snapshot:NativeVideoHostBridge.Snapshot,engine:Any,target:Activity):Plan {
         val texture=snapshot.renderer?.type?.let { TextureView::class.java.isAssignableFrom(it) }==true
         if(!texture)return Plan(false,null)
@@ -25,11 +33,11 @@ internal object VideoRenderController {
     fun mount(wrapper:Any,engine:Any,from:FrameLayout?,host:FrameLayout,
               snapshot:NativeVideoHostBridge.Snapshot,plan:Plan):Boolean {
         if(plan.requiresFixed && plan.fixedSize==null)return false
-        return NativeVideoHostBridge.mount(wrapper,engine,from,host,
-            fixedOriginal=snapshot.takeIf { plan.requiresFixed })
+        return mutate(engine) { NativeVideoHostBridge.mount(wrapper,engine,from,host,
+            fixedOriginal=snapshot.takeIf { plan.requiresFixed }) }
     }
     fun restore(wrapper:Any,engine:Any,from:FrameLayout?,snapshot:NativeVideoHostBridge.Snapshot)=
-        NativeVideoHostBridge.restore(wrapper,engine,from,snapshot)
+        mutate(engine) { NativeVideoHostBridge.restore(wrapper,engine,from,snapshot) }
     fun verifyNormal(wrapper:Any,engine:Any,snapshot:NativeVideoHostBridge.Snapshot,
                      current:()->Boolean,done:(Boolean)->Unit) =
         NativeVideoHostBridge.verify(wrapper,engine,snapshot.host,"normal-return",current,done,original=snapshot)

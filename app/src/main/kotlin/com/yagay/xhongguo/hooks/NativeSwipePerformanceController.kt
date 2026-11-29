@@ -35,6 +35,7 @@ internal object NativeSwipePerformanceController {
         var lookupMs=0L
         var sizeMs=0L
         var sizeCalls=0
+        var streamSize:VideoStreamRepository.Geometry?=null
     }
     private val reset=ThreadLocal<Reset>()
     private val switching=ThreadLocal<Switch>()
@@ -71,7 +72,13 @@ internal object NativeSwipePerformanceController {
             }
             val isInitialized=handlerLazy.type.getMethod("isInitialized").apply { require(returnType==Boolean::class.javaPrimitiveType) }
             val getHandler=adapter.getDeclaredMethod("E3").apply { require(returnType==handler);isAccessible=true }
-            val engineGetter=player.getMethod("F").apply { require(returnType.name==NativeHookContract.ENGINE) }
+            // APK F() returns the existing sc5.y.h field. Read it directly,
+            // avoiding any getter with a potential factory side effect.
+            val wrapper=load("sc5.y")
+            val engineField=wrapper.getDeclaredField("h").apply {
+                require(type.name==NativeHookContract.ENGINE && !Modifier.isStatic(modifiers));isAccessible=true
+            }
+            fun existingEngine(w:Any?):Any?=if(w!=null && wrapper.isInstance(w))engineField.get(w) else null
             val pending=adapter.getDeclaredField("P").apply { require(type==player);isAccessible=true }
             val callback=adapter.getDeclaredField("Q").apply { require(Runnable::class.java.isAssignableFrom(type));isAccessible=true }
             val resetMethod=adapter.getDeclaredMethod("O0",Boolean::class.javaPrimitiveType).apply { require(returnType==Void.TYPE) }
@@ -124,7 +131,7 @@ internal object NativeSwipePerformanceController {
                         if(isInitialized.invoke(holder)!=true)return@runCatching false
                         val h=getHandler.invoke(adapterObject) ?: return@runCatching false
                         val old=current.get(h) ?: return@runCatching false
-                        engineGetter.invoke(old)===engine
+                        existingEngine(old)===engine
                     }.getOrDefault(false)
                 val previous=reset.get()
                 val scope=Reset(adapterObject,mayDelay)
@@ -136,6 +143,8 @@ internal object NativeSwipePerformanceController {
                     runCatching {
                         val p=pending.get(adapterObject)
                         val scheduled=callback.get(adapterObject)!=null
+                        if(scope.nativeMode=="CUSTOM_DELAY" && scope.replacement!=null && p!=null && scheduled)
+                            LogUtil.incr("nativeSwipeDelayApplied")
                         LogUtil.info("原生滑动 reset elapsedMs="+elapsed(at)+" mode="+scope.nativeMode+
                             " requested="+mayDelay+" copied="+(scope.replacement!=null)+" pending="+(p!=null)+" callback="+scheduled)
                     }
@@ -149,7 +158,8 @@ internal object NativeSwipePerformanceController {
                 val previous=switching.get()
                 switching.set(scope)
                 val at=SystemClock.uptimeMillis()
-                try { chain.proceed() }
+                val oldEngine=runCatching { existingEngine(scope.old) }.getOrNull()
+                try { NativeTransitionContext.withOldEngine(oldEngine) { chain.proceed() } }
                 finally {
                     if(previous==null)switching.remove() else switching.set(previous)
                     runCatching {
@@ -211,13 +221,15 @@ internal object NativeSwipePerformanceController {
                     if(previous==null)binding.remove() else binding.set(previous)
                     LogUtil.info("原生滑动 bind index="+scope.index+" elapsedMs="+elapsed(at)+
                         " cacheSize="+scope.width+"x"+scope.height+" lookupMs="+scope.lookupMs+
-                        " sizeCalls="+scope.sizeCalls+" sizeMs="+scope.sizeMs)
+                        " sizeCalls="+scope.sizeCalls+" sizeMs="+scope.sizeMs+
+                        " verifiedStreamSize="+scope.streamSize+" mismatch="+
+                        (scope.streamSize?.let { it.width!=scope.width || it.height!=scope.height }))
                 }
             })
             val modelRepo=load("com.dragon.read.component.shortvideo.impl.v2.data.b")
             val info=load("ww4.v")
             val model=load("com.ss.ttvideoengine.model.VideoModel")
-            info.getDeclaredField("a").apply { require(type==model) }
+            val modelField=info.getDeclaredField("a").apply { require(type==model);isAccessible=true }
             val width=info.getDeclaredField("b").apply { require(type==Int::class.javaPrimitiveType);isAccessible=true }
             val height=info.getDeclaredField("c").apply { require(type==Int::class.javaPrimitiveType);isAccessible=true }
             val get=modelRepo.getDeclaredMethod("f",String::class.java,Boolean::class.javaPrimitiveType).apply { require(returnType==info) }
@@ -226,7 +238,10 @@ internal object NativeSwipePerformanceController {
                 val at=SystemClock.uptimeMillis()
                 val result=chain.proceed()
                 scope.lookupMs+=elapsed(at)
-                if(result!=null)runCatching { scope.width=width.getInt(result);scope.height=height.getInt(result) }
+                if(result!=null)runCatching {
+                    scope.width=width.getInt(result);scope.height=height.getInt(result)
+                    scope.streamSize=modelField.get(result)?.let(NativePlaybackQuality::geometry)
+                }
                 result
             })
             var renderBound=0

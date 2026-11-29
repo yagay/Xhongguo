@@ -2775,42 +2775,9 @@ object Hooks {
             gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
             gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || SeriesEpisodeLabel.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
-    private fun scanVisibleUi() {
-        if(fullScanRequested || fullScanRunning || UiWorkBudget.busy() ||
-            android.os.SystemClock.uptimeMillis()-lastScanFinished<850L)return
-        FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
-        try {
-            val roots by lazy { collectAllWindows() }
-            scanShoppingTabIfNeeded(gCurrentActivity)
-            if (gMasterOn && MineUiCleaner.active())
-                scanMineUiIfNeeded()
-            if (gMasterOn && gRestoreControlsOnPause && gVideoPaused) {
-                forcePauseRestoreControls()
-            }
-            if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                val allRoots = roots
-                for (root in allRoots) scanTreeQuick(root)
-                syncShortVideoMasks()
-                syncCnHomeFragmentMasks()
-                enforceNativeMainBottomHidden(gCurrentActivity)
-                enforceKnownFeedViewportBottomMargin()
-            }
-            if (gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                val decor = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null }
-                if (decor != null) scanTreePlayer(decor)
-            }
-            if (gMasterOn && gProgressOff && !(gRestoreControlsOnPause && gVideoPaused)) {
-                val allRoots2 = roots
-                for (root in allRoots2) scanTreeProgress(root)
-            }
-            scanIndependentPlayerControls()
-            FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
-            if (gMasterOn && gRefreshOff) {
-                val allRoots3 = roots
-                for (root in allRoots3) scanTreeRefreshAccessory(root)
-            }
-        } catch (_: Exception) {} finally { lastScanFinished=android.os.SystemClock.uptimeMillis() }
-    }
+    /** All dirty-layout hints converge on the same settled scan executor.
+     * No second whole-window traversal with an independent cooldown. */
+    private fun scanVisibleUi() { requestFullScan() }
     private fun scanIndependentPlayerControls() {
         if (!PlayerControlCleaner.active()) return
         if(!FeatureFaultGuard.available("player-control-scan")) { PlayerControlCleaner.restore();return }
@@ -4367,21 +4334,11 @@ object Hooks {
                     if (activity != null && !activity.isFinishing && !activity.isDestroyed)
                         openLongPressModuleSettings(activity)
                 })) longPressBindings++
-        fun ham(clazz: Class<*>, methodName: String, hookId: String, block: (XposedInterface.Chain) -> Any?): Int =
-            bindingAudit.methods(clazz, methodName, hookId) { method, index ->
-                module.hook(method).setId("${hookId}_$index")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain -> FeatureTrace.route(hookId,Stage.TRIGGERED);block(chain) })
-            }
-        fun hac(clazz: Class<*>, hookId: String, block: (XposedInterface.Chain) -> Any?) {
-            clazz.declaredConstructors.forEachIndexed { i, constructor ->
-                bindingAudit.attempt(hookId, constructor.toGenericString()) {
-                    module.hook(constructor).setId("${hookId}_$i")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> FeatureTrace.route(hookId,Stage.TRIGGERED);block(chain) })
-                }
-            }
-        }
+        val registrar=NativeHookRegistrar(module,bindingAudit)
+        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
+            registrar.methods(clazz,methodName,hookId,block)
+        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?) =
+            registrar.constructors(clazz,hookId,block)
 
         if (pkg == TargetNames.CN_PACKAGE || pkg == TargetNames.OVERSEA_PACKAGE) {
             try {
@@ -4896,15 +4853,12 @@ object Hooks {
                 result
             }
             ham(c, "hideStatusBar", "sbH") { chain ->
-                if (!shouldHideStatusBar()) {
-                    chain.proceed()
-                } else try {
-                    if (chain.args.size >= 2 && chain.getArg(1) is Boolean && !(chain.getArg(1) as Boolean)) {
-                        val args = chain.args.toTypedArray()
-                        args[1] = true
-                        chain.proceed(args)
-                    } else chain.proceed()
-                } catch (_: Exception) { chain.proceed() }
+                val args=FeatureFaultGuard.prepare("status-bar-native-args") {
+                    if(shouldHideStatusBar() && chain.args.size>=2 && chain.getArg(1)==false)
+                        chain.args.toTypedArray().apply { this[1]=true }
+                    else null
+                }
+                NativeHookRegistrar.proceed(chain,args)
             }
 
             ham(c, "getStatusHeight", "sbHeight") { chain ->
@@ -5622,18 +5576,14 @@ object Hooks {
                     .intercept(Hooker { chain ->
                         registerCnHomeFragment(chain.thisObject)
 
-                        val result = if (shouldForceShortVideoCleanMask()) {
-                            try {
-                                val requested = chain.getArg(0) as? Boolean
-                                if (requested == false) {
-                                    val args = chain.args.toTypedArray()
-                                    args[0] = true
-                                    LogUtil.incr("homeNativeCleanForce")
-                                    chain.proceed(args)
-                                } else chain.proceed()
-                            } catch (_: Throwable) { chain.proceed() }
-                        } else chain.proceed()
-                        forceCnHomeFragmentMaskInvisible(chain.thisObject)
+                        val args=FeatureFaultGuard.prepare("home-mask-native-args") {
+                            if(shouldForceShortVideoCleanMask() && chain.getArg(0)==false) {
+                                LogUtil.incr("homeNativeCleanForce")
+                                chain.args.toTypedArray().apply { this[0]=true }
+                            } else null
+                        }
+                        val result=NativeHookRegistrar.proceed(chain,args)
+                        FeatureFaultGuard.run("home-mask-native-after") { forceCnHomeFragmentMaskInvisible(chain.thisObject) }
                         result
                     })
                 LogUtil.info("  ✓ CN home fragment mask ${gNames.homeFragmentMaskMethod}/${gNames.homeFragmentMaskField}")
@@ -5723,22 +5673,22 @@ object Hooks {
         }
 
         if (gNames.fixedToolbarShowMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.layers.toolbarlayer.ToolbarLayerFixed", false, classLoader)
-            ham(c, gNames.fixedToolbarShowMethod, "pb") { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { LogUtil.incr("btmBlock"); null } else chain.proceed() } catch (_: Exception) { chain.proceed() } }
+            ham(c, gNames.fixedToolbarShowMethod, "pb") { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-btmBlock") { chain.getArg(0)==true }) { LogUtil.incr("btmBlock");null } else chain.proceed() }
             LogUtil.info("  ✓ playerBtm") } catch (e: Exception) { LogUtil.warn("  ToolbarLayerFixed 未找到") }
 
         if (gNames.customizeToolbarShowMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer", false, classLoader)
-            ham(c, gNames.customizeToolbarShowMethod, "pt") { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { LogUtil.incr("topBlock"); null } else chain.proceed() } catch (_: Exception) { chain.proceed() } }
+            ham(c, gNames.customizeToolbarShowMethod, "pt") { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-topBlock") { chain.getArg(0)==true }) { LogUtil.incr("topBlock");null } else chain.proceed() }
             LogUtil.info("  ✓ playerTop") } catch (e: Exception) { LogUtil.warn("  CustomizeToolbarLayer 未找到") }
 
         if (gNames.customizeToolbarApplyMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer", false, classLoader)
-            module.hook(c.getDeclaredMethod(gNames.customizeToolbarApplyMethod, Boolean::class.java, Boolean::class.java, Boolean::class.java)).setId("ctS").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { LogUtil.incr("topBlock"); null } else chain.proceed() } catch (_: Exception) { chain.proceed() } })
+            module.hook(c.getDeclaredMethod(gNames.customizeToolbarApplyMethod, Boolean::class.java, Boolean::class.java, Boolean::class.java)).setId("ctS").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-topBlock") { chain.getArg(0)==true }) { LogUtil.incr("topBlock");null } else chain.proceed() })
             LogUtil.info("  ✓ CustomizeToolbarLayer.${gNames.customizeToolbarApplyMethod}") } catch (e: Exception) { LogUtil.warn("  CustomizeToolbarLayer.${gNames.customizeToolbarApplyMethod} 未找到") }
 
         if (gNames.toolbarBase.isNotBlank()) try { val c = Class.forName(gNames.toolbarBase, false, classLoader)
             hac(c, "toolbarBaseCtor") { chain -> val r = chain.proceed(); registerToolbarBaseLayer(chain.thisObject); r }
             module.hook(c.getDeclaredMethod("a", Boolean::class.java)).setId("gt7c").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                 registerToolbarBaseLayer(chain.thisObject)
-                if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { LogUtil.incr("toolbarBlock"); null } else chain.proceed() } catch (_: Exception) { chain.proceed() }
+                if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-toolbarBlock") { chain.getArg(0)==true }) { LogUtil.incr("toolbarBlock");null } else chain.proceed()
             })
             LogUtil.info("  ✓ ${gNames.toolbarBase}.a") } catch (e: Exception) { LogUtil.warn("  ${gNames.toolbarBase} 未找到") }
 
@@ -5814,7 +5764,9 @@ object Hooks {
         if (gNames.shortHolder.isNotBlank() &&
             gNames.shortLandscapeMethod.isNotBlank()) try {
             val c = Class.forName(gNames.shortHolder, false, classLoader);
-            module.hook(c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java)).setId("fb").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else try { if (chain.getArg(0) as? Boolean == true) { val na = chain.args.toTypedArray(); na[0] = false; chain.proceed(na) } else chain.proceed() } catch (_: Exception) { chain.proceed() } }); LogUtil.info("  ✓ ${gNames.shortHolder}.${gNames.shortLandscapeMethod}") } catch (e: Exception) { LogUtil.warn("  ${gNames.shortHolder} 未找到") }
+            module.hook(c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java)).setId("fb").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else NativeHookRegistrar.proceed(chain,FeatureFaultGuard.prepare("legacy-landscape-args") {
+                if(chain.getArg(0)==true)chain.args.toTypedArray().apply { this[0]=false } else null
+            }) }); LogUtil.info("  ✓ ${gNames.shortHolder}.${gNames.shortLandscapeMethod}") } catch (e: Exception) { LogUtil.warn("  ${gNames.shortHolder} 未找到") }
 
         try {
             val c = Class.forName("android.view.LayoutInflater", false, classLoader)
@@ -5887,7 +5839,7 @@ object Hooks {
                     }
                     return@ham chain.proceed()
                 }
-                try {
+                val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
                     LogUtil.incr("setVis")
                     if (targetVisibility == View.VISIBLE && view != null) {
                         val replacement = when {
@@ -5922,11 +5874,12 @@ object Hooks {
                             rememberViewState(view, View.VISIBLE)
                             val args = chain.args.toTypedArray()
                             args[0] = replacement
-                            return@ham chain.proceed(args)
+                            return@prepare args
                         }
                     }
-                    chain.proceed()
-                } catch (_: Exception) { chain.proceed() }
+                    null
+                }
+                NativeHookRegistrar.proceed(chain,changedArgs)
             }
             LogUtil.info("  ✓ setVis")
             // Return false (not consumed by the native click handler) for the

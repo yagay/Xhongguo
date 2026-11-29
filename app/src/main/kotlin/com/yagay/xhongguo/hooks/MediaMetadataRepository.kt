@@ -28,6 +28,27 @@ internal object MediaMetadataRepository {
     private var retained:Retained?=null
     private var awaitingRender=WeakReference<Any>(null)
     private var revision=0L
+    private data class Shared(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,
+        val generation:Long,val revision:Long,val id:String,val at:Long,val snapshot:Snapshot)
+    private var shared:Shared?=null
+    /** Only reuse native-bound data for an exact live engine/model identity.
+     * UI/heuristic and ownerless manager fallback remain separate. */
+    fun sharedNative(activity:Activity?,engine:Any):Snapshot? {
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        val owner=NativePlaybackSession.owner() ?: return null
+        if(owner!==activity || NativePlaybackSession.currentFor(owner)!==engine ||
+            awaitingRender.get()===engine)return null
+        val cached=shared ?: return null
+        if(cached.engine.get()!==engine || cached.owner.get()!==owner ||
+            cached.generation!=NativePlaybackSession.generation() || cached.revision!=revision ||
+            android.os.SystemClock.uptimeMillis()-cached.at !in 0L..250L ||
+            cached.id!=NativePlaybackSession.videoId(engine))return null
+        val b=bindings.firstOrNull { it.engine.get()===engine && it.engineId==cached.id } ?: return null
+        val w=b.wrapper.get() ?: return null
+        val model=b.model.get() ?: return null
+        if(!runCatching { b.engineField.get(w)===engine && b.modelField.get(w)===model }.getOrDefault(false))return null
+        return cached.snapshot
+    }
     fun revision()=revision
     fun businessIdentity(engine:Any):String? = bindings.firstOrNull { it.engine.get()===engine }?.businessId
     fun boundSeriesId(engine:Any):String? =
@@ -47,6 +68,7 @@ internal object MediaMetadataRepository {
         return null
     }
     private fun forget(engine:Any) {
+        if(shared?.engine?.get()===engine)shared=null
         bindings.removeAll { it.engine.get()==null || it.engine.get()===engine }
         if(retained?.engine?.get()===engine)retained=null
         if(NativePlaybackSession.engine()===engine)revision++
@@ -241,6 +263,15 @@ internal object MediaMetadataRepository {
         }
     }
     fun read(activity:Activity?,engine:Any,includeUi:Boolean,context:Any?,controller:Any?,layer:Any?):Snapshot {
+        sharedNative(activity,engine)?.let { return it }
+        val result=resolve(activity,engine,includeUi,context,controller,layer)
+        if(Looper.myLooper()==Looper.getMainLooper() && result.source=="native-render-bound-model" &&
+            activity!=null && NativePlaybackSession.currentFor(activity)===engine && result.engineVideoId!=null)
+            shared=Shared(WeakReference(engine),WeakReference(activity),NativePlaybackSession.generation(),
+                revision,result.engineVideoId,android.os.SystemClock.uptimeMillis(),result)
+        return result
+    }
+    private fun resolve(activity:Activity?,engine:Any,includeUi:Boolean,context:Any?,controller:Any?,layer:Any?):Snapshot {
         // Ownerless native audio sessions use their own verified current
         // model, never metadata from the visible (possibly unrelated) page.
         if(NativeSeriesMiniBridge.audioOwned(engine)) {

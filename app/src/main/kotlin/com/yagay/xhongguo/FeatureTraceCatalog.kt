@@ -15,7 +15,9 @@ internal object FeatureTraceCatalog {
         key in AdCleanupPolicy.keys || key==AdCleanupPolicy.MASTER->"ad.native.gate.v1"
         key=="double_tap_comment"->"gesture.doubletap.dex.v2"
         key in setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar","app_playback_mode","mini_window_ratio")->"player.host.session.v2"
-        key in setOf("max_quality","default_speed","default_speed_value")->"player.sdk.v1"
+        key in setOf("max_quality","quality_balanced","quality_smooth")->"player.stream.v4"
+        key=="native_swipe_delayed_release"->"player.swipe.native.v1"
+        key in setOf("default_speed","default_speed_value")->"player.sdk.v1"
         key.startsWith("audio_")->"audio.session.v1"
         key in FeatureAvailabilityPolicy.local->"local.settings.v1"
         else->"feature."+key
@@ -34,7 +36,8 @@ internal object FeatureTraceCatalog {
     }
     fun routeFeatures(route:String):Set<String> = when {
         route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
-        route.startsWith("maxQuality") || route=="maxResolutionForce"->setOf("max_quality")
+        route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
+        route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")
         route.startsWith("defaultSpeed")->setOf("default_speed","default_speed_value")
         route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame")->setOf("in_app_mini_player")
         route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
@@ -88,6 +91,8 @@ internal object FeatureTraceCatalog {
         else->FeatureTrace.Stage.OBSERVED
     }
     fun anchors(contract:String):List<String> = when(contract) {
+        "player.stream.v4"->listOf("VideoModel","VideoInfo","getSupportResolutions","native play/preload","file hash + geometry","SDK actual resolution")
+        "player.swipe.native.v1"->listOf("ShortPlayerDelayReleaseV733","PlayerHandlerExt","CUSTOM_DELAY","pending native release queue")
         "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","native view type / ancestor / semantic role")
         "menu.more.model.v2"->listOf("MorePanelScreenKt","MoreItemKey","five List fields + metadata","13/14 constructor roles")
         "menu.danmaku.popup.v2"->listOf("DanmakuActionId","ActionPanelBiz","show skipped, pause slot held by others","showHover, id=","shared state constructor")

@@ -47,7 +47,7 @@ internal object PlaybackCoordinator {
     fun continuityRequested() = InAppPlaybackContinuity.enabled || SystemMediaBridge.enabled
 
     fun isTransitionPause(candidate: Any?): Boolean =
-        InAppPlaybackContinuity.isNativeBusinessPause() ||
+        NativeTransitionContext.matches(candidate) || InAppPlaybackContinuity.isNativeBusinessPause() ||
             InAppPlaybackContinuity.isHandoffPause(candidate)
 
     /** All native pause and stop entry points share one permission decision.
@@ -57,6 +57,12 @@ internal object PlaybackCoordinator {
         if (candidate == null || !continuityRequested())return PauseDecision.ALLOW
         val engine=verifiedEngine ?: if(layer==PauseLayer.ENGINE)candidate
             else NativePlaybackSession.boundEngine(candidate)
+        // Exact native old-engine transaction: never protect its normal
+        // reset, and never mistake it for a user pause. No stack walk needed.
+        if(NativeTransitionContext.matches(engine)) {
+            reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.TRANSITION,false)
+            return PauseDecision.ALLOW
+        }
         val stack=Thread.currentThread().stackTrace
         val transition=isTransitionPause(engine) || PlaybackStopPolicy.episodeSelection(stack)
         val transport=PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive()

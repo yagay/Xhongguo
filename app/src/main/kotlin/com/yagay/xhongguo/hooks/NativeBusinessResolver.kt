@@ -42,11 +42,20 @@ internal object NativeBusinessResolver {
         shapes[type] = value
         return value
     }
-    fun noArg(type: Class<*>, name: String, returns: ((Class<*>) -> Boolean)? = null): Method? =
-        shape(type).methods.filter {
-            it.name == name && it.parameterCount == 0 && it.returnType != Void.TYPE &&
-                (returns == null || returns(it.returnType))
-        }.singleOrNull()
+    private data class NoArgKey(val type:Class<*>,val name:String)
+    private val noArgs=object:LinkedHashMap<NoArgKey,List<Method>>(128,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<NoArgKey,List<Method>>)=size>384
+    }
+    @Synchronized private fun zeroArg(type:Class<*>,name:String):List<Method> {
+        val key=NoArgKey(type,name)
+        return noArgs.getOrPut(key) { shape(type).methods.filter {
+            it.name==name && it.parameterCount==0 && it.returnType!=Void.TYPE
+        } }
+    }
+    fun noArg(type: Class<*>, name: String, returns: ((Class<*>) -> Boolean)? = null): Method? {
+        val matches=zeroArg(type,name)
+        return if(returns==null)matches.singleOrNull() else matches.filter { returns(it.returnType) }.singleOrNull()
+    }
     private fun read(field: Field, owner: Any): Any? =
         runCatching { field.isAccessible = true; field.get(owner) }.getOrNull()
     fun fieldsOf(owner: Any?, typeName: String): List<Any> {

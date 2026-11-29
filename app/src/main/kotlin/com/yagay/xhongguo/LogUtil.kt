@@ -29,7 +29,8 @@ object LogUtil {
         val error:Throwable?=null,val barrier:CountDownLatch?=null)
     private val queue=ArrayBlockingQueue<Entry>(4096)
     private val dropped=AtomicLong()
-    private val counters=ConcurrentHashMap<String,AtomicInteger>()
+    private data class RuntimeCounter(val count:AtomicInteger,val ledger:AtomicLong?)
+    private val counters=ConcurrentHashMap<String,RuntimeCounter>()
     private val lastDiagDump=AtomicLong()
     @Volatile private var logFile:File?=null
     @Volatile private var initialized=false
@@ -62,9 +63,11 @@ object LogUtil {
     fun error(msg:String,t:Throwable?=null)=offer("ERROR",msg,t)
     fun debug(msg:String)=offer("DEBUG",msg)
     fun incr(key:String) {
-        counters.computeIfAbsent(key) { AtomicInteger() }.incrementAndGet()
-        if(FeatureTraceCatalog.routeFeatures(key).isNotEmpty())
-            FeatureTrace.route(key,FeatureTraceCatalog.counterStage(key),"legacy runtime counter")
+        val c=counters.computeIfAbsent(key) {
+            RuntimeCounter(AtomicInteger(),if(FeatureTraceCatalog.routeFeatures(key).isNotEmpty())
+                FeatureTrace.counter(key,FeatureTraceCatalog.counterStage(key),"legacy runtime counter") else null)
+        }
+        c.count.incrementAndGet();c.ledger?.incrementAndGet()
     }
     fun diagDump(force:Boolean=false) {
         val now=System.currentTimeMillis()
@@ -72,7 +75,7 @@ object LogUtil {
         if(!force && (now-old<10000L || !lastDiagDump.compareAndSet(old,now)))return
         if(force)lastDiagDump.set(now)
         offer("RAW","DIAG ──────────────────────────────\nDIAG "+
-            counters.entries.joinToString(" | ") { it.key+"="+it.value.get() }+
+            counters.entries.joinToString(" | ") { it.key+"="+it.value.count.get() }+
             "\nDIAG ──────────────────────────────")
     }
     fun flush() {
