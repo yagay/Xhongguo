@@ -340,6 +340,7 @@ object Hooks {
         gProgressOff = prefs.getBoolean("progress_off", false)
         gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
+        NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false))
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
         gDisableDoubleTapOn = doubleTapBindingReady && prefs.getBoolean("double_tap_comment", false) // Retain the legacy preference key for upgrades.
@@ -2535,12 +2536,7 @@ object Hooks {
                 setVideoPaused(false, "confirmed-native-engine")
                 scheduleDefaultSpeedApply("confirmed-native-engine")
             }
-            val generation = NativePlaybackSession.generation()
-            for (delay in longArrayOf(100L, 550L, 1500L, 3000L, 5000L)) mainHandler.postDelayed({
-                if (gMasterOn && gMaxQualityOn && NativePlaybackSession.engine() === engine &&
-                    NativePlaybackSession.generation() == generation)
-                    NativePlaybackQuality.apply()
-            }, delay)
+            NativePlaybackQuality.observe(engine)
         }
     }
 
@@ -3353,7 +3349,7 @@ object Hooks {
 
     private fun applyHighestToKnownEngines() {
         if (!gMasterOn || !gMaxQualityOn) return
-        if (TargetNames.isUniversal(gNames)) {
+        if (TargetNames.isUniversal(gNames) || NativePlaybackQuality.installed()) {
             NativePlaybackQuality.apply()
             return
         }
@@ -4642,7 +4638,14 @@ object Hooks {
         // Always discover unknown gesture/popup owners from the actual APK;
         // known class names are a fast path, not an exhaustive version map.
         if(pkg==TargetNames.CN_PACKAGE) {
-            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,evidence->
+            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,evidence->
+                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality)) {
+                    maxQualityBindingCount=2
+                    com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,"max_quality",
+                        com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
+                            com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL,
+                            "原生正式播放及预加载选择合同已注册；实际画质待验证"))
+                }
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
@@ -4655,47 +4658,11 @@ object Hooks {
             }
         }
 
-        // Universal: bind at the SDK model boundary confirmed in 7.3.5.32.
-        // This is shared by home feed, series and their preloaded engines.
-        if (TargetNames.isUniversal(gNames)) {
-            try {
-                val engine = Class.forName(
-                    "com.ss.ttvideoengine.TTVideoEngine", false, classLoader)
-                var modelHooks = 0
-                for ((index, method) in engine.declaredMethods.filter {
-                    HookBindingAudit.instanceVoid(it, "com.ss.ttvideoengine.model.IVideoModel") &&
-                        it.name == "setVideoModel" ||
-                        HookBindingAudit.instanceVoid(it, "com.ss.ttvideoengine.model.VideoModel") &&
-                        it.name == "setVideoModel"
-                }.withIndex()) {
-                    module.hook(method)
-                        .setId("universalMaxQualityVideoModel_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val result = chain.proceed()
-                            if (gMasterOn && gMaxQualityOn) {
-                                try {
-                                    val candidate = chain.thisObject
-                                    mainHandler.postDelayed({
-                                        if (gMasterOn && gMaxQualityOn && NativePlaybackSession.engine() === candidate)
-                                            NativePlaybackQuality.apply()
-                                    }, 550L)
-                                } catch (e: Throwable) {
-                                    LogUtil.warn("通用最高画质失败: " +
-                                        e.javaClass.simpleName)
-                                }
-                            }
-                            result
-                        })
-                    modelHooks++
-                    maxQualityBindingCount++
-                }
-                LogUtil.info("  ✓ 通用最高画质 SDK setVideoModel Hooks=$modelHooks")
-            } catch (e: Throwable) {
-                LogUtil.warn("  通用最高画质缺失: " + e.javaClass.simpleName)
-            }
-        }
-        if (gNames.resolutionController.isNotBlank()) {
+        // Native selector return values, not post-play configResolution requests.
+        if(pkg==TargetNames.CN_PACKAGE && NativeRuntimeProfile.modern(classLoader) &&
+            NativePlaybackQuality.install(module,classLoader,bindingAudit,
+                DexSignatureIndex.QualitySelector("i15.q\$a","a","c")))maxQualityBindingCount=2
+        if (!NativePlaybackQuality.installed() && gNames.resolutionController.isNotBlank()) {
             try {
                 val controllerClass = Class.forName(gNames.resolutionController, false, classLoader)
                 val engineField = controllerClass.getDeclaredField(gNames.resolutionEngineField).apply { isAccessible = true }

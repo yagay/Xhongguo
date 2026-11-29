@@ -122,6 +122,7 @@ internal object NativePlaybackSession {
             val id = videoId(candidate)
             if (previous?.engine?.get() === candidate && previous.owner.get() === page &&
                 previous.playing && previous.videoId == id && playing(candidate)) return
+            UiWorkBudget.episodeRequested(candidate,id,previous?.engine?.get(),previous?.videoId)
             val ticket = ++serial
             pending = WeakReference(candidate)
             pendingOwner = WeakReference(page)

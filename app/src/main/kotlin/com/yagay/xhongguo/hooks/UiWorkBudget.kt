@@ -31,6 +31,39 @@ internal object UiWorkBudget {
         var framedEngine=WeakReference<Any>(null)
     }
     private var handoff:Handoff?=null
+    private class Episode(val engine:WeakReference<Any>,val vid:String?,val started:Long,val deadline:Long)
+    private var episode:Episode?=null
+    private var lastEpisodeEngine=WeakReference<Any>(null)
+    private var lastEpisodeVid:String?=null
+    fun episodeRequested(engine:Any,vid:String?,previous:Any?,previousVid:String?) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        if(previous===engine && previousVid==vid)return
+        if(previous==null && lastEpisodeEngine.get()===engine && lastEpisodeVid==vid)return
+        val now=SystemClock.uptimeMillis()
+        val active=episode
+        if(active!=null && active.engine.get()===engine && active.vid==vid && now<active.deadline)return
+        lastEpisodeEngine=WeakReference(engine);lastEpisodeVid=vid
+        episode=Episode(WeakReference(engine),vid,now,now+1600L)
+        navigation("native-episode-request")
+        LogUtil.info("切集保护开始 engine="+System.identityHashCode(engine)+" vid="+vid)
+    }
+    fun episodeFrame(engine:Any) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val e=episode ?: return
+        if(e.engine.get()!==engine || e.vid!=NativePlaybackSession.videoId(engine))return
+        episode=null
+        until=maxOf(until,SystemClock.uptimeMillis()+100L)
+        LogUtil.info("切集保护结束 reason=native-render elapsed="+(SystemClock.uptimeMillis()-e.started)+"ms")
+    }
+    private fun episodeDelay(now:Long):Long {
+        val e=episode ?: return 0L
+        if(now>=e.deadline || e.engine.get()==null) {
+            episode=null
+            LogUtil.info("切集保护结束 reason=timeout elapsed="+(now-e.started)+"ms")
+            return 0L
+        }
+        return minOf(e.deadline,now+150L)
+    }
     private fun live(now:Long=SystemClock.uptimeMillis()):Handoff? {
         val h=handoff ?: return null
         if(now>=h.deadline || h.engine.get()==null) {
@@ -88,7 +121,7 @@ internal object UiWorkBudget {
         val now=SystemClock.uptimeMillis()
         val h=live(now)
         val deadline=if(h!=null)minOf(h.deadline,now+150L) else 0L
-        return (maxOf(until,deadline)-now).coerceAtLeast(0L)
+        return (maxOf(until,deadline,episodeDelay(now))-now).coerceAtLeast(0L)
     }
     fun busy()=delay()>0L
     fun navigation(reason:String) {

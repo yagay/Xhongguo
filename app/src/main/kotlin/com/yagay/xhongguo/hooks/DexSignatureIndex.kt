@@ -14,6 +14,15 @@ internal object DexSignatureIndex {
             }
         }
     }
+    data class QualitySelector(val owner:String,val play:String,val preload:String) {
+        fun encode()=listOf(owner,play,preload).joinToString("|")
+        companion object {
+            fun decode(value:String):QualitySelector? {
+                val p=value.split('|')
+                return if(p.size==3 && p.all { it.isNotBlank() && it.length<=512 })QualitySelector(p[0],p[1],p[2]) else null
+            }
+        }
+    }
     private class Reader(private val bytes:ByteArray) {
         private fun u8(o:Int):Int=bytes[o].toInt() and 255
         private fun u16(o:Int):Int=u8(o) or (u8(o+1) shl 8)
@@ -178,6 +187,80 @@ internal object DexSignatureIndex {
             }
             return output
         }
+        // Same typed signature plus distinct original method log markers.
+        // Inspect only code belonging to matching method declarations.
+        private fun selectorMarkers(code:Int,play:Set<Int>,preload:Set<Int>):Int {
+            range(code,1,16)
+            val size=u32(code+12);require(size in 1..65536)
+            range(code+16,size,2)
+            val end=code+16+size*2;var at=code+16;var result=0
+            while(at<end) {
+                val word=u16(at);val op=word and 255
+                val width=when {
+                    word==0x100->4+2*u16(at+2)
+                    word==0x200->2+4*u16(at+2)
+                    word==0x300->{val n=u16(at+2).toLong()*u32(at+4);require(n in 0..(2L*size));4+((n+1)/2).toInt()}
+                    op==0x18->5
+                    op in 0xfa..0xfb->4
+                    op in setOf(3,6,9,0x14,0x17,0x1b,0x24,0x25,0x26,0x2a,0x2b,0x2c,0xfc,0xfd) ||
+                        op in 0x6e..0x72 || op in 0x74..0x78->3
+                    op in setOf(2,5,8,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0xfe,0xff) ||
+                        op in 0x2d..0x3d || op in 0x44..0x6d || op in 0x90..0xaf || op in 0xd0..0xe2->2
+                    op in 0x3e..0x43 || op==0x73 || op in 0x79..0x7a || op in 0xe3..0xf9->return 0
+                    else->1
+                }
+                require(width>0 && at.toLong()+width*2L<=end)
+                if(op==0x1a || op==0x1b) {
+                    val index=if(op==0x1a)u16(at+2) else u32(at+2)
+                    if(index in play)result=result or 1
+                    if(index in preload)result=result or 2
+                }
+                at+=width*2
+            }
+            return result
+        }
+        fun qualitySelectors():List<QualitySelector> {
+            val r="Lcom/ss/ttvideoengine/Resolution;"
+            val wanted=listOf("Lcom/ss/ttvideoengine/model/VideoModel;","["+r,"Ljava/lang/String;","I")
+            val protosMatching=(0 until protos).filter { i-> val p=proto(i);p.first==r && p.second==wanted }.toSet()
+            if(protosMatching.isEmpty())return emptyList()
+            fun ids(values:List<String>)=values.mapNotNull { value->(0 until strings).firstOrNull { equalString(it,value) } }.toSet()
+            val play=ids(listOf("getAvailableResolution ret = ","getAvailableResolution, support is empty, return "))
+            val preload=ids(listOf("getPreloadResolution 720P","getPreloadResolution default 720P","getPreloadResolution resolution:"))
+            if(play.isEmpty() || preload.isEmpty())return emptyList()
+            val candidates=HashSet<Int>();val owners=HashSet<Int>()
+            for(i in 0 until methods) {
+                val off=methodOff+i*8
+                if(u16(off+2) in protosMatching) { candidates.add(i);owners.add(u16(off)) }
+            }
+            val output=ArrayList<QualitySelector>()
+            for(i in 0 until classes) {
+                val off=classOff+i*32
+                if(u32(off) !in owners)continue
+                val data=u32(off+24);if(data==0)continue
+                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
+                require(counts.all { it in 0..65535 })
+                repeat(counts[0]+counts[1]) { leb(cursor);leb(cursor) }
+                val plays=ArrayList<Call>();val preloads=ArrayList<Call>()
+                for(k in 2..3) {
+                    var index=0
+                    repeat(counts[k]) {
+                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                        if(index in candidates && code>0 && access and 8!=0 && access and (0x400 or 0x1000 or 0x40)==0) {
+                            when(selectorMarkers(code,play,preload)) {
+                                1->plays.add(call(index))
+                                2->preloads.add(call(index))
+                            }
+                        }
+                    }
+                }
+                val a=plays.singleOrNull() ?: continue
+                val b=preloads.singleOrNull() ?: continue
+                output.add(QualitySelector(javaName(a.owner),a.name,b.name))
+                require(output.size<=8)
+            }
+            return output
+        }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {
             val name=(0 until strings).firstOrNull { equalString(it,method) } ?: return emptyList()
             val ret=(0 until types).firstOrNull { equalString(u32(typeOff+4*it),result) } ?: return emptyList()
@@ -241,6 +324,7 @@ internal object DexSignatureIndex {
             return found
         }
     }
+    fun qualitySelectors(bytes:ByteArray):List<QualitySelector> = runCatching { Reader(bytes).qualitySelectors() }.getOrDefault(emptyList())
     fun popup(bytes:ByteArray):List<Popup> {
         require(bytes.size in 112..(32*1024*1024));return Reader(bytes).popup()
     }

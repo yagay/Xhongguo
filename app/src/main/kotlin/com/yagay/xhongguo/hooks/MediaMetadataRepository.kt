@@ -78,6 +78,8 @@ internal object MediaMetadataRepository {
                                 FeatureFaultGuard.run("media-native-render-model") {
                                     if(ef.get(w)!==e || mf.get(w)!==m ||
                                         identity(m)!=id || NativePlaybackSession.videoId(e)!=sdk)return@run
+                                    UiWorkBudget.episodeFrame(e)
+                                    NativePlaybackQuality.onRender(e)
                                     val old=bindings.firstOrNull { it.engine.get()===e }
                                     if(old?.businessId!=id || old?.engineId!=sdk) {
                                         forget(e)
