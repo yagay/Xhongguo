@@ -34,6 +34,7 @@ internal object InAppMiniPlayer {
     private data class Session(
         val activity: Activity, val source: View,
         val overlay: FrameLayout, val engine: Any,
+        val fixedSize:FixedHostGeometry.Size?=null,
         var display: Activity? = null,
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
         var controls: List<View> = emptyList(), var playButton: MiniIconButton? = null,
@@ -59,19 +60,51 @@ internal object InAppMiniPlayer {
     private fun content(a: Activity): FrameLayout? =
         a.findViewById<View>(android.R.id.content) as? FrameLayout
 
+    /** Only module-owned containers are transformed. The official renderer
+     * receives a stable, full-size FrameLayout rather than mini-size measure specs.
+     * Never reparent an official View directly or change Surface Z-order. */
+    private class FixedViewport(a:Activity,val size:FixedHostGeometry.Size):FrameLayout(a) {
+        val source=FrameLayout(a).apply {
+            clipChildren=true
+            clipToPadding=true
+        }
+        init {
+            clipChildren=true
+            clipToPadding=true
+            addView(source,LayoutParams(size.width,size.height,Gravity.TOP or Gravity.LEFT))
+            // Prepare the empty module-owned host before native bind() can
+            // inspect its size. Real layout continues through Android.
+            source.measure(View.MeasureSpec.makeMeasureSpec(size.width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(size.height,View.MeasureSpec.EXACTLY))
+            source.layout(0,0,size.width,size.height)
+        }
+        override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
+            super.onLayout(changed,l,t,r,b)
+            val fit=FixedHostGeometry.fit(size,width,height) ?: return
+            source.pivotX=0f
+            source.pivotY=0f
+            source.scaleX=fit.scale
+            source.scaleY=fit.scale
+            source.translationX=fit.x
+            source.translationY=fit.y
+        }
+    }
+
     /** Same controls and layout, but the native manager owns this renderer.
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
     fun mountTransferred(activity: Activity, engine: Any, actions: DisplayActions? = null,
+                         fixedSize:FixedHostGeometry.Size?=null,
                          bind: (FrameLayout) -> Boolean): Boolean {
         if (!displayEnabled || !onMain() || !isAlive(activity)) return false
         val old = session
         if (old != null && old.display === activity && old.engine === engine &&
-            old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) {
+            old.fixedSize==fixedSize && old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) {
             val existing=old.source as? FrameLayout ?: return false
             return runCatching { bind(existing) }.getOrDefault(false)
         }
         val root = content(activity) ?: return false
-        val source = FrameLayout(activity)
+        val viewport=fixedSize?.let { FixedViewport(activity,it) }
+        val source = viewport?.source ?: FrameLayout(activity)
         val overlay = FrameLayout(activity).apply {
             tag = FLOAT_TAG
             clipChildren = true
@@ -80,10 +113,10 @@ internal object InAppMiniPlayer {
             elevation = dp(activity, 22f).toFloat()
             isClickable = true
         }
-        val next = Session(activity, source, overlay, engine,
+        val next = Session(activity, source, overlay, engine,fixedSize,
             display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false, actions = actions)
         return try {
-            overlay.addView(source, FrameLayout.LayoutParams(-1,-1))
+            overlay.addView(viewport ?: source, FrameLayout.LayoutParams(-1,-1))
             addControls(next)
             root.addView(overlay, FrameLayout.LayoutParams(dp(activity,124f),dp(activity,220f),
                 Gravity.BOTTOM or Gravity.RIGHT))
@@ -96,6 +129,8 @@ internal object InAppMiniPlayer {
                 overlay.bringToFront()
                 root.post { if (session === next) layout(next) }
                 LogUtil.incr("seriesMiniHostAttached")
+                LogUtil.info("应用内小窗显示 backend="+(if(fixedSize!=null) "fixed-viewport" else "native-transfer")+
+                    " fixedSize="+fixedSize+" engine="+System.identityHashCode(engine))
                 true
             }
         } catch (e: Throwable) {
@@ -125,7 +160,8 @@ internal object InAppMiniPlayer {
         runCatching {
             visit(s.source,0)
             LogUtil.info("V3 小窗布局诊断 reason=$reason overlay=" + bounds(s.overlay) +
-                " host=" + bounds(s.source) + " renderers=" + renderers.joinToString(" | "))
+                " host=" + bounds(s.source) + " backend="+(if(s.fixedSize!=null) "fixed-viewport" else "native-transfer")+
+                " hostScale="+s.source.scaleX+"x"+s.source.scaleY+" renderers=" + renderers.joinToString(" | "))
         }.onFailure { LogUtil.warn("V3 小窗布局诊断失败 " + it.javaClass.simpleName) }
     }
     fun setTransferredVisible(engine: Any,visible:Boolean) {

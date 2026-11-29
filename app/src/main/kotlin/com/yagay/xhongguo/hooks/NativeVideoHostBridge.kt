@@ -214,8 +214,33 @@ internal object NativeVideoHostBridge {
             } finally { if(prior==null) internal.remove() else internal.set(prior) }
         }.onFailure { LogUtil.error("统一宿主切换失败",it) }.getOrDefault(false)
     }
-    fun mount(w:Any,engine:Any,from:FrameLayout?,target:FrameLayout):Boolean =
-        transfer(w,engine,from,target,false,false,false,0)
+    fun fixedSize(original:Snapshot):FixedHostGeometry.Size? {
+        val r=original.renderer ?: return null
+        // TextureView participates in ordinary View transforms. Do not
+        // assume identical clipping/compositing behavior for SurfaceView.
+        if(!TextureView::class.java.isAssignableFrom(r.type) || original.mode==null ||
+            r.width<=0 || r.height<=0) return null
+        return FixedHostGeometry.size(r.hostWidth,r.hostHeight)
+    }
+    fun mount(w:Any,engine:Any,from:FrameLayout?,target:FrameLayout,
+              fixedOriginal:Snapshot?=null):Boolean {
+        if(bound(w,engine,target)) return true
+        if(!transfer(w,engine,from,target,false,false,false,fixedOriginal?.mode ?: 0)) return false
+        if(fixedOriginal==null) return true
+        val c=contract ?: return false
+        return runCatching {
+            val view=renderer(c,w) as? TextureView ?: return@runCatching false
+            if(!within(view,target)) return@runCatching false
+            val q=fixedOriginal.renderer?.config
+            val helper=helper(c,view)
+            if(q!=null && helper!=null && c.newModeConfig.declaringClass.isInstance(helper))
+                c.newModeConfig.set(helper,c.configCtor.newInstance(q.mode,q.extra,q.ratio))
+            view.requestLayout()
+            target.requestLayout()
+            log("固定尺寸宿主绑定，沿用原生模式="+fixedOriginal.mode)
+            true
+        }.onFailure { LogUtil.error("固定宿主配置失败",it) }.getOrDefault(false)
+    }
     fun restore(w:Any,engine:Any,from:FrameLayout?,original:Snapshot):Boolean {
         if(!transfer(w,engine,from,original.host,original.first,original.second,original.delayed,original.mode)) return false
         val c=contract ?: return false
@@ -240,7 +265,8 @@ internal object NativeVideoHostBridge {
     /** Verify the exact holder, actual measured/visible renderer geometry and
      * native frame callback where available. No Surface recreation or listener replacement. */
     fun verify(w:Any,engine:Any,host:FrameLayout,label:String,stillCurrent:()->Boolean,
-               done:(Boolean)->Unit,original:Snapshot?=null) {
+               done:(Boolean)->Unit,original:Snapshot?=null,
+               fixedOriginal:Snapshot?=null) {
         val watch=FrameWatch()
         var watched:View?=null
         fun stopWatch() {
@@ -267,14 +293,17 @@ internal object NativeVideoHostBridge {
                     }
                     val bounds=Rect(); val visible=view.getGlobalVisibleRect(bounds)
                     val hostBounds=Rect(); val hostVisible=host.getGlobalVisibleRect(hostBounds)
-                    val baseline=original?.renderer
+                    val baseline=(original ?: fixedOriginal)?.renderer
                     val expectedW=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.width ?: 0
                     val expectedH=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.height ?: 0
+                    val fixed=fixedOriginal?.let { fixedSize(it) }
+                    val stableSize=fixed==null || (view is TextureView &&
+                        host.width==fixed.width && host.height==fixed.height)
                     val measured=NativeMetadataAccess.call(view,"getRenderViewSize") as? Size
                     val parentSize=NativeMetadataAccess.call(view,"getOriginalParentSize") as? Size
                     val matrix=(view as? TextureView)?.getTransform(Matrix())
-                    val expectedMatrix=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.matrix
-                    geometry=view.isAttachedToWindow && visible && hostVisible &&
+                    val expectedMatrix=original?.renderer?.takeIf { geometryCompatible(it,host,view,engine) }?.matrix
+                    geometry=stableSize && view.isAttachedToWindow && visible && hostVisible &&
                         view.width>0 && view.height>0 && bounds.width()>0 && bounds.height()>0 &&
                         Rect.intersects(bounds,hostBounds) &&
                         RendererGeometry.matches(view.width,view.height,expectedW,expectedH) &&
@@ -286,7 +315,7 @@ internal object NativeVideoHostBridge {
                         " expected="+expectedW+"x"+expectedH+" measured="+measured+" parent="+parentSize+
                         " bounds="+bounds.toShortString()+" hostBounds="+hostBounds.toShortString()+
                         " matrix="+matrix+" config="+configuration(c,view)+" frames="+watch.count+
-                        " frameRequired="+needsFrame
+                        " frameRequired="+needsFrame+" fixed="+fixed+" stableSize="+stableSize
                     geometry && surface && frameReady
                 }.onFailure { detail+=" error="+it.javaClass.simpleName }.getOrDefault(false)
                 if(ready || attempt>=7) {
