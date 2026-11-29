@@ -9,7 +9,7 @@ import com.yagay.xhongguo.ModuleSettingsStore
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO }
+    enum class Kind { SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_STYLE, TIMELINE_VISIBILITY, TIMELINE_FONT }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         val page get() = SettingsCatalog.page(key)
@@ -31,6 +31,13 @@ internal object SettingsSchema {
         Item("max_quality", "自动最高画质", "选择当前视频支持的最高画质", "播放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
+        Item("timeline_enabled", "播放时间显示", "在原生进度条附近显示当前时间和总时长", "播放时间"),
+        Item("timeline_style", "显示样式", "右侧集中、左右分开、同一行或滑块跟随", "播放时间", Kind.TIMELINE_STYLE),
+        Item("timeline_visibility", "显示时机", "跟随进度条、仅拖动或仅暂停", "播放时间", Kind.TIMELINE_VISIBILITY),
+        Item("timeline_font", "时间字体大小", "9–18sp", "播放时间", Kind.TIMELINE_FONT),
+        Item("timeline_preview", "拖动时间预览", "拖动时在滑块上方显示目标时间", "播放时间"),
+        Item("timeline_home", "首页刷剧", "在首页视频进度条显示时间", "播放时间"),
+        Item("timeline_series", "全集播放", "在全集视频进度条显示时间", "播放时间"),
         Item("double_tap_comment", "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
         Item("pull_refresh", "禁用下拉刷新", "关闭刷新手势与提示", "手势"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
@@ -113,6 +120,7 @@ internal object SettingsSchema {
         Kind.MODE -> mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false, "in_app_audio_bar" to false)
         Kind.SPEED -> mapOf(item.key to 1f)
         Kind.DELAY -> mapOf(item.key to 1000)
+        Kind.TIMELINE_FONT -> mapOf(item.key to 12)
         Kind.LIMITS -> limitKeys.associateWith { 99999 }
         else -> mapOf(item.key to 0)
     }

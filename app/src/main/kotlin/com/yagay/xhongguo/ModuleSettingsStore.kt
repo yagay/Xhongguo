@@ -25,7 +25,8 @@ object ModuleSettingsStore {
         "in_app_continuous_playback", "in_app_audio_bar", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "official_playback_probe",
         "mine_hide_benefits", "mine_hide_orders", "mine_hide_messages", "mine_hide_games", "mine_hide_following", "mine_hide_creator", "mine_hide_wallet", "mine_hide_membership", "mine_hide_game_center",
-        "auto_hide_unsupported", "show_unsupported", "show_experimental"
+        "auto_hide_unsupported", "show_unsupported", "show_experimental",
+        "timeline_enabled", "timeline_home", "timeline_series", "timeline_preview"
     )
     val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys + VideoMenuPolicy.keys + VideoMenuPolicy.MASTER + AdCleanupPolicy.keys + PlayerControlPolicy.keys + PlayerControlPolicy.MASTER
     // Same default for module UI, target Hook and diagnostic export.
@@ -45,7 +46,9 @@ object ModuleSettingsStore {
         when (key) {
             EXTERNAL_RESUME_DELAY -> value in 1000..10000
             "ui_theme" -> value in 0..3
-            "mini_window_ratio" -> value in 0..2
+            "mini_window_ratio", "timeline_visibility" -> value in 0..2
+            "timeline_style" -> value in 0..3
+            "timeline_font" -> value in 9..18
             "ui_density", "ui_color" -> value in 0..1
             else -> value in 1..999_999_999
         }
@@ -53,7 +56,7 @@ object ModuleSettingsStore {
     val FLOATS = setOf("default_speed_value")
     val INTS = setOf(
         "download_limit_one_day_episode", "download_limit_one_day_series",
-        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color", "mini_window_ratio"
+        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color", "mini_window_ratio", "timeline_style", "timeline_visibility", "timeline_font"
     )
 
     fun prefs(ctx: Context): SharedPreferences =

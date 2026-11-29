@@ -307,6 +307,7 @@ object Hooks {
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
         gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
         PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs))
+        PlayerTimelineOverlay.configure(prefs)
         configureAudioFocus(ctx)
         gPlayerOn = prefs.getBoolean("player_bar", false)
         // Dedicated default-on cleanup for the requested build. Keep the old
@@ -420,6 +421,7 @@ object Hooks {
 
         if (key == DOWNLOAD_LIMIT_PREF || key == "master_on") editor.commit()
         else editor.apply()
+        if (key == "master_on" || key.startsWith("timeline_")) gPrefs?.let { PlayerTimelineOverlay.configure(it) }
         appCtx?.let {
             if (!ModuleSettingsStore.pushFromTarget(it, key, value))
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
@@ -5928,6 +5930,7 @@ object Hooks {
                         LogUtil.warn("应用内小窗触摸导航检测失败: " + e.message)
                     }
                     try { observeVideoLongPress(ev, activity) } catch (_: Throwable) {}
+                    FeatureFaultGuard.run("timeline-touch") { PlayerTimelineOverlay.touch(activity, ev) }
                     if (gMasterOn && gTopZoneOn && handleTopZoneEvent(ev)) true
                     else chain.proceed()
                 })
@@ -5960,6 +5963,7 @@ object Hooks {
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
                             val activity = chain.thisObject as? Activity
+                            FeatureFaultGuard.run("timeline-touch") { PlayerTimelineOverlay.touch(activity, chain.getArg(0) as? android.view.MotionEvent) }
                             try {
                                 observeVideoLongPress(chain.getArg(0) as? android.view.MotionEvent,
                                     activity)

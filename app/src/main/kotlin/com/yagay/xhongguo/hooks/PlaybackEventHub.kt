@@ -13,6 +13,7 @@ internal object PlaybackEventHub {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
+        FeatureFaultGuard.run("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent() }
         FeatureFaultGuard.run("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         FeatureFaultGuard.run("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         FeatureFaultGuard.run("audio-coordinator") {
@@ -21,6 +22,7 @@ internal object PlaybackEventHub {
         }
     }
     fun resumed(a:Activity,preserveBackground:Boolean) {
+        FeatureFaultGuard.run("timeline-resume") { PlayerTimelineOverlay.resume(a) }
         PlaybackCoordinator.onActivityResumed(preserveBackground)
         SystemMediaBridge.onActivityResumed(a,preserveBackground)
         if(!preserveBackground) {
@@ -30,6 +32,7 @@ internal object PlaybackEventHub {
         }
     }
     fun pausing(a:Activity?) {
+        FeatureFaultGuard.run("timeline-pause") { PlayerTimelineOverlay.leave(a) }
         FeatureFaultGuard.run("lifecycle-continuity-pause") { InAppPlaybackContinuity.beforeActivityPause(a) }
         FeatureFaultGuard.run("lifecycle-process-pause") { PlaybackCoordinator.onActivityPaused(a) }
         FeatureFaultGuard.run("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(a) }
@@ -49,6 +52,7 @@ internal object PlaybackEventHub {
         FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
     }
     fun destroyed(a:Activity) {
+        FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
         FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }
         FeatureFaultGuard.run("lifecycle-continuity-destroy") { InAppPlaybackContinuity.onDestroyed(a) }
         FeatureFaultGuard.run("lifecycle-overlay-destroy") { InAppMiniPlayer.onActivityClosed(a) }
