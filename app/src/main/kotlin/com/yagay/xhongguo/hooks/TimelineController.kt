@@ -24,7 +24,7 @@ import java.util.WeakHashMap
 import kotlin.math.ceil
 
 /** Event-driven native timeline. One data timer, no recurring view-tree
- * traversal, no root overlay, no synthetic seek or touch interception. */
+ * traversal, no decor overlay, no synthetic seek or touch interception. */
 internal object TimelineController {
     private data class Config(val enabled:Boolean=false,val home:Boolean=true,val series:Boolean=true,
         val appearance:TimelinePreferences.Appearance=TimelinePreferences.read { _,d->d },
@@ -35,6 +35,8 @@ internal object TimelineController {
     private var root=WeakReference<View>(null)
     private val nativeViews=WeakHashMap<View,Boolean>()
     private var session:TimelineSession?=null
+    private var rendererHost:ViewGroup?=null
+    private val renderTimeoutMs=3500L
     private var lastDiscovery=0L
     private var lastUnboundRetry=0L
     private val rejectedTypes=mutableSetOf<String>()
@@ -185,44 +187,88 @@ internal object TimelineController {
     fun onNativeDraw(v:View) {
         if(!nativeViews.containsKey(v))guarded("timeline.anchor") { register(v,"native draw callback") }
     }
-    /** One drawable on the actual native seek View, never on Activity decor.
-     * This is independent of ART inlining of the host onDraw hook. */
-    private fun installRenderer(s:TimelineSession) {
-        if(s.drawable!=null)return
+    /** Render above the native seek child, in its immediate parent overlay.
+     * The host draws independently of the seek View's display list and padding.
+     * No child is added to layout or input dispatch. The plan remains view-local. */
+    private fun installRenderer(s:TimelineSession):Boolean {
+        if(s.drawable!=null)return true
+        val v=s.view
+        val host=v.parent as? ViewGroup ?: return false
+        if(!host.isAttachedToWindow || host.width<=0 || host.height<=0)return false
         val layer=object:Drawable() {
+            private val localClip=Rect()
+            private val hostClip=Rect()
+            private val canvasClip=Rect()
+            private val viewLocation=IntArray(2)
+            private val hostLocation=IntArray(2)
             override fun draw(canvas:Canvas) {
                 guarded("timeline.render") {
-                    val v=s.view
                     if(session!==s || !config.enabled ||
                         (s.state!=TimelineSession.State.VERIFIED && s.state!=TimelineSession.State.ACTIVE))return@guarded
                     val a=activity.get() ?: return@guarded
-                    if(!v.isShown || !v.isAttachedToWindow || !a.hasWindowFocus() ||
-                        NativePlaybackSession.currentFor(a)!==s.engine || NativePlaybackSession.generation()!=s.generation ||
-                        !s.track.owns() || s.geometry?.width!=v.width || s.geometry?.height!=v.height ||
-                        v.isLayoutRequested) { request();return@guarded }
-                    val plan=s.plan ?: return@guarded
-                    val clip=Rect()
-                    if(!v.getLocalVisibleRect(clip) || !clip.contains(plan.box.left,plan.box.top,plan.box.right,plan.box.bottom)) { request();return@guarded }
-                    if(s.renderer.draw(canvas,plan.box,s.text)) {
-                        s.state=TimelineSession.State.ACTIVE
-                        if(!s.effectRecorded) {
-                            s.effectRecorded=true
-                            report("timeline.render",Stage.APPLIED,"native view-local canvas page="+s.page+" type="+v.javaClass.name+" side="+plan.side)
-                        }
+                    if(v.parent!==host || !host.isAttachedToWindow || !v.isShown || !v.isAttachedToWindow ||
+                        !a.hasWindowFocus() || NativePlaybackSession.currentFor(a)!==s.engine ||
+                        NativePlaybackSession.generation()!=s.generation || !s.track.owns() ||
+                        s.geometry?.width!=v.width || s.geometry?.height!=v.height || v.isLayoutRequested) {
+                        request();return@guarded
                     }
+                    val plan=s.plan ?: return@guarded
+                    val box=plan.box
+                    if(!v.getLocalVisibleRect(localClip) || !localClip.contains(box.left,box.top,box.right,box.bottom)) {
+                        report("timeline.render",Stage.OBSERVED,"native visible clip excludes label local="+localClip.toShortString())
+                        request();return@guarded
+                    }
+                    v.getLocationInWindow(viewLocation)
+                    host.getLocationInWindow(hostLocation)
+                    val dx=viewLocation[0]-hostLocation[0]
+                    val dy=viewLocation[1]-hostLocation[1]
+                    val target=Rect(box.left+dx,box.top+dy,box.right+dx,box.bottom+dy)
+                    if(!host.getLocalVisibleRect(hostClip) || !hostClip.contains(target) ||
+                        !canvas.getClipBounds(canvasClip) || !canvasClip.contains(target)) {
+                        report("timeline.render",Stage.OBSERVED,"parent clip excludes label target="+target.toShortString()+
+                            " hostClip="+hostClip.toShortString()+" canvasClip="+canvasClip.toShortString())
+                        return@guarded
+                    }
+                    val save=canvas.save()
+                    try {
+                        canvas.translate(dx.toFloat(),dy.toFloat())
+                        if(s.renderer.draw(canvas,box,s.text)) {
+                            s.state=TimelineSession.State.ACTIVE
+                            if(!s.effectRecorded) {
+                                s.effectRecorded=true
+                                report("timeline.render",Stage.APPLIED,"parent overlay draw issued page="+s.page+
+                                    " host="+host.javaClass.name+" target="+target.toShortString()+
+                                    " clip="+canvasClip.toShortString()+" text="+s.text)
+                            }
+                        }else report("timeline.render",Stage.OBSERVED,"renderer rejected text="+s.text+" box="+box)
+                    }finally { canvas.restoreToCount(save) }
                 }
             }
             override fun setAlpha(alpha:Int){}
             override fun setColorFilter(colorFilter:ColorFilter?){}
             @Deprecated("Deprecated in Android") override fun getOpacity()=PixelFormat.TRANSLUCENT
         }
-        layer.setBounds(0,0,s.view.width,s.view.height)
-        s.view.overlay.add(layer);s.drawable=layer
-        s.view.invalidate()
+        layer.setBounds(0,0,host.width,host.height)
+        host.overlay.add(layer)
+        rendererHost=host;s.drawable=layer
+        host.postInvalidateOnAnimation()
+        report("timeline.render",Stage.TRIGGERED,"parent overlay installed host="+host.javaClass.name+
+            " size="+host.width+"x"+host.height+" native="+v.javaClass.name)
+        return true
+    }
+    private fun invalidateRenderer(s:TimelineSession) {
+        val host=rendererHost ?: return
+        val drawable=s.drawable ?: return
+        if(drawable.bounds.width()!=host.width || drawable.bounds.height()!=host.height)
+            drawable.setBounds(0,0,host.width,host.height)
+        drawable.invalidateSelf()
+        host.postInvalidateOnAnimation()
     }
     private fun removeRenderer(s:TimelineSession) {
-        s.drawable?.let { s.view.overlay.remove(it) }
-        s.drawable=null
+        val host=rendererHost
+        s.drawable?.let { host?.overlay?.remove(it) }
+        s.drawable=null;rendererHost=null
+        host?.postInvalidateOnAnimation()
     }
     private data class Visibility(val band:TimelineLayoutEngine.Box?,val reason:String)
     private fun visibility(v:View,r:View):Visibility {
@@ -319,7 +365,11 @@ internal object TimelineController {
                         s.geometry?.durationDigits!=PlaybackTimelineProvider.format(sample.duration).length)request()
                     else {
                         val text=s.renderer.text(sample)
-                        if(s.text!=text){s.text=text;s.drawable?.invalidateSelf();s.view.invalidate()}
+                        val textChanged=s.text!=text
+                        if(textChanged)s.text=text
+                        if(textChanged || s.state==TimelineSession.State.VERIFIED)invalidateRenderer(s)
+                        if(s.state==TimelineSession.State.VERIFIED &&
+                            SystemClock.uptimeMillis()-s.requestedAt>=renderTimeoutMs)request()
                         if(s.state==TimelineSession.State.PREPARING &&
                             SystemClock.uptimeMillis()-s.requestedAt>=1000)request()
                     }
@@ -385,8 +435,18 @@ internal object TimelineController {
                     s.state=TimelineSession.State.VERIFIED
                     report("timeline.track",Stage.MATCHED,"native measured length verified side="+planned.side+" reserve="+planned.reserve)
                     report("timeline.touch",Stage.OBSERVED,"native touch handler retained; no synthetic seek")
-                    installRenderer(s)
-                    view.invalidate()
+                    s.requestedAt=now
+                    if(!installRenderer(s)) {
+                        block(s,"parent render host unavailable")
+                        return
+                    }
+                }else if(s.drawable!=null && view.parent!==rendererHost) {
+                    release("render host changed");request();return
+                }else if(s.state==TimelineSession.State.VERIFIED && now-s.requestedAt>=renderTimeoutMs) {
+                    block(s,"parent overlay never issued a valid text draw")
+                    return
+                }else if(s.state==TimelineSession.State.VERIFIED) {
+                    invalidateRenderer(s)
                 }
                 return
             }
