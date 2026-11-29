@@ -58,16 +58,16 @@ internal object SeriesEpisodeLabel {
             main.removeCallbacks(task);restore();resetCache();owner.clear()
         }
     }
-    private fun schedule() { main.removeCallbacks(task);main.postDelayed(task,350L) }
+    private fun schedule() {
+        if(!main.hasCallbacks(task))main.postDelayed(task,maxOf(350L,UiWorkBudget.optionalDelay()))
+    }
     fun onPlaybackEvent(a:Activity?) {
         if(!enabled || a==null)return
         main.post {
             if(!a.hasWindowFocus() || NativePlaybackSession.currentFor(a)==null)return@post
             if(owner.get()!==a)resume(a)
-            // Discard the old episode immediately on engine/video generation changes.
-            val engine=NativePlaybackSession.currentFor(a)
-            if(engine!==cachedEngine.get() || NativePlaybackSession.generation()!=cachedGeneration ||
-                NativePlaybackSession.videoId(engine)!=cachedVideoId) { restore();resetCache() }
+            // The settled scan validates the new identity and restores an
+            // old label if needed; do not trigger text reflow during scrolling.
             schedule()
         }
     }
@@ -142,6 +142,7 @@ internal object SeriesEpisodeLabel {
         if(a==null || !enabled || a.isDestroyed || a.isFinishing) { restore();return }
         if(owner.get()!==a) { restore();resetCache();owner=WeakReference(a) }
         if(!a.hasWindowFocus())return
+        if(UiWorkBudget.optionalDelay()>0L) { schedule();return }
         val engine=NativePlaybackSession.currentFor(a)
         val page=NativeBusinessResolver.page(a,engine)
         if(engine==null || page==NativeBusinessResolver.Page.UNKNOWN ||

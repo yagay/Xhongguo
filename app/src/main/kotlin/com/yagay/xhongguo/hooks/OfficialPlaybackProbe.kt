@@ -54,6 +54,17 @@ internal object OfficialPlaybackProbe {
         prefs?.getBoolean("official_playback_probe", false) ?: enabled
 
     internal fun isEnabled(): Boolean = enabledNow()
+    private val suppressed=AtomicInteger()
+    /** Optional deep inspection cannot compete with an interactive frame. */
+    internal fun allowDeepObservation():Boolean {
+        if(!enabledNow())return false
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper() && UiWorkBudget.interactive()) {
+            suppressed.incrementAndGet()
+            return false
+        }
+        return true
+    }
+    internal fun drainSuppressed():Int=suppressed.getAndSet(0)
 
     private fun route(url: String): Pair<String, String>? {
         val parsed = try { Uri.parse(url) } catch (_: Throwable) { return null }
@@ -241,7 +252,7 @@ internal object OfficialPlaybackProbe {
     }
 
     private fun observe(label: String, chain: XposedInterface.Chain): Any? {
-        if (!enabledNow()) return chain.proceed()
+        if (!allowDeepObservation()) return chain.proceed()
         val started = SystemClock.elapsedRealtime()
         // Inspect after the original call; never force early Retrofit request
         // creation, signing, cookie access or stream consumption.
@@ -255,7 +266,7 @@ internal object OfficialPlaybackProbe {
             throw t
         } finally {
             try {
-                if (events.get() < MAX_EVENTS) {
+                if (events.get() < MAX_EVENTS && allowDeepObservation()) {
                     val hits = hookInvocations.incrementAndGet()
                     // In CallServerInterceptor.executeCall(SsCall) the actual
                     // network-call Request can differ from mOriginalRequest.

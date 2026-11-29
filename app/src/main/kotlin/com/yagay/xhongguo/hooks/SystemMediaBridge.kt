@@ -49,7 +49,33 @@ internal object SystemMediaBridge {
     private val handler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
     private var notificationManager: NotificationManager? = null
-    private var session: MediaSession? = null
+    @Volatile private var session: MediaSession? = null
+    // Single serial publisher. Only immutable media data crosses this boundary.
+    // No Activity/View/engine reflection or native transport runs on it.
+    private val publicationLife=java.util.concurrent.atomic.AtomicLong()
+    private val publisher by lazy {
+        val thread=android.os.HandlerThread("xh-media-publisher",android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        Handler(thread.looper)
+    }
+    private class LatestTask:Runnable {
+        private val pending=java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+        fun offer(worker:Handler,work:()->Unit) {
+            pending.set(work)
+            worker.removeCallbacks(this)
+            worker.post(this)
+        }
+        fun clear(worker:Handler) { pending.set(null);worker.removeCallbacks(this) }
+        override fun run() { pending.getAndSet(null)?.invoke() }
+    }
+    private val metadataTask=LatestTask()
+    private val stateTask=LatestTask()
+    private val notificationTask=LatestTask()
+    private var notificationRequested=false
+    private var metadataRequest=0L
+    private var lastMetadataQueuedEpoch=-1L
+    private fun validPublication(media:MediaSession,life:Long)=
+        enabled && session===media && publicationLife.get()==life
     private var receiver: BroadcastReceiver? = null
     private var lastEpisodeControls = EpisodeNavigator.Controls()
     private var controller = WeakReference<Any>(null)
@@ -177,7 +203,7 @@ internal object SystemMediaBridge {
     private var collectingPresentation=false
     private var publishingPresentation=false
     private var nativeEventDepth=0
-    private var presentationEpoch=0L
+    @Volatile private var presentationEpoch=0L
     private var capturedEpoch=-1L
     private var presentationPhase=0
     private val pendingPresentation=Runnable { flushPresentation() }
@@ -229,7 +255,7 @@ internal object SystemMediaBridge {
                     presentationPhase=2
                 }
                 else -> {
-                    if(knownPlaying || reportedCard)updateMediaNotification(knownPlaying)
+                    if(knownPlaying || reportedCard || notificationRequested)updateMediaNotification(knownPlaying)
                     else updateSessionState(knownPlaying)
                     if(knownPlaying)scheduleTimelinePoll(900L)
                     presentationPhase=0
@@ -251,26 +277,10 @@ internal object SystemMediaBridge {
         // engine.play / notification. Publish the settled metadata once more,
         // keeping the same MediaSession and notification ID.
         updateSessionMetadata()
-        if (reportedCard) updateMediaNotification(knownPlaying)
+        if (reportedCard || notificationRequested) updateMediaNotification(knownPlaying)
         else updateSessionState(knownPlaying)
-        try {
-            val snapshot = session?.controller?.metadata
-            val publishedTitle = snapshot?.getString(
-                MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            val publishedEpisode = snapshot?.getString(
-                MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-            LogUtil.info("系统媒体: 媒体信息回读" +
-                " titleMatches=" + (publishedTitle == (seriesTitle ?: "红果短剧")) +
-                " episodeMatches=" + (publishedEpisode ==
-                    (episodeTitle ?: "正在播放的视频")) +
-                " artwork=" + (coverArt != null) +
-                " publishedArtwork=" + (snapshot?.getBitmap(
-                    MediaMetadata.METADATA_KEY_DISPLAY_ICON) != null) +
-                " mediaActive=" + (session?.isActive == true))
-            LogUtil.incr("systemMediaMetadataReadback")
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: MediaSession 元数据回读失败: " + e.message)
-        }
+        // The serial publisher records successful platform publication.
+        // Avoid synchronous MediaController readback on the UI thread.
     }
     private var progressPolling = false
     private var lastProgressDiagnosticAt = 0L
@@ -417,45 +427,45 @@ internal object SystemMediaBridge {
         }
     }
 
-    private fun updateSessionMetadataDirect(media: MediaSession) {
-        // Called before assigning session = media.
-        try {
-            media.setMetadata(MediaCardSnapshot(seriesTitle ?: "红果短剧",
-                episodeTitle ?: "正在播放的视频", durationMs, coverArt).toPlatformMetadata())
-            lastMetadataSignature = null // Let the next snapshot fill artwork.
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 初始媒体信息发布失败: " + e.message)
-        }
-    }
-
     private fun updateSessionMetadata(force: Boolean = false) {
         if(deferPresentation())return
-        val media = session ?: return
-        val artwork = coverArt
-        val snapshot = MediaCardSnapshot(
-            seriesTitle ?: "红果短剧", episodeTitle ?: "正在播放的视频",
-            durationMs, artwork)
-        val signature = snapshot.signature
-        if (!force && signature == lastMetadataSignature &&
-            artwork === lastMetadataArt) return
-        try {
-            media.setMetadata(snapshot.toPlatformMetadata())
-            lastMetadataSignature = signature
-            lastMetadataArt = artwork
-            com.yagay.xhongguo.RuntimeStatus.report(appContext, "media_metadata")
-            if (!force && (seriesTitle != null ||
-                episodeTitle != null || artwork != null)) {
-                metadataSyncGeneration++
-                handler.removeCallbacks(delayedMetadataSync)
-                handler.postDelayed(delayedMetadataSync, 850L)
+        val media=session ?: return
+        val artwork=coverArt
+        val snapshot=MediaCardSnapshot(seriesTitle ?: "红果短剧",episodeTitle ?: "正在播放的视频",durationMs,artwork)
+        val signature=snapshot.signature
+        val epoch=presentationEpoch
+        if(!force && signature==lastMetadataSignature && artwork===lastMetadataArt &&
+            lastMetadataQueuedEpoch==epoch)return
+        lastMetadataSignature=signature;lastMetadataArt=artwork;lastMetadataQueuedEpoch=epoch
+        val ticket=++metadataRequest
+        val life=publicationLife.get()
+        val context=appContext
+        metadataTask.offer(publisher) {
+            var success=false
+            val started=SystemClock.uptimeMillis()
+            try {
+                if(validPublication(media,life) && presentationEpoch==epoch) {
+                    media.setMetadata(snapshot.toPlatformMetadata())
+                    success=true
+                    LogUtil.info("系统媒体: 媒体信息已更新 worker=true durationMs="+snapshot.durationMs)
+                    LogUtil.incr("systemMediaMetadataUpdate")
+                    com.yagay.xhongguo.RuntimeStatus.report(context,"media_metadata")
+                }
+            }catch(e:Throwable) { LogUtil.warn("系统媒体: 更新媒体信息失败: "+e.message) }
+            finally {
+                UiWorkBudget.record("media-worker-metadata",started)
+                handler.post {
+                    if(session===media && metadataRequest==ticket) {
+                        if(!success) { lastMetadataSignature=null;lastMetadataArt=null }
+                        else if(validPublication(media,life)) {
+                            if(!force) {
+                                handler.removeCallbacks(delayedMetadataSync)
+                                handler.postDelayed(delayedMetadataSync,850L)
+                            }
+                        }
+                    }
+                }
             }
-            LogUtil.info("系统媒体: 媒体信息已更新 title=" +
-                (seriesTitle != null) + " episode=" + (episodeTitle != null) +
-                " cover=" + (artwork != null) + " durationMs=$durationMs" +
-                " delayed=$force")
-            if (!force) LogUtil.incr("systemMediaMetadataUpdate")
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 更新媒体信息失败: " + e.message)
         }
     }
 
@@ -1258,10 +1268,10 @@ internal object SystemMediaBridge {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 )
             }
-            updateSessionMetadataDirect(media)
             media.setActive(true)
             session = media
             installActionReceiver(ctx)
+            updateSessionMetadata(true)
             updateSessionState(knownPlaying)
             LogUtil.info("系统媒体: Android MediaSession 已初始化")
             LogUtil.incr("systemMediaSessionCreated")
@@ -1426,7 +1436,16 @@ internal object SystemMediaBridge {
                     SystemClock.elapsedRealtime()
                 )
             if (bufferedMs >= 0L) builder.setBufferedPosition(bufferedMs)
-            media.setPlaybackState(builder.build())
+            val state=builder.build()
+            val life=publicationLife.get()
+            val epoch=presentationEpoch
+            stateTask.offer(publisher) {
+                if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
+                val started=SystemClock.uptimeMillis()
+                try { media.setPlaybackState(state) }
+                catch(e:Throwable) { LogUtil.warn("系统媒体: PlaybackState 更新失败: "+e.message) }
+                finally { UiWorkBudget.record("media-worker-state",started) }
+            }
         } catch (e: Throwable) {
             LogUtil.warn("系统媒体: PlaybackState 更新失败: " + e.message)
         }
@@ -1440,7 +1459,18 @@ internal object SystemMediaBridge {
         val episode = controls ?: EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
         lastEpisodeControls=episode
         updateSessionState(playing,episode)
-        try {
+        val manager=notificationManager ?: return
+        val title=seriesTitle ?: "红果短剧"
+        val subtitle=episodeTitle ?: if(playing)"正在播放 · 点击返回红果" else "已暂停 · 点击返回红果"
+        val artwork=coverArt
+        val token=media.sessionToken
+        val life=publicationLife.get()
+        val epoch=presentationEpoch
+        notificationRequested=true
+        notificationTask.offer(publisher) {
+            if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
+            val started=SystemClock.uptimeMillis()
+            try {
             val action = Intent(TOGGLE_ACTION).setPackage(ctx.packageName)
             val toggleIntent = PendingIntent.getBroadcast(ctx, 790114, action,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -1448,9 +1478,8 @@ internal object SystemMediaBridge {
                 else android.R.drawable.ic_media_play
             val notification = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(seriesTitle ?: "红果短剧")
-                .setContentText(episodeTitle ?: if (playing)
-                    "正在播放 · 点击返回红果" else "已暂停 · 点击返回红果")
+                .setContentTitle(title)
+                .setContentText(subtitle)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setOnlyAlertOnce(true)
@@ -1485,27 +1514,31 @@ internal object SystemMediaBridge {
                         actionIndices.add(actionNumber++)
                     }
                     setStyle(Notification.MediaStyle()
-                        .setMediaSession(media.sessionToken)
+                        .setMediaSession(token)
                         .setShowActionsInCompactView(*actionIndices.toIntArray()))
                 }
                 .apply {
                     // Fallback for older/expanded notifications; Android 13+
                     // media cards use ART/DISPLAY_ICON in MediaMetadata.
-                    coverArt?.let { art ->
+                    artwork?.let { art ->
                         if (!art.isRecycled) setLargeIcon(art)
                     }
                 }
                 .build()
-            notificationManager?.notify(NOTIFICATION_ID, notification)
-            if (!reportedCard) {
-                reportedCard = true
-                LogUtil.info("系统媒体: MediaStyle 通知已发布 | pkg=" + ctx.packageName)
-                LogUtil.incr("systemMediaNotificationPosted")
+            if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
+            manager.notify(NOTIFICATION_ID, notification)
+            handler.post {
+                if(validPublication(media,life) && !reportedCard) {
+                    reportedCard=true
+                    LogUtil.info("系统媒体: MediaStyle 通知已发布 | pkg="+ctx.packageName+" worker=true")
+                    LogUtil.incr("systemMediaNotificationPosted")
+                }
             }
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 通知发布失败（检查红果通知权限）: " +
-                e.javaClass.simpleName + ": " + e.message)
-            LogUtil.incr("systemMediaNotificationFailed")
+            } catch (e: Throwable) {
+                LogUtil.warn("系统媒体: 通知发布失败（检查红果通知权限）: " +
+                    e.javaClass.simpleName + ": " + e.message)
+                LogUtil.incr("systemMediaNotificationFailed")
+            } finally { UiWorkBudget.record("media-worker-notification",started) }
         }
     }
 
@@ -1521,11 +1554,25 @@ internal object SystemMediaBridge {
         resumeAttempts = 0
         knownPlaying = false
         reportedCard = false
+        notificationRequested=false
+        metadataRequest++
         lastEpisodeControls = EpisodeNavigator.Controls()
         EpisodeNavigator.reset()
-        try { notificationManager?.cancel(NOTIFICATION_ID) } catch (_: Throwable) {}
-        try { session?.isActive = false; session?.release() } catch (_: Throwable) {}
-        session = null
+        val retired=session
+        val manager=notificationManager
+        publicationLife.incrementAndGet()
+        session=null
+        notificationManager=null
+        lastMetadataQueuedEpoch=-1L
+        if(retired!=null || manager!=null) {
+            metadataTask.clear(publisher);stateTask.clear(publisher);notificationTask.clear(publisher)
+            // Retirement follows any in-flight publish on the same worker.
+            // New-session jobs are enqueued after this retirement.
+            publisher.post {
+                runCatching { manager?.cancel(NOTIFICATION_ID) }
+                runCatching { retired?.isActive=false;retired?.release() }
+            }
+        }
         receiver?.let {
             try { appContext?.unregisterReceiver(it) } catch (_: Throwable) {}
         }

@@ -185,7 +185,7 @@ internal object OfficialPlaybackCoverage {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         // The original always runs and receives unchanged args.
-                        if (!OfficialPlaybackProbe.isEnabled()) return@Hooker chain.proceed()
+                        if (!OfficialPlaybackProbe.allowDeepObservation()) return@Hooker chain.proceed()
                         val result = chain.proceed()
                         try { after(chain, result) } catch (_: Throwable) {}
                         result
@@ -241,7 +241,7 @@ internal object OfficialPlaybackCoverage {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         val result = chain.proceed()
-                        if (OfficialPlaybackProbe.isEnabled()) {
+                        if (OfficialPlaybackProbe.allowDeepObservation()) {
                             try {
                                 val fields = requestFields(chain.thisObject)
                                 emit("dto", "type=" + cls.simpleName.take(48) +

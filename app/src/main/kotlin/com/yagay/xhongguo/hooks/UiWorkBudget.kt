@@ -111,7 +111,8 @@ internal object UiWorkBudget {
         }
         return minOf(scrollUntil,now+150L)
     }
-    private class Episode(val engine:WeakReference<Any>,val vid:String?,val started:Long,val deadline:Long) {
+    private class Episode(val engine:WeakReference<Any>,var vid:String?,val started:Long,val deadline:Long,
+        val previousVid:String?) {
         var framed=false
         var confirmed=false
     }
@@ -126,23 +127,32 @@ internal object UiWorkBudget {
         val active=episode
         if(active!=null && active.engine.get()===engine && active.vid==vid && now<active.deadline)return
         lastEpisodeEngine=WeakReference(engine);lastEpisodeVid=vid
-        episode=Episode(WeakReference(engine),vid,now,now+1600L)
+        episode=Episode(WeakReference(engine),vid,now,now+1600L,if(previous===engine)previousVid else null)
         navigation("native-episode-request")
         LogUtil.info("切集保护开始 engine="+System.identityHashCode(engine)+" vid="+vid)
     }
     fun episodeFrame(engine:Any) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         val e=episode ?: return
-        if(e.engine.get()!==engine || e.vid!=NativePlaybackSession.videoId(engine))return
+        val vid=NativePlaybackSession.videoId(engine) ?: return
+        if(e.engine.get()!==engine || !matchEpisodeId(e,vid))return
         e.framed=true
         finishEpisode(e)
     }
     fun episodeConfirmed(engine:Any,vid:String?) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         val e=episode ?: return
-        if(e.engine.get()!==engine || e.vid!=vid)return
+        if(e.engine.get()!==engine || vid==null || !matchEpisodeId(e,vid))return
         e.confirmed=true
         finishEpisode(e)
+    }
+    private fun matchEpisodeId(e:Episode,vid:String):Boolean {
+        if(e.vid==null) {
+            if(vid==e.previousVid)return false
+            e.vid=vid
+            LogUtil.info("切集保护: 后续确认视频身份")
+        }
+        return e.vid==vid
     }
     private fun finishEpisode(e:Episode) {
         if(episode!==e || !e.framed || !e.confirmed)return
@@ -219,6 +229,11 @@ internal object UiWorkBudget {
         return (maxOf(until,deadline,episodeDelay(now),scrollDelay(now),touchDelay(now))-now).coerceAtLeast(0L)
     }
     fun busy()=delay()>0L
+    fun interactive():Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper())return false
+        val now=SystemClock.uptimeMillis()
+        return scrollDelay(now)>0L || touchDelay(now)>0L
+    }
     private var optionalUntil=0L
     // Optional tasks share a small post-work spacing window, independent of
     // transport/lifecycle policy. Never hold native animation or input.

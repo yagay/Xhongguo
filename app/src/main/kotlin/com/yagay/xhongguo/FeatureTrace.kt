@@ -23,7 +23,7 @@ internal object FeatureTrace {
     private var revision=0L
     private var scheduled=false
     private var dropped=0L
-    private fun clean(s:String,n:Int)=s.replace(Regex("[\\r\\n\\t]")," ").take(n)
+    private fun clean(s:String,n:Int)=s.take(n).replace('\r',' ').replace('\n',' ').replace('\t',' ')
     fun initialize(ctx:Context,prefs:SharedPreferences) {
         runCatching {
             val pi=ctx.packageManager.getPackageInfo(ctx.packageName,0)
@@ -45,9 +45,9 @@ internal object FeatureTrace {
     fun feature(id:String,stage:Stage,detail:String="",route:String=id)=record(route,id,stage,detail)
     private fun record(route:String,id:String,stage:Stage,detail:String) {
         try {
+            val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)
+            val key=safeRoute+"|"+safeId+"|"+stage.name+"|"+safe
             synchronized(lock) {
-                val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)
-                val key=safeRoute+"|"+safeId+"|"+stage.name+"|"+safe
                 val old=events[key]
                 if(old!=null) { old.count++;old.last=System.currentTimeMillis() }
                 else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe)
@@ -62,16 +62,21 @@ internal object FeatureTrace {
         executor.schedule({ flush() },3,TimeUnit.SECONDS)
     }
     private fun flush() {
-        val snap:Pair<Long,String>
-        synchronized(lock) {
-            val doc=JSONObject().put("schema",1).put("identity",identity).put("package",target)
-                .put("pid",Process.myPid()).put("generated",System.currentTimeMillis()).put("dexInventoryFingerprint",fingerprint)
-                .put("dropped",dropped).put("settings",JSONObject(configuration))
-            val arr=JSONArray()
-            for(e in events.values)arr.put(JSONObject().put("route",e.route).put("feature",e.feature)
-                .put("stage",e.stage.name).put("detail",e.detail).put("count",e.count).put("last",e.last))
-            doc.put("events",arr);snap=revision to doc.toString()
+        data class Ledger(val revision:Long,val identity:String,val target:String,val fingerprint:String,
+            val dropped:Long,val configuration:Map<String,Any>,val events:List<Entry>)
+        // Only bounded value copies while holding the event lock. JSON
+        // allocation/encoding and file I/O run outside it.
+        val ledger=synchronized(lock) {
+            Ledger(revision,identity,target,fingerprint,dropped,configuration.toMap(),events.values.map { it.copy() })
         }
+        val doc=JSONObject().put("schema",1).put("identity",ledger.identity).put("package",ledger.target)
+            .put("pid",Process.myPid()).put("generated",System.currentTimeMillis()).put("dexInventoryFingerprint",ledger.fingerprint)
+            .put("dropped",ledger.dropped).put("settings",JSONObject(ledger.configuration))
+        val arr=JSONArray()
+        for(e in ledger.events)arr.put(JSONObject().put("route",e.route).put("feature",e.feature)
+            .put("stage",e.stage.name).put("detail",e.detail).put("count",e.count).put("last",e.last))
+        doc.put("events",arr)
+        val snap=ledger.revision to doc.toString()
         val path=LogUtil.getFilePath()
         if(path!="(未初始化)")runCatching {
             val dest=File(path.removeSuffix(".log")+".xhfeatures")

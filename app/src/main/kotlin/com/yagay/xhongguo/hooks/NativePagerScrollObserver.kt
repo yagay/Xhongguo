@@ -32,6 +32,7 @@ internal object NativePagerScrollObserver {
                 if(!pager.isInstance(parent) || orientation.invoke(parent)!=1)return
                 if(view.rootView!==owner.window.decorView.rootView)return
                 UiWorkBudget.scrollState(view,owner,state)
+                PagerMotionTrace.state(view,state)
             }
             fun hook(method:Method,callback:Boolean):Boolean {
                 require(method.returnType==Void.TYPE && !Modifier.isStatic(method.modifiers) &&
@@ -65,7 +66,21 @@ internal object NativePagerScrollObserver {
                 }.getOrNull() ?: continue
                 if(runCatching { hook(method,false) }.getOrDefault(false)) { bound=true;break }
             }
-            LogUtil.info("竖屏滑动合同 registered=$bound nativeListener="+(primary?.toGenericString() ?: "none")+" touchFallback=true")
+            val traceBound=if(primary!=null)runCatching {
+                val m=primary.declaringClass.getDeclaredMethod("onScrolled",rv,Integer.TYPE,Integer.TYPE)
+                require(m.returnType==Void.TYPE && !Modifier.isStatic(m.modifiers))
+                m.isAccessible=true
+                audit.attempt("vertical-pager-motion-trace",m.toGenericString()) {
+                    module.hook(m).setId("xh_vertical_pager_motion_trace")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                            val view=chain.getArg(0) as? View
+                            if(view!=null && Looper.myLooper()==Looper.getMainLooper())
+                                PagerMotionTrace.scrolled(view,chain.getArg(2) as? Int ?: 0)
+                            chain.proceed()
+                        })
+                }
+            }.getOrDefault(false) else false
+            LogUtil.info("竖屏滑动合同 registered=$bound nativeListener="+(primary?.toGenericString() ?: "none")+" motionTrace=$traceBound touchFallback=true")
         } catch(e:Throwable) {
             LogUtil.warn("竖屏滑动合同未注册 "+e+"; touchFallback=true")
         }
