@@ -8,6 +8,37 @@ import java.lang.reflect.Modifier
 internal object NativeDoubleTapContract {
     data class Entry(val className: String, val ownerField: String = "", val ownerType: String = "",
         val parentType: String = "")
+    const val GESTURE_LAYOUT="com.dragon.read.component.shortvideo.impl.shortserieslayer.speed.VideoGestureDetectLayout"
+    private const val SIMPLE="android.view.GestureDetector\$SimpleOnGestureListener"
+    private const val ADAPTER_PREFIX="com.dragon.read.component.shortvideo.impl.v2.view.adapter."
+    private const val FULLSCREEN_PREFIX="com.dragon.read.component.shortvideo.impl.fullscreen."
+    val older = listOf(
+        Entry("yz4.h","a",GESTURE_LAYOUT,SIMPLE),
+        Entry("k15.m0","a",ADAPTER_PREFIX+"a","yz4.j"),
+        Entry(FULLSCREEN_PREFIX+"f\$d","a",FULLSCREEN_PREFIX+"f","yz4.j"),
+        Entry("il4.e","a","on4.b","android.widget.FrameLayout")
+    )
+    fun gestureBase(loader:ClassLoader):Class<*>?=runCatching {
+        val layout=Class.forName(GESTURE_LAYOUT,false,loader)
+        layout.declaredMethods.filter { it.returnType==Void.TYPE && it.parameterCount==1 &&
+            it.parameterTypes[0].superclass?.name==SIMPLE }
+            .map { it.parameterTypes[0] }.distinct().singleOrNull()
+    }.getOrNull()
+    fun matchesShape(shape:DexSignatureIndex.Shape,base:String?):Boolean {
+        if(shape.parent==SIMPLE && shape.fields==listOf(GESTURE_LAYOUT))return true
+        if(base==null || shape.parent!=base || shape.fields.size!=1)return false
+        val owner=shape.fields.single()
+        return owner.startsWith(ADAPTER_PREFIX) || owner.startsWith(FULLSCREEN_PREFIX) && shape.name.startsWith(owner+"$")
+    }
+    fun resolveDiscovered(loader:ClassLoader,name:String):Method?=runCatching {
+        val cls=Class.forName(name,false,loader)
+        val fields=cls.declaredFields.filter { !Modifier.isStatic(it.modifiers) }
+        val shape=DexSignatureIndex.Shape(name,cls.superclass?.name.orEmpty(),fields.map { it.type.name })
+        if(!matchesShape(shape,gestureBase(loader)?.name))return@runCatching null
+        val field=fields.single()
+        if(cls.declaredConstructors.none { it.parameterTypes.toList()==listOf(field.type) })return@runCatching null
+        resolve(loader,Entry(name,field.name,field.type.name,shape.parent))
+    }.getOrNull()
     val latest = listOf(
         Entry("l55.h", "a", "com.dragon.read.component.shortvideo.impl.shortserieslayer.speed.VideoGestureDetectLayout",
             "android.view.GestureDetector\$SimpleOnGestureListener"),

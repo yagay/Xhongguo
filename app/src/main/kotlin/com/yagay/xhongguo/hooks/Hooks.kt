@@ -279,6 +279,7 @@ object Hooks {
             com.yagay.xhongguo.RuntimeStatus.report(ctx, "native_transport")
     }
     private fun initPrefs(ctx: Context) {
+        DexGestureDiscovery.attach(ctx)
         reportHookStatus(ctx)
         if (gPrefs == null) {
             gPrefs = ctx.getSharedPreferences("lspilot_kejiyu", Context.MODE_PRIVATE)
@@ -2738,9 +2739,12 @@ object Hooks {
     }
     private fun scanIndependentPlayerControls() {
         if (!PlayerControlCleaner.active()) return
-        PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
-            { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) },
-            { v -> synchronized(gSavedViewStates) { gSavedViewStates.containsKey(v) } || isKnownShoppingTabView(v) })
+        if(!FeatureFaultGuard.available("player-control-scan")) { PlayerControlCleaner.restore();return }
+        FeatureFaultGuard.run("player-control-scan") {
+            PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
+                { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) },
+                { v -> synchronized(gSavedViewStates) { gSavedViewStates.containsKey(v) } || isKnownShoppingTabView(v) })
+        }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
     private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mineScanPending = false }
@@ -4523,30 +4527,43 @@ object Hooks {
         // Consume the native double-tap callbacks before they dispatch a like,
         // animation or alternative double-tap action. No comment dependency,
         // global GestureDetector hook or time-window suppression of manual likes.
-        val doubleTapCandidates = if (pkg == TargetNames.CN_PACKAGE &&
-            detected.first == NativeHookContract.APK_VERSION) NativeDoubleTapContract.latest
-            else gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
-        var doubleTapHookCount = 0
-        for ((index, entry) in doubleTapCandidates.distinctBy { it.className }.withIndex()) {
-            try {
-                val method = NativeDoubleTapContract.resolve(classLoader, entry) ?: continue
-                module.hook(method).setId("disableVideoDoubleTap_$index")
+        val doubleTapCandidates=when {
+            pkg==TargetNames.CN_PACKAGE && detected.first==NativeHookContract.APK_VERSION->NativeDoubleTapContract.latest
+            pkg==TargetNames.CN_PACKAGE && detected.first=="7.3.5.32"->NativeDoubleTapContract.older
+            else->gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
+        }
+        val installedDoubleTaps=mutableSetOf<java.lang.reflect.Method>()
+        fun installDoubleTap(method:java.lang.reflect.Method):Boolean {
+            if(method in installedDoubleTaps)return true
+            val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
+                module.hook(method).setId("disableVideoDoubleTap_"+installedDoubleTaps.size)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        if (gMasterOn && gDisableDoubleTapOn) {
-                            LogUtil.incr("videoDoubleTapConsumed")
-                            true
+                    .intercept(Hooker { chain->
+                        if(gMasterOn && gDisableDoubleTapOn) {
+                            LogUtil.incr("videoDoubleTapConsumed");true
                         } else chain.proceed()
                     })
-                doubleTapHookCount++
-                LogUtil.info("  ✓ 禁用视频双击: " + entry.className + ".onDoubleTap(MotionEvent)")
-            } catch (e: Throwable) {
-                LogUtil.warn("  视频双击 Hook 注册失败: " + entry.className + ": " + e)
+            }
+            if(ok)installedDoubleTaps.add(method)
+            return ok
+        }
+        for(entry in doubleTapCandidates.distinctBy { it.className })
+            NativeDoubleTapContract.resolve(classLoader,entry)?.let(::installDoubleTap)
+        doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
+        LogUtil.info("视频双击 Hook: "+installedDoubleTaps.size+"/"+doubleTapCandidates.size+" 已注册；实际拦截待验证")
+        if(pkg==TargetNames.CN_PACKAGE &&
+            (doubleTapCandidates.isEmpty() || installedDoubleTaps.size<doubleTapCandidates.size)) {
+            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,evidence->
+                methods.forEach(::installDoubleTap)
+                doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
+                gDisableDoubleTapOn=doubleTapBindingReady && (gPrefs?.getBoolean("double_tap_comment",false)==true)
+                com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,"double_tap_comment",
+                    com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
+                        if(doubleTapBindingReady)com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL
+                        else com.yagay.xhongguo.FeatureAvailabilityPolicy.State.UNKNOWN,
+                        evidence+"；已注册="+installedDoubleTaps.size+"，实际效果待验证"))
             }
         }
-        doubleTapBindingReady = doubleTapHookCount > 0
-        LogUtil.info("视频双击 Hook: $doubleTapHookCount/" + doubleTapCandidates.size + " 已注册；实际拦截查看 videoDoubleTapConsumed")
-        if (!doubleTapBindingReady) LogUtil.warn("禁用视频双击：未找到匹配原生回调，保留官方行为")
 
         // Universal: bind at the SDK model boundary confirmed in 7.3.5.32.
         // This is shared by home feed, series and their preloaded engines.

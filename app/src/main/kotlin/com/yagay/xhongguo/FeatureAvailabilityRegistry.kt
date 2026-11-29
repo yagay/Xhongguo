@@ -48,7 +48,7 @@ internal object FeatureAvailabilityRegistry {
     }
     private fun baseline(pkg: String, pi: PackageInfo, key: String): Evidence {
         val profile = TargetNames.namesFor(pkg, pi.versionName)
-        if (TargetNames.isUniversal(profile) && key in setOf("double_tap_comment", "oled_protect"))
+        if (TargetNames.isUniversal(profile) && key in setOf("oled_protect"))
             return Evidence(State.UNSUPPORTED, "通用模式没有该功能的绑定")
         return Evidence(State.UNKNOWN, "启动红果后检测实际 Hook")
     }
@@ -84,6 +84,11 @@ internal object FeatureAvailabilityRegistry {
     fun publishLocal(values: Map<String, Evidence>) {
         live = values.filterKeys { it in features }.toMap()
         sent = false
+    }
+    fun updateLocal(ctx:Context,key:String,value:Evidence) {
+        if(key !in features)return
+        synchronized(this) { live=live+mapOf(key to value);sent=false }
+        report(ctx)
     }
     fun report(ctx: Context?) {
         if (ctx == null || ctx.packageName !in packages || Application.getProcessName() != ctx.packageName || live.isEmpty()) return

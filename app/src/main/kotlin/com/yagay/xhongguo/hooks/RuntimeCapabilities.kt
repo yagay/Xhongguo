@@ -42,6 +42,9 @@ internal object RuntimeCapabilities {
             all[key] = evidence(partial, "界面观察 Hook=$viewHooks；依赖当前页面及控件结构")
         all["restore_controls_pause"] = evidence(partial, "原生播放 Hook=$transportHooks；依赖控件隐藏选项")
         all["disable_shopping_mall"] = evidence(partial, "入口观察 Hook=$shoppingHooks；界面识别需实测")
+        val menu=audit.count("video-menu-cleaner")
+        all["video_longpress_settings"]=evidence(if(longPressHooks>0)ready else partial,
+            "长按菜单合同="+menu+"；设置入口仍需原生点击验证")
         val nativeDrawer = audit.count("mine-native-drawer")
         val nativeShortcuts = audit.count("mine-native-shortcuts")
         all["hide_mine_drawer"] = evidence(if (nativeDrawer > 0) ready else partial, "原生菜单列表 Hook=$nativeDrawer；界面兜底=$viewHooks")
@@ -53,7 +56,7 @@ internal object RuntimeCapabilities {
         all["official_playback_probe"] = evidence(partial, "独立诊断入口；按需启用，不以零请求判定失效")
         all["audio_call_pause"] = evidence(partial, "通话模式监听按设置注册；需要实际通话验证")
         all["audio_focus_pause"] = evidence(partial, "依赖实际音频焦点回调和播放会话")
-        all["double_tap_comment"] = if (comment) evidence(partial, "原生视频双击 Hook 已注册；实际拦截及各播放页面需验证") else evidence(unsupported, "没有匹配的原生视频双击回调")
+        all["double_tap_comment"] = if (comment) evidence(partial, "原生视频双击 Hook 已注册；实际拦截及各播放页面需验证") else evidence(unknown, "等待原生视频双击动态合同检测")
         all["oled_protect"] = binding(oled, if (oled) "亮度 Hook 已注册" else "亮度 Hook 未注册")
         all["pull_refresh"] = evidence(if (swipeHook) ready else partial, "刷新手势 Hook / 界面识别兜底")
         if (universal) {
