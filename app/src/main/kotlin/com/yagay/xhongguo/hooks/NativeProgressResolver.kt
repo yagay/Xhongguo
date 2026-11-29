@@ -56,6 +56,36 @@ internal object NativeProgressResolver {
         val leaves=list.filter { a->list.none { b->b!==a && within(b.view,a.view) } }
         return Search(leaves.singleOrNull(),"candidates="+leaves.size+" "+leaves.take(5).joinToString { it.view.javaClass.name+":"+it.bounds })
     }
+    /** The bottom selector may share a parent with the progress view.
+     * Reserve its complete visual text row, not just the occupied glyphs.
+     * Stable visible selector words are used only as an exclusion zone. */
+    fun selectorObstacles(root:View,anchor:Anchor,region:Rect):List<Obstacle> {
+        val result=ArrayList<Obstacle>()
+        val d=root.resources.displayMetrics.density
+        walk(root) { v->
+            if(v !is TextView || within(v,anchor.view))return@walk
+            val s=v.text?.toString()?.trim().orEmpty()
+            if(!s.startsWith("观看完整短剧") && !s.startsWith("选集") && !s.startsWith("合集") &&
+                !(s.matches(Regex("^第[0-9]{1,5}集.*(全[0-9]+集|更新至|已完结).*"))))return@walk
+            val r=bounds(v,root) ?: return@walk
+            if(!Rect.intersects(r,region))return@walk
+            var row=Rect(r)
+            var parent=v.parent as? View
+            repeat(5) {
+                val p=parent ?: return@repeat
+                parent=p.parent as? View
+                if(within(anchor.view,p))return@repeat
+                val pr=bounds(p,root) ?: return@repeat
+                if(pr.height()<=96*d && pr.width()>=r.width() && pr.width()<=root.width)row=Rect(pr)
+            }
+            // A shared selector/progress parent must not block the actual
+            // native seek band. Block the selector text strip horizontally.
+            val top=maxOf(region.top,row.top)
+            val bottom=minOf(region.bottom,row.bottom,anchor.bounds.top)
+            if(top<bottom)result.add(Obstacle(Rect(region.left,top,region.right,bottom),"native-selector-row"))
+        }
+        return result
+    }
     fun obstacles(root:View,anchor:Anchor,region:Rect):List<Obstacle> {
         val result=ArrayList<Obstacle>()
         val d=root.resources.displayMetrics.density
@@ -87,7 +117,14 @@ internal object NativeProgressResolver {
                 add(Rect(r));return@walk
             }
             val compact=r.height()<=100*d || r.width()<=100*d
-            if(v is ViewGroup && v.childCount>0)return@walk
+            if(v is ViewGroup && v.childCount>0) {
+                // A compact clickable row is a control, not empty space
+                // between its text and arrow. Exclude the seekbar's own
+                // ancestors above; never treat the entire video as a button.
+                if(compact && r.height()<=100*d && (v.isClickable || v.hasOnClickListeners()))
+                    add(Rect(r))
+                return@walk
+            }
             if((compact && (v.isClickable || v.hasOnClickListeners() || !v.contentDescription.isNullOrBlank())) ||
                 (compact && v.javaClass.name.contains("AndroidComposeView")))add(Rect(r))
         }

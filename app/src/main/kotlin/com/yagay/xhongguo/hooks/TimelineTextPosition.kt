@@ -45,7 +45,7 @@ internal object TimelineTextPosition {
         for(side in order) {
             val x=if(side=="left")bar.left+margin else bar.right-margin-width
             val box=Box(x,y,x+width,y+height)
-            if(area.contains(box) && blocked.none { box.overlaps(it) })
+            if(area.contains(box) && bar.contains(box) && blocked.none { box.overlaps(it) })
                 return Reserve(Placement(box,"inline-"+side),if(side=="left")amount else 0,if(side=="right")amount else 0)
         }
         return null

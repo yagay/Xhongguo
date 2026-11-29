@@ -14,10 +14,12 @@ import kotlin.math.ceil
  * and no click or touch target. */
 internal class TimelineTextDrawable(d:Float,scaled:Float,a:TimelinePreferences.Appearance,
     private val onDrawn:()->Unit):Drawable() {
-    private val pad=ceil(2*d).toInt()
+    private val pad=ceil(d).toInt()
+    private val requestedSize=a.font*scaled
+    private val compactFloor=7.5f*scaled
     private val textPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface=Typeface.create(Typeface.MONOSPACE,when(a.weight){0->300;2->700;else->400},false)
-        textSize=a.font*scaled
+        textSize=requestedSize
         color=when(a.color){1->Color.BLACK;2->0xffdddddd.toInt();3->0xffffe8a0.toInt();else->Color.WHITE}
         alpha=a.opacity*255/100
         setShadowLayer(d,0f,d*.5f,if(a.color==1)Color.WHITE else Color.BLACK)
@@ -26,6 +28,18 @@ internal class TimelineTextDrawable(d:Float,scaled:Float,a:TimelinePreferences.A
     private var text=""
     private var drawn=false
     val labelHeight get()=ceil(textPaint.fontMetrics.descent-textPaint.fontMetrics.ascent).toInt()+2*pad
+    /** Fit the existing native touch band instead of letting a legacy 18sp
+     * setting extend across the selector. Never alter the host's row height. */
+    fun fit(maxHeight:Int):Boolean {
+        val available=(maxHeight-2*pad).coerceAtLeast(0)
+        textPaint.textSize=requestedSize
+        val metrics=textPaint.fontMetrics
+        val measured=metrics.descent-metrics.ascent
+        if(measured>available && measured>0)textPaint.textSize=requestedSize*available/measured
+        if(textPaint.textSize<compactFloor || labelHeight>maxHeight)return false
+        return true
+    }
+    fun resetSize(){textPaint.textSize=requestedSize}
     fun width(duration:Long):Int {
         val value=PlaybackTimelineProvider.format(duration)
         return ceil(textPaint.measureText(value+" / "+value)).toInt()+2*pad

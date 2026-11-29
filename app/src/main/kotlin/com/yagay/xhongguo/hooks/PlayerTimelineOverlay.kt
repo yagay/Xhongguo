@@ -172,15 +172,23 @@ internal object PlayerTimelineOverlay {
         val now=SystemClock.uptimeMillis()
         val canChange=(!touching || now-lastTouch>10000L) && now-lastTouch>250L && !anchor.view.isPressed
         val margin=ceil(ap.margin*d).toInt();val gap=ceil(ap.gap*d).toInt()
-        val reach=ceil(72*d).toInt()
-        val width=b.drawable.width(s.duration);val height=b.drawable.labelHeight
+        val reach=ceil(12*d).toInt()
         val ar=anchor.bounds
+        // For inline mode, keep the complete label inside the seek view;
+        // old 18sp settings no longer bleed into the selector. In fallback
+        // keep the same compact metrics for visual consistency.
+        val inlineFits=b.drawable.fit(ar.height())
+        if(!inlineFits) {
+            b.drawable.resetSize()
+            b.drawable.fit(ceil(16*d).toInt())
+        }
+        val width=b.drawable.width(s.duration);val height=b.drawable.labelHeight
         val insets=root.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val area=TimelineTextPosition.Box(maxOf(ar.left+margin,insets?.left ?: 0),insets?.top ?: 0,
             minOf(ar.right-margin,root.width-(insets?.right ?: 0)),root.height-(insets?.bottom ?: 0))
         if(area.width<width || area.height<height){b.hide();if(canChange)b.restore();report("timeline.layout",Stage.BLOCKED,"window bounds too small");return}
         val region=Rect(ar.left,maxOf(area.top,ar.top-height-gap-reach),ar.right,minOf(area.bottom,ar.bottom+height+gap+reach))
-        val obstacles=NativeProgressResolver.obstacles(root,anchor,region)
+        val obstacles=NativeProgressResolver.obstacles(root,anchor,region)+NativeProgressResolver.selectorObstacles(root,anchor,region)
         val blocked=obstacles.map { box(it.bounds) }
         if(b.lastGeometry!=null && b.lastGeometry!=ar && b.inset==null)b.rejected=false
         b.lastGeometry=Rect(ar)
@@ -188,12 +196,20 @@ internal object PlayerTimelineOverlay {
         if(inset!=null) {
             val place=inset.reserve.placement
             val fits=area.contains(place.box) && blocked.none { it.overlaps(place.box) } && place.box.width==width && place.box.height==height
-            if(inset.verified(ar) && fits) { show(b,place,s);return }
+            if(inset.verified(ar) && fits) {
+                if(b.previous!=place)report("timeline.inset",Stage.MATCHED,"native length/padding verified "+place.side)
+                show(b,place,s);return
+            }
             if(!canChange){b.hide();return}
             if(fits && inset.owns() && now-inset.started<1000L){b.hide();return}
             b.hide();b.restore();b.rejected=true
             report("timeline.inset",Stage.BLOCKED,"native geometry or collision changed; restored, using text-only fallback")
-        } else if(ap.mode==0 && canChange && !b.rejected && NativeTimelineInset.track(anchor.view)!=null) {
+        } else if(ap.mode==0 && canChange && !b.rejected && inlineFits) {
+            val track=NativeTimelineInset.track(anchor.view)
+            if(track==null) {
+                b.rejected=true
+                report("timeline.inset",Stage.MISSING,"native measured padding/length contract unavailable "+anchor.view.javaClass.name)
+            } else {
             // Inline label can only occupy an end; an explicit center preference
             // uses the independent horizontal placement instead.
             val reserve=if(ap.horizontal in 35..65)null else TimelineTextPosition.inline(area,box(ar),width,height,margin,gap,
@@ -206,6 +222,11 @@ internal object PlayerTimelineOverlay {
                     return
                 }
                 b.rejected=true
+                report("timeline.inset",Stage.BLOCKED,"native reserve rejected "+reserve.placement.side)
+            } else {
+                b.rejected=true
+                report("timeline.inset",Stage.BLOCKED,"no safe inline reserve height="+height+" band="+ar)
+            }
             }
         }
         val place=TimelineTextPosition.resolve(area,box(ar),width,height,gap,reach,ap.horizontal,blocked,b.previous)
