@@ -26,8 +26,10 @@ internal object MediaMetadataRepository {
         val sdkId:String?,val businessId:String?,val snapshot:Snapshot)
     private val bindings=ArrayList<Binding>()
     private var retained:Retained?=null
+    private var awaitingRender=WeakReference<Any>(null)
     private var revision=0L
     fun revision()=revision
+    fun businessIdentity(engine:Any):String? = bindings.firstOrNull { it.engine.get()===engine }?.businessId
     private fun identity(model:Any?):String? {
         if(model==null)return null
         var cls:Class<*>?=model.javaClass
@@ -80,6 +82,7 @@ internal object MediaMetadataRepository {
                                     if(old?.businessId!=id || old?.engineId!=sdk) {
                                         forget(e)
                                     }
+                                    if(awaitingRender.get()===e)awaitingRender.clear()
                                     val info=FullSeriesMediaInfo.infoForVideoData(m).copy(source="native-render-bound-model")
                                     bindings.removeAll { it.engine.get()==null || it.engine.get()===e }
                                     bindings.add(Binding(WeakReference(e),WeakReference(w),WeakReference(m),sdk,id,ef,mf,info))
@@ -115,7 +118,10 @@ internal object MediaMetadataRepository {
                             if(before!=null && old!=next) {
                                 val work=Runnable {
                                     val record=bindings.firstOrNull { it.engine.get()===before }
-                                    if(record==null || record.businessId!=next)forget(before)
+                                    if(record==null || record.businessId!=next) {
+                                        forget(before)
+                                        if(old!=null && NativePlaybackSession.engine()===before)awaitingRender=WeakReference(before)
+                                    }
                                 }
                                 if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
                             }
@@ -130,12 +136,15 @@ internal object MediaMetadataRepository {
         val b=bindings.firstOrNull { it.engine.get()===engine } ?: return null
         val w=b.wrapper.get()
         val m=b.model.get()
-        if(w==null || m==null || b.engineId!=NativePlaybackSession.videoId(engine) ||
-            !runCatching { b.engineField.get(w)===engine && identity(b.modelField.get(w))==b.businessId }.getOrDefault(false)) {
+        if(b.engineId!=NativePlaybackSession.videoId(engine) ||
+            (w!=null && !runCatching { b.engineField.get(w)===engine && identity(b.modelField.get(w))==b.businessId }.getOrDefault(false))) {
             forget(engine)
+            if(NativePlaybackSession.engine()===engine)awaitingRender=WeakReference(engine)
             return null
         }
-        val updated=FullSeriesMediaInfo.infoForVideoData(m)
+        if(m==null || w==null)return b.businessId to b.info
+        val currentModel=runCatching { b.modelField.get(w) }.getOrNull() ?: m
+        val updated=FullSeriesMediaInfo.infoForVideoData(currentModel)
         return b.businessId to updated.copy(title=updated.title ?: b.info.title,
             episode=updated.episode ?: b.info.episode,artworkUrl=updated.artworkUrl ?: b.info.artworkUrl,
             seriesId=updated.seriesId ?: b.info.seriesId,source="native-render-bound-model")
@@ -149,7 +158,7 @@ internal object MediaMetadataRepository {
             (candidate.seriesId==null || it.snapshot.seriesId==null || candidate.seriesId==it.snapshot.seriesId) }
         val p=previous?.snapshot
         val output=if(p==null)candidate else candidate.copy(
-            title=candidate.title ?: p.title,
+            title=if(candidate.seriesId==null && p.seriesId!=null) p.title ?: candidate.title else candidate.title ?: p.title,
             episode=candidate.episode ?: p.episode,
             artwork=candidate.artwork ?: p.artwork,
             seriesId=candidate.seriesId ?: p.seriesId,
@@ -160,7 +169,11 @@ internal object MediaMetadataRepository {
         return output
     }
     fun onPlaybackEvent(engine:Any,action:String,activity:Activity?) {
-        if(action=="stop" || action.startsWith("release")) { forget(engine);return }
+        if(action=="stop" || action.startsWith("release")) {
+            forget(engine)
+            if(awaitingRender.get()===engine)awaitingRender.clear()
+            return
+        }
         if(action!="play" || NativePlaybackSession.engine()!==engine)return
         val owner=NativePlaybackSession.owner() ?: activity
         // Collect independently of the system-media switch; the pager fallback
@@ -217,6 +230,11 @@ internal object MediaMetadataRepository {
         }
         val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
         val native=nativeInfo(engine)
+        if(native==null && awaitingRender.get()===engine) {
+            val empty=FullSeriesMediaInfo.Info()
+            return Snapshot(NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.SERIES,
+                NativePlaybackSession.videoId(engine),null,null,null,null,"native-model-transition",empty,empty,empty)
+        }
         val isFullSeries = NativeBusinessResolver.page(owner,engine) == NativeBusinessResolver.Page.SERIES
         if(native!=null) {
             val info=native.second
@@ -230,7 +248,7 @@ internal object MediaMetadataRepository {
         val home = if(!isFullSeries) HomeFeedMediaInfo.read(owner,engine) else FullSeriesMediaInfo.Info()
         val observed = FullSeriesMediaInfo.observedForEngine(engine)
         val play = NativePlayEntityInfo.readForEngine(engine,context,controller,layer)
-        val ui = if(includeUi && activity?.hasWindowFocus()==true) NativeMediaInfo.read(activity) else NativeMediaInfo.Info()
+        val ui = if(includeUi && owner===activity && owner?.hasWindowFocus()==true) NativeMediaInfo.read(owner) else NativeMediaInfo.Info()
         val title = if(isFullSeries) full.title ?: observed.title ?: ui.title ?: play.title
             else home.title ?: observed.title ?: play.title ?: ui.title
         val episode = selectEpisodeLabel(full.episode ?: home.episode ?: observed.episode,play.episode ?: ui.episode)
