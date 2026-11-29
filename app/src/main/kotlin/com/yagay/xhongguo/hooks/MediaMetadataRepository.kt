@@ -36,6 +36,13 @@ internal object MediaMetadataRepository {
         }
     }
     fun read(activity:Activity?,engine:Any,includeUi:Boolean,context:Any?,controller:Any?,layer:Any?):Snapshot {
+        // Ownerless native audio sessions use their own verified current
+        // model, never metadata from the visible (possibly unrelated) page.
+        if(NativeSeriesMiniBridge.audioOwned(engine)) {
+            val info=NativeSeriesMiniBridge.audioBarInfo(engine)
+            return Snapshot(true,NativePlaybackSession.videoId(engine),info.title,info.episode,
+                info.artworkUrl,info.seriesId,info.source,info,FullSeriesMediaInfo.Info(),FullSeriesMediaInfo.Info())
+        }
         val isFullSeries = NativeBusinessResolver.page(activity,engine) == NativeBusinessResolver.Page.SERIES
         val full = if(isFullSeries) FullSeriesMediaInfo.read(activity,engine) else FullSeriesMediaInfo.Info()
         val home = if(!isFullSeries) HomeFeedMediaInfo.read(activity,engine) else FullSeriesMediaInfo.Info()
