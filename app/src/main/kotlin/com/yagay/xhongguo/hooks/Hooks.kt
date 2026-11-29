@@ -427,7 +427,6 @@ object Hooks {
             }
             applyToCurrent()
         }
-        if(RuntimeSettingsDelta.presentationModeChanged(delta))NativeSeriesMiniBridge.onModeChanged()
         if(RuntimeSettingsDelta.Feature.PRESENTATION.affected(delta) && "mini_audio_bar_theme" in delta)InAppAudioBar.refresh()
         if(RuntimeSettingsDelta.Group.WINDOW in groups)gCurrentActivity?.let { activity ->
             if(gMasterOn && gStatusOn)applyCleanTop(activity) else showStatusBar(activity)
@@ -4577,8 +4576,8 @@ object Hooks {
         // Native transport and actual state confirmation are bound through
         // the audited SDK signatures, independently of obfuscated holders.
         PlaybackTransport.configureAuthority(TargetNames.isUniversal(gNames))
-        NativePlaybackHooks.install(module, classLoader, TargetNames.isUniversal(gNames),
-            { gCurrentActivity }, ::publishNativeEngine, ::observeNativeEngine)
+        NativePlaybackHooks.install(module,classLoader,TargetNames.isUniversal(gNames),
+            { gCurrentActivity },::publishNativeEngine,::observeNativeEngine,bindingAudit)
 
         // Read stable SaasVideoDetailModel objects rather than guessing an
         // obfuscated uo4.y0.x Runnable which is absent in Hongguo 7.3.5.32.

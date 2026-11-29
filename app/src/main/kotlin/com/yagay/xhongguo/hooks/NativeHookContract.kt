@@ -41,12 +41,12 @@ internal object NativeHookContract {
         runCatching { Class.forName(name, false, loader) }.getOrNull()
     fun methods(type: Class<*>?, signatures: Collection<Signature>): List<Method> =
         if (type == null) emptyList() else runCatching {
-            type.declaredMethods.filter { method -> signatures.any { it.matches(method) } }
+            ClassMemberIndex.declaredMethods(type).filter { method -> signatures.any { it.matches(method) } }
                 .sortedBy { it.toGenericString() }
         }.getOrDefault(emptyList())
     fun has(type: Class<*>?, signature: Signature): Boolean =
         type != null && runCatching {
-            (type.methods.asSequence() + type.declaredMethods.asSequence()).any(signature::matches)
+            (ClassMemberIndex.publicMethods(type).asSequence()+ClassMemberIndex.declaredMethods(type).asSequence()).any(signature::matches)
         }.getOrDefault(false)
     fun hasField(type: Class<*>?, name: String, fieldType: String): Boolean =
         type != null && runCatching {

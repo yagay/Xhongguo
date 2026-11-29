@@ -13,10 +13,9 @@ internal object NativePlaybackHooks {
     fun install(module: MainHook, loader: ClassLoader, universal: Boolean,
                 foreground: () -> Activity?,
                 publish: (Any, String, Activity?) -> Unit,
-                observe: (Any?, String, Activity?) -> Unit) {
+                observe:(Any?,String,Activity?)->Unit,audit:HookBindingAudit) {
         val engine = NativeHookContract.load(loader, NativeHookContract.ENGINE)
         val transports = NativeHookContract.methods(engine, NativeHookContract.engineTransport)
-        val audit = HookBindingAudit()
         var installed = 0
         for ((index, method) in transports.withIndex()) {
             if (audit.attempt("native-transport", method.toGenericString()) {
@@ -82,6 +81,5 @@ internal object NativePlaybackHooks {
         }
         installedTransportCount = installed
         LogUtil.info("  ✓ system media TTVideoEngine transport observers: $installed/" + transports.size)
-        audit.report()
     }
 }

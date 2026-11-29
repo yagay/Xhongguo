@@ -549,7 +549,7 @@ internal object NativeSeriesMiniBridge {
         if (activity.javaClass.name == SERIES) {
             if (a.returning) {
                 // Native series startup consumes the audio/shared wrapper itself.
-                InAppMiniPlayer.unmountTransferred()
+                InAppMiniPlayer.unmountTransferred(null,a)
                 main.postDelayed({
                     if (active === a && a.returning) {
                         val c = contract ?: return@postDelayed

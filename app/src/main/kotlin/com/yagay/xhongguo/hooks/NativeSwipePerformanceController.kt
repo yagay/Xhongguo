@@ -61,17 +61,18 @@ internal object NativeSwipePerformanceController {
             }
         }
         try {
-            val adapter=load("com.dragon.read.component.shortvideo.impl.v2.view.adapter.a")
-            val handler=load("com.dragon.read.component.shortvideo.impl.v2.view.adapter.PlayerHandlerExt")
-            val player=load("sc5.f")
+            val access=requireNotNull(NativeAdapterContract.resolve(loader))
+            val adapter=access.adapter
+            val handler=access.handler
+            val player=access.wrapper
             val mode=load(handler.name+"\$PlayerReleaseMode")
-            val current=handler.getDeclaredField("f").apply { require(type==player);isAccessible=true }
+            val current=access.activeWrapper
             val next=handler.getDeclaredField("g").apply { require(type==player);isAccessible=true }
             val handlerLazy=adapter.getDeclaredField("B").apply {
                 require(type.name=="kotlin.Lazy" && !Modifier.isStatic(modifiers));isAccessible=true
             }
             val isInitialized=handlerLazy.type.getMethod("isInitialized").apply { require(returnType==Boolean::class.javaPrimitiveType) }
-            val getHandler=adapter.getDeclaredMethod("E3").apply { require(returnType==handler);isAccessible=true }
+            val getHandler=access.getHandler
             // APK F() returns the existing sc5.y.h field. Read it directly,
             // avoiding any getter with a potential factory side effect.
             val hostContract=NativeHostContractResolver.resolve(loader) ?: error("native host contract missing")
