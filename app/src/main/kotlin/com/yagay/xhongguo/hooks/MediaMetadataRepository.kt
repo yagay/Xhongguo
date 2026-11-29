@@ -1,6 +1,15 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 
 /** Read-only metadata aggregation. Preserve native source priority and
  * distinguish native engine ID from business series/episode identity. */
@@ -9,6 +18,167 @@ internal object MediaMetadataRepository {
         val title:String?,val episode:String?,val artwork:String?,val seriesId:String?,val source:String,
         val full:FullSeriesMediaInfo.Info,val home:FullSeriesMediaInfo.Info,
         val observed:FullSeriesMediaInfo.Info)
+    private val main=Handler(Looper.getMainLooper())
+    private data class Binding(val engine:WeakReference<Any>,val wrapper:WeakReference<Any>,
+        val model:WeakReference<Any>,val engineId:String?,val businessId:String,
+        val engineField:Field,val modelField:Field,val info:FullSeriesMediaInfo.Info)
+    private data class Retained(val engine:WeakReference<Any>,val generation:Long,
+        val sdkId:String?,val businessId:String?,val snapshot:Snapshot)
+    private val bindings=ArrayList<Binding>()
+    private var retained:Retained?=null
+    private var revision=0L
+    fun revision()=revision
+    private fun identity(model:Any?):String? {
+        if(model==null)return null
+        var cls:Class<*>?=model.javaClass
+        while(cls!=null) {
+            val type=cls
+            val f=runCatching { type.getDeclaredField("vid") }.getOrNull()
+            if(f!=null)return runCatching {
+                f.isAccessible=true
+                (f.get(model) as? String)?.trim()?.takeIf { it.isNotEmpty() && it!="0" && it!="null" }
+            }.getOrNull()
+            cls=type.superclass
+        }
+        return null
+    }
+    private fun forget(engine:Any) {
+        bindings.removeAll { it.engine.get()==null || it.engine.get()===engine }
+        if(retained?.engine?.get()===engine)retained=null
+        if(NativePlaybackSession.engine()===engine)revision++
+    }
+    /** Observe the native decoder's actual rendering callback, not preloads or
+     * a pager guess. Only unique typed fields and an exact engine match qualify. */
+    fun install(module:MainHook,loader:ClassLoader,version:String?,audit:HookBindingAudit) {
+        try {
+            val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
+            val model=Class.forName(NativeMetadataAccess.VIDEO,false,loader)
+            val wrapper=NativeHostContractResolver.resolve(loader)?.wrapper
+                ?: if(version==NativeHookContract.APK_VERSION)Class.forName("l65.x",false,loader) else return
+            val ef=ContractResolver.typedField(wrapper,engine) ?: return
+            val mf=ContractResolver.typedField(wrapper,model) ?: return
+            val render=wrapper.getDeclaredMethod("onRenderStart",engine).apply {
+                require(returnType==Void.TYPE && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers))
+                isAccessible=true
+            }
+            val installed=audit.attempt("media-native-render-model",render.toGenericString()) {
+                module.hook(render).setId("xh_media_native_render_model")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        val w=chain.thisObject
+                        val e=chain.getArg(0)
+                        val m=runCatching { if(w!=null && ef.get(w)===e)mf.get(w) else null }.getOrNull()
+                        val id=identity(m)
+                        val sdk=NativePlaybackSession.videoId(e)
+                        val result=chain.proceed()
+                        if(w!=null && e!=null && m!=null && id!=null) {
+                            val work=Runnable {
+                                FeatureFaultGuard.run("media-native-render-model") {
+                                    if(ef.get(w)!==e || mf.get(w)!==m ||
+                                        identity(m)!=id || NativePlaybackSession.videoId(e)!=sdk)return@run
+                                    val old=bindings.firstOrNull { it.engine.get()===e }
+                                    if(old?.businessId!=id || old?.engineId!=sdk) {
+                                        forget(e)
+                                    }
+                                    val info=FullSeriesMediaInfo.infoForVideoData(m).copy(source="native-render-bound-model")
+                                    bindings.removeAll { it.engine.get()==null || it.engine.get()===e }
+                                    bindings.add(Binding(WeakReference(e),WeakReference(w),WeakReference(m),sdk,id,ef,mf,info))
+                                    while(bindings.size>12)bindings.removeAt(0)
+                                    if(NativePlaybackSession.engine()===e)revision++
+                                    LogUtil.info("媒体会话: 原生首帧模型绑定 title="+(info.title!=null)+
+                                        " episode="+(info.episode!=null)+" cover="+(info.artworkUrl!=null)+
+                                        " sdkIdMatchesBusiness="+(sdk==id))
+                                    LogUtil.incr("mediaNativeRenderModelBound")
+                                    InAppAudioBar.refresh()
+                                }
+                            }
+                            if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                        }
+                        result
+                    })
+            }
+            // 74767 J(SaasVideoData) is the DEX-verified bindVideoData setter.
+            // Invalidate stale media before a reused decoder renders another VID.
+            if(version=="7.4.7.67" && wrapper.name=="sc5.y") {
+                val bind=wrapper.getDeclaredMethod("J",model).apply {
+                    require(returnType==Void.TYPE && !Modifier.isStatic(modifiers));isAccessible=true
+                }
+                audit.attempt("media-native-model-change",bind.toGenericString()) {
+                    module.hook(bind).setId("xh_media_native_model_change")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(Hooker { chain ->
+                            val w=chain.thisObject
+                            val before=runCatching { if(w!=null)ef.get(w) else null }.getOrNull()
+                            val old=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+                            val result=chain.proceed()
+                            val next=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+                            if(before!=null && old!=next) {
+                                val work=Runnable {
+                                    val record=bindings.firstOrNull { it.engine.get()===before }
+                                    if(record==null || record.businessId!=next)forget(before)
+                                }
+                                if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                            }
+                            result
+                        })
+                }
+            }
+            LogUtil.info("媒体会话: 原生首帧合同 wrapper="+wrapper.name+" bound=$installed")
+        }catch(e:Throwable){LogUtil.error("媒体会话: 首帧合同验证失败",e)}
+    }
+    private fun nativeInfo(engine:Any):Pair<String,FullSeriesMediaInfo.Info>? {
+        val b=bindings.firstOrNull { it.engine.get()===engine } ?: return null
+        val w=b.wrapper.get()
+        val m=b.model.get()
+        if(w==null || m==null || b.engineId!=NativePlaybackSession.videoId(engine) ||
+            !runCatching { b.engineField.get(w)===engine && identity(b.modelField.get(w))==b.businessId }.getOrDefault(false)) {
+            forget(engine)
+            return null
+        }
+        val updated=FullSeriesMediaInfo.infoForVideoData(m)
+        return b.businessId to updated.copy(title=updated.title ?: b.info.title,
+            episode=updated.episode ?: b.info.episode,artworkUrl=updated.artworkUrl ?: b.info.artworkUrl,
+            seriesId=updated.seriesId ?: b.info.seriesId,source="native-render-bound-model")
+    }
+    private fun retain(engine:Any,businessId:String?,candidate:Snapshot):Snapshot {
+        if(NativePlaybackSession.engine()!==engine)return candidate
+        val gen=NativePlaybackSession.generation()
+        val sdk=NativePlaybackSession.videoId(engine)
+        val previous=retained?.takeIf { it.engine.get()===engine && it.generation==gen &&
+            it.sdkId==sdk && (businessId==null || it.businessId==null || businessId==it.businessId) &&
+            (candidate.seriesId==null || it.snapshot.seriesId==null || candidate.seriesId==it.snapshot.seriesId) }
+        val p=previous?.snapshot
+        val output=if(p==null)candidate else candidate.copy(
+            title=candidate.title ?: p.title,
+            episode=candidate.episode ?: p.episode,
+            artwork=candidate.artwork ?: p.artwork,
+            seriesId=candidate.seriesId ?: p.seriesId,
+            source=if(candidate.source=="none")"session-retained:"+p.source.removePrefix("session-retained:") else candidate.source)
+        if(p==null || p.title!=output.title || p.episode!=output.episode || p.artwork!=output.artwork ||
+            p.seriesId!=output.seriesId || previous.businessId!=businessId && businessId!=null)revision++
+        retained=Retained(WeakReference(engine),gen,sdk,businessId ?: previous?.businessId,output)
+        return output
+    }
+    fun onPlaybackEvent(engine:Any,action:String,activity:Activity?) {
+        if(action=="stop" || action.startsWith("release")) { forget(engine);return }
+        if(action!="play" || NativePlaybackSession.engine()!==engine)return
+        val owner=NativePlaybackSession.owner() ?: activity
+        // Collect independently of the system-media switch; the pager fallback
+        // gets a second bounded probe before navigation hides the original UI.
+        fun capture() {
+            if(NativePlaybackSession.engine()===engine)
+                read(owner,engine,false,null,null,null)
+        }
+        capture()
+        val gen=NativePlaybackSession.generation()
+        for(delay in longArrayOf(400,1000,1800))main.postDelayed({
+            if(NativePlaybackSession.generation()==gen && NativePlaybackSession.engine()===engine)
+                FeatureFaultGuard.run("media-session-capture") { capture() }
+        },delay)
+    }
+    fun beforeNavigation(activity:Activity?,engine:Any) {
+        if(NativePlaybackSession.engine()===engine)read(activity,engine,false,null,null,null)
+    }
     fun selectEpisodeLabel(fullSeries: String?, other: String?): String? {
         if (fullSeries == null) return other
         val hasCurrent = fullSeries.trim().startsWith("第") ||
@@ -27,6 +197,8 @@ internal object MediaMetadataRepository {
     }
 
     fun seriesId(activity:Activity?,engine:Any):String? {
+        val direct=nativeInfo(engine)?.second?.seriesId
+        if(direct!=null)return direct
         val cached = FullSeriesMediaInfo.observedForEngine(engine).seriesId
         if (!cached.isNullOrBlank()) return cached
         return when (NativeBusinessResolver.page(activity,engine)) {
@@ -40,12 +212,22 @@ internal object MediaMetadataRepository {
         // model, never metadata from the visible (possibly unrelated) page.
         if(NativeSeriesMiniBridge.audioOwned(engine)) {
             val info=NativeSeriesMiniBridge.audioBarInfo(engine)
-            return Snapshot(true,NativePlaybackSession.videoId(engine),info.title,info.episode,
-                info.artworkUrl,info.seriesId,info.source,info,FullSeriesMediaInfo.Info(),FullSeriesMediaInfo.Info())
+            return retain(engine,nativeInfo(engine)?.first,Snapshot(true,NativePlaybackSession.videoId(engine),info.title,info.episode,
+                info.artworkUrl,info.seriesId,info.source,info,FullSeriesMediaInfo.Info(),FullSeriesMediaInfo.Info()))
         }
-        val isFullSeries = NativeBusinessResolver.page(activity,engine) == NativeBusinessResolver.Page.SERIES
-        val full = if(isFullSeries) FullSeriesMediaInfo.read(activity,engine) else FullSeriesMediaInfo.Info()
-        val home = if(!isFullSeries) HomeFeedMediaInfo.read(activity,engine) else FullSeriesMediaInfo.Info()
+        val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
+        val native=nativeInfo(engine)
+        val isFullSeries = NativeBusinessResolver.page(owner,engine) == NativeBusinessResolver.Page.SERIES
+        if(native!=null) {
+            val info=native.second
+            // Do not merge unverified pager information from a different video.
+            return retain(engine,native.first,Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),
+                info.title,info.episode,info.artworkUrl,info.seriesId,info.source,
+                if(isFullSeries)info else FullSeriesMediaInfo.Info(),
+                if(!isFullSeries)info else FullSeriesMediaInfo.Info(),info))
+        }
+        val full = if(isFullSeries) FullSeriesMediaInfo.read(owner,engine) else FullSeriesMediaInfo.Info()
+        val home = if(!isFullSeries) HomeFeedMediaInfo.read(owner,engine) else FullSeriesMediaInfo.Info()
         val observed = FullSeriesMediaInfo.observedForEngine(engine)
         val play = NativePlayEntityInfo.readForEngine(engine,context,controller,layer)
         val ui = if(includeUi && activity?.hasWindowFocus()==true) NativeMediaInfo.read(activity) else NativeMediaInfo.Info()
@@ -64,6 +246,6 @@ internal object MediaMetadataRepository {
                 play.artworkUrl != null -> play.source
             else -> ui.source
         }
-        return Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),title,episode,artwork,seriesId,source,full,home,observed)
+        return retain(engine,null,Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),title,episode,artwork,seriesId,source,full,home,observed))
     }
 }
