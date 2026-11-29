@@ -25,6 +25,11 @@ internal object PlaybackCoordinator {
     enum class PauseDecision { ALLOW, IN_APP, MINI, BACKGROUND }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var lifecycleEpoch = 0L
+    private var backgroundProbe:Runnable?=null
+    private fun cancelBackgroundProbe() {
+        backgroundProbe?.let { main.removeCallbacks(it) }
+        backgroundProbe=null
+    }
     @Volatile private var appBackground = false
     fun isAppBackground() = appBackground
     private var lastDecision: String? = null
@@ -63,9 +68,13 @@ internal object PlaybackCoordinator {
             reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.TRANSITION,false)
             return PauseDecision.ALLOW
         }
+        val transport=PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive()
+        if(transport) {
+            reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.TRANSPORT,false)
+            return PauseDecision.ALLOW
+        }
         val stack=Thread.currentThread().stackTrace
         val transition=isTransitionPause(engine) || PlaybackStopPolicy.episodeSelection(stack)
-        val transport=PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive()
         val audio=AudioFocusCoordinator.blocksPauseProtection(stack) || !permitsAutomaticPlayback()
         val cleanup=PlaybackStopPolicy.cleanup(stack,operation)
         val lifecycle=InAppPlaybackContinuity.lifecycleStack(engine,operation,stack)
@@ -124,16 +133,20 @@ internal object PlaybackCoordinator {
      * backend's process importance test, and discard stale navigation probes. */
     fun onActivityPaused(activity: android.app.Activity?) {
         if (activity == null || !continuityRequested()) return
-        val epoch = ++lifecycleEpoch
-        main.postDelayed({
-            if (epoch != lifecycleEpoch || !continuityRequested()) return@postDelayed
+        cancelBackgroundProbe()
+        val epoch=++lifecycleEpoch
+        val task=Runnable {
+            backgroundProbe=null
+            if(epoch!=lifecycleEpoch || !continuityRequested())return@Runnable
             val info = android.app.ActivityManager.RunningAppProcessInfo()
             val confirmed = runCatching {
                 android.app.ActivityManager.getMyMemoryState(info)
                 info.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
             }.getOrDefault(false)
-            if (confirmed) onBackgroundConfirmed()
-        },500L)
+            if(confirmed)onBackgroundConfirmed()
+        }
+        backgroundProbe=task
+        main.postDelayed(task,500L)
     }
     fun onBackgroundConfirmed() {
         if (appBackground) return
@@ -144,6 +157,7 @@ internal object PlaybackCoordinator {
     fun onActivityResumed(preserveBackground: Boolean) {
         if (preserveBackground) return
         ++lifecycleEpoch
+        cancelBackgroundProbe()
         if (appBackground) {
             appBackground = false
             InAppPlaybackContinuity.onProcessForeground()

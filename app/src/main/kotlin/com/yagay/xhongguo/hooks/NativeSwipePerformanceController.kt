@@ -195,7 +195,10 @@ internal object NativeSwipePerformanceController {
                 try { chain.proceed() }
                 finally { scope.created++;time("player-create",at) }
             })
-            val release=load("sc5.y").getDeclaredMethod("release").apply { require(returnType==Void.TYPE) }
+            // Use the concrete wrapper already discovered by the typed host contract.
+            // The release observer is read-only; refuse mismatched signatures.
+            require(player.methods.any { it.name=="release" && it.parameterCount==0 && it.returnType==Void.TYPE })
+            val release=wrapper.getDeclaredMethod("release").apply { require(returnType==Void.TYPE) }
             hook("xh_swipe_player_release",release,Hooker { chain->
                 if(!master || !main())return@Hooker chain.proceed()
                 val at=SystemClock.uptimeMillis()

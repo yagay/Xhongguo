@@ -57,6 +57,7 @@ internal class SettingsSurface(
     private val bindings = mutableListOf<() -> Unit>()
     private var boundKeys = emptySet<String>()
     private var updating = false
+    private var saving = false
     private val history = activity.getSharedPreferences("ui_search_history", Context.MODE_PRIVATE)
     private val favorites = activity.getSharedPreferences("ui_favorites", Context.MODE_PRIVATE)
     private val pinned = linkedSetOf("system_media_playback").apply {
@@ -90,19 +91,23 @@ internal class SettingsSurface(
             (item.key !in setOf("continuity_protect_unknown_pause","continuity_protect_unknown_stop") || mode()!=0) &&
             (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
-    private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {
+    private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
+        if(saving) { refreshBindings();return }
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
             Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
             refresh()
-            return false
+            return
         }
-        if (!write(values)) {
-            Toast.makeText(activity, "保存或同步失败，原设置保留", Toast.LENGTH_LONG).show()
+        saving=true
+        refreshBindings()
+        val transaction=values.toMap()
+        com.yagay.xhongguo.SettingsWriteDispatcher.submit({ write(transaction) }) { ok ->
+            saving=false
+            if(activity.isDestroyed || activity.isFinishing)return@submit
             refresh()
-            return false
+            if(ok)onSaved()
+            else Toast.makeText(activity,"保存或同步失败，请检查当前设置",Toast.LENGTH_LONG).show()
         }
-        if (rebuild) refresh()
-        return true
     }
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
     private fun refreshBindings() {
@@ -474,7 +479,7 @@ internal class SettingsSurface(
             button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
             row.addView(button,LinearLayout.LayoutParams(-2,-2))
             button.setOnCheckedChangeListener { _, checked ->
-                if (!updating && allowed(item.key) && dependencyReady(item)) {
+                if (!updating && !saving && allowed(item.key) && dependencyReady(item)) {
                     if (searching) recordQuery(query)
                     set(switchValues(item.key,checked))
                 }
@@ -482,7 +487,7 @@ internal class SettingsSurface(
             row.setOnClickListener { if (button.isEnabled) button.isChecked=!button.isChecked }
             button
         } else {
-            row.setOnClickListener { if (allowed(item.key) && dependencyReady(item)) edit(item) }
+            row.setOnClickListener { if (!saving && allowed(item.key) && dependencyReady(item)) edit(item) }
             null
         }
         if (compact) {
@@ -512,13 +517,13 @@ internal class SettingsSurface(
             status.text=if (!supported) "不支持" else if (!ready) "未启用上级" else if (control==null) displayValue(item)+"  ›" else ""
             status.background=theme.valueBackground(modified,ready)
             status.setTextColor(if(modified && ready)theme.accent else theme.secondary)
-            status.setOnClickListener(if(control==null && ready)View.OnClickListener { edit(item) } else null)
-            status.isClickable=control==null && ready
-            status.isFocusable=control==null && ready
+            status.setOnClickListener(if(control==null && ready && !saving)View.OnClickListener { edit(item) } else null)
+            status.isClickable=control==null && ready && !saving
+            status.isFocusable=control==null && ready && !saving
             status.visibility=if (status.text.isEmpty()) View.GONE else View.VISIBLE
             row.alpha=if (ready) 1f else .68f
-            row.isClickable=ready
-            control?.let { it.isEnabled=ready; it.isChecked=enabled(item.key) }
+            row.isClickable=ready && !saving
+            control?.let { it.isEnabled=ready && !saving; it.isChecked=enabled(item.key) }
             Unit
         }
         bindings.add(update)
@@ -624,7 +629,8 @@ internal class SettingsSurface(
         dialog.show();UiDialogs.style(dialog,theme)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val rgb=UiPalette.parse(input.text.toString())
-            if(rgb==null)input.error="请输入六位 HEX 色值" else if(set(mapOf("ui_custom_rgb" to rgb,"ui_color" to UiPalette.CUSTOM)))dialog.dismiss()
+            if(rgb==null)input.error="请输入六位 HEX 色值"
+            else set(mapOf("ui_custom_rgb" to rgb,"ui_color" to UiPalette.CUSTOM)) { if(dialog.isShowing)dialog.dismiss() }
         }
     }
     private fun editTimelineParameter(item:SettingsSchema.Item) {
@@ -678,9 +684,13 @@ internal class SettingsSurface(
             val values = fields.map { it.text.toString().toIntOrNull() }
             if (values.any { it == null || it !in 1..999_999_999 }) {
                 fields.forEachIndexed { i, field -> if (values[i] == null || values[i] !in 1..999_999_999) field.error = "请输入有效整数" }
-            } else if (set(SettingsSchema.limitKeys.mapIndexed { i, key -> key to values[i]!! }.toMap() + if(combined)mapOf("download_limit_unlimit" to active.isChecked) else emptyMap<String,Any>())) {
-                dialog.dismiss()
-                Toast.makeText(activity, "请重新启动红果使下载进程读取新设置", Toast.LENGTH_LONG).show()
+            } else {
+                val transaction=SettingsSchema.limitKeys.mapIndexed { i,key -> key to values[i]!! }.toMap() +
+                    if(combined)mapOf("download_limit_unlimit" to active.isChecked) else emptyMap<String,Any>()
+                set(transaction) {
+                    if(dialog.isShowing)dialog.dismiss()
+                    Toast.makeText(activity,"请重新启动红果使下载进程读取新设置",Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

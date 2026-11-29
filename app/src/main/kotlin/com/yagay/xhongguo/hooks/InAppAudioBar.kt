@@ -235,7 +235,8 @@ internal object InAppAudioBar {
                 }
             }
         }
-        b.detail.text=b.episode ?: if(b.play.pause)"持续播放中" else "已暂停"
+        val detail=b.episode ?: if(b.play.pause)"持续播放中" else "已暂停"
+        if(b.detail.text.toString()!=detail)b.detail.text=detail
         if(changed || now-b.controlsAt>=1500L) {
             b.controlsAt=now
             val controls=EpisodeNavigator.controls(owner,engine)
@@ -243,9 +244,12 @@ internal object InAppAudioBar {
             b.next.isEnabled=controls.next; b.next.alpha=if(controls.next)1f else .32f
         }
         val sample=PlaybackTimelineProvider.read(engine)
-        b.progress.progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
-        b.elapsed.text=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
-        b.duration.text=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"
+        val progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
+        val elapsed=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
+        val duration=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"
+        if(b.progress.progress!=progress)b.progress.progress=progress
+        if(b.elapsed.text.toString()!=elapsed)b.elapsed.text=elapsed
+        if(b.duration.text.toString()!=duration)b.duration.text=duration
         main.removeCallbacks(tick)
         main.postDelayed(tick,750L)
     }

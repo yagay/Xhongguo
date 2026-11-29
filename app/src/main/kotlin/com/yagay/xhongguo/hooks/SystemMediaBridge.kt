@@ -206,15 +206,19 @@ internal object SystemMediaBridge {
     @Volatile private var presentationEpoch=0L
     private var capturedEpoch=-1L
     private var presentationPhase=0
-    private val pendingPresentation=Runnable { flushPresentation() }
+    private var presentationQueued=false
+    private val pendingPresentation=Runnable { presentationQueued=false;flushPresentation() }
     private fun canDeferForeground():Boolean =
         android.os.Looper.myLooper()==android.os.Looper.getMainLooper() &&
         enabled && !requestedBackgroundPlayback && !PlaybackCoordinator.isAppBackground() &&
         !userCommandInProgress && !PlaybackTransport.inProgress() && !AudioFocusCoordinator.interrupted() &&
         foregroundActivity.get()?.isDestroyed==false
     private fun queuePresentation(delay:Long=32L) {
-        if(!handler.hasCallbacks(pendingPresentation))
-            handler.postDelayed(pendingPresentation,maxOf(delay,UiWorkBudget.optionalDelay()))
+        if(presentationQueued)return
+        presentationQueued=true
+        if(canDeferForeground())
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION,delay,pendingPresentation)
+        else handler.postDelayed(pendingPresentation,delay)
     }
     private fun deferPresentation():Boolean {
         if(collectingPresentation)return true
@@ -222,7 +226,7 @@ internal object SystemMediaBridge {
         // Foreground native callbacks never perform optional media publication,
         // even if a device's pager observer is absent.
         if(nativeEventDepth==0 && !UiWorkBudget.busy() && presentationPhase==0 &&
-            !handler.hasCallbacks(pendingPresentation))return false
+            !presentationQueued)return false
         queuePresentation()
         return true
     }
@@ -1547,6 +1551,9 @@ internal object SystemMediaBridge {
 
     fun stop() {
         handler.removeCallbacks(pendingPresentation)
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
+            RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION)
+        presentationQueued=false
         presentationEpoch++;presentationPhase=0;capturedEpoch=-1L
         if (backgroundFlagApplied && originalBackgroundFlag != null) {
             setNativeBackgroundAllowance(originalBackgroundFlag == true)

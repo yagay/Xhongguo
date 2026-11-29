@@ -47,7 +47,8 @@ internal object InAppMiniPlayer {
         var controls: List<View> = emptyList(), var playButton: MiniIconButton? = null,
         var controlsGeneration: Int = 0, val actions: DisplayActions? = null,
         var prev:MiniIconButton?=null,var next:MiniIconButton?=null,
-        var info:android.widget.TextView?=null
+        var info:android.widget.TextView?=null,
+        var controlsRefresh:Runnable?=null,var controlsHide:Runnable?=null
     )
     @Volatile private var session: Session? = null
     private fun dp(a: Activity, n: Float) = (a.resources.displayMetrics.density * n + 0.5f).toInt()
@@ -210,6 +211,7 @@ internal object InAppMiniPlayer {
     fun unmountTransferred(engine: Any? = null) {
         val old = session?.takeIf { (engine == null || it.engine === engine) } ?: return
         session = null
+        cancelControlsWork(old)
         (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
     }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
@@ -352,26 +354,35 @@ internal object InAppMiniPlayer {
         s.next?.let { it.isEnabled=controls.next;it.alpha=if(controls.next)1f else .32f }
         val meta=MediaMetadataRepository.read(owner,s.engine,false,null,null,null)
         val timeline=PlaybackTimelineProvider.read(s.engine)
-        s.info?.text=listOfNotNull(meta.title,meta.episode,timeline?.let {
+        val text=listOfNotNull(meta.title,meta.episode,timeline?.let {
             PlaybackTimelineProvider.format(it.position)+" / "+PlaybackTimelineProvider.format(it.duration)
         }).joinToString("\n")
+        s.info?.let { if(it.text.toString()!=text)it.text=text }
+    }
+    private fun cancelControlsWork(s:Session) {
+        ++s.controlsGeneration
+        s.controlsRefresh?.let { main.removeCallbacks(it) }
+        s.controlsHide?.let { main.removeCallbacks(it) }
+        s.controlsRefresh=null;s.controlsHide=null
     }
     private fun showControls(s: Session, visible: Boolean) {
-        if (session !== s) return
-        s.controls.forEach { it.visibility = if (visible) View.VISIBLE else View.GONE }
-        val generation = ++s.controlsGeneration
-        if (visible) {
-            fun refreshMedia() {
+        if(session!==s)return
+        cancelControlsWork(s)
+        val target=if(visible)View.VISIBLE else View.GONE
+        s.controls.forEach { if(it.visibility!=target)it.visibility=target }
+        if(!visible)return
+        val generation=s.controlsGeneration
+        val refresh=object:Runnable {
+            override fun run() {
                 if(session!==s || generation!=s.controlsGeneration)return
                 FeatureFaultGuard.run("mini-shared-media") { updateMedia(s) }
-                main.postDelayed({ refreshMedia() },750L)
+                if(session===s && generation==s.controlsGeneration)main.postDelayed(this,750L)
             }
-            refreshMedia()
-            main.postDelayed({
-                if (session === s && generation == s.controlsGeneration)
-                    showControls(s, false)
-            }, 3000L)
         }
+        val hide=Runnable { if(session===s && generation==s.controlsGeneration)showControls(s,false) }
+        s.controlsRefresh=refresh;s.controlsHide=hide
+        refresh.run()
+        if(session===s && generation==s.controlsGeneration)main.postDelayed(hide,3000L)
     }
     private fun addControls(s: Session) {
         val a = s.activity

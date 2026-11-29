@@ -39,6 +39,7 @@ internal object MediaArtworkLoader {
     }
     private data class Subscriber(val token: Subscription, val callback: (Bitmap?, String) -> Unit)
     private val inflight = HashMap<String, MutableList<Subscriber>>()
+    private val ipPattern=Regex("[0-9.]+")
     private val urlPattern = Regex("""https?://[^\s"'\\<>}\]]+""",
         RegexOption.IGNORE_CASE)
 
@@ -60,7 +61,7 @@ internal object MediaArtworkLoader {
                 host.isBlank() || '.' !in host ||
                 host == "localhost" || host.endsWith(".local") ||
                 host.endsWith(".internal") || host.endsWith(".localhost") ||
-                host.matches(Regex("""[\d.]+""")) ||
+                host.matches(ipPattern) ||
                 host.contains(':') || u.port !in listOf(-1, 443) ||
                 candidate.length > 2048 || u.userInfo != null) null
             else u.toExternalForm()
@@ -70,7 +71,13 @@ internal object MediaArtworkLoader {
     private fun cacheKey(url: String): String {
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(url.toByteArray(Charsets.UTF_8))
-        return hash.joinToString("") { byte -> "%02x".format(byte) }
+        val digits="0123456789abcdef"
+        return buildString(hash.size*2) {
+            for(byte in hash) {
+                val v=byte.toInt() and 255
+                append(digits[v ushr 4]);append(digits[v and 15])
+            }
+        }
     }
 
     private fun decode(bytes: ByteArray): Bitmap? {

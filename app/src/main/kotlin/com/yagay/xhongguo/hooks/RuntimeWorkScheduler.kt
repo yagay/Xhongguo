@@ -25,7 +25,7 @@ internal class CoalescedWorkQueue<K,V> {
 
 /** Optional work only; never gates native input, transport or audio arbitration. */
 internal object RuntimeWorkScheduler {
-    enum class Route { FULL_UI_SCAN,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,METADATA_CAPTURE }
+    enum class Route { FULL_UI_SCAN,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
     private val main=Handler(Looper.getMainLooper())
     private val queue=CoalescedWorkQueue<Route,Runnable>()
     private var wakeAt:Long?=null

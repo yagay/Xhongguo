@@ -2089,6 +2089,14 @@ object Hooks {
         else return false
         return true
     }
+    private fun activeLegacyMask():Int {
+        if(!gMasterOn)return 0
+        val clean=!(gRestoreControlsOnPause && gVideoPaused)
+        return (if(clean && gControlOn)LegacyUiRules.QUICK else 0) or
+            (if(gRefreshOff)LegacyUiRules.REFRESH else 0) or
+            (if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0) or
+            (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0)
+    }
     private fun scanLegacyRules(root:View?,mask:Int) {
         if(root==null || mask==0)return
         LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
@@ -3492,8 +3500,9 @@ object Hooks {
             val dialog = Dialog(act)
             dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             val surface = com.yagay.xhongguo.ui.SettingsSurface(act, prefs, { values ->
-                val ok = ModuleSettingsStore.pushBatch(act, values)
-                ok && ModuleSettingsStore.pullIntoTarget(act, prefs)
+                val context=act.applicationContext
+                val ok=ModuleSettingsStore.pushBatch(context,values)
+                ok && ModuleSettingsStore.pullIntoTarget(context,prefs)
             }, { dialog.dismiss() }, false, {
                 val opened = runCatching {
                     act.startActivity(Intent().setClassName("com.yagay.xhongguo", "com.yagay.xhongguo.MainActivity")
@@ -5799,12 +5808,7 @@ object Hooks {
                     gNames.hideIdNames.forEach { resolveEntryId(it, result) }
                     gNames.progressIdNames.forEach { resolveEntryId(it, result, gProgressIdSet, "进度条资源") }
                     resolvePauseRestoreIds(result)
-                    val clean=!(gRestoreControlsOnPause && gVideoPaused)
-                    val mask=(if(clean && gControlOn)LegacyUiRules.QUICK else 0) or
-                        (if(gRefreshOff)LegacyUiRules.REFRESH else 0) or
-                        (if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0) or
-                        (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0)
-                    scanLegacyRules(result,mask)
+                    scanLegacyRules(result,activeLegacyMask())
                 }
                 result
             }
@@ -5830,8 +5834,8 @@ object Hooks {
                     gSavedViewStates[view]?.let { it.visibility=targetVisibility;true } ?: false
                 } else false
 
-                if (view != null && isKnownShoppingTabView(view) &&
-                    targetVisibility != null && isShoppingMallDisabled()) {
+                if (isShoppingMallDisabled() && view != null && targetVisibility != null &&
+                    isKnownShoppingTabView(view)) {
                     synchronized(gOriginalShoppingTabVisibility) {
                         gOriginalShoppingTabVisibility[view] = targetVisibility
                     }
@@ -5842,6 +5846,11 @@ object Hooks {
                     }
                 }
                 if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham chain.proceed()
+                if(targetVisibility!=View.VISIBLE || view==null)return@ham chain.proceed()
+                if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
+                    !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
+                    !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
+                    !gDisableShoppingMall)return@ham chain.proceed()
                 if(UiWorkBudget.fastInteractive()) {
                     // Existing registry/shopping ownership was honored above.
                     // Only preserve a previously managed hidden legacy view;

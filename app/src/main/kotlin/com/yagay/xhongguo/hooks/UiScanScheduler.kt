@@ -54,6 +54,9 @@ internal class UiScanScheduler(private val handler: Handler,
         handler.postDelayed(fallback, 2000L)
     }
     fun request() {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+            handler.post { request() };return
+        }
         if (!running || pending || !enabled()) return
         pending = true
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_LAYOUT,250L,task)

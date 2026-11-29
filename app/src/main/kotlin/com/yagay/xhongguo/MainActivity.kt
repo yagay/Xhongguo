@@ -109,13 +109,7 @@ open class MainActivity : Activity() {
         shell.addView(navigation, LinearLayout.LayoutParams(-1, -2))
         setContentView(shell)
         settings = SettingsSurface(this, prefs, { values ->
-            ModuleSettingsStore.saveBatch(this, values).also {
-                if (it) {
-                    theme().window(window)
-                    renderNavigation()
-                    if (tab != FEATURES) showTab(tab)
-                }
-            }
+            ModuleSettingsStore.saveBatch(applicationContext, values)
         }, { finish() }, true, { showTab(TOOLS) }, onNavigationChanged={ root ->
             if(tab==FEATURES)navigation.visibility=if(root)View.VISIBLE else View.GONE
         })
@@ -253,9 +247,16 @@ open class MainActivity : Activity() {
         top.addView(t.toggle().apply {
             contentDescription="模块总开关";isChecked=master
             setOnCheckedChangeListener { button,checked ->
-                if(!ModuleSettingsStore.saveBatch(this@MainActivity,mapOf("master_on" to checked))) {
-                    button.setOnCheckedChangeListener(null);button.isChecked=master
-                    Toast.makeText(this@MainActivity,"保存失败",Toast.LENGTH_SHORT).show()
+                button.isEnabled=false
+                val ctx=applicationContext
+                SettingsWriteDispatcher.submit({ ModuleSettingsStore.saveBatch(ctx,mapOf("master_on" to checked)) }) { ok ->
+                    if(isFinishing || isDestroyed)return@submit
+                    if(!ok) {
+                        button.setOnCheckedChangeListener(null);button.isChecked=prefs.getBoolean("master_on",master)
+                        Toast.makeText(this@MainActivity,"保存失败",Toast.LENGTH_SHORT).show()
+                    }
+                    button.isEnabled=true
+                    if(tab==HOME)showTab(HOME)
                 }
             }
         })
