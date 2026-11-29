@@ -111,7 +111,12 @@ internal object NativeBusinessResolver {
         val hasWrapper=noArg(candidate.javaClass,"getSurfaceHolder")!=null &&
             shape(candidate.javaClass).methods.any { it.name=="pause" && it.parameterCount==0 && it.returnType==Void.TYPE } &&
             shape(candidate.javaClass).methods.any { it.name in setOf("resume","play") && it.parameterCount==0 && it.returnType==Void.TYPE }
-        if(hasGetter || hasWrapper)return fieldsOf(candidate,ENGINE).singleOrNull()
+        if(hasGetter || hasWrapper) {
+            val fields=fieldsOf(candidate,ENGINE)
+            if(fields.size==1)return fields.single()
+            // No lazy initialization, even when the direct field is empty.
+            return null
+        }
         return null
     }
     fun knownPage(type: Class<*>?): Page = when {

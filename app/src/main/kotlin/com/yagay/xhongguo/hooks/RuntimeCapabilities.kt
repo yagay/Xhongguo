@@ -67,8 +67,14 @@ internal object RuntimeCapabilities {
         }
         all["download_limit_unlimit"] = evidence(if (downloadHooks > 0 && has("Download limit config")) ready else partial,
             "配置 Hook=$downloadHooks；下载进程实际效果待验证")
-        for (key in listOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player"))
-            all[key] = evidence(partial, "原生 transport Hook=$transportHooks；生命周期和实际播放需验证")
+        all["system_media_playback"]=evidence(partial,"原生 transport Hook=$transportHooks；实际播放待验证")
+        val hostObservation=audit.count("dynamic-native-host-observe")
+        val lifecycle=audit.count("continuity-wrapper-pause")
+        val transfer=audit.count("unified-native-host-observe")
+        all["in_app_continuous_playback"]=evidence(if(lifecycle>0)partial else unknown,
+            "生命周期绑定=$lifecycle；动态宿主观察=$hostObservation；尚未验证的版本不接管生命周期")
+        all["in_app_mini_player"]=evidence(if(transfer>0)partial else unknown,
+            "原生宿主迁移绑定=$transfer；动态观察=$hostObservation；观察不代表小窗可用")
         all["audio_external_pause"] = evidence(partial, "需要系统框架作用域及有效音频快照")
         return all
     }
@@ -86,6 +92,8 @@ internal object RuntimeCapabilities {
         val data = type(c.VIDEO)
         val result = listOf(
             Result("Android framework UI/lifecycle", true, "Activity, View, Window, Resources"),
+            Result("Dynamic native host shape", NativeHostContractResolver.resolve(loader)!=null,
+                "PlayerHandlerExt wrapper interface, existing engine/host/holder fields and bind signature; observation only"),
             Result("Native transport", c.engineTransport.all { c.has(engine, it) },
                 "TTVideoEngine play/start/pause/stop/release/releaseAsync ()V"),
             Result("VideoShop playback and background", c.has(ctx,
