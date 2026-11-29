@@ -23,7 +23,8 @@ internal object NativeRightControls {
     /** Actual avatar registered by the native right-view manager. DEX 74767:
      * ShortSeriesRightView.I -> rightview.b.n -> t95.n.j. Resolve by typed
      * fields; the direct View subtree remains the fallback for other versions. */
-    fun avatarView(root:View):View? {
+    data class AuthorBinding(val avatar:View,val delegateViews:List<View>)
+    fun authorBinding(root:View):AuthorBinding? {
         if(Looper.myLooper()!=Looper.getMainLooper())return null
         val manager=managers[root]?.get() ?: return null
         val c=avatarContract ?: return null
@@ -31,11 +32,24 @@ internal object NativeRightControls {
             val assembly=c.assembly.get(manager) ?: return@runCatching null
             val delegate=c.delegate.get(assembly) ?: return@runCatching null
             val avatar=c.avatar.get(delegate) as? View ?: return@runCatching null
-            var v:View?=avatar
-            while(v!=null && v!==root)v=v.parent as? View
-            avatar.takeIf { v===root && it!==root }
+            fun belongs(view:View):Boolean {
+                var cursor:View?=view
+                while(cursor!=null && cursor!==root)cursor=cursor.parent as? View
+                return cursor===root && view!==root
+            }
+            if(!belongs(avatar))return@runCatching null
+            // A delegate field is supporting evidence, not by itself permission
+            // to hide a View. The author resolver checks its local structure.
+            val related=ClassMemberIndex.fields(delegate.javaClass).mapNotNull { f->
+                if(java.lang.reflect.Modifier.isStatic(f.modifiers) || !View::class.java.isAssignableFrom(f.type))
+                    null
+                else runCatching { f.isAccessible=true;f.get(delegate) as? View }.getOrNull()
+                    ?.takeIf(::belongs)
+            }.distinct()
+            AuthorBinding(avatar,related)
         }.getOrNull()
     }
+    fun avatarView(root:View):View?=authorBinding(root)?.avatar
     fun isRoot(v:View)=NativeMetadataAccess.extendsType(v.javaClass,TYPE) ||
         (Looper.myLooper()==Looper.getMainLooper() && roots.containsKey(v))
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {

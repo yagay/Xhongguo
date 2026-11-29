@@ -22,8 +22,6 @@ import java.util.WeakHashMap
 internal object PlayerControlCleaner {
     private const val ALBUM_ACTIVITY = "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"
     private const val PUGC_INFO = "com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcMainInfoView"
-    private const val PUGC_FOLLOW = "com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcFollowButton"
-    private const val AVATAR = "com.dragon.read.compose.AvatarComposeComponent"
     private const val POST = "com.dragon.read.component.shortvideo.data.ugc.SaaSUgcPostData"
     private const val USER = "com.dragon.read.component.shortvideo.data.ugc.SaaSPostUserInfo"
     private const val RIGHT = "com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
@@ -91,6 +89,7 @@ internal object PlayerControlCleaner {
     fun restore() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         RightControlPacking.restoreAll()
+        AuthorControlGroup.clear()
         PlaybackTextCleanup.restoreAll()
         val previous = saved.entries.map { it.key to it.value }
         saved.clear()
@@ -220,38 +219,7 @@ internal object PlayerControlCleaner {
         for (right in rights) {
             val sub = children(right)
             if(Item.AUTHOR_CARD in chosen) {
-                val avatarLabels=setOf("头像","作者头像","用户头像","创作者头像","个人头像")
-                val followLabels=setOf("关注","关注作者","加关注","取消关注","已关注","关注按钮","关注加号","关注用户","关注创作者")
-                val avatarViews=(sub.filter { type(it,AVATAR) || (it is ImageView && matches(it,*avatarLabels.toTypedArray())) }+
-                    listOfNotNull(NativeRightControls.avatarView(right))).distinct().filter { it!==right }
-                val followViews=sub.filter { it!==right &&
-                    (type(it,PUGC_FOLLOW) || matches(it,*followLabels.toTypedArray())) &&
-                    (type(it,PUGC_FOLLOW) || it.isClickable || it is TextView || it is ImageView) }
-                val members=(avatarViews+followViews).distinct().toMutableList()
-                // A standalone '+' is accepted only inside a verified author
-                // branch, never as a generic right-side button.
-                for(avatar in avatarViews) {
-                    val parent=avatar.parent as? ViewGroup ?: continue
-                    if(parent===right || RightControlPacking.isPackingGroup(right,parent))continue
-                    val branch=children(parent)
-                    if(branch.any { type(it,COLLECT) || type(it,LIKE) || type(it,COMMENT) || type(it,SHARE_ADAPTER) ||
-                        matches(it,"点赞","收藏","评论","分享") })continue
-                    members+=branch.filter { it!==parent && (it is ImageView || it is TextView || it.isClickable) &&
-                        matches(it,"+","＋") }
-                }
-                val unique=members.distinct()
-                // Hide whole Compose components and dedicated native slots.
-                // Avoid a clickable ancestor that also owns another action.
-                fun safeSlot(v:View):View {
-                    val slot=RightControlPacking.slotFor(right,v)
-                    if(slot===right)return v
-                    if(children(slot).any { type(it,COLLECT) || type(it,LIKE) || type(it,COMMENT) ||
-                        type(it,SHARE_ADAPTER) || matches(it,"点赞","收藏","评论","分享") })return v
-                    return slot
-                }
-                val slots=unique.map(::safeSlot).distinct()
-                for(slot in slots.filter { candidate -> slots.none { other -> other!==candidate && inside(candidate,other) } })
-                    add(slot,Item.AUTHOR_CARD)
+                for(target in AuthorControlGroup.resolve(right,sub,traversal))add(target,Item.AUTHOR_CARD)
             }
             sub.filterIsInstance<TextView>().filter { ownText(it)=="分享" }.singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
             for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
@@ -505,7 +473,7 @@ internal object PlayerControlCleaner {
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
-            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v)) {
+            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD) {
                 saved.putIfAbsent(v,Saved(item))
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
                 if(v.visibility!=View.VISIBLE)FeatureTrace.feature(featureId,Stage.APPLIED,shape)
