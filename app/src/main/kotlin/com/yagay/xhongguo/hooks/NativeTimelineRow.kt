@@ -21,9 +21,34 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
     private val density=resources.displayMetrics.density
     private val scaled=resources.displayMetrics.scaledDensity
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface=Typeface.create("sans-serif",Typeface.NORMAL)
+        typeface=when(appearance.weight) {
+            0 -> Typeface.create("sans-serif-light",Typeface.NORMAL)
+            2 -> Typeface.create("sans-serif",Typeface.BOLD)
+            else -> Typeface.create("sans-serif",Typeface.NORMAL)
+        }
         strokeCap=Paint.Cap.ROUND
+        // Keep digit advances stable across values where supported by the font.
+        fontFeatureSettings="tnum"
     }
+    private val digits=Rect()
+    private val visual=run {
+        paint.textSize=appearance.font*scaled
+        paint.getTextBounds("0123456789:",0,11,digits)
+        val size=TimelineBandGeometry.sharedVisualSize(density,paint.textSize,
+            digits.height().toFloat(),appearance.thickness,appearance.thumb)
+        paint.textSize=size.fontPx
+        paint.getTextBounds("0123456789:",0,11,digits)
+        val budget=(TimelineBandGeometry.COMMON_SAFE_HEIGHT_DP-1f)*density
+        // Android glyph bounds round to pixels. Finish quantization against
+        // the same shared budget, never the current page's height.
+        while(digits.height()>budget && paint.textSize>.5f) {
+            paint.textSize=(paint.textSize-.25f).coerceAtLeast(.5f)
+            paint.getTextBounds("0123456789:",0,11,digits)
+        }
+        size.copy(fontPx=paint.textSize)
+    }
+    private val effectiveGap=maxOf(appearance.gap.toFloat(),visual.thumbPx/(2*density),visual.strokePx/(2*density))
+    fun visualSummary()="fontPx=${visual.fontPx} fontSp=${visual.fontPx/scaled} strokePx=${visual.strokePx} thumbPx=${visual.thumbPx}"
     private var sample:PlaybackTimelineProvider.Sample?=null
     private var drag:Float?=null
     private var awaiting:Float?=null
@@ -53,28 +78,19 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
     }
     private fun measureTrack(w:Int,h:Int,duration:Long):TimelineBandGeometry.InlineLayout? {
         if(w<=0 || h<=0 || duration<=0L)return null
-        paint.typeface=when(appearance.weight) {
-            0 -> Typeface.create("sans-serif-light",Typeface.NORMAL)
-            2 -> Typeface.create("sans-serif",Typeface.BOLD)
-            else -> Typeface.create("sans-serif",Typeface.NORMAL)
-        }
-        paint.textSize=appearance.font*scaled
-        val fontHeight=paint.descent()-paint.ascent()
-        val usable=(h-2*density).coerceAtLeast(1f)
-        if(fontHeight>usable)paint.textSize*=usable/fontHeight
-        val minSize=6*scaled
-        if(paint.textSize<minSize)return null
+        paint.textSize=visual.fontPx
+        // The appearance is immutable across pages. The local band only
+        // decides if it can fit; it cannot change font, stroke or thumb size.
+        val needed=maxOf(digits.height()+density,visual.strokePx,visual.thumbPx)
+        if(h<needed)return null
         val margin=appearance.margin*density
-        val gap=maxOf(appearance.gap.toFloat(),appearance.thumb/2f,appearance.thickness/2f)
         val pattern=PlaybackTimelineProvider.format(duration).map { if(it.isDigit())'8' else it }.joinToString("")
-        fun layout()=TimelineBandGeometry.inlineLayout(margin.toInt(),(w-margin).toInt(),
-            paint.measureText(pattern),density,gap)
-        var result=layout()
-        while(result==null && paint.textSize>minSize) {
-            paint.textSize=(paint.textSize-scaled).coerceAtLeast(minSize)
-            result=layout()
-        }
-        return result
+        // Reserve for the widest digit even when the font lacks tabular numerals.
+        val widest=('0'..'9').maxOf { paint.measureText(it.toString()) }
+        val labelWidth=pattern.count { it.isDigit() }*widest+
+            pattern.count { it==':' }*paint.measureText(":")
+        return TimelineBandGeometry.inlineLayout(margin.toInt(),(w-margin).toInt(),
+            labelWidth,density,effectiveGap)
     }
     fun fits(w:Int,h:Int,duration:Long)=measureTrack(w,h,duration)!=null
     override fun onDraw(canvas:Canvas) {
@@ -86,34 +102,33 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
         val layout=measureTrack(width,height,s.duration)
             ?: run { trackLeft=0f;trackRight=0f;touchPadding=0f;return }
         val margin=appearance.margin*density
-        val effectiveGap=maxOf(appearance.gap.toFloat(),appearance.thumb/2f,appearance.thickness/2f)
         trackLeft=layout.lineLeft.toFloat();trackRight=layout.lineRight.toFloat()
         touchPadding=minOf(appearance.touch*density, (effectiveGap*density-2*density).coerceAtLeast(0f))
         val cy=height/2f
-        val baseline=cy-(paint.ascent()+paint.descent())/2
+        val baseline=cy-(digits.top+digits.bottom)/2f
         paint.style=Paint.Style.FILL
         paint.clearShadowLayer()
         if(appearance.background>0) {
             val inset=minOf(2*density,effectiveGap*density/2)
             paint.color=Color.argb(appearance.background*255/100,0,0,0)
-            canvas.drawRoundRect(margin-inset,baseline+paint.ascent(),margin+paint.measureText(current)+inset,baseline+paint.descent(),2*density,2*density,paint)
-            canvas.drawRoundRect(width-margin-paint.measureText(total)-inset,baseline+paint.ascent(),width-margin+inset,baseline+paint.descent(),2*density,2*density,paint)
+            canvas.drawRoundRect(margin-inset,baseline+digits.top,margin+paint.measureText(current)+inset,baseline+digits.bottom,2*density,2*density,paint)
+            canvas.drawRoundRect(width-margin-paint.measureText(total)-inset,baseline+digits.top,width-margin+inset,baseline+digits.bottom,2*density,2*density,paint)
         }
         val rgb=when(appearance.color) { 1->Color.BLACK;2->0xffcccccc.toInt();3->0xffffe2a1.toInt();else->Color.WHITE }
-        paint.setShadowLayer(density,0f,density,if(appearance.color==1)Color.WHITE else Color.BLACK)
+        paint.setShadowLayer(.5f*density,0f,.25f*density,if(appearance.color==1)Color.WHITE else Color.BLACK)
         paint.color=(rgb and 0x00ffffff) or ((appearance.opacity*255/100) shl 24)
         paint.textAlign=Paint.Align.LEFT
         canvas.drawText(current,margin,baseline,paint)
         paint.textAlign=Paint.Align.RIGHT
         canvas.drawText(total,width-margin,baseline,paint)
         paint.clearShadowLayer()
-        paint.strokeWidth=minOf(appearance.thickness*density,height.toFloat())
+        paint.strokeWidth=visual.strokePx
         paint.color=0x66ffffff
         canvas.drawLine(trackLeft,cy,trackRight,cy,paint)
         val x=trackLeft+(trackRight-trackLeft)*f
         paint.color=Color.WHITE
         if(x>trackLeft)canvas.drawLine(trackLeft,cy,x,cy,paint)
-        canvas.drawCircle(x,cy,minOf(appearance.thumb*density/2f,height/2f),paint)
+        canvas.drawCircle(x,cy,visual.thumbPx/2f,paint)
     }
     private fun hit(x:Float,y:Float)=trackRight>trackLeft &&
         x>=trackLeft-touchPadding && x<=trackRight+touchPadding && y>=0 && y<=height

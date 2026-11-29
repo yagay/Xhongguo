@@ -4,6 +4,17 @@ package com.yagay.xhongguo.hooks
 internal object TimelineBandGeometry {
     data class Band(val left:Int,val top:Int,val right:Int,val bottom:Int)
     data class InlineLayout(val lineLeft:Int,val lineRight:Int)
+    // Both supported native hosts accept at least 8dp. Use that common floor,
+    // not a per-page available-height scale (which changes when switching pages).
+    const val COMMON_SAFE_HEIGHT_DP=8f
+    data class VisualSize(val fontPx:Float,val strokePx:Float,val thumbPx:Float)
+    fun sharedVisualSize(density:Float,requestedFontPx:Float,digitHeightPx:Float,
+                         strokeDp:Int,thumbDp:Int):VisualSize {
+        val budget=(COMMON_SAFE_HEIGHT_DP-1f)*density
+        val font=if(digitHeightPx>budget && digitHeightPx>0f)
+            requestedFontPx*budget/digitHeightPx else requestedFontPx
+        return VisualSize(font,minOf(strokeDp*density,budget),minOf(thumbDp*density,budget))
+    }
     fun inlineBand(videoLeft:Int,videoRight:Int,videoBottom:Int,
                    hostLeft:Int,hostTop:Int,hostRight:Int,hostBottom:Int,density:Float):Band? {
         val safe=resolve(videoLeft,videoRight,videoBottom,hostLeft,hostTop,hostRight,hostBottom,density) ?: return null
@@ -16,7 +27,7 @@ internal object TimelineBandGeometry {
     fun fitNativeRow(left:Int,top:Int,right:Int,bottom:Int,maxHeightDp:Int,density:Float):Band? {
         if(!density.isFinite() || density<=0f || maxHeightDp<=0 || right<=left || bottom<=top)return null
         val h=minOf(bottom-top,(maxHeightDp*density).toInt())
-        if(h<density*8f)return null
+        if(h<density*COMMON_SAFE_HEIGHT_DP)return null
         return Band(left,bottom-h,right,bottom)
     }
     fun inlineLayout(left:Int,right:Int,labelWidth:Float,density:Float,gapDp:Float=8f):InlineLayout? {

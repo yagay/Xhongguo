@@ -237,7 +237,7 @@ internal object PlayerTimelineOverlay {
         val original=p.host.native.alpha
         val row=NativeTimelineRow(a,config.appearance) { f->seek(engine,s,f) }
         if(!row.fits(p.row.width(),p.row.height(),s.duration)) {
-            report("原生进度区域不足以容纳时间 row=${p.row}");return
+            report("原生进度区域不足以容纳统一尺寸 row=${p.row} "+row.visualSummary());return
         }
         row.update(s)
         val created=Binding(root,p,row,engine,s.generation,s.videoId,original)
@@ -250,7 +250,7 @@ internal object PlayerTimelineOverlay {
             p.host.native.alpha=0f
             row.bringToFront()
             LogUtil.incr("timelineInlineAttached")
-            report("统一时间行已挂载 page=${NativeBusinessResolver.page(a,engine)} row=${p.row} native=${p.host.native.javaClass.name} nativeHeightDp=${p.row.height()/root.resources.displayMetrics.density} movedViews=0")
+            report("统一时间行已挂载 page=${NativeBusinessResolver.page(a,engine)} row=${p.row} native=${p.host.native.javaClass.name} nativeHeightDp=${p.row.height()/root.resources.displayMetrics.density} movedViews=0 "+row.visualSummary())
         } catch(t:Throwable) { binding=null;created.dispose();throw t }
     }
     private fun refresh() {
