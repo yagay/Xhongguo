@@ -4,7 +4,7 @@ import android.view.MotionEvent
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-/** CN 7.4.2.32 DEX audit. Obfuscated owners are gated by version AND structural signatures. */
+/** Known candidates plus semantic owner shapes discovered from the current DEX. */
 internal object NativeDoubleTapContract {
     data class Entry(val className: String, val ownerField: String = "", val ownerType: String = "",
         val parentType: String = "")

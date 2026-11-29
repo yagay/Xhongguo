@@ -81,8 +81,8 @@ internal object InAppPlaybackContinuity {
     fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                            publish: (Any,String,Activity?) -> Unit) {
         if(pkg!=TargetNames.CN_PACKAGE)return
-        val modern=version=="7.4.7.67"
-        if(!modern && version!=NativeHookContract.APK_VERSION)return
+        val modern=NativeRuntimeProfile.modern(loader)
+        if(!modern && !NativeRuntimeProfile.reference(loader))return
         try {
             fun load(s: String) = Class.forName(s,false,loader)
             fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
@@ -738,7 +738,7 @@ internal object InAppPlaybackContinuity {
         // The 74767 APK directly writes wrapper.U and holder.i in Z(boolean);
         // F() is a field read, unlike the lazy getTTVideoEngine(). Only lease
         // this flag after validating the known implementation and signatures.
-        val surfaceContract=if(version=="7.4.7.67" && c.wrapper.name=="sc5.y") runCatching {
+        val surfaceContract=if(NativeRuntimeProfile.modern(loader) && c.wrapper.name=="sc5.y") runCatching {
             val bool=Boolean::class.javaPrimitiveType!!
             val read=c.wrapper.getDeclaredMethod("F").apply { require(returnType==c.engine.type);isAccessible=true }
             val set=c.wrapper.getDeclaredMethod("Z",bool).apply { require(returnType==Void.TYPE);isAccessible=true }
@@ -772,7 +772,7 @@ internal object InAppPlaybackContinuity {
         log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound surfaceLease="+(contract!=null))
         // The named fragment is stable across versions. Obfuscated callbacks
         // below are used only for the APK whose actual DEX calls were audited.
-        if(version!="7.4.7.67")return
+        if(!NativeRuntimeProfile.modern(loader))return
         val feed=Class.forName("com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl",false,loader)
         val series=Class.forName(NativeHookContract.FRAGMENT,false,loader)
         fun visibility(type:Class<*>,name:String,route:String,opening:Boolean,drawer:Boolean=false) {
@@ -852,8 +852,8 @@ internal object InAppPlaybackContinuity {
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                 front: () -> Activity?) {
         if (pkg != TargetNames.CN_PACKAGE) return
-        if(version!=NativeHookContract.APK_VERSION) {
-            if(version=="7.4.7.67")safely("modern-main-drawer-install") {
+        if(!NativeRuntimeProfile.reference(loader)) {
+            if(NativeRuntimeProfile.modern(loader))safely("modern-main-drawer-install") {
                 installModernMainDrawer(module,loader,audit)
             }
             safely("dynamic-continuity-install") { installDynamicPause(module,loader,audit,version) }

@@ -94,9 +94,8 @@ internal object NativeMineMenu {
         drawerBound = false
         shortcutsBound = false
         if(pkg!=TargetNames.CN_PACKAGE)return
-        val reference=version=="7.4.2.32" && code==74232L
-        // Sidebar controller and model.n field roles verified in both 73532
-        // and 74232. The independent shortcut presentation remains versioned.
+        // Sidebar and shortcut presentation are independent structural contracts.
+        // The shortcut installer validates the complete capture and model shape.
         fun load(name: String) = Class.forName(name, false, loader)
         try {
             val controller = load("com.dragon.read.kmp.mine.sidebar.MineSidebarController")
@@ -152,7 +151,7 @@ internal object NativeMineMenu {
             }
             if(drawerBound)LogUtil.info("我的页面精简: 原生右侧菜单动态合同已注册 "+method.toGenericString())
         } catch (e: Throwable) { LogUtil.warn("我的页面精简: 原生右侧菜单绑定失败 " + e.javaClass.simpleName) }
-        if(reference)shortcutsBound=MineShortcutCleaner.install(module,loader,audit,{shortcuts},::discoverShortcuts)
-        else LogUtil.info("我的快捷入口: 未验证当前 Compose 展示合同，保留界面兜底")
+        shortcutsBound=MineShortcutCleaner.install(module,loader,audit,{shortcuts},::discoverShortcuts)
+        if(!shortcutsBound)LogUtil.info("我的快捷入口: 未匹配当前 Compose 展示合同，保留界面兜底")
     }
 }

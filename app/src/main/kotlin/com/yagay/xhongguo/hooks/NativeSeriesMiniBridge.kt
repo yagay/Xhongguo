@@ -272,9 +272,9 @@ internal object NativeSeriesMiniBridge {
                 publish: (Any,String,Activity?) -> Unit) {
         publisher = publish
         if (pkg != TargetNames.CN_PACKAGE) return
-        val modern=version=="7.4.7.67"
-        if(!modern && version!=NativeHookContract.APK_VERSION) {
-            log("未验证的全集音频交接版本 $version；保留通用页面播放保护")
+        val modern=NativeRuntimeProfile.modern(loader)
+        if(!modern && !NativeRuntimeProfile.reference(loader)) {
+            log("全集音频交接合同未识别 version=$version；保留通用页面播放保护")
             return
         }
         try {

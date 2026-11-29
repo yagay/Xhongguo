@@ -22,9 +22,10 @@ internal object DanmakuMenuCleaner {
     }
     @Volatile private var bound=false
     fun installed()=bound
-    private val reference=DexSignatureIndex.Popup("lt2.a","P","B","bu2.c0","bu2.e0")
+    // The shared DEX discovery worker installs only the unique popup
+    // with the expected action-state/provider bytecode evidence.
     fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit) {
-        if(pkg==TargetNames.CN_PACKAGE && version=="7.4.2.32")installResolved(module,loader,reference,audit)
+        if(pkg==TargetNames.CN_PACKAGE)LogUtil.info("弹幕菜单: 等待当前 APK 的 DEX 合同识别")
     }
     private data class Contract(val show:java.lang.reflect.Method,val alternate:java.lang.reflect.Method,val provider:Class<*>,val action:Class<*>)
     private fun resolve(loader:ClassLoader,popup:DexSignatureIndex.Popup):Contract?=runCatching {

@@ -67,7 +67,7 @@ internal object SameProductHotspots {
         }
     }
     fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit) {
-        if(pkg!=TargetNames.CN_PACKAGE || version!="7.4.7.67")return
+        if(pkg!=TargetNames.CN_PACKAGE)return
         runCatching {
             fun load(name:String)=Class.forName(name,false,loader)
             val observer=load(HEADER+"EcomAiSeedEntranceController\$subscribeState\$1\$a")

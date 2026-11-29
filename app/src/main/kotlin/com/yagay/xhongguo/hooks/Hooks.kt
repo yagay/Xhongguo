@@ -4058,7 +4058,7 @@ object Hooks {
         preferredRoot: View? = null, dismissMenu: () -> Unit = {},
     ) {
         if (!isInLongPressMenuWindow()) return
-        val audited = gPkg == TargetNames.CN_PACKAGE && gTargetVersionName == NativeHookContract.APK_VERSION
+        val audited = gPkg == TargetNames.CN_PACKAGE && VideoMenuCleaner.nativeCaptureInstalled()
         // On the audited build never scan arbitrary activity windows or create overlays.
         // Only an actual Dialog/PopupWindow root can provide a legacy vertical menu.
         if (audited && preferredRoot == null) return
@@ -4354,7 +4354,7 @@ object Hooks {
             MediaMetadataRepository.install(module,classLoader,detected.first,bindingAudit)
             // Read-only evidence for future host migration. Do not add a
             // second observer to the already verified 74232 transaction.
-            if(detected.first!=NativeHookContract.APK_VERSION)NativeHostContractResolver.installObserver(module,classLoader,bindingAudit)
+            if(!NativeRuntimeProfile.reference(classLoader))NativeHostContractResolver.installObserver(module,classLoader,bindingAudit)
         }
         InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
@@ -4613,11 +4613,9 @@ object Hooks {
         // Consume the native double-tap callbacks before they dispatch a like,
         // animation or alternative double-tap action. No comment dependency,
         // global GestureDetector hook or time-window suppression of manual likes.
-        val doubleTapCandidates=when {
-            pkg==TargetNames.CN_PACKAGE && detected.first==NativeHookContract.APK_VERSION->NativeDoubleTapContract.latest
-            pkg==TargetNames.CN_PACKAGE && detected.first=="7.3.5.32"->NativeDoubleTapContract.older
-            else->gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
-        }
+        val doubleTapCandidates=if(pkg==TargetNames.CN_PACKAGE)
+            NativeDoubleTapContract.latest+NativeDoubleTapContract.older
+        else gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
         val installedDoubleTaps=mutableSetOf<java.lang.reflect.Method>()
         fun installDoubleTap(method:java.lang.reflect.Method):Boolean {
             if(method in installedDoubleTaps)return true
@@ -4633,12 +4631,17 @@ object Hooks {
             if(ok)installedDoubleTaps.add(method)
             return ok
         }
-        for(entry in doubleTapCandidates.distinctBy { it.className })
-            NativeDoubleTapContract.resolve(classLoader,entry)?.let(::installDoubleTap)
+        for(entry in doubleTapCandidates.distinctBy { it.className }) {
+            val method=if(pkg==TargetNames.CN_PACKAGE)
+                NativeDoubleTapContract.resolveDiscovered(classLoader,entry.className)
+            else NativeDoubleTapContract.resolve(classLoader,entry)
+            method?.let(::installDoubleTap)
+        }
         doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
         LogUtil.info("视频双击 Hook: "+installedDoubleTaps.size+"/"+doubleTapCandidates.size+" 已注册；实际拦截待验证")
-        if(pkg==TargetNames.CN_PACKAGE &&
-            (doubleTapCandidates.isEmpty() || installedDoubleTaps.size<doubleTapCandidates.size || !DanmakuMenuCleaner.installed())) {
+        // Always discover unknown gesture/popup owners from the actual APK;
+        // known class names are a fast path, not an exhaustive version map.
+        if(pkg==TargetNames.CN_PACKAGE) {
             DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,evidence->
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)

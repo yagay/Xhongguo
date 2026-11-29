@@ -56,12 +56,12 @@ internal object NativeVideoHostBridge {
     private fun log(s: String) = LogUtil.info("V3 统一视频宿主: $s")
     fun install(module: MainHook,loader: ClassLoader,pkg: String,version: String?,audit: HookBindingAudit) {
         if (pkg != TargetNames.CN_PACKAGE) return
-        if(version=="7.4.7.67") {
+        if(NativeRuntimeProfile.modern(loader)) {
             installModern(module,loader,audit)
             ExtraSurfaceMiniBackend.install(module,loader,audit)
             return
         }
-        if(version!=NativeHookContract.APK_VERSION)return
+        if(!NativeRuntimeProfile.reference(loader))return
         try {
             fun load(n:String) = Class.forName(n,false,loader)
             fun field(t:Class<*>,n:String,type:Class<*>) = t.getDeclaredField(n).apply {

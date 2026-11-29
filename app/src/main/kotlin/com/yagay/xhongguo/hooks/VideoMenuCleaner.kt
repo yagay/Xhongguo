@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object VideoMenuCleaner {
     @Volatile private var selected = emptySet<String>()
     @Volatile private var lastNativeEntryAt = 0L
+    @Volatile private var nativeCaptureBound=false
+    fun nativeCaptureInstalled()=nativeCaptureBound
     fun hasNativeEntrySince(gestureStart: Long): Boolean =
         gestureStart > 0L && lastNativeEntryAt >= gestureStart
     fun configure(ids: Set<String>) { selected = ids.toSet() }
@@ -30,8 +32,8 @@ internal object VideoMenuCleaner {
             val f1=contract.f1
             // Independently verify the native external action for each APK.
             val itemName=when {
-                version=="7.4.7.67" && model.name=="uh5.l" -> "uh5.d"
-                version==NativeHookContract.APK_VERSION && model.name=="ha5.l" -> "ha5.d"
+                model.name=="uh5.l" -> "uh5.d"
+                model.name=="ha5.l" -> "ha5.d"
                 else -> null
             }
             val item=itemName?.let { runCatching { load(it) }.getOrNull() }
@@ -118,6 +120,7 @@ internal object VideoMenuCleaner {
                 module.hook(ctor).setId("xh_video_menu_presentation").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
             }
+            nativeCaptureBound=captureInstalled
             if (captureInstalled) {
                 LogUtil.info("播放器菜单: 动态合同已注册 model="+model.name+"；设置入口="+(settings!=null))
                 // Read-only observation of the official row renderer. Never alter its arguments.

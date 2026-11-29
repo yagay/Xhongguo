@@ -56,7 +56,7 @@ internal object MediaMetadataRepository {
             val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
             val model=Class.forName(NativeMetadataAccess.VIDEO,false,loader)
             val wrapper=NativeHostContractResolver.resolve(loader)?.wrapper
-                ?: if(version==NativeHookContract.APK_VERSION)Class.forName("l65.x",false,loader) else return
+                ?: if(NativeRuntimeProfile.reference(loader))ReferenceHostContract.resolve(loader).wrapper else return
             val ef=ContractResolver.typedField(wrapper,engine) ?: return
             val mf=ContractResolver.typedField(wrapper,model) ?: return
             val render=wrapper.getDeclaredMethod("onRenderStart",engine).apply {
@@ -102,7 +102,7 @@ internal object MediaMetadataRepository {
             }
             // 74767 J(SaasVideoData) is the DEX-verified bindVideoData setter.
             // Invalidate stale media before a reused decoder renders another VID.
-            if(version=="7.4.7.67" && wrapper.name=="sc5.y") {
+            if(NativeRuntimeProfile.modern(loader) && wrapper.name=="sc5.y") {
                 val bind=wrapper.getDeclaredMethod("J",model).apply {
                     require(returnType==Void.TYPE && !Modifier.isStatic(modifiers));isAccessible=true
                 }

@@ -111,7 +111,7 @@ internal object PageMiniPresentation {
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
     fun install(loader: ClassLoader,pkg: String,version: String?) {
         if(pkg!=TargetNames.CN_PACKAGE)return
-        if(version=="7.4.7.67") {
+        if(NativeRuntimeProfile.modern(loader)) {
             runCatching {
                 val d=NativeHostContractResolver.resolve(loader) ?: error("host")
                 require(d.wrapper.name=="sc5.y")
@@ -129,7 +129,7 @@ internal object PageMiniPresentation {
             }.onFailure { LogUtil.error("74767 页面小窗合同不可用",it) }
             return
         }
-        if(version!=NativeHookContract.APK_VERSION)return
+        if(!NativeRuntimeProfile.reference(loader))return
         try {
             fun load(name: String) = Class.forName(name,false,loader)
             val core=ReferenceHostContract.resolve(loader)
