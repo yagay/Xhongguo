@@ -9,6 +9,9 @@ import com.yagay.xhongguo.VideoMenuPolicy
 /** Presentation only: keys, defaults and host behaviors remain in SettingsSchema/Catalog. */
 internal object SettingsGroups {
     data class Group(val id: String, val title: String, val items: List<SettingsSchema.Item>)
+    val sections=listOf("播放体验" to listOf(SettingsCatalog.Page.BACKGROUND,SettingsCatalog.Page.AUDIO,SettingsCatalog.Page.PLAYER),
+        "界面与内容" to listOf(SettingsCatalog.Page.DISPLAY,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS),
+        "模块管理" to listOf(SettingsCatalog.Page.MODULE,SettingsCatalog.Page.ADVANCED,SettingsCatalog.Page.TOOLS))
     val scopes = PlayerControlPolicy.Scope.entries
     fun scope(item: SettingsSchema.Item): PlayerControlPolicy.Scope? =
         PlayerControlPolicy.options.firstOrNull { it.key == item.key }?.scope

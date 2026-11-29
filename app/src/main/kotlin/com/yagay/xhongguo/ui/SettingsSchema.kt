@@ -10,7 +10,7 @@ import com.yagay.xhongguo.TimelinePreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_PARAMETER }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_PARAMETER }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         val page get() = SettingsCatalog.page(key)
@@ -65,7 +65,8 @@ internal object SettingsSchema {
         Item(AdCleanupPolicy.MASTER, "广告清理总开关", "统一管理已适配广告；关闭后保留各分类选择，建议重启红果", "广告清理"),
         Item("ui_theme", "主题", "浅色、深色、纯黑或跟随系统", "外观", Kind.THEME),
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),
-        Item("ui_color", "主题颜色", "控制台金色或系统取色", "外观", Kind.COLOR),
+        Item("ui_color", "主题颜色", "预设配色、系统取色或自定义颜色", "外观", Kind.COLOR),
+        Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
         Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
         Item("oled_protect", "OLED 亮度保护", "实验性亮度拦截", "实验", note = "最新 APK 待适配"),
@@ -120,6 +121,8 @@ internal object SettingsSchema {
         Kind.SPEED -> mapOf(item.key to 1f)
         Kind.DELAY -> mapOf(item.key to 1000)
         Kind.TIMELINE_PARAMETER -> mapOf(item.key to TimelinePreferences.spec(item.key).default)
+        Kind.COLOR -> mapOf(item.key to UiPalette.DEFAULT)
+        Kind.CUSTOM_COLOR -> mapOf(item.key to UiPalette.DEFAULT_RGB)
         Kind.LIMITS -> limitKeys.associateWith { 99999 }
         else -> mapOf(item.key to 0)
     }

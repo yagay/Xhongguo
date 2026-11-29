@@ -48,14 +48,16 @@ object ModuleSettingsStore {
             "ui_theme" -> value in 0..3
             "mini_window_ratio" -> value in 0..2
             in TimelinePreferences.keys -> TimelinePreferences.valid(key,value)
-            "ui_density", "ui_color" -> value in 0..1
+            "ui_density" -> value in 0..1
+            "ui_color" -> value in 0..7
+            "ui_custom_rgb" -> value in 0..0xFFFFFF
             else -> value in 1..999_999_999
         }
 
     val FLOATS = setOf("default_speed_value")
     val INTS = setOf(
         "download_limit_one_day_episode", "download_limit_one_day_series",
-        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color", "mini_window_ratio"
+        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "mini_window_ratio"
     ) + TimelinePreferences.keys
 
     fun prefs(ctx: Context): SharedPreferences =

@@ -7,7 +7,7 @@ internal object FeatureAvailabilityPolicy {
         UNSUPPORTED("不支持"), UNKNOWN("尚未检测"), LOCAL("模块自身功能")
     }
     data class Evidence(val state: State, val reason: String)
-    val local = setOf("master_on", "ui_theme", "ui_density", "ui_color",
+    val local = setOf("master_on", "ui_theme", "ui_density", "ui_color", "ui_custom_rgb",
         "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon", PlayerControlPolicy.MASTER)
     val retired = SettingsConsolidation.retired
     val experimental = setOf("oled_protect", "in_app_mini_player")

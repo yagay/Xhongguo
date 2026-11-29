@@ -9,13 +9,10 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
     private val t get() = theme
     private val ctx get() = t.context
     fun heading(text: String) { hostContainer.addView(t.sectionTitle(text)) }
-    fun card(): LinearLayout = t.column().apply {
-        background = t.card(); clipToOutline = true
-        hostContainer.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(8) })
-    }
+    fun card():LinearLayout=UiComponents(t).card(hostContainer)
     fun hero(): LinearLayout = t.column().apply {
         background = t.hero()
-        setPadding(t.dp(18), t.dp(18), t.dp(18), t.dp(18))
+        setPadding(t.dp(12), t.dp(12), t.dp(12), t.dp(12))
         hostContainer.addView(this, LinearLayout.LayoutParams(-1, -2))
     }
     fun clientHeader(group: LinearLayout, name: String, status: String, tint: Int) {
@@ -33,19 +30,19 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
         group.addView(View(ctx).apply { setBackgroundColor(t.outline) },
             LinearLayout.LayoutParams(-1, t.dp(1)).apply { marginStart = t.dp(14); marginEnd = t.dp(14) })
     }
-    fun line(group: LinearLayout, name: String, desc: String, icon: String, action: (() -> Unit)? = null) {
+    fun line(group: LinearLayout, name: String, desc: String, icon: String, danger:Boolean=false, action: (() -> Unit)? = null) {
         divider(group)
         val row = t.row().apply {
-            minimumHeight = t.dp(if (t.compact) 58 else 70)
+            minimumHeight = t.dp(t.settingsHeight)
             setPadding(t.dp(14), t.dp(10), t.dp(14), t.dp(10))
-            val symbol = UiIcon(ctx, icon, t.accent).apply { background = t.shape(t.accentSoft, 12) }
-            addView(symbol, LinearLayout.LayoutParams(t.dp(40), t.dp(40)).apply { marginEnd = t.dp(12) })
+            val symbol = UiIcon(ctx,icon,if(danger)t.danger else t.secondary)
+            addView(symbol,LinearLayout.LayoutParams(t.dp(28),t.dp(28)).apply { marginEnd=t.dp(8) })
             val labels = t.column()
-            labels.addView(t.label(name, 16, t.text, true))
+            labels.addView(t.label(name,if(t.compact)14 else 15,if(danger)t.danger else t.text,true))
             if (desc.isNotBlank()) labels.addView(t.label(desc, 12, t.secondary).apply { setPadding(0, t.dp(3), 0, 0) })
             addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             if (action != null) {
-                addView(t.label("›", 24, t.secondary).apply { setPadding(t.dp(8), 0, 0, 0) })
+                addView(UiComponents(t).arrow(),LinearLayout.LayoutParams(t.dp(22),t.dp(22)))
                 background = t.clickBackground(); isFocusable = true; setOnClickListener { action() }
             }
         }
@@ -56,6 +53,15 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
         row.addView(t.button(left, primary, leftAction), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = t.dp(5) })
         row.addView(t.button(right, false, rightAction), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = t.dp(5) })
         hostContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(10) })
+    }
+    fun note(value:String) { hostContainer.addView(t.label(value,12,t.secondary).apply { setPadding(t.dp(4),0,t.dp(4),t.dp(8)) }) }
+    fun quiet(value:String,icon:String,action:()->Unit) { hostContainer.addView(t.quietAction(value,icon,action)) }
+    fun quickActions(actions:List<Triple<String,String,()->Unit>>) {
+        for(pair in actions.chunked(2)) {
+            val row=t.row()
+            pair.forEachIndexed { i,(title,icon,action)-> row.addView(t.outlinedAction(title,icon,false,action),LinearLayout.LayoutParams(0,-2,1f).apply { if(i==0)marginEnd=t.dp(t.cardGap) }) }
+            hostContainer.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=t.dp(t.cardGap) })
+        }
     }
     fun counts(group: LinearLayout, counts: Map<State, Int>) {
         // Two columns keep four states readable even with increased font size.
@@ -69,7 +75,7 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
                     else -> "待检测" to t.secondary
                 }
                 val tile = t.column().apply {
-                    background = t.card(14, t.inset)
+                    background = t.shape(t.inset,t.controlRadius)
                     setPadding(t.dp(12), t.dp(10), t.dp(12), t.dp(10))
                     addView(t.label((counts[state] ?: 0).toString(), 23, color, true))
                     addView(t.label(label, 12, t.secondary))
@@ -87,7 +93,7 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
         divider(group)
         val observed = desc.startsWith("已观察")
         val row = t.row().apply {
-            minimumHeight = t.dp(if (t.compact) 52 else 60)
+            minimumHeight = t.dp(t.settingsHeight)
             setPadding(t.dp(14), t.dp(9), t.dp(14), t.dp(9))
             addView(View(ctx).apply { background = t.shape(if (observed) t.success else t.secondary, 50) },
                 LinearLayout.LayoutParams(t.dp(8), t.dp(8)).apply { marginEnd = t.dp(10) })

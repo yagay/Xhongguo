@@ -13,6 +13,8 @@ import com.yagay.xhongguo.hooks.TargetNames
 import com.yagay.xhongguo.ui.SettingsSurface
 import com.yagay.xhongguo.ui.UiTheme
 import com.yagay.xhongguo.ui.DashboardCards
+import com.yagay.xhongguo.ui.UiComponents
+import com.yagay.xhongguo.ui.showStyled
 import android.content.res.ColorStateList
 import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
@@ -114,16 +116,8 @@ open class MainActivity : Activity() {
                     if (tab != FEATURES) showTab(tab)
                 }
             }
-        }, { finish() }, true, { showTab(TOOLS) }, factory = { context ->
-            val palette = theme()
-            MaterialSwitch(context).apply {
-                thumbTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(palette.onAccent, palette.secondary))
-                trackTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(palette.accent, palette.muted))
-            }
+        }, { finish() }, true, { showTab(TOOLS) }, onNavigationChanged={ root ->
+            if(tab==FEATURES)navigation.visibility=if(root)View.VISIBLE else View.GONE
         })
         savedInstanceState?.getString("page")?.let {
             runCatching { SettingsCatalog.Page.valueOf(it) }.getOrNull()?.let { page -> settings.open(page) }
@@ -172,6 +166,7 @@ open class MainActivity : Activity() {
         val colors = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(t.accent, t.secondary))
+        navigation.visibility=if(tab==FEATURES && ::settings.isInitialized && !settings.isRoot)View.GONE else View.VISIBLE
         navigation.backgroundTintList = ColorStateList.valueOf(t.surface)
         navigation.itemIconTintList = colors
         navigation.itemTextColor = colors
@@ -199,16 +194,12 @@ open class MainActivity : Activity() {
             body.addView(settings.view, FrameLayout.LayoutParams(-1, -1))
         } else {
             val page = t.column()
-            val toolbar = t.row().apply {
-                minimumHeight = t.dp(58); setPadding(t.dp(18), 0, t.dp(10), 0)
-                addView(t.label(when (tab) { HOME -> "Xhongguo"; STATUS -> "运行状态"; else -> "模块工具" }, 23, t.text, true),
-                    LinearLayout.LayoutParams(0, -2, 1f))
-                if (tab == HOME || tab == STATUS) addView(t.action("刷新") { showTab(tab) })
-            }
+            val toolbar=UiComponents(t).toolbar(when(tab){ HOME->"Xhongguo";STATUS->"运行状态";else->"模块工具" },
+                action=if(tab==HOME || tab==STATUS)t.action("刷新"){showTab(tab)} else null)
             page.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
             val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
             currentScroll = scroll
-            val col = t.column().apply { setPadding(t.dp(16), t.dp(4), t.dp(16), t.dp(24)) }
+            val col = t.column().apply { setPadding(t.dp(t.pagePadding), t.dp(4), t.dp(t.pagePadding), t.dp(20)) }
             scroll.addView(col, android.view.ViewGroup.LayoutParams(-1, -2))
             page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             body.addView(page, FrameLayout.LayoutParams(-1, -1))
@@ -238,9 +229,9 @@ open class MainActivity : Activity() {
             setImageResource(R.mipmap.ic_launcher)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Xhongguo"
-        }, LinearLayout.LayoutParams(t.dp(60), t.dp(60)).apply { marginEnd = t.dp(14) })
+        }, LinearLayout.LayoutParams(t.dp(48), t.dp(48)).apply { marginEnd = t.dp(14) })
         val identity = t.column()
-        identity.addView(t.label("Xhongguo", 25, t.text, true))
+        identity.addView(t.label("X红果", 20, t.text, true))
         identity.addView(t.label("模块 " + BuildConfig.VERSION_NAME, 12, t.secondary))
         top.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
         hero.addView(top, LinearLayout.LayoutParams(-1, -2))
@@ -250,8 +241,7 @@ open class MainActivity : Activity() {
             addView(t.pill(if (observed) "收到 Hook 证据" else "Hook 待验证", if (observed) t.success else t.warning),
                 LinearLayout.LayoutParams(-2, -2).apply { marginStart = t.dp(8) })
         })
-        hero.addView(t.label("模块控制台", 23, t.text, true).apply { setPadding(0, t.dp(18), 0, 0) })
-        hero.addView(t.label("管理功能、版本适配与运行证据", 14, t.secondary).apply { setPadding(0, t.dp(5), 0, 0) })
+
         c.heading("运行概况")
         val overview = c.card()
         c.clientHeader(overview, "红果短剧", if (installed.isNotEmpty()) "已安装" else "未安装", if (installed.isNotEmpty()) t.success else t.secondary)
@@ -259,15 +249,16 @@ open class MainActivity : Activity() {
         c.line(overview, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, "status")
         c.line(overview, "查看运行状态", "Hook 与功能可用性检测", "status") { showTab(STATUS) }
         c.heading("快捷操作")
-        c.line(c.card(), "检查更新", "Test 通道 · GitHub Actions", "refresh") { UpdateChecker.openUrl(this, UpdateChecker.TEST_BUILDS_URL) }
-        c.buttons("打开红果", { chooseTarget { launch(it) } },
-            "重新启动红果", { stopTarget(true) }, false)
+        c.quickActions(listOf(Triple("打开红果","play",{chooseTarget { launch(it) }}),
+            Triple("重新启动红果","refresh",{stopTarget(true)}),Triple("功能设置","tune",{openFeatures()}),
+            Triple("导出日志","file",{ModuleDiagnostics.chooseDestination(this)})))
+        c.line(c.card(),"检查更新","Test 通道 · GitHub Actions","refresh"){UpdateChecker.openUrl(this,UpdateChecker.TEST_BUILDS_URL)}
     }
     private fun clientSummary(c: DashboardCards, parent: LinearLayout, name: String, pkg: String) {
         val t = c.theme
         val pi = packageInfo(pkg)
         val block = t.column().apply {
-            background = t.card(16, t.inset)
+            background = t.shape(t.inset,t.controlRadius)
             setPadding(t.dp(12), t.dp(12), t.dp(12), t.dp(12))
         }
         parent.addView(block, LinearLayout.LayoutParams(-1, -2).apply {
@@ -288,9 +279,7 @@ open class MainActivity : Activity() {
     }
     private fun renderStatus(c: DashboardCards) {
         val t = c.theme
-        val hero = c.hero()
-        hero.addView(t.label("运行状态与版本验证", 23, t.text, true))
-        hero.addView(t.label("展示当前安装版本的最近运行证据；不代表进程此刻仍在线。", 13, t.secondary).apply { setPadding(0, t.dp(6), 0, 0) })
+        c.note("展示最近运行证据，不代表进程此刻仍在线。")
         c.heading("设备与模块")
         val device = c.card()
         c.line(device, "Root 权限", rootStatus, "status") { checkRoot() }
@@ -313,7 +302,7 @@ open class MainActivity : Activity() {
                     "${titles[key] ?: key}：${value.state.title}\n${value.reason}"
                 }
                 AlertDialog.Builder(theme().dialogContext()).setTitle("$name 功能检测")
-                    .setMessage(details.ifBlank { "尚无检测结果" }).setPositiveButton("关闭", null).show()
+                    .setMessage(details.ifBlank { "尚无检测结果" }).setPositiveButton("关闭", null).showStyled(theme())
             }
             val recent = c.card()
             for ((label, key) in listOf("LSPosed Hook 初始化" to "hook_init", "设置同步" to "settings_sync",
@@ -327,23 +316,21 @@ open class MainActivity : Activity() {
     }
     private fun renderTools(c: DashboardCards) {
         val t = c.theme
-        c.hero().apply {
-            addView(t.label("维护与配置", 23, t.text, true))
-            addView(t.label("管理客户端、备份设置和排查问题", 13, t.secondary).apply { setPadding(0, t.dp(6), 0, 0) })
-        }
-        c.heading("红果控制")
-        val g = c.card()
-        c.line(g, "强制停止红果", if (stopResult.isBlank()) "停止进程，不清除账号或缓存" else stopResult, "status") { stopTarget(false) }
+
         c.heading("诊断与配置")
         val d = c.card()
         c.line(d, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }
         c.line(d, "备份设置", "导出 JSON", "file") { SettingsBackup.choose(this, false) }
         c.line(d, "恢复设置", "导入前预览差异", "refresh") { SettingsBackup.choose(this, true) }
-        c.line(d, "恢复默认设置", "不清除红果账号或缓存", "tune") { settings.confirmReset() }
+
         c.heading("版本与关于")
         val u = c.card()
         c.line(u, "Xhongguo 项目", BuildConfig.VERSION_NAME, "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
         c.line(u, "开源许可证", "保留原项目许可及版权", "file") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
+        c.heading("高级操作")
+        val advanced=c.card()
+        c.line(advanced,"强制停止红果",if(stopResult.isBlank())"停止进程，不清除账号或缓存" else stopResult,"status",danger=true){stopTarget(false)}
+        c.quiet("恢复默认设置","refresh"){settings.confirmReset()}
     }
     private fun targets() = VerifiedVersionDisplay.clients
     private fun packageInfo(pkg: String): PackageInfo? = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()

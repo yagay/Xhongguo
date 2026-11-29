@@ -31,11 +31,24 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     val success = if (dark) 0xff9ad7b4.toInt() else 0xff23734b.toInt()
     val warning = if (dark) 0xffebc17e.toInt() else 0xff885813.toInt()
     val danger = if (dark) 0xfff3aaa5.toInt() else 0xffa62f29.toInt()
-    val accent = if (prefs?.getInt("ui_color", 0) == 1 && Build.VERSION.SDK_INT >= 31)
-        runCatching {
-            context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_700)
-        }.getOrDefault(brand()) else brand()
-    val onAccent = if (dark) Color.BLACK else Color.WHITE
+    val paletteId=UiPalette.choice(prefs?.getInt("ui_color",UiPalette.DEFAULT) ?: UiPalette.DEFAULT).id
+    val customRgb=prefs?.getInt("ui_custom_rgb",UiPalette.DEFAULT_RGB) ?: UiPalette.DEFAULT_RGB
+    private val chosen=UiPalette.choice(paletteId)
+    private val rawAccent=when {
+        paletteId==UiPalette.CUSTOM -> customRgb
+        paletteId==1 && Build.VERSION.SDK_INT>=31 -> runCatching {
+            context.getColor(if(dark)android.R.color.system_accent1_200 else android.R.color.system_accent1_700)
+        }.getOrDefault(if(dark)chosen.dark else chosen.light)
+        else -> if(dark)chosen.dark else chosen.light
+    }
+    val accent=0xFF000000.toInt() or UiPalette.readable(rawAccent,dark)
+    val onAccent=0xFF000000.toInt() or UiPalette.foreground(accent)
+    val pagePadding=if(compact)12 else 16
+    val cardGap=if(compact)6 else 8
+    val cardRadius=if(compact)12 else 16
+    val controlRadius=if(compact)8 else 10
+    val settingsHeight=if(compact)48 else 60
+    val groupHeight=if(compact)48 else 52
     val accentSoft = blend(surface, accent, if (dark) .16f else .10f)
     val controlOutline = blend(surface, secondary, if (dark) .35f else .26f)
     val accentOutline = blend(surface, accent, if (dark) .58f else .42f)
@@ -44,26 +57,21 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
         (Color.red(a) * (1-f) + Color.red(b) * f).toInt(),
         (Color.green(a) * (1-f) + Color.green(b) * f).toInt(),
         (Color.blue(a) * (1-f) + Color.blue(b) * f).toInt())
-    fun card(radius: Int = 22, color: Int = surface) = shape(color, radius).apply { setStroke(dp(1), outline) }
-    fun hero() = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-        intArrayOf(blend(surface, accent, if (dark) .11f else .08f), surface, blend(surface, accent, .035f))).apply {
-        cornerRadius = dp(24).toFloat(); setStroke(dp(1), outline)
-    }
+    fun card(radius: Int = cardRadius, color: Int = surface) = shape(color, radius).apply { setStroke(dp(1), outline) }
+    fun hero() = card(cardRadius,surface)
     fun pill(value: String, tint: Int = secondary): TextView = label(value, 12, tint, true).apply {
         background = shape(blend(surface, tint, .13f), 50).apply { setStroke(dp(1), blend(surface, tint, .24f)) }
         setPadding(dp(10), dp(5), dp(10), dp(5)); gravity = Gravity.CENTER
     }
     fun sectionTitle(value: String): LinearLayout = row().apply {
-        setPadding(dp(2), dp(if (compact) 14 else 22), dp(2), dp(9))
-        addView(View(context).apply { background = shape(accent, 5) }, LinearLayout.LayoutParams(dp(4), dp(16)).apply { marginEnd = dp(8) })
+        setPadding(dp(4), dp(if (compact) 10 else 14), dp(4), dp(6))
         addView(label(value, 14, secondary, true), LinearLayout.LayoutParams(0, -2, 1f))
     }
     fun button(value: String, primary: Boolean = false, onClick: () -> Unit): TextView =
         label(value, 14, if (primary) onAccent else text, true).apply {
-            gravity = Gravity.CENTER; minimumHeight = dp(52)
+            gravity = Gravity.CENTER; minimumHeight = dp(48)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = if (primary) clickBackground(accent, 16) else
-                RippleDrawable(ColorStateList.valueOf(if (dark) 0x24ffffff else 0x16000000), card(16), shape(Color.WHITE, 16))
+            background = if (primary) clickBackground(accent, controlRadius) else outlinedClick(surface,accentOutline,controlRadius)
             isFocusable = true; setOnClickListener { onClick() }
         }
     fun dp(value: Int) = (context.resources.displayMetrics.density * value + .5f).toInt()
@@ -80,7 +88,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     fun categoryBackground(expanded:Boolean)=outlinedClick(
         if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,12)
     fun groupBackground(expanded:Boolean)=outlinedClick(
-        if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,10)
+        if(expanded)accentSoft else inset,if(expanded)accentOutline else outline,controlRadius)
     fun counter(expanded:Boolean=false)=label("",12,if(expanded)accent else secondary,true).apply {
         background=shape(if(expanded)blend(surface,accent,.20f) else muted,7)
         gravity=Gravity.CENTER;setPadding(dp(7),dp(4),dp(7),dp(4))
@@ -89,7 +97,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     fun segment(value:String,selected:Boolean,onClick:()->Unit)=label(value,14,
         if(selected)onAccent else text,true).apply {
         gravity=Gravity.CENTER; minimumHeight=dp(48);isFocusable=true;isSelected=selected
-        background=if(selected)outlinedClick(accent,accent,9) else outlinedClick(muted,controlOutline,9)
+        background=if(selected)clickBackground(accent,controlRadius) else clickBackground(muted,controlRadius)
         setPadding(dp(8),dp(4),dp(8),dp(4));setOnClickListener { onClick() }
     }
     fun valueBackground(active:Boolean=false,available:Boolean=true)=outlinedClick(
@@ -98,7 +106,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     fun outlinedAction(value:String,icon:String?=null,stacked:Boolean=false,onClick:()->Unit):LinearLayout {
         val button=LinearLayout(context).apply {
             orientation=if(stacked)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity=Gravity.CENTER;minimumHeight=dp(if(stacked && !compact)56 else 48)
+            gravity=Gravity.CENTER;minimumHeight=dp(48)
             background=outlinedClick(surface,accentOutline,10)
             setPadding(dp(6),dp(4),dp(6),dp(4));isFocusable=true
             contentDescription=value;setOnClickListener { onClick() }
@@ -142,7 +150,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     fun action(value: String, onClick: () -> Unit): TextView = label(value, 14, accent, true).apply {
         gravity = Gravity.CENTER; minimumHeight = dp(48); minimumWidth = dp(48)
         setPadding(dp(12), 0, dp(12), 0)
-        background = outlinedClick(surface,controlOutline,9); isFocusable = true; setOnClickListener { onClick() }
+        background = outlinedClick(surface,controlOutline,controlRadius); isFocusable = true; setOnClickListener { onClick() }
     }
     fun window(window: Window) {
         window.statusBarColor = page; window.navigationBarColor = page

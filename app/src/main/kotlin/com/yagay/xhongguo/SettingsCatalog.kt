@@ -26,7 +26,7 @@ internal object SettingsCatalog {
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
         "system_media_playback" -> Page.BACKGROUND
-        "ui_theme", "ui_density", "ui_color", "notification_menu", "video_longpress_settings",
+        "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "notification_menu", "video_longpress_settings",
         "auto_hide_unsupported", "show_unsupported", "show_experimental" -> Page.MODULE
         "oled_protect", "official_playback_probe" -> Page.ADVANCED
         "in_app_continuous_playback", "in_app_mini_player", "app_playback_mode", "mini_window_ratio" -> Page.BACKGROUND
