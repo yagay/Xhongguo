@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.os.SystemClock
