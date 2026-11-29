@@ -330,7 +330,9 @@ internal object PageMiniPresentation {
     }
     fun onResumed(a: Activity) {
         val l = lease ?: return
-        if(a===l.owner && (l.display!==a || failedOwner.get()===a))hide("original-owner-resumed")
+        if(a===l.owner && (l.display!==a || failedOwner.get()===a) &&
+            PlayerVisibilityController.resolve(l.owner,a,l.engine)==PlayerVisibilityPolicy.State.NORMAL)
+            hide("original-owner-resumed")
     }
     fun onDestroyed(a: Activity) {
         if (pendingOwner.get() === a) invalidatePending()

@@ -106,7 +106,10 @@ internal object InAppAudioBar {
     }
     fun onPageResumed(a:Activity) {
         val p=page ?: pending ?: return
-        if(p.owner.get()===a && p.reason.startsWith("activity:")) clearPage("owner-resumed")
+        val engine=p.engine.get()
+        if(p.owner.get()===a && engine!=null &&
+            PlayerVisibilityController.resolve(a,a,engine)==PlayerVisibilityPolicy.State.NORMAL)
+            clearPage("owner-resumed")
     }
     fun requestPage(owner:Activity,engine:Any,reason:String) {
         if(!enabled || (NativePlaybackSession.engine()!==engine) ||

@@ -404,11 +404,11 @@ internal object InAppPlaybackContinuity {
     fun beforeTab(a: Activity, tab: String) {
         if (!enabled) return
         if (tab == "首页") {
-            PlayerVisibilityController.feedSelected(a,true)
-            PageMiniPresentation.hide("home-tab")
-            InAppAudioBar.clearPage("home-tab")
+            PlayerVisibilityController.feedNavigation(a)
             clearDrawer()
-            clear("home-tab")
+            // Native selection/visible-host evidence, not touch alone,
+            // returns page-owned video. Manager takeover remains explicit.
+            held?.let { observePresentation(it) }
             NativeSeriesMiniBridge.onExplicitHome(a)
         }
         else {
@@ -476,8 +476,7 @@ internal object InAppPlaybackContinuity {
         InAppAudioBar.onPageResumed(a)
         PlayerVisibilityController.wake()
         val h = held ?: return
-        if (a === h.owner && h.reason.startsWith("activity:")) clear("owner-resumed")
-        else if (a !== h.owner && playerPage(a)) clear("another-player-page")
+        if (a !== h.owner && playerPage(a)) clear("another-player-page")
         else observePresentation(h)
     }
     fun onDestroyed(a: Activity?) {
@@ -826,12 +825,19 @@ internal object InAppPlaybackContinuity {
         // is independent of the inner episode pager/fragment visibility.
         runCatching {
             val pager=Class.forName("yy4.c1",false,loader)
+            val controller=Class.forName("yy4.b1",false,loader)
+            val parent=pager.getDeclaredField("a").apply { require(type==controller);isAccessible=true }
             val method=pager.getDeclaredMethod("onPageSelected",Integer.TYPE).apply { require(returnType==Void.TYPE) }
             audit.attempt("visibility-outer-series-selected",method.toGenericString()) {
                 module.hook(method).setId("xh_visibility_outer_series_selected")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                         val result=chain.proceed()
-                        if(onMain())PlayerVisibilityController.wake()
+                        if(onMain())safely("outer-page-selected") {
+                            val actual=NativeMetadataAccess.call(parent.get(chain.thisObject),"getActivity") as? Activity
+                            if(actual!=null && PageMiniPresentation.selectedPage(actual)=="page_series_detail")
+                                begin(actual,"continuity-series-selected")
+                            PlayerVisibilityController.wake()
+                        }
                         result
                     })
             }

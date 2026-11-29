@@ -103,9 +103,13 @@ internal object PlayerVisibilityController {
         val hasPresentation=PageMiniPresentation.hasLivePresentation(owner) || InAppAudioBar.hasPage(owner)
         // Normal is authoritative immediately on an actual selected series
         // page. Other visibility changes get two samples to avoid animations.
-        val normalSeries=state==PlayerVisibilityPolicy.State.NORMAL && target===owner &&
+        val normalSeries=hasPresentation && state==PlayerVisibilityPolicy.State.NORMAL && target===owner &&
             PageMiniPresentation.selectedPage(owner)=="page_series"
-        if(state!=PlayerVisibilityPolicy.State.UNKNOWN && (w.stable>=2 || normalSeries) &&
+        // Before the first mount, leave a bounded observation window for
+        // an actual navigation to settle. A delayed detail selection must
+        // not be lost because the source page was still visible at 120ms.
+        val normalSettled=state!=PlayerVisibilityPolicy.State.NORMAL || hasPresentation || w.idle>=5
+        if(state!=PlayerVisibilityPolicy.State.UNKNOWN && normalSettled && (w.stable>=2 || normalSeries) &&
             state!=w.delivered) {
             w.delivered=state
             LogUtil.info("统一播放器可见性: "+state+" generation="+w.generation+
