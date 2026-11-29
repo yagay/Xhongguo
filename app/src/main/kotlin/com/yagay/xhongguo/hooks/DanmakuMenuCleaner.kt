@@ -2,7 +2,6 @@ package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.FeatureTrace.Stage
-import android.content.SharedPreferences
 import com.yagay.xhongguo.DanmakuMenuPolicy
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
@@ -17,7 +16,7 @@ import java.lang.reflect.Modifier
 internal object DanmakuMenuCleaner {
     private data class Config(val disable:Boolean=false,val hidden:Set<String> = emptySet())
     @Volatile private var config=Config()
-    fun configure(prefs:SharedPreferences,master:Boolean) {
+    fun configure(prefs:RuntimeSettingsValues,master:Boolean) {
         config=if(master)Config(prefs.getBoolean(DanmakuMenuPolicy.DISABLE,false),DanmakuMenuPolicy.hidden { prefs.getBoolean(it,false) }) else Config()
     }
     @Volatile private var bound=false

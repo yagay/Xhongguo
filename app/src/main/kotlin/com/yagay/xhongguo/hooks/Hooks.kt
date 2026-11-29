@@ -33,12 +33,8 @@ import io.github.libxposed.api.XposedInterface.Hooker
 
 object Hooks {
 
-    private var gPrefs: SharedPreferences? = null
-    @Volatile private var gSettingsObserver: android.database.ContentObserver? = null
-    @Volatile private var settingsMirrorReady=false
-    private var settingsSyncPending=false
-    private var settingsSyncRunning=false
-    private val settingsSyncTask=Runnable { syncSettingsOnWorker() }
+    private val settingsMirror by lazy { HostSettingsMirror(mainHandler,::applyMirroredSettings) }
+    private val gPrefs:SharedPreferences? get()=settingsMirror.preferences
 
     @Volatile private var runtimeSettings=RuntimeFeatureSettings.read(emptyMap<String,Any>())
     private val gMasterOn get()=runtimeSettings.master
@@ -209,22 +205,7 @@ object Hooks {
     private fun initPrefs(ctx: Context,mirror:Boolean=true) {
         DexContractDiscovery.attach(ctx)
         reportHookStatus(ctx)
-        if (gPrefs == null) {
-            gPrefs = ctx.getSharedPreferences("lspilot_kejiyu", Context.MODE_PRIVATE)
-        }
-        val prefs = gPrefs ?: return
-        if (ctx.packageName == TargetNames.CN_PACKAGE ||
-            ctx.packageName == TargetNames.OVERSEA_PACKAGE) {
-            // First read stays synchronous for startup correctness. Once an
-            // observer is installed, later Activity callbacks use the mirrored
-            // preferences rather than repeatedly querying Binder/disk.
-            ensureSettingsObserver(ctx)
-            if(mirror && (!settingsMirrorReady || gSettingsObserver==null)) {
-                ModuleSettingsStore.importIfEmpty(ctx,prefs.all)
-                settingsMirrorReady=ModuleSettingsStore.pullIntoTarget(ctx,prefs)
-                if(settingsMirrorReady)com.yagay.xhongguo.RuntimeStatus.report(ctx,"settings_sync")
-            }
-        }
+        val prefs=settingsMirror.attach(ctx,mirror)
 
         // onPackageReady may happen before ActivityThread.currentApplication
         // exists. Activity.onCreate/onResume always call initPrefs once a real
@@ -239,7 +220,7 @@ object Hooks {
         val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed
         runtimeSettings=RuntimeFeatureSettings.read(snapshot.values)
         val configured=RuntimeSettingsDelta.configure(changed,full)
-        RuntimeSettingsEngine.configure(ctx,prefs,runtimeSettings,configured,full)
+        RuntimeSettingsEngine.configure(ctx,RuntimeSettingsValues(snapshot.values),runtimeSettings,configured,full)
 
         // The generic View/Window and Android navigation hooks have no
         // dependence on old obfuscated IDs. Only unsafe hardcoded navigation
@@ -250,43 +231,6 @@ object Hooks {
         if(reconciledSettings==null)reconciledSettings=snapshot.values
     }
 
-    private fun ensureSettingsObserver(ctx:Context) {
-        if(gSettingsObserver!=null)return
-        val observer=object:android.database.ContentObserver(mainHandler) {
-            override fun onChange(selfChange:Boolean) {
-                settingsSyncPending=true
-                mainHandler.removeCallbacks(settingsSyncTask)
-                mainHandler.postDelayed(settingsSyncTask,60L)
-            }
-        }
-        try {
-            ctx.contentResolver.registerContentObserver(ModuleSettingsStore.URI,false,observer)
-            gSettingsObserver=observer
-        } catch(e:Throwable) {
-            LogUtil.warn("无法监听模块设置更新: "+e.message)
-        }
-    }
-    private fun syncSettingsOnWorker() {
-        if(settingsSyncRunning || !settingsSyncPending)return
-        val context=appCtx ?: return
-        val prefs=gPrefs ?: return
-        settingsSyncPending=false
-        settingsSyncRunning=true
-        com.yagay.xhongguo.SettingsWriteDispatcher.submit({
-            ModuleSettingsStore.pullIntoTarget(context,prefs)
-        }) { ok ->
-            settingsSyncRunning=false
-            settingsMirrorReady=ok
-            if(ok) {
-                try { applyMirroredSettings(context) }
-                catch(e:Throwable) { LogUtil.warn("模块配置同步失败: "+e.message) }
-            } else LogUtil.warn("模块配置同步未成功，下次初始化重试")
-            if(settingsSyncPending) {
-                mainHandler.removeCallbacks(settingsSyncTask)
-                mainHandler.post(settingsSyncTask)
-            }
-        }
-    }
     private fun applyMirroredSettings(context:Context) {
         com.yagay.xhongguo.RuntimeStatus.report(context,"settings_sync")
         val before=reconciledSettings

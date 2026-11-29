@@ -3,7 +3,6 @@ package com.yagay.xhongguo.hooks
 import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
-import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -37,7 +36,7 @@ internal object SeriesEpisodeLabel {
     }
     private val task=Runnable { FeatureFaultGuard.run("series-episode-label") { scan(owner.get()) } }
     fun active()=enabled
-    fun configure(prefs:SharedPreferences) {
+    fun configure(prefs:RuntimeSettingsValues) {
         val next=prefs.getBoolean("master_on",false)&&prefs.getBoolean("series_current_episode_label",false)
         if(next==enabled)return
         enabled=next

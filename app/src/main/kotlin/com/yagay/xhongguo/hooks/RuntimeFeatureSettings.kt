@@ -30,8 +30,9 @@ internal data class RuntimeFeatureSettings(
 ) {
     companion object {
         fun read(values:Map<String,*>):RuntimeFeatureSettings {
-            fun b(key:String,default:Boolean=false)=values[key] as? Boolean ?: default
-            fun i(key:String)=values[key] as? Int ?: 99999
+            val prefs=RuntimeSettingsValues(values)
+            fun b(key:String,default:Boolean=false)=prefs.getBoolean(key,default)
+            fun i(key:String)=prefs.getInt(key,99999)
             return RuntimeFeatureSettings(
                 master=b("master_on",false),
                 status=b("status_bar",false),
@@ -52,7 +53,7 @@ internal data class RuntimeFeatureSettings(
                 notification=b("notification_menu",false),
                 downloadUnlimited=b("download_limit_unlimit",false),
                 shoppingMall=com.yagay.xhongguo.SettingsConsolidation.mallDisabled { b(it,com.yagay.xhongguo.ModuleSettingsStore.defaultBoolean(it)) },
-                speed=PlayerSpeedController.normalize(values["default_speed_value"] as? Float ?: 1f),
+                speed=PlayerSpeedController.normalize(prefs.getFloat("default_speed_value",1f)),
                 doubleTap=b("double_tap_comment"),oled=b("oled_protect"),
                 dailyEpisode=i("download_limit_one_day_episode"),
                 dailySeries=i("download_limit_one_day_series"),

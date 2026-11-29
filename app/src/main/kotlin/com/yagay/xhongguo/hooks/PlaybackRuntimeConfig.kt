@@ -1,7 +1,6 @@
 package com.yagay.xhongguo.hooks
 
 import android.content.Context
-import android.content.SharedPreferences
 import com.yagay.xhongguo.ModuleSettingsStore
 
 /** One immutable configuration snapshot for the two V3 display modes. */
@@ -16,7 +15,7 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
         @Volatile private var desired=PlaybackRuntimeConfig(false,Mode.OFF,false)
         private var applied:PlaybackRuntimeConfig?=null
         fun current()=desired
-        fun read(prefs:SharedPreferences):PlaybackRuntimeConfig {
+        fun read(prefs:RuntimeSettingsValues):PlaybackRuntimeConfig {
             fun b(key:String)=prefs.getBoolean(key,ModuleSettingsStore.defaultBoolean(key))
             val mode=Mode.entries[com.yagay.xhongguo.AppPlaybackModePolicy.read(
                 b("in_app_continuous_playback"),b("in_app_audio_bar"),b("in_app_mini_player"))]

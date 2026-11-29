@@ -1,17 +1,16 @@
 package com.yagay.xhongguo.hooks
 
 import android.content.Context
-import android.content.SharedPreferences
 import com.yagay.xhongguo.ModuleSettingsStore
 
 /** One subscription dispatcher for settings-driven native effects. */
 internal object RuntimeSettingsEngine {
-    fun configure(ctx:Context,prefs:SharedPreferences,settings:RuntimeFeatureSettings,
+    fun configure(ctx:Context,prefs:RuntimeSettingsValues,settings:RuntimeFeatureSettings,
                   configured:Set<RuntimeSettingsDelta.Feature>,full:Boolean) {
         fun affected(feature:RuntimeSettingsDelta.Feature)=feature in configured
         if(affected(RuntimeSettingsDelta.Feature.CONTROLS)) {
-            val selection=com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
-                .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet()
+            val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
+                .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet() else emptySet()
             SameProductHotspots.configure(settings.master,selection)
             PlayerControlCleaner.configure(selection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())
         }
@@ -47,7 +46,7 @@ internal object RuntimeSettingsEngine {
 
     }
 
-    private fun configureAudioFocus(ctx:Context,p:android.content.SharedPreferences,master:Boolean) {
+    private fun configureAudioFocus(ctx:Context,p:RuntimeSettingsValues,master:Boolean) {
         AudioFocusCoordinator.configure(ctx, master,
             p.getBoolean("audio_focus_pause", ModuleSettingsStore.defaultBoolean("audio_focus_pause")),
             p.getBoolean("audio_call_pause", ModuleSettingsStore.defaultBoolean("audio_call_pause")),
@@ -56,7 +55,7 @@ internal object RuntimeSettingsEngine {
             p.getBoolean("audio_focus_pause_duck", ModuleSettingsStore.defaultBoolean("audio_focus_pause_duck")),
             p.getBoolean("audio_external_pause", ModuleSettingsStore.defaultBoolean("audio_external_pause")),
             p.getBoolean("audio_external_auto_resume", ModuleSettingsStore.defaultBoolean("audio_external_auto_resume")),
-            ModuleSettingsStore.externalResumeDelay(p))
+            p.getInt(ModuleSettingsStore.EXTERNAL_RESUME_DELAY,1000).coerceIn(1000,10000))
     }
 
 }

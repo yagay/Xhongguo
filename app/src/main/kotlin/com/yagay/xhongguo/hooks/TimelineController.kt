@@ -1,7 +1,6 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
-import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.ColorFilter
@@ -86,7 +85,7 @@ internal object TimelineController {
         }
     }
     fun active()=config.enabled
-    fun configure(prefs:SharedPreferences) {
+    fun configure(prefs:RuntimeSettingsValues) {
         val selected=PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
         fun hidden(scope:PlayerControlPolicy.Scope)=prefs.getBoolean("progress_off",false) ||
             selected.any { it.scope==scope && it.item==PlayerControlPolicy.Item.PROGRESS }
