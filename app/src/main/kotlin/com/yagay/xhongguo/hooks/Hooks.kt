@@ -4553,8 +4553,9 @@ object Hooks {
         doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
         LogUtil.info("视频双击 Hook: "+installedDoubleTaps.size+"/"+doubleTapCandidates.size+" 已注册；实际拦截待验证")
         if(pkg==TargetNames.CN_PACKAGE &&
-            (doubleTapCandidates.isEmpty() || installedDoubleTaps.size<doubleTapCandidates.size)) {
-            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,evidence->
+            (doubleTapCandidates.isEmpty() || installedDoubleTaps.size<doubleTapCandidates.size || !DanmakuMenuCleaner.installed())) {
+            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,evidence->
+                if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
                 gDisableDoubleTapOn=doubleTapBindingReady && (gPrefs?.getBoolean("double_tap_comment",false)==true)

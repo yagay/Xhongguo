@@ -14,13 +14,14 @@ import java.util.zip.ZipFile
  * and re-validate every cached candidate against the loaded class loader.
  * No native dependency and no global gesture hook. */
 internal object DexGestureDiscovery {
-    private const val CACHE_SCHEMA="gesture-v1"
+    private const val CACHE_SCHEMA="shared-gesture-popup-v2"
     private const val MAX_TOTAL=384L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
-    private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,String)->Unit)
+    private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,DexSignatureIndex.Popup?,String)->Unit)
+    private data class Result(val methods:List<Method>,val popup:DexSignatureIndex.Popup?,val evidence:String)
     private var job:Job?=null
     private var started=false
-    @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,String)->Unit) {
+    @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,DexSignatureIndex.Popup?,String)->Unit) {
         if(job==null)job=Job(pkg,loader,complete)
     }
     fun attach(context:Context) {
@@ -32,13 +33,14 @@ internal object DexGestureDiscovery {
         }
         Thread({
             val result=runCatching { resolve(app,selected.loader) }
-            val methods=result.getOrNull()?.first.orEmpty()
-            val evidence=result.getOrNull()?.second ?: "DEX discovery failed: "+result.exceptionOrNull()?.javaClass?.simpleName
+            val methods=result.getOrNull()?.methods.orEmpty()
+            val popup=result.getOrNull()?.popup
+            val evidence=result.getOrNull()?.evidence ?: "DEX discovery failed: "+result.exceptionOrNull()?.javaClass?.simpleName
             LogUtil.info("通用视频手势: "+evidence+" candidates="+methods.map { it.declaringClass.name })
-            Handler(Looper.getMainLooper()).post { selected.complete(app,methods,evidence) }
+            Handler(Looper.getMainLooper()).post { selected.complete(app,methods,popup,evidence) }
         },"xh-dex-gesture").apply { isDaemon=true;start() }
     }
-    private fun resolve(ctx:Context,loader:ClassLoader):Pair<List<Method>,String> {
+    private fun resolve(ctx:Context,loader:ClassLoader):Result {
         val info=ctx.applicationInfo
         val files=(listOf(info.sourceDir)+info.splitSourceDirs.orEmpty()).distinct().sorted()
         val entries=ArrayList<Triple<String,String,Long>>()
@@ -62,10 +64,13 @@ internal object DexGestureDiscovery {
         if(prefs.getString("fingerprint",null)==id) {
             val cached=prefs.getStringSet("owners",emptySet()).orEmpty()
             val verified=validate(cached)
-            if(verified.size==cached.size)return verified to "DEX inventory cache hit; reflection revalidated"
+            val encoded=prefs.getString("popup",null)
+            val popup=encoded?.let(DexSignatureIndex.Popup::decode)?.takeIf { DanmakuMenuCleaner.validate(loader,it) }
+            if(verified.size==cached.size && (encoded==null || popup!=null))return Result(verified,popup,"DEX inventory cache hit; reflection revalidated")
         }
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
         val owners=linkedSetOf<String>()
+        val popups=linkedSetOf<DexSignatureIndex.Popup>()
         for((path,name,size) in entries)ZipFile(File(path)).use { zip->
             val entry=zip.getEntry(name) ?: error("DEX changed")
             require(entry.size==size)
@@ -78,10 +83,13 @@ internal object DexGestureDiscovery {
             for(shape in DexSignatureIndex.search(data,"onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"))) {
                 if(NativeDoubleTapContract.matchesShape(shape,base))owners.add(shape.name)
             }
-            require(owners.size<=24)
+            // Both queries share the exact same decompressed DEX buffer.
+            popups.addAll(DexSignatureIndex.popup(data))
+            require(owners.size<=24 && popups.size<=8)
         }
         val verified=validate(owners)
-        prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).apply()
-        return verified to "DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size
+        val popup=popups.singleOrNull()?.takeIf { DanmakuMenuCleaner.validate(loader,it) }
+        prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).apply()
+        return Result(verified,popup,"DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size+" popup="+(popup!=null))
     }
 }

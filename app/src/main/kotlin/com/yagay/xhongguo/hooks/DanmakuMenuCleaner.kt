@@ -18,18 +18,31 @@ internal object DanmakuMenuCleaner {
     fun configure(prefs:SharedPreferences,master:Boolean) {
         config=if(master)Config(prefs.getBoolean(DanmakuMenuPolicy.DISABLE,false),DanmakuMenuPolicy.hidden { prefs.getBoolean(it,false) }) else Config()
     }
+    @Volatile private var bound=false
+    fun installed()=bound
+    private val reference=DexSignatureIndex.Popup("lt2.a","P","B","bu2.c0","bu2.e0")
     fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit) {
-        if(pkg!=TargetNames.CN_PACKAGE || version!="7.4.2.32")return
-        try {
+        if(pkg==TargetNames.CN_PACKAGE && version=="7.4.2.32")installResolved(module,loader,reference,audit)
+    }
+    private data class Contract(val show:java.lang.reflect.Method,val alternate:java.lang.reflect.Method,val provider:Class<*>,val action:Class<*>)
+    private fun resolve(loader:ClassLoader,popup:DexSignatureIndex.Popup):Contract?=runCatching {
             fun load(name:String)=Class.forName(name,false,loader)
-            val owner=load("lt2.a")
-            val clicked=load("bu2.c0")
-            val provider=load("bu2.e0")
+            val owner=load(popup.owner)
+            val clicked=load(popup.clicked)
+            val provider=load(popup.provider)
             val action=load("com.dragon.community.kmp_video_danmaku.core.DanmakuActionId")
             require(action.isEnum)
-            val show=owner.getDeclaredMethod("P",clicked,List::class.java)
-            val alternate=owner.getDeclaredMethod("B",clicked)
-            require(show.returnType==Void.TYPE && alternate.returnType==Void.TYPE && !Modifier.isStatic(show.modifiers) && !Modifier.isStatic(alternate.modifiers))
+            val show=owner.getDeclaredMethod(popup.show,clicked,List::class.java)
+            val alternate=owner.getDeclaredMethod(popup.alternate,clicked)
+            require(HookBindingAudit.instanceVoid(show,clicked.name,List::class.java.name) && HookBindingAudit.instanceVoid(alternate,clicked.name) && provider.isInterface)
+            Contract(show,alternate,provider,action)
+    }.getOrNull()
+    fun validate(loader:ClassLoader,popup:DexSignatureIndex.Popup)=resolve(loader,popup)!=null
+    fun installResolved(module:MainHook,loader:ClassLoader,popup:DexSignatureIndex.Popup,audit:HookBindingAudit) {
+        if(bound)return
+        val c=resolve(loader,popup) ?: return
+        val (show,alternate,provider,action)=c
+        try {
             // Discover the action enum on the actual provider object, not a
             // fixed list of concrete obfuscated implementation names.
             fun actionId(item:Any?):String? {
@@ -37,11 +50,11 @@ internal object DanmakuMenuCleaner {
                 return (ContractResolver.typedField(item.javaClass,action)?.get(item) as? Enum<*>)?.name
             }
             val logged=mutableSetOf<String>()
-            audit.attempt("danmaku-click-menu",show.toGenericString()) {
+            val primary=audit.attempt("danmaku-click-menu",show.toGenericString()) {
                 module.hook(show).setId("xh_danmaku_click_menu").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
                     val c=config
                     if(c.disable) {
-                        if(synchronized(logged){logged.add("disabled")})LogUtil.info("弹幕点击菜单: 已拦截原生动作菜单 P")
+                        if(synchronized(logged){logged.add("disabled")})LogUtil.info("弹幕点击菜单: 已拦截原生动作菜单 "+show.name)
                         return@Hooker null
                     }
                     if(c.hidden.isEmpty())return@Hooker chain.proceed()
@@ -59,12 +72,13 @@ internal object DanmakuMenuCleaner {
                     chain.proceed(args)
                 })
             }
-            audit.attempt("danmaku-click-menu-alternate",alternate.toGenericString()) {
+            val secondary=audit.attempt("danmaku-click-menu-alternate",alternate.toGenericString()) {
                 module.hook(alternate).setId("xh_danmaku_click_menu_alternate").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
                     if(config.disable) null else chain.proceed()
                 })
             }
-            LogUtil.info("弹幕菜单: 已绑定原生菜单路由，动作提供者按实际枚举类型动态解析")
+            bound=primary && secondary
+            LogUtil.info("弹幕菜单: 原生菜单动态合同 primary=$primary alternate=$secondary owner="+popup.owner)
         }catch(e:Throwable){LogUtil.error("弹幕菜单合同未匹配，保留官方行为",e)}
     }
 }

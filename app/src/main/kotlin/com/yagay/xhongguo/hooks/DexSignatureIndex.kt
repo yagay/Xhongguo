@@ -4,6 +4,16 @@ package com.yagay.xhongguo.hooks
  * execute instructions, or enumerate ART internals. Standard DEX only. */
 internal object DexSignatureIndex {
     data class Shape(val name:String,val parent:String,val fields:List<String>)
+    data class Popup(val owner:String,val show:String,val alternate:String,val clicked:String,val provider:String) {
+        fun encode()=listOf(owner,show,alternate,clicked,provider).joinToString("|")
+        companion object {
+            fun decode(value:String):Popup? {
+                val p=value.split('|')
+                if(p.size!=5 || p.any { it.isBlank() || it.length>512 })return null
+                return Popup(p[0],p[1],p[2],p[3],p[4])
+            }
+        }
+    }
     private class Reader(private val bytes:ByteArray) {
         private fun u8(o:Int):Int=bytes[o].toInt() and 255
         private fun u16(o:Int):Int=u8(o) or (u8(o+1) shl 8)
@@ -55,6 +65,119 @@ internal object DexSignatureIndex {
             return ascii(u32(typeOff+4*i))
         }
         private fun javaName(desc:String)=desc.removePrefix("L").removeSuffix(";").replace('/','.')
+        private fun proto(index:Int):Pair<String,List<String>> {
+            require(index in 0 until protos)
+            val off=protoOff+12*index
+            val at=u32(off+8)
+            val args=if(at==0)emptyList() else {
+                range(at,1,4);val n=u32(at);require(n in 0..255)
+                range(at+4,n,2);List(n) { descriptor(u16(at+4+2*it)) }
+            }
+            return descriptor(u32(off+4)) to args
+        }
+        private data class Call(val owner:String,val name:String,val result:String,val args:List<String>)
+        private fun call(index:Int):Call {
+            require(index in 0 until methods)
+            val o=methodOff+index*8
+            val (ret,args)=proto(u16(o+2))
+            return Call(descriptor(u16(o)),ascii(u32(o+4)),ret,args)
+        }
+        private data class PopupHit(val method:Call,val states:Set<String>,val providers:Set<String>)
+        // DEX instruction boundaries matter: payload words are not opcodes.
+        private fun popupCode(code:Int,tag:Int,marker:Int):Pair<Set<String>,Set<String>>? {
+            range(code,1,16);val size=u32(code+12);require(size in 1..65536)
+            range(code+16,size,2)
+            val end=code+16+size*2;var at=code+16
+            var hasTag=false;var hasMarker=false
+            val states=linkedSetOf<String>();val providers=linkedSetOf<String>()
+            val core="Lcom/dragon/community/kmp_video_danmaku/core/"
+            val interaction="Lcom/dragon/community/kmp_video_danmaku/engine/interaction/"
+            while(at<end) {
+                val word=u16(at);val op=word and 255
+                val width=when {
+                    word==0x100->4+2*u16(at+2)
+                    word==0x200->2+4*u16(at+2)
+                    word==0x300->{val n=u16(at+2).toLong()*u32(at+4);require(n in 0..(2L*size));4+((n+1)/2).toInt()}
+                    op==0x18->5
+                    op in 0xfa..0xfb->4
+                    op in setOf(3,6,9,0x14,0x17,0x1b,0x24,0x25,0x26,0x2a,0x2b,0x2c,0xfc,0xfd) ||
+                        op in 0x6e..0x72 || op in 0x74..0x78->3
+                    op in setOf(2,5,8,0x13,0x15,0x16,0x19,0x1a,0x1c,0x1f,0x20,0x22,0x23,0x29,0xfe,0xff) ||
+                        op in 0x2d..0x3d || op in 0x44..0x6d || op in 0x90..0xaf || op in 0xd0..0xe2->2
+                    op in 0x3e..0x43 || op==0x73 || op in 0x79..0x7a || op in 0xe3..0xf9->return null
+                    else->1
+                }
+                require(width>0 && at.toLong()+width*2L<=end)
+                if(op==0x1a || op==0x1b) {
+                    val index=if(op==0x1a)u16(at+2) else u32(at+2)
+                    if(index==tag)hasTag=true
+                    if(index==marker)hasMarker=true
+                }
+                if(op in 0x6e..0x72 || op in 0x74..0x78) {
+                    val c=call(u16(at+2))
+                    if(c.owner.startsWith(interaction) && c.name=="<init>" && c.result=="V" &&
+                        c.args.size==4 && c.args[0].startsWith(core) &&
+                        c.args.drop(1)==listOf("Ljava/util/List;","I","Z"))states.add(c.owner)
+                    if(op in setOf(0x72,0x78) && c.owner.startsWith(core) && c.result=="Z" &&
+                        c.args.size==1 && c.args[0].startsWith(core))providers.add(c.owner)
+                }
+                at+=width*2
+            }
+            return if(hasTag && hasMarker && states.size==1) states to providers else null
+        }
+        fun popup():List<Popup> {
+            fun str(value:String)=(0 until strings).firstOrNull { equalString(it,value) }
+            val tag=str("ActionPanelBiz") ?: return emptyList()
+            val showMarker=str("show skipped, pause slot held by others") ?: return emptyList()
+            val hoverMarker=str("showHover, id=") ?: return emptyList()
+            val core="Lcom/dragon/community/kmp_video_danmaku/core/"
+            val matching=HashMap<Int,Int>()
+            for(i in 0 until protos) {
+                val (ret,args)=proto(i)
+                if(ret=="V" && args.firstOrNull()?.startsWith(core)==true) {
+                    if(args.size==2 && args[1]=="Ljava/util/List;")matching[i]=1
+                    else if(args.size==1)matching[i]=2
+                }
+            }
+            val candidates=HashMap<Int,Int>()
+            val owners=HashSet<Int>()
+            for(i in 0 until methods) {
+                val off=methodOff+i*8;val role=matching[u16(off+2)] ?: continue
+                candidates[i]=role;owners.add(u16(off))
+            }
+            val output=ArrayList<Popup>()
+            for(i in 0 until classes) {
+                val off=classOff+i*32;val owner=u32(off)
+                if(owner !in owners)continue
+                val data=u32(off+24);if(data==0)continue
+                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
+                require(counts.all { it in 0..65535 })
+                repeat(counts[0]+counts[1]) { leb(cursor);leb(cursor) }
+                val shows=ArrayList<PopupHit>();val hovers=ArrayList<PopupHit>()
+                for(k in 2..3) {
+                    var index=0
+                    repeat(counts[k]) {
+                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                        val role=candidates[index]
+                        if(role!=null && code>0 && access and (8 or 0x400 or 0x1000 or 0x40)==0) {
+                            val evidence=popupCode(code,tag,if(role==1)showMarker else hoverMarker)
+                            if(evidence!=null) {
+                                val hit=PopupHit(call(index),evidence.first,evidence.second)
+                                if(role==1)shows.add(hit) else hovers.add(hit)
+                            }
+                        }
+                    }
+                }
+                val show=shows.singleOrNull() ?: continue
+                val hover=hovers.singleOrNull() ?: continue
+                val provider=show.providers.singleOrNull() ?: continue
+                if(show.states!=hover.states || show.method.args[0]!=hover.method.args[0])continue
+                output.add(Popup(javaName(show.method.owner),show.method.name,hover.method.name,
+                    javaName(show.method.args[0]),javaName(provider)))
+                require(output.size<=8)
+            }
+            return output
+        }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {
             val name=(0 until strings).firstOrNull { equalString(it,method) } ?: return emptyList()
             val ret=(0 until types).firstOrNull { equalString(u32(typeOff+4*it),result) } ?: return emptyList()
@@ -117,6 +240,9 @@ internal object DexSignatureIndex {
             }
             return found
         }
+    }
+    fun popup(bytes:ByteArray):List<Popup> {
+        require(bytes.size in 112..(32*1024*1024));return Reader(bytes).popup()
     }
     fun search(bytes:ByteArray,method:String,result:String,params:List<String>,limit:Int=512):List<Shape> {
         require(bytes.size in 112..(32*1024*1024))
