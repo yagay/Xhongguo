@@ -58,11 +58,18 @@ internal object NativeBusinessResolver {
     }
     private fun read(field: Field, owner: Any): Any? =
         runCatching { field.isAccessible = true; field.get(owner) }.getOrNull()
+    private data class TypedFieldKey(val owner:Class<*>,val name:String)
+    private val typedFields=object:LinkedHashMap<TypedFieldKey,List<Field>>(64,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<TypedFieldKey,List<Field>>)=size>192
+    }
+    @Synchronized private fun typed(type:Class<*>,name:String):List<Field> =
+        typedFields.getOrPut(TypedFieldKey(type,name)) {
+            shape(type).fields.filter { NativeMetadataAccess.extendsType(it.type,name) }
+        }
     fun fieldsOf(owner: Any?, typeName: String): List<Any> {
         if (owner == null) return emptyList()
         val found = ArrayList<Any>()
-        for (f in shape(owner.javaClass).fields) {
-            if (!NativeMetadataAccess.extendsType(f.type, typeName)) continue
+        for (f in typed(owner.javaClass,typeName)) {
             val value = read(f, owner) ?: continue
             if (found.none { it === value }) found.add(value)
         }

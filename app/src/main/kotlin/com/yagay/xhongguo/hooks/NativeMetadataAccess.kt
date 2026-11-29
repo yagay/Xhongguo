@@ -30,9 +30,8 @@ internal object NativeMetadataAccess {
         if (input == null) return null
         if (extendsType(input.javaClass, VIDEO)) return input
         return try {
-            input.javaClass.methods.firstOrNull {
-                it.name == "getVideoData" && it.parameterCount == 0 &&
-                    extendsType(it.returnType, VIDEO)
+            NativeBusinessResolver.noArg(input.javaClass,"getVideoData") {
+                extendsType(it,VIDEO)
             }?.invoke(input)?.takeIf { extendsType(it.javaClass, VIDEO) }
         } catch (_: Throwable) { null }
     }

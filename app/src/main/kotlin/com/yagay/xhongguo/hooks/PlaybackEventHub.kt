@@ -24,8 +24,7 @@ internal object PlaybackEventHub {
         if(activity==null)return
         pendingOwner=java.lang.ref.WeakReference(activity)
         pendingGeneration=NativePlaybackSession.generation()
-        main.removeCallbacks(uiRefresh)
-        main.postDelayed(uiRefresh,maxOf(32L,UiWorkBudget.optionalDelay()))
+        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_LABEL,32L,uiRefresh)
     }
     fun publish(engine:Any,action:String,activity:Activity?) {
         PlaybackTimelineProvider.invalidate()
@@ -80,7 +79,7 @@ internal object PlaybackEventHub {
         FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
     }
     fun destroyed(a:Activity) {
-        if(pendingOwner.get()===a) { main.removeCallbacks(uiRefresh);pendingOwner.clear() }
+        if(pendingOwner.get()===a) { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_LABEL);pendingOwner.clear() }
         FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
         FeatureFaultGuard.run("series-episode-label-destroy") { SeriesEpisodeLabel.leave(a) }
         FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }

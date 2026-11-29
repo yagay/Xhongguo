@@ -94,6 +94,32 @@ internal object DexSignatureIndex {
             if(start.toLong()+value.length>=bytes.size)return false
             return value.indices.all { u8(start+it)==value[it].code } && u8(start+value.length)==0
         }
+        private val stringMatches=HashMap<String,Int?>()
+        private val typeMatches=HashMap<String,Int?>()
+        private fun findStrings(values:List<String>):List<Int> {
+            val missing=values.distinct().filterNot { stringMatches.containsKey(it) }.toMutableSet()
+            if(missing.isNotEmpty()) {
+                val byFirst=missing.groupBy { it.firstOrNull()?.code ?: 0 }
+                for(i in 0 until strings) {
+                    if(missing.isEmpty())break
+                    val first=u8(stringStart(i))
+                    for(value in byFirst[first].orEmpty()) {
+                        if(value in missing && equalString(i,value)) {
+                            stringMatches[value]=i
+                            missing.remove(value)
+                        }
+                    }
+                }
+                for(value in missing)stringMatches[value]=null
+            }
+            return values.mapNotNull { stringMatches[it] }
+        }
+        private fun findString(value:String):Int?=findStrings(listOf(value)).singleOrNull()
+        private fun findType(value:String):Int? {
+            if(typeMatches.containsKey(value))return typeMatches[value]
+            return (0 until types).firstOrNull { equalString(u32(typeOff+4*it),value) }
+                .also { typeMatches[value]=it }
+        }
         private fun ascii(i:Int):String {
             val start=stringStart(i)
             var end=start
@@ -173,10 +199,9 @@ internal object DexSignatureIndex {
             return if(hasTag && hasMarker && states.size==1) states to providers else null
         }
         fun popup():List<Popup> {
-            fun str(value:String)=(0 until strings).firstOrNull { equalString(it,value) }
-            val tag=str("ActionPanelBiz") ?: return emptyList()
-            val showMarker=str("show skipped, pause slot held by others") ?: return emptyList()
-            val hoverMarker=str("showHover, id=") ?: return emptyList()
+            val markers=findStrings(listOf("ActionPanelBiz","show skipped, pause slot held by others","showHover, id="))
+            if(markers.size!=3)return emptyList()
+            val (tag,showMarker,hoverMarker)=markers
             val core="Lcom/dragon/community/kmp_video_danmaku/core/"
             val matching=HashMap<Int,Int>()
             for(i in 0 until protos) {
@@ -262,7 +287,7 @@ internal object DexSignatureIndex {
             val wanted=listOf("Lcom/ss/ttvideoengine/model/VideoModel;","["+r,"Ljava/lang/String;","I")
             val protosMatching=(0 until protos).filter { i-> val p=proto(i);p.first==r && p.second==wanted }.toSet()
             if(protosMatching.isEmpty())return emptyList()
-            fun ids(values:List<String>)=values.mapNotNull { value->(0 until strings).firstOrNull { equalString(it,value) } }.toSet()
+            fun ids(values:List<String>)=findStrings(values).toSet()
             val play=ids(listOf("getAvailableResolution ret = ","getAvailableResolution, support is empty, return "))
             val preload=ids(listOf("getPreloadResolution 720P","getPreloadResolution default 720P","getPreloadResolution resolution:"))
             if(play.isEmpty() || preload.isEmpty())return emptyList()
@@ -342,13 +367,11 @@ internal object DexSignatureIndex {
             val model="Lcom/ss/ttvideoengine/model/VideoModel;"
             val res="Lcom/ss/ttvideoengine/Resolution;"
             val iface="Lcom/ss/ttvideoengine/model/IVideoModel;"
-            val engineType=(0 until types).firstOrNull { equalString(u32(typeOff+4*it),engine) } ?: return emptyList()
-            val speed=(0 until strings).firstOrNull { equalString(it,"setPlaySpeed") } ?: return emptyList()
-            val markers=listOf("configResolutionBeforePlay not needConfig, config:",
+            val engineType=findType(engine) ?: return emptyList()
+            val speed=findString("setPlaySpeed") ?: return emptyList()
+            val markers=findStrings(listOf("configResolutionBeforePlay not needConfig, config:",
                 "configResolutionBeforePlay old = ","******* configResolutionBeforePlay resolution = ",
-                "configResolutionBeforePlay resolution :").mapNotNull { s->
-                (0 until strings).firstOrNull { equalString(it,s) }
-            }.toSet()
+                "configResolutionBeforePlay resolution :")).toSet()
             if(markers.isEmpty())return emptyList()
             val owners=linkedSetOf<Int>()
             for(i in 0 until methods) {
@@ -426,7 +449,7 @@ internal object DexSignatureIndex {
             val info="Lcom/ss/ttvideoengine/model/VideoInfo;"
             val res="Lcom/ss/ttvideoengine/Resolution;"
             val api="Lcom/dragon/read/component/shortvideo/api/ShortSeriesApi;"
-            val name=(0 until strings).firstOrNull { equalString(it,"selectVideoInfoToPlay") } ?: return emptyList()
+            val name=findString("selectVideoInfoToPlay") ?: return emptyList()
             val matching=(0 until protos).filter { proto(it)==(info to listOf(model)) }.toSet()
             val targets=HashSet<Int>();val owners=HashSet<Int>()
             for(i in 0 until methods) {
@@ -461,10 +484,10 @@ internal object DexSignatureIndex {
             return out.distinct()
         }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {
-            val name=(0 until strings).firstOrNull { equalString(it,method) } ?: return emptyList()
-            val ret=(0 until types).firstOrNull { equalString(u32(typeOff+4*it),result) } ?: return emptyList()
+            val name=findString(method) ?: return emptyList()
+            val ret=findType(result) ?: return emptyList()
             val args=params.map { expected->
-                (0 until types).firstOrNull { equalString(u32(typeOff+4*it),expected) } ?: return emptyList()
+                findType(expected) ?: return emptyList()
             }
             val matching=BooleanArray(protos)
             for(i in 0 until protos) {

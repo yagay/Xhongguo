@@ -678,6 +678,7 @@ object Hooks {
             changed
         } catch (_: Throwable) { false }
     }
+    private val resolvedIdCache=java.util.WeakHashMap<android.content.res.Resources,MutableMap<String,Int>>()
     private fun resolveEntryId(
         entry: String,
         root: View?,
@@ -686,7 +687,12 @@ object Hooks {
     ) {
         if (root == null) return
         try {
-            val id = root.resources.getIdentifier(entry, "id", gPkg)
+            val resources=root.resources
+            val key=gPkg+":"+entry
+            val ids=synchronized(resolvedIdCache) { resolvedIdCache.getOrPut(resources) { HashMap() } }
+            val id=synchronized(ids) {
+                ids[key] ?: resources.getIdentifier(entry,"id",gPkg).also { if(it>0)ids[key]=it }
+            }
             if (id > 0 && targetSet.add(id)) LogUtil.info("$logPrefix $entry ID: $id")
         } catch (_: Exception) {}
     }
@@ -2085,9 +2091,8 @@ object Hooks {
     }
     private fun scanLegacyRules(root:View?,mask:Int) {
         if(root==null || mask==0)return
-        LegacyUiRules.walk(root,mask,{ node->
-            if(node is ViewGroup)List(node.childCount) { node.getChildAt(it) }.filterNotNull() else emptyList()
-        }) { node,active->
+        LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
+            { node,index->(node as? ViewGroup)?.getChildAt(index) }) { node,active->
             var matched=0
             if(active and LegacyUiRules.QUICK!=0 && applyQuickRule(node))matched=matched or LegacyUiRules.QUICK
             if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbarKind(node)!=0) {
@@ -2687,7 +2692,7 @@ object Hooks {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return
         if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity) || mineScanPending) return
         mineScanPending = true
-        mainHandler.postDelayed(mineCoalescedScan, maxOf(180L,UiWorkBudget.delay()))
+        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MINE_UI_SCAN,180L,mineCoalescedScan)
     }
     private fun scanMineUiIfNeeded(force: Boolean = false) {
         if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity)) return
@@ -2710,9 +2715,8 @@ object Hooks {
         scheduleFullScan()
     }
     private fun scheduleFullScan() {
-        if(mainHandler.hasCallbacks(deferredFullScan))return
         val cooldown=(lastScanFinished+1000L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
-        mainHandler.postDelayed(deferredFullScan,maxOf(100L,cooldown,UiWorkBudget.optionalDelay()))
+        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.FULL_UI_SCAN,maxOf(100L,cooldown),deferredFullScan)
     }
     private fun runPendingFullScan() {
         if(!fullScanRequested)return
@@ -2801,7 +2805,7 @@ object Hooks {
         }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
-    private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mainHandler.removeCallbacks(deferredFullScan); fullScanRequested=false; mineScanPending = false }
+    private fun stopPeriodicScan() { uiScanScheduler.stop(); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.FULL_UI_SCAN); fullScanRequested=false; mineScanPending = false }
     private fun applyToCurrent() {
         mainHandler.post {
             scanAllWindows()
@@ -5785,8 +5789,8 @@ object Hooks {
             val c = Class.forName("android.view.LayoutInflater", false, classLoader)
             ham(c, "inflate", "inf") { chain ->
                 val result = chain.proceed()
-                if (result is ViewGroup) {
-                    if(gMasterOn && UiWorkBudget.fastInteractive()) {
+                if (result is ViewGroup && gMasterOn) {
+                    if(UiWorkBudget.fastInteractive()) {
                         UiWorkBudget.deferHotPath(2);requestFullScan();return@ham result
                     }
                     LogUtil.incr("inflate")
@@ -5795,10 +5799,12 @@ object Hooks {
                     gNames.hideIdNames.forEach { resolveEntryId(it, result) }
                     gNames.progressIdNames.forEach { resolveEntryId(it, result, gProgressIdSet, "进度条资源") }
                     resolvePauseRestoreIds(result)
-                    if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) scanTreeQuick(result)
-                    if (gMasterOn && gRefreshOff) scanTreeRefreshAccessory(result)
-                    if (gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)) scanTreePlayer(result)
-                    if (gMasterOn && gProgressOff && !(gRestoreControlsOnPause && gVideoPaused)) scanTreeProgress(result)
+                    val clean=!(gRestoreControlsOnPause && gVideoPaused)
+                    val mask=(if(clean && gControlOn)LegacyUiRules.QUICK else 0) or
+                        (if(gRefreshOff)LegacyUiRules.REFRESH else 0) or
+                        (if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0) or
+                        (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0)
+                    scanLegacyRules(result,mask)
                 }
                 result
             }

@@ -29,7 +29,9 @@ internal object MediaArtworkLoader {
     private val io = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "Xhongguo-MediaArtwork").apply { isDaemon = true }
     }
-    private val memory = object : LruCache<String, Bitmap>(8) {}
+    private val memory = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
+        override fun sizeOf(key:String,value:Bitmap):Int = value.allocationByteCount.coerceAtLeast(1)
+    }
     class Subscription {
         @Volatile var cancelled = false
             private set

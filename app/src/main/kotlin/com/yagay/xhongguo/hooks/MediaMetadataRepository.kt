@@ -202,7 +202,7 @@ internal object MediaMetadataRepository {
         val engine=pendingCaptureEngine.get() ?: return
         if(NativePlaybackSession.engine()!==engine || NativePlaybackSession.generation()!=pendingCaptureGeneration)return
         val delay=UiWorkBudget.optionalDelay()
-        if(delay>0L) { main.postDelayed(pendingCapture,delay);return }
+        if(delay>0L) { RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.METADATA_CAPTURE,delay,pendingCapture);return }
         val started=android.os.SystemClock.uptimeMillis()
         try {
             FeatureFaultGuard.run("media-session-capture") {
@@ -216,7 +216,7 @@ internal object MediaMetadataRepository {
     fun onPlaybackEvent(engine:Any,action:String,activity:Activity?) {
         if(action=="stop" || action.startsWith("release")) {
             if(pendingCaptureEngine.get()===engine) {
-                main.removeCallbacks(pendingCapture)
+                RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.METADATA_CAPTURE)
                 pendingCaptureEngine.clear();pendingCaptureOwner.clear()
             }
             forget(engine)
@@ -228,8 +228,7 @@ internal object MediaMetadataRepository {
         pendingCaptureEngine=WeakReference(engine)
         pendingCaptureOwner=WeakReference(owner)
         pendingCaptureGeneration=NativePlaybackSession.generation()
-        main.removeCallbacks(pendingCapture)
-        main.postDelayed(pendingCapture,maxOf(60L,UiWorkBudget.optionalDelay()))
+        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.METADATA_CAPTURE,60L,pendingCapture)
     }
     fun beforeNavigation(activity:Activity?,engine:Any) {
         if(NativePlaybackSession.engine()===engine)read(activity,engine,false,null,null,null)

@@ -35,7 +35,7 @@ internal object NativePlaybackSession {
             NativeMetadataAccess.call(candidate,"isReleased") == true) return false
         if (before.owner.get() === activity && before.ownership != Ownership.AUDIO_MANAGER) return true
         if (!NativeSeriesMiniBridge.onSharedAdapterReturn(candidate)) return false
-        ++serial
+        advanceSerial()
         pending.clear()
         pendingOwner.clear()
         val actual = playing(candidate)
@@ -51,6 +51,12 @@ internal object NativePlaybackSession {
     }
     @Volatile private var current: Snapshot? = null
     private var serial = 0L
+    private var confirmation:Runnable?=null
+    private fun cancelConfirmation() {
+        confirmation?.let { main.removeCallbacks(it) }
+        confirmation=null
+    }
+    private fun advanceSerial():Long { cancelConfirmation();return ++serial }
     private var pending = WeakReference<Any>(null)
     private var pendingOwner = WeakReference<Activity>(null)
 
@@ -84,7 +90,7 @@ internal object NativePlaybackSession {
         val vid = videoId(candidate)
         if (before?.engine?.get() === candidate && before.ownership == Ownership.AUDIO_MANAGER &&
             before.playing && before.videoId == vid) return
-        ++serial
+        advanceSerial()
         pending.clear()
         pendingOwner.clear()
         val epoch = if (before?.engine?.get() === candidate && vid != null && before.videoId == vid)
@@ -123,7 +129,7 @@ internal object NativePlaybackSession {
             if (previous?.engine?.get() === candidate && previous.owner.get() === page &&
                 previous.playing && previous.videoId == id && playing(candidate)) return
             UiWorkBudget.episodeRequested(candidate,id,previous?.engine?.get(),previous?.videoId)
-            val ticket = ++serial
+            val ticket = advanceSerial()
             pending = WeakReference(candidate)
             pendingOwner = WeakReference(page)
             val weak = WeakReference(candidate)
@@ -142,7 +148,7 @@ internal object NativePlaybackSession {
                     before.owner.get() === a && before.videoId == vid && before.playing
                 pending.clear()
                 pendingOwner.clear()
-                ++serial
+                advanceSerial()
                 if (same) return
                 // A pause/resume of the same native video is not a new
                 // identity. Outstanding recovery checks survive only that case.
@@ -169,16 +175,19 @@ internal object NativePlaybackSession {
             val delays=longArrayOf(180L,420L,900L,2000L)
             fun schedule(index:Int) {
                 if(index>=delays.size || ticket!=serial)return
-                main.postDelayed({
+                val task=Runnable {
+                    confirmation=null
                     if(ticket==serial) { check();schedule(index+1) }
-                },delays[index])
+                }
+                confirmation=task
+                main.postDelayed(task,delays[index])
             }
             schedule(0)
             return
         }
         if (action !in setOf("pause", "stop", "releaseAsync", "release")) return
         if (pending.get() === candidate) {
-            ++serial
+            advanceSerial()
             pending.clear()
             pendingOwner.clear()
         }
@@ -226,7 +235,7 @@ internal object NativePlaybackSession {
     fun onDestroyed(activity: Activity?) {
         if (activity == null) return
         if (pendingOwner.get() === activity) {
-            ++serial
+            advanceSerial()
             pending.clear()
             pendingOwner.clear()
         }

@@ -342,6 +342,11 @@ internal object NativePlaybackQuality {
                         if(c.offline.invoke(service,model)!=null)return@prepare null
                         val highest=ResolutionPolicy.highest(candidates.toTypedArray()) ?: return@prepare null
                         val prior=readDecision(model)
+                        val infoCache=java.util.IdentityHashMap<Any,Any?>()
+                        fun infoFor(r:Any):Any? {
+                            if(infoCache.containsKey(r))return infoCache[r]
+                            return c.videoInfo.invoke(model,r).also { infoCache[r]=it }
+                        }
                         val chosen=when(policy) {
                             HIGHEST->highest
                             // Preserve the native preload budget: do not make
@@ -355,7 +360,7 @@ internal object NativePlaybackQuality {
                                     c.cache!=null && VideoStreamRepository.hasPrepared(epoch))
                                     candidates.sortedByDescending { ResolutionPolicy.rank((it as? Enum<*>)?.name) }
                                         .firstOrNull { r->
-                                            val info=c.videoInfo.invoke(model,r) ?: return@firstOrNull false
+                                            val info=infoFor(r) ?: return@firstOrNull false
                                             c.infoResolution.invoke(info)===r &&
                                                 VideoStreamRepository.wasPrepared(info,r,epoch) &&
                                                 ((c.cache.invoke(null,model,r) as? Number)?.toLong() ?: 0L)>0L
@@ -372,7 +377,7 @@ internal object NativePlaybackQuality {
                         } ?: return@prepare null
                         // Confirm a real VideoInfo with exactly the proposed
                         // resolution; never rely on an enum or cached VID alone.
-                        val info=c.videoInfo.invoke(model,chosen) ?: return@prepare null
+                        val info=infoFor(chosen) ?: return@prepare null
                         if(c.infoResolution.invoke(info)!==chosen)return@prepare null
                         if(policy!=mode || epoch!=policyEpoch)return@prepare null
                         if(recordDecision(model,epoch,if(preload)0 else 2,chosen,info)) {

@@ -19,6 +19,8 @@ internal object UiWorkBudget {
     private var lastFrame=0L
     private var longest=0L
     private var gaps=0
+    private var missedFrameGaps=0
+    private var refreshPeriodNs=16_666_667L
     private var frames=0
     // A shared-player transfer has an independent bounded lifetime. A native
     // render callback may arrive before Y4, so keep evidence of the exact
@@ -268,7 +270,9 @@ internal object UiWorkBudget {
         lastMark=now
         until=maxOf(until,minOf(now+320L,firstMark+900L))
         if(!sampling) {
-            sampling=true;start=now;lastFrame=0;longest=0;gaps=0;frames=0
+            val hz=runCatching { NativePlaybackSession.owner()?.window?.decorView?.display?.refreshRate }.getOrNull()
+            refreshPeriodNs=if(hz!=null && hz in 24f..240f)(1_000_000_000.0/hz).toLong() else 16_666_667L
+            sampling=true;start=now;lastFrame=0;longest=0;gaps=0;missedFrameGaps=0;frames=0
             Choreographer.getInstance().postFrameCallback(frame)
             LogUtil.info("性能切页开始 reason="+reason)
         }
@@ -283,12 +287,13 @@ internal object UiWorkBudget {
                 val gap=(frameTimeNanos-lastFrame)/1_000_000L
                 longest=maxOf(longest,gap)
                 if(gap>=24L)gaps++
+                if(frameTimeNanos-lastFrame>refreshPeriodNs*3/2)missedFrameGaps++
             }
             lastFrame=frameTimeNanos;frames++
             if(SystemClock.uptimeMillis()-start<1100L)Choreographer.getInstance().postFrameCallback(this)
             else {
                 sampling=false
-                LogUtil.info("性能切页采样 callbacks=$frames gap24ms=$gaps maxGapMs=$longest (Choreographer interval, not video FPS)")
+                LogUtil.info("性能切页采样 callbacks=$frames gap24ms=$gaps maxGapMs=$longest refreshPeriodNs=$refreshPeriodNs refreshGapCount=$missedFrameGaps (Choreographer interval, not video FPS)")
             }
         }
     }

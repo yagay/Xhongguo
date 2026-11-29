@@ -1,6 +1,5 @@
 package com.yagay.xhongguo.hooks
 
-import java.util.Locale
 
 /** Read-only sample of the confirmed engine, never a preloaded player. */
 internal object PlaybackTimelineProvider {
@@ -29,8 +28,9 @@ internal object PlaybackTimelineProvider {
     }
     fun format(ms: Long): String {
         val s = ms.coerceAtLeast(0L) / 1000
-        return if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s/3600, s/60%60, s%60)
-            else String.format(Locale.ROOT, "%02d:%02d", s/60, s%60)
+        fun two(v:Long)=if(v<10L)"0"+v else v.toString()
+        return if(s>=3600L) (s/3600).toString()+":"+two(s/60%60)+":"+two(s%60)
+            else two(s/60)+":"+two(s%60)
     }
     fun target(duration: Long, fraction: Float): Long =
         (duration.coerceAtLeast(0L) * fraction.coerceIn(0f, 1f).toDouble()).toLong()

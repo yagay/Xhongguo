@@ -1,0 +1,63 @@
+package com.yagay.xhongguo.hooks
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.yagay.xhongguo.LogUtil
+
+/** Latest payload, earliest deadline. Caller owns threading. */
+internal class CoalescedWorkQueue<K,V> {
+    private data class Entry<V>(val at:Long,val value:V)
+    private val entries=LinkedHashMap<K,Entry<V>>()
+    fun put(key:K,at:Long,value:V) {
+        entries[key]=Entry(minOf(at,entries[key]?.at ?: at),value)
+    }
+    fun cancel(key:K) { entries.remove(key) }
+    fun nextAt():Long?=entries.values.minOfOrNull { it.at }
+    fun takeReady(now:Long):V? {
+        val entry=entries.entries.minByOrNull { it.value.at } ?: return null
+        if(entry.value.at>now)return null
+        val value=entry.value.value
+        entries.remove(entry.key)
+        return value
+    }
+}
+
+/** Optional work only; never gates native input, transport or audio arbitration. */
+internal object RuntimeWorkScheduler {
+    enum class Route { FULL_UI_SCAN,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,METADATA_CAPTURE }
+    private val main=Handler(Looper.getMainLooper())
+    private val queue=CoalescedWorkQueue<Route,Runnable>()
+    private var wakeAt:Long?=null
+    private var running=false
+    private val wake=Runnable { drain() }
+    fun submit(route:Route,delay:Long,task:Runnable) {
+        check(Looper.myLooper()==Looper.getMainLooper())
+        queue.put(route,SystemClock.uptimeMillis()+delay.coerceAtLeast(0L),task)
+        arm()
+    }
+    fun cancel(route:Route) {
+        check(Looper.myLooper()==Looper.getMainLooper())
+        queue.cancel(route)
+        arm()
+    }
+    private fun arm() {
+        if(running)return
+        val next=queue.nextAt()?.let { maxOf(it,SystemClock.uptimeMillis()+UiWorkBudget.optionalDelay()) }
+        if(next==wakeAt)return
+        main.removeCallbacks(wake)
+        wakeAt=next
+        if(next!=null)main.postAtTime(wake,next)
+    }
+    private fun drain() {
+        wakeAt=null
+        running=true
+        try {
+            if(UiWorkBudget.optionalDelay()>0L)return
+            val task=queue.takeReady(SystemClock.uptimeMillis()) ?: return
+            try { task.run() }
+            catch(e:Exception) { LogUtil.error("optional-work route failed",e) }
+            finally { UiWorkBudget.finishOptional() }
+        } finally { running=false;arm() }
+    }
+}

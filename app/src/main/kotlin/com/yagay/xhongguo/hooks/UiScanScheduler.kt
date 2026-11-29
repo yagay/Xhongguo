@@ -22,7 +22,7 @@ internal class UiScanScheduler(private val handler: Handler,
         if (!running || a == null || a.isDestroyed || a.isFinishing ||
             !enabled()) return
         val wait=maxOf(UiWorkBudget.optionalDelay(),(lastScan+850L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
-        if(wait>0L) { pending=true;handler.postDelayed(task,wait);return }
+        if(wait>0L) { pending=true;RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_LAYOUT,wait,task);return }
         lastScan=android.os.SystemClock.uptimeMillis()
         try { if (a.hasWindowFocus()) scan() else scanFocusedPopup() }
         finally { UiWorkBudget.record("ui-dirty-hint",lastScan) }
@@ -56,12 +56,12 @@ internal class UiScanScheduler(private val handler: Handler,
     fun request() {
         if (!running || pending || !enabled()) return
         pending = true
-        handler.postDelayed(task, maxOf(250L,UiWorkBudget.optionalDelay()))
+        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_LAYOUT,250L,task)
     }
     fun stop() {
         running = false
         pending = false
-        handler.removeCallbacks(task)
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.DIRTY_LAYOUT)
         handler.removeCallbacks(fallback)
         runCatching { observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener) }
         observer = null
