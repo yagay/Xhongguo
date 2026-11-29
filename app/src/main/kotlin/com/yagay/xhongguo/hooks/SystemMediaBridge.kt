@@ -333,14 +333,17 @@ internal object SystemMediaBridge {
             val released=ContractResolver.legacyValue(engine,"isReleased") as? Boolean
             if (released == true) return
 
-            val confirmed=if(fresh)PlaybackTimelineProvider.read(engine) else PlaybackDisplaySnapshot.timeline(engine)
-            // Keep legacy sampling only when no confirmed session exists.
-            val nativeDuration = confirmed?.duration ?: if(NativePlaybackSession.engine()==null)
-                reflectNumber(engine,"getDuration")?.toLong() else null
-            val nativePosition = confirmed?.position ?: if(NativePlaybackSession.engine()==null)
+            val mediaSample=PlaybackTimelineProvider.readMedia(engine,fresh)
+            val confirmed=mediaSample?.timeline
+            // Legacy fallback is allowed only when no other confirmed engine
+            // exists. Never mix its buffer/speed with another engine's timeline.
+            val legacy=NativePlaybackSession.engine()==null
+            if(confirmed==null && !legacy)return
+            val nativeDuration=confirmed?.duration ?: if(legacy)reflectNumber(engine,"getDuration")?.toLong() else null
+            val nativePosition=confirmed?.position ?: if(legacy)
                 (reflectNumber(engine,"getCurrentPlaybackTimeAsync") ?: reflectNumber(engine,"getCurrentPlaybackTime"))?.toLong() else null
-            val loaded = reflectNumber(engine, "getLoadedProgress")?.toInt()
-            val speed = reflectNumber(engine, "getPlaybackSpeed")?.toFloat()
+            val loaded=mediaSample?.loadedPercent ?: if(legacy)PlaybackSdkContract.loadedPercent(engine) else null
+            val speed=mediaSample?.speed ?: if(legacy)PlaybackSdkContract.speed(engine) else null
 
             if (nativeDuration != null && nativeDuration in 1000L..86_400_000L)
                 durationMs = nativeDuration
@@ -1027,11 +1030,7 @@ internal object SystemMediaBridge {
                     .invoke(candidate, ctx) ?: candidate
             } catch (_: Throwable) { candidate }
         } else candidate
-        return try {
-            (obj.javaClass.methods.firstOrNull {
-                it.name == "isPlaying" && it.parameterCount == 0
-            }?.invoke(obj)) as? Boolean
-        } catch (_: Throwable) { null }
+        return ContractResolver.legacyValue(obj,"isPlaying") as? Boolean
     }
 
     private fun activeNativePlayer(): Any? {

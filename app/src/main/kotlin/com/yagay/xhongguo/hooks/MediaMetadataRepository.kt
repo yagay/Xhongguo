@@ -46,7 +46,8 @@ internal object MediaMetadataRepository {
         val b=bindings.firstOrNull { it.engine.get()===engine && it.engineId==cached.id } ?: return null
         val w=b.wrapper.get() ?: return null
         val model=b.model.get() ?: return null
-        if(!runCatching { b.engineField.get(w)===engine && b.modelField.get(w)===model }.getOrDefault(false))return null
+        if(!runCatching { b.engineField.get(w)===engine && b.modelField.get(w)===model &&
+            identity(model)==b.businessId }.getOrDefault(false))return null
         return cached.snapshot
     }
     fun revision()=revision

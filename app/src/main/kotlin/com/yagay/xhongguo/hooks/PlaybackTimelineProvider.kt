@@ -11,6 +11,16 @@ internal object PlaybackTimelineProvider {
      * Transport and verification callers keep the existing 48ms contract. */
     fun readForDisplay(engine:Any):Sample?=read(engine,160L)
     fun read(engine:Any):Sample?=read(engine,48L)
+    data class MediaSample(val timeline:Sample,val loadedPercent:Int?,val speed:Float?)
+    fun readMedia(engine:Any,fresh:Boolean):MediaSample? {
+        val sample=if(fresh)read(engine) else readForDisplay(engine)
+        if(sample==null)return null
+        val loaded=PlaybackSdkContract.loadedPercent(engine)
+        val speed=PlaybackSdkContract.speed(engine)
+        val identity=NativePlaybackSession.identity(engine) ?: return null
+        if(identity.generation!=sample.generation || identity.videoId!=sample.videoId)return null
+        return MediaSample(sample,loaded,speed)
+    }
     private fun read(engine:Any,maxAge:Long):Sample? {
         val identity=NativePlaybackSession.identity(engine) ?: return null
         val generation=identity.generation

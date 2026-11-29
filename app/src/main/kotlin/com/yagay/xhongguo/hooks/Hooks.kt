@@ -2388,7 +2388,7 @@ object Hooks {
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
-        if(activeLegacyMask()==0 && toolbarGuardMask()==0 && !PlayerTimelineOverlay.active()) {
+        if(activeLegacyMask()==0 && toolbarGuardMask()==0 && !PlayerTimelineOverlay.active() && !PlayerControlCleaner.active()) {
             requestFullScan();return
         }
         cleanupCoordinator.requestDirty(view)
@@ -2404,6 +2404,18 @@ object Hooks {
             gNames.progressIdNames.forEach { resolveEntryId(it,view,gProgressIdSet,"进度条资源") }
             if(!scanLegacyRules(view,mask,128))fallback=true
             PlayerTimelineOverlay.onViewAdded(view)
+        }
+        if(!fallback && mask==0 && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
+            PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
+            val scoped=runCatching {
+                PlayerControlCleaner.scanRight(gCurrentActivity,roots) { v->
+                    synchronized(gSavedViewStates) { gSavedViewStates.containsKey(v) } || isKnownShoppingTabView(v)
+                }
+            }.onFailure { LogUtil.warn("右侧增量清理失败 "+it.javaClass.simpleName) }.getOrDefault(false)
+            if(scoped) {
+                UiWorkBudget.record("dirty-right-controls",started)
+                return false
+            }
         }
         UiWorkBudget.record("dirty-subtrees",started)
         return fallback || PlayerControlCleaner.active() || MineUiCleaner.active() ||
@@ -5343,7 +5355,7 @@ object Hooks {
                     // never discover/classify or mutate new views mid-gesture.
                     if(targetVisibility==View.VISIBLE && view!=null) {
                         UiWorkBudget.deferHotPath(0)
-                        requestFullScan()
+                        requestDirtyRoot(view)
                         if(managedLegacy && view.visibility!=View.VISIBLE &&
                             (gControlOn || gPlayerOn || gProgressOff || gRefreshOff)) {
                             val args=chain.args.toTypedArray()

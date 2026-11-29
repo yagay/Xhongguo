@@ -144,6 +144,71 @@ internal object PlayerControlCleaner {
         }
         return null
     }
+    private val rightItems=setOf(Item.AUTHOR_CARD,Item.COLLECT,Item.COLLECT_COUNT,Item.COMMENT,Item.COMMENT_COUNT,
+        Item.LIKE,Item.LIKE_COUNT,Item.SHARE,Item.SHARE_LABEL)
+    private val packedItems=setOf(Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE,Item.AUTHOR_CARD)
+    private fun collectRight(right:View,chosen:Set<Item>,traversal:UiTraversalEngine,add:(View?,Item)->Unit) {
+        if(chosen.none { it in rightItems })return
+        val snapshot=RightControlSnapshot(right,traversal.children(right),traversal)
+        val sub=snapshot.nodes
+        if(Item.AUTHOR_CARD in chosen) {
+            for(target in AuthorControlGroup.resolve(snapshot,traversal))add(target,Item.AUTHOR_CARD)
+        }
+        if(Item.SHARE_LABEL in chosen)sub.asSequence().filterIsInstance<TextView>().filter { snapshot.text(it)=="分享" }.take(2).toList().singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
+        for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
+            Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {
+            if(button !in chosen && count !in chosen)continue
+            val native=snapshot.typed(cls)
+            val fallback = when (button) {
+                Item.COLLECT -> setOf("收藏", "取消收藏")
+                Item.COMMENT -> setOf("评论", "打开评论")
+                else -> setOf("点赞", "取消点赞", "喜欢")
+            }
+            val slots = if (native.isNotEmpty()) native else
+                listOfNotNull(snapshot.unique(fallback)?.let { clickableSlot(it, right) })
+            for (slot in slots) {
+                if(button in chosen)add(RightControlPacking.slotFor(right,slot),button)
+                if(count in chosen)snapshot.subtree(slot).asSequence().filter(::isCount).take(2).toList().singleOrNull()?.let { add(it,count) }
+            }
+        }
+        // The adapter owns the actual share icon/count returned by createShareView.
+        if(Item.SHARE in chosen) {
+            val adapters=snapshot.typed(SHARE_ADAPTER)
+            for(adapter in adapters)add(RightControlPacking.slotFor(right,adapter),Item.SHARE)
+            snapshot.unique(setOf("分享","分享按钮"))?.let { label->
+                val share=clickableSlot(label,right)
+                if(adapters.none { inside(share,it) })add(RightControlPacking.slotFor(right,share),Item.SHARE)
+            }
+        }
+    }
+    /** A partial pass is legal only for exact native right roots inside the
+     * current confirmed player page. No sweep of claims on other regions. */
+    fun scanRight(activity:Activity?,dirty:List<View>,legacyOwns:(View)->Boolean):Boolean {
+        if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper() ||
+            !activity.hasWindowFocus() || NativePlaybackSession.currentFor(activity)==null)return false
+        val scope=when(NativeBusinessResolver.knownPage(activity.javaClass)) {
+            NativeBusinessResolver.Page.FEED->Scope.HOME
+            NativeBusinessResolver.Page.SERIES->Scope.SERIES
+            else->return false
+        }
+        val chosen=selection.filter { it.scope==scope && it.item in rightItems }.map { it.item }.toSet()
+        val rights=linkedSetOf<View>()
+        for(node in dirty) {
+            val right=exactAncestor(node,RIGHT) ?: return false
+            if(!right.isAttachedToWindow || !right.isShown || !inside(right,activity.window.decorView))return false
+            rights.add(right)
+        }
+        return UiTraversalEngine.scoped { index->
+            val targets=linkedMapOf<View,Item>()
+            fun add(v:View?,item:Item) { if(v!=null && item in chosen && v.isAttachedToWindow)targets.putIfAbsent(v,item) }
+            for(right in rights)collectRight(right,chosen,index,::add)
+            targets.keys.filter { legacyOwns(it) && !ViewMutationRegistry.owns(it) }.toList().forEach { targets.remove(it) }
+            fun affected(v:View)=rights.any { inside(v,it) }
+            reconcileVisibility(scope,targets,::affected)
+            RightControlPacking.update(rights.toList(),targets.filterValues { it in packedItems }.keys,scoped=true)
+            true
+        }
+    }
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
              bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false }) {
         if (Looper.myLooper() != Looper.getMainLooper()) return
@@ -216,39 +281,7 @@ internal object PlayerControlCleaner {
             val name=runCatching { nameField?.get(author) as? TextView }.getOrNull()
             if(name!=null && inside(name,author) && username.isNotBlank() && ownText(name) in setOf(username,"@$username"))add(name,Item.AUTHOR_NAME)
         }
-        for (right in rights) {
-            val snapshot=RightControlSnapshot(right,children(right),traversal)
-            val sub=snapshot.nodes
-            if(Item.AUTHOR_CARD in chosen) {
-                for(target in AuthorControlGroup.resolve(snapshot,traversal))add(target,Item.AUTHOR_CARD)
-            }
-            if(Item.SHARE_LABEL in chosen)sub.asSequence().filterIsInstance<TextView>().filter { snapshot.text(it)=="分享" }.take(2).toList().singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
-            for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
-                Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {
-                if(button !in chosen && count !in chosen)continue
-                val native=snapshot.typed(cls)
-                val fallback = when (button) {
-                    Item.COLLECT -> setOf("收藏", "取消收藏")
-                    Item.COMMENT -> setOf("评论", "打开评论")
-                    else -> setOf("点赞", "取消点赞", "喜欢")
-                }
-                val slots = if (native.isNotEmpty()) native else
-                    listOfNotNull(snapshot.unique(fallback)?.let { clickableSlot(it, right) })
-                for (slot in slots) {
-                    if(button in chosen)add(RightControlPacking.slotFor(right,slot),button)
-                    if(count in chosen)snapshot.subtree(slot).asSequence().filter(::isCount).take(2).toList().singleOrNull()?.let { add(it,count) }
-                }
-            }
-            // The adapter owns the actual share icon/count returned by createShareView.
-            if(Item.SHARE in chosen) {
-                val adapters=snapshot.typed(SHARE_ADAPTER)
-                for(adapter in adapters)add(RightControlPacking.slotFor(right,adapter),Item.SHARE)
-                snapshot.unique(setOf("分享","分享按钮"))?.let { label->
-                    val share=clickableSlot(label,right)
-                    if(adapters.none { inside(share,it) })add(RightControlPacking.slotFor(right,share),Item.SHARE)
-                }
-            }
-        }
+        for(right in rights)collectRight(right,chosen,traversal,::add)
         val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
         val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
         for (header in headers) {
@@ -461,16 +494,20 @@ internal object PlayerControlCleaner {
                 for(item in roles.intersect(chosen))FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.APPLIED,view.javaClass.name+" compound text")
             }
         }
-        val stale = saved.keys.filter { it !in targets }
+        for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
+            FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
+        reconcileVisibility(scope,targets)
+        val hiddenButtons=targets.filterValues { it in packedItems }.keys
+        RightControlPacking.update(rights,hiddenButtons)
+    }
+    private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,affected:(View)->Boolean={true}) {
+        val stale = saved.keys.filter { affected(it) && it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
             FeatureTrace.feature(PlayerControlPolicy.Option(scope,old.item).key,Stage.RESTORED,v.javaClass.name)
             ViewMutationRegistry.release(v,"player-control") { state ->
                 setVisibility(v,state)
             }
-        }
-        for(item in chosen) {
-            if(item !in targets.values && textTargets.isEmpty())FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         }
         for ((v,item) in targets) {
             val featureId=PlayerControlPolicy.Option(scope,item).key
@@ -485,7 +522,5 @@ internal object PlayerControlCleaner {
             val key = scope.prefix + ":" + item.name
             if (logged.add(key)) LogUtil.info("播放器控件识别: $key class=" + v.javaClass.name + " id=" + entry(v))
         }
-        val hiddenButtons = targets.filterValues { it in setOf(Item.COLLECT, Item.COMMENT, Item.LIKE, Item.SHARE,Item.AUTHOR_CARD) }.keys
-        RightControlPacking.update(rights, hiddenButtons)
     }
 }

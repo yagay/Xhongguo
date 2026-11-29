@@ -28,7 +28,8 @@ internal object PlaybackSdkContract {
         val config=ContractResolver.method(type,"configResolution","void",RESOLUTION) ?: return null
         return Quality(model,current,supported,config)
     }
-    private data class ReadMethods(val duration:Method?,val asyncPosition:Method?,val position:Method?,val state:Method?,val videoId:Method?)
+    private data class ReadMethods(val duration:Method?,val asyncPosition:Method?,val position:Method?,val state:Method?,val videoId:Method?,
+        val loaded:Method?,val speed:Method?)
     private val readCache=object:LinkedHashMap<Class<*>,ReadMethods>(16,.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,ReadMethods>)=size>32
     }
@@ -37,7 +38,9 @@ internal object PlaybackSdkContract {
             ContractResolver.method(type,"getCurrentPlaybackTimeAsync","int"),
             ContractResolver.method(type,"getCurrentPlaybackTime","int"),
             ContractResolver.method(type,"getPlaybackState","int"),
-            ContractResolver.method(type,"getVideoID","java.lang.String"))
+            ContractResolver.method(type,"getVideoID","java.lang.String"),
+            ContractResolver.legacyNoArg(type,"getLoadedProgress"),
+            ContractResolver.legacyNoArg(type,"getPlaybackSpeed"))
     }
     private fun value(method:Method?,engine:Any)=runCatching { method?.invoke(engine) }.getOrNull()
     fun duration(engine:Any)=(value(reads(engine.javaClass).duration,engine) as? Number)?.toLong()
@@ -48,6 +51,8 @@ internal object PlaybackSdkContract {
             ?: (value(methods.position,engine) as? Number)?.toLong()
     }
     fun hasTimeline(type:Class<*>?)=type!=null && reads(type).let { it.duration!=null && (it.position!=null || it.asyncPosition!=null) }
+    fun loadedPercent(engine:Any)=(value(reads(engine.javaClass).loaded,engine) as? Number)?.toInt()?.takeIf { it in 0..100 }
+    fun speed(engine:Any)=(value(reads(engine.javaClass).speed,engine) as? Number)?.toFloat()?.takeIf { it.isFinite() && it in .25f..4f }
     fun state(engine:Any?)=engine?.let { (value(reads(it.javaClass).state,it) as? Number)?.toInt() }
     fun videoId(engine:Any?)=(engine?.let { value(reads(it.javaClass).videoId,it) } as? String)
         ?.trim()?.takeIf { it.isNotBlank() && it!="null" && it!="0" }

@@ -174,8 +174,9 @@ internal object RightControlPacking {
         }
         return ordered.takeIf { it.size>=2 }
     }
-    fun update(rights: List<View>, hidden: Set<View>) {
-        if (hidden.isEmpty()) { restoreAll(); return }
+    fun update(rights:List<View>,hidden:Set<View>,scoped:Boolean=false) {
+        fun affected(v:View)=!scoped || rights.any { belongs(v,it) }
+        if(hidden.isEmpty() && !scoped) { restoreAll();return }
         val keep = mutableSetOf<View>()
         val keepLinear=mutableSetOf<View>()
         val keepGravity=mutableSetOf<LinearLayout>()
@@ -261,8 +262,8 @@ internal object RightControlPacking {
                 LogUtil.info("右侧控件紧凑排列未命中: route="+route+" native="+layout)
             }
         }
-        saved.keys.filter { it !in keep }.toList().forEach(::restore)
-        linearSaved.keys.filter { it !in keepLinear }.toList().forEach(::restoreLinear)
-        gravitySaved.keys.filter { it !in keepGravity }.toList().forEach(::restoreGravity)
+        saved.keys.filter { affected(it) && it !in keep }.toList().forEach(::restore)
+        linearSaved.keys.filter { affected(it) && it !in keepLinear }.toList().forEach(::restoreLinear)
+        gravitySaved.keys.filter { affected(it) && it !in keepGravity }.toList().forEach(::restoreGravity)
     }
 }

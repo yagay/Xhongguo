@@ -724,6 +724,7 @@ internal class SettingsSurface(
         if(::content.isInitialized)UiMotion.reset(content)
         expandedBody?.let(UiMotion::reset);expandedBody=null
         theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear()
+        boundKeys=SettingsSchema.visibleItems.map { it.key }.toSet()
         onNavigationChanged(false)
         val bar = theme.row().apply { setPadding(theme.dp(theme.pagePadding), theme.dp(4), theme.dp(theme.pagePadding), theme.dp(4)) }
         bar.addView(theme.action("‹") { back() }.apply { contentDescription = "返回" })
