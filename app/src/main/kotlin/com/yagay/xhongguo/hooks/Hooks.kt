@@ -56,7 +56,6 @@ object Hooks {
     private val gVipIconOn get()=runtimeSettings.vipIcon
     private fun adEnabled(category: com.yagay.xhongguo.AdCleanupPolicy.Category): Boolean =
         AdCleanupSettings.enabled(gMasterOn, gAdOn, category)
-    private val gMineShortcutsOff get()=runtimeSettings.mineShortcuts
     private var gNextMineUiScanAt = 0L
     private val gRefreshOff get()=runtimeSettings.refresh
     private val gTopZoneOn get()=runtimeSettings.topZone
@@ -67,8 +66,6 @@ object Hooks {
 
     private val gDefaultSpeedOn get()=runtimeSettings.defaultSpeedOn
     private val gDefaultSpeed get()=runtimeSettings.speed
-    private const val DEFAULT_SPEED_PREF = "default_speed"
-    private const val DEFAULT_SPEED_VALUE_PREF = "default_speed_value"
     private val gDisableDoubleTapOn get()=runtimeSettings.doubleTap && doubleTapBindingReady
 
     private val gOledProtectOn get()=runtimeSettings.oled && oledBindingReady
@@ -81,13 +78,12 @@ object Hooks {
     private const val DOWNLOAD_LIMIT_SERIES_PREF = "download_limit_one_day_series"
     private const val DOWNLOAD_LIMIT_TOTAL_PREF = "download_limit_total_series"
     private const val DOWNLOAD_LIMIT_AB_KEY = "video_download_limit_expansion_v711"
-    private const val DOWNLOAD_LIMIT_DEFAULT_VALUE = 99999
     private val gDownloadOneDayEpisode get()=runtimeSettings.dailyEpisode
     private val gDownloadOneDaySeries get()=runtimeSettings.dailySeries
     private val gDownloadTotalSeries get()=runtimeSettings.totalSeries
     @Volatile private var gVideoPaused = false
 
-    private val gRightViewAgencies = mutableListOf<java.lang.ref.WeakReference<Any>>()
+    private val gRightViewAgencies=WeakNativeRegistry<Unit>()
     private val gForcedShortMaskVisibility = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Boolean>()
     )
@@ -150,20 +146,11 @@ object Hooks {
         java.util.WeakHashMap<View, Boolean>()
     )
 
-    private val gVideoToolbarLayers = mutableListOf<java.lang.ref.WeakReference<Any>>()
-    private val gToolbarBaseLayers = mutableListOf<java.lang.ref.WeakReference<Any>>()
-    private data class ShortVideoHolderState(
-        val ref: java.lang.ref.WeakReference<Any>,
-        var playbackState: Int,
-        var updatedAt: Long,
-    )
-    private val gShortVideoHolders = mutableListOf<ShortVideoHolderState>()
-    private val gShortSeriesFragments =
-        mutableListOf<java.lang.ref.WeakReference<Any>>()
-    private val gCnHomeFragments =
-        mutableListOf<java.lang.ref.WeakReference<Any>>()
-    private var gLastVideoStateAt = 0L
-    private var gLastVideoStateReason = "init"
+    private val gVideoToolbarLayers=WeakNativeRegistry<Unit>()
+    private val gToolbarBaseLayers=WeakNativeRegistry<Unit>()
+    private val gShortVideoHolders=WeakNativeRegistry<Int>()
+    private val gShortSeriesFragments=WeakNativeRegistry<Unit>()
+    private val gCnHomeFragments=WeakNativeRegistry<Unit>()
 
     private var gCurrentActivity: Activity? = null
 
@@ -367,7 +354,6 @@ object Hooks {
     private val speedController=PlayerSpeedController(
         { defaultSpeedEnabledNow() },{ gDefaultSpeed },{ TargetNames.isUniversal(gNames) },{ gCurrentActivity }
     )
-    private fun normalizeDefaultSpeed(value:Float)=PlayerSpeedController.normalize(value)
     private fun defaultSpeedPercent()=PlayerSpeedController.percent(gDefaultSpeed)
     private fun defaultSpeedEnabledNow()=gMasterOn && gDefaultSpeedOn
     private fun scheduleDefaultSpeedApply(reason:String)=speedController.schedule(reason)
@@ -1531,88 +1517,18 @@ object Hooks {
         }
     }
 
-    private fun registerShortVideoHolder(holder: Any?, playbackState: Int? = null) {
-        if (holder == null) return
-        val now = android.os.SystemClock.uptimeMillis()
-        synchronized(gShortVideoHolders) {
-            gShortVideoHolders.removeAll { it.ref.get() == null }
-            val old = gShortVideoHolders.firstOrNull { it.ref.get() === holder }
-            if (old != null) {
-                gShortVideoHolders.remove(old)
-                if (playbackState != null) old.playbackState = playbackState
-                old.updatedAt = now
-                gShortVideoHolders.add(old)
-            } else {
-                gShortVideoHolders.add(
-                    ShortVideoHolderState(
-                        java.lang.ref.WeakReference(holder),
-                        playbackState ?: 0,
-                        now,
-                    )
-                )
-            }
-        }
+    private fun registerShortVideoHolder(holder:Any?,playbackState:Int?=null) {
+        gShortVideoHolders.touch(holder) { previous->playbackState ?: previous ?: 0 }
     }
-
-    private fun shortVideoHolderSnapshot(): List<Pair<Any, Int>> = synchronized(gShortVideoHolders) {
-        val result = mutableListOf<Pair<Any, Int>>()
-        val iterator = gShortVideoHolders.iterator()
-        while (iterator.hasNext()) {
-            val item = iterator.next()
-            val holder = item.ref.get()
-            if (holder == null) iterator.remove() else result.add(Pair(holder, item.playbackState))
-        }
-        result
-    }
+    private fun shortVideoHolderSnapshot()=gShortVideoHolders.snapshot()
 
     private fun findFieldValue(instance: Any, fieldName: String): Any? =
         ContractResolver.legacyReadField(instance,fieldName)
 
-    private fun registerRightViewAgency(agency: Any?) {
-        if (agency == null) return
-        synchronized(gRightViewAgencies) {
-            val it = gRightViewAgencies.iterator()
-            while (it.hasNext()) {
-                val current = it.next().get()
-                if (current == null || current === agency) it.remove()
-            }
-            gRightViewAgencies.add(java.lang.ref.WeakReference(agency))
-        }
-    }
-
-    private fun rightViewAgencySnapshot(): List<Any> = synchronized(gRightViewAgencies) {
-        val result = mutableListOf<Any>()
-        val it = gRightViewAgencies.iterator()
-        while (it.hasNext()) {
-            val agency = it.next().get()
-            if (agency == null) it.remove() else result.add(agency)
-        }
-        result
-    }
-
-
-
-
-
-    private fun registerShortSeriesFragment(fragment: Any?) {
-        if (fragment == null) return
-        synchronized(gShortSeriesFragments) {
-            gShortSeriesFragments.removeAll { it.get() == null }
-            val old = gShortSeriesFragments.firstOrNull { it.get() === fragment }
-            if (old != null) gShortSeriesFragments.remove(old)
-            gShortSeriesFragments.add(java.lang.ref.WeakReference(fragment))
-        }
-    }
-
-    private fun shortSeriesFragmentSnapshot(): List<Any> = synchronized(gShortSeriesFragments) {
-        val result = mutableListOf<Any>()
-        val iterator = gShortSeriesFragments.iterator()
-        while (iterator.hasNext()) {
-            val fragment = iterator.next().get()
-            if (fragment == null) iterator.remove() else result.add(fragment)
-        }
-        result
-    }
+    private fun registerRightViewAgency(agency:Any?) { gRightViewAgencies.touch(agency) { Unit } }
+    private fun rightViewAgencySnapshot()=gRightViewAgencies.instances()
+    private fun registerShortSeriesFragment(fragment:Any?) { gShortSeriesFragments.touch(fragment) { Unit } }
+    private fun shortSeriesFragmentSnapshot()=gShortSeriesFragments.instances()
 
     private fun activityFromFragment(fragment: Any?): Activity? {
         if (fragment == null) return null
@@ -1722,25 +1638,10 @@ object Hooks {
         }
     }
 
-    private fun registerCnHomeFragment(fragment: Any?) {
-        if (fragment == null || gPkg != "com.phoenix.read") return
-        synchronized(gCnHomeFragments) {
-            gCnHomeFragments.removeAll { it.get() == null }
-            val old = gCnHomeFragments.firstOrNull { it.get() === fragment }
-            if (old != null) gCnHomeFragments.remove(old)
-            gCnHomeFragments.add(java.lang.ref.WeakReference(fragment))
-        }
+    private fun registerCnHomeFragment(fragment:Any?) {
+        if(gPkg==TargetNames.CN_PACKAGE)gCnHomeFragments.touch(fragment) { Unit }
     }
-
-    private fun cnHomeFragmentSnapshot(): List<Any> = synchronized(gCnHomeFragments) {
-        val result = mutableListOf<Any>()
-        val it = gCnHomeFragments.iterator()
-        while (it.hasNext()) {
-            val item = it.next().get()
-            if (item == null) it.remove() else result.add(item)
-        }
-        result
-    }
+    private fun cnHomeFragmentSnapshot()=gCnHomeFragments.instances()
 
     private fun forceCnHomeFragmentMaskInvisible(fragment: Any) {
         if (gPkg != "com.phoenix.read" || !shouldForceShortVideoCleanMask()) return
@@ -1807,54 +1708,16 @@ object Hooks {
         }
     }
 
-    private fun registerVideoToolbarLayer(layer: Any?) {
-        if (layer == null) return
-        var added = false
-        synchronized(gVideoToolbarLayers) {
-            gVideoToolbarLayers.removeAll { it.get() == null }
-            val old = gVideoToolbarLayers.firstOrNull { it.get() === layer }
-            if (old != null) {
-
-                gVideoToolbarLayers.remove(old)
-            } else {
-                added = true
-            }
-            gVideoToolbarLayers.add(java.lang.ref.WeakReference(layer))
-        }
-        if (added) LogUtil.info("video layer registered: ${layer.javaClass.name}")
-        if (added && gMasterOn && gRestoreControlsOnPause && gVideoPaused) {
-            mainHandler.post { setOneVideoToolbarVisible(layer, true) }
-        }
+    private fun registerVideoToolbarLayer(layer:Any?) {
+        if(layer==null)return
+        val added=gVideoToolbarLayers.touch(layer) { Unit }
+        if(added)LogUtil.info("video layer registered: "+layer.javaClass.name)
+        if(added && gMasterOn && gRestoreControlsOnPause && gVideoPaused)
+            mainHandler.post { setOneVideoToolbarVisible(layer,true) }
     }
-    private fun videoToolbarLayerSnapshot(): List<Any> = synchronized(gVideoToolbarLayers) {
-        val result = mutableListOf<Any>()
-        val iterator = gVideoToolbarLayers.iterator()
-        while (iterator.hasNext()) {
-            val layer = iterator.next().get()
-            if (layer == null) iterator.remove() else result.add(layer)
-        }
-        result
-    }
-
-    private fun registerToolbarBaseLayer(layer: Any?) {
-        if (layer == null) return
-        synchronized(gToolbarBaseLayers) {
-            gToolbarBaseLayers.removeAll { it.get() == null }
-            val old = gToolbarBaseLayers.firstOrNull { it.get() === layer }
-            if (old != null) gToolbarBaseLayers.remove(old)
-            gToolbarBaseLayers.add(java.lang.ref.WeakReference(layer))
-        }
-    }
-
-    private fun toolbarBaseLayerSnapshot(): List<Any> = synchronized(gToolbarBaseLayers) {
-        val out = mutableListOf<Any>()
-        val it = gToolbarBaseLayers.iterator()
-        while (it.hasNext()) {
-            val v = it.next().get()
-            if (v == null) it.remove() else out.add(v)
-        }
-        out
-    }
+    private fun videoToolbarLayerSnapshot()=gVideoToolbarLayers.instances()
+    private fun registerToolbarBaseLayer(layer:Any?) { gToolbarBaseLayers.touch(layer) { Unit } }
+    private fun toolbarBaseLayerSnapshot()=gToolbarBaseLayers.instances()
 
     private fun setToolbarBaseVisible(visible: Boolean) {
         for (layer in toolbarBaseLayerSnapshot()) {
@@ -1977,8 +1840,6 @@ object Hooks {
         }
         val changed = gVideoPaused != paused
         gVideoPaused = paused
-        gLastVideoStateAt = android.os.SystemClock.uptimeMillis()
-        gLastVideoStateReason = reason
 
         if (!gMasterOn || !gRestoreControlsOnPause) return
         val owner=gCurrentActivity
