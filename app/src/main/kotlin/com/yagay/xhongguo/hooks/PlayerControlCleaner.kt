@@ -225,6 +225,17 @@ internal object PlayerControlCleaner {
                 }
             }
         }
+        // CN 7.4.2.32 classes4.dex ShortSeriesInfoBottomView.b uses both
+        // "作者声明：内容由AI生成" and "内容由AI生成". Match only the
+        // standalone native text inside that exact playback information view.
+        if(Item.AI_DECLARATION in chosen) {
+            for(bottom in nodes.filter { type(it,BOTTOM) }) {
+                val labels=children(bottom).filterIsInstance<TextView>().filter {
+                    AiDeclarationPolicy.matches(ownText(it))
+                }
+                add(labels.singleOrNull(),Item.AI_DECLARATION)
+            }
+        }
         for(hot in nodes.filter { type(it,HOT_COMMENT) }) {
             add(hot,Item.HOT_COMMENT)
             uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }

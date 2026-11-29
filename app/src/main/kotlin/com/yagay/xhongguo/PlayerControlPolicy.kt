@@ -30,6 +30,7 @@ internal object PlayerControlPolicy {
         DESCRIPTION("剧情介绍", "视频信息", true, true),
         HOT_COMMENT("热评信息", "视频信息", true, true),
         HOT_COMMENT_EXPAND("热评展开按钮", "视频信息", true, true),
+        AI_DECLARATION("AI 生成声明", "视频信息", true, true),
         EXPAND("展开按钮", "视频信息", true, true),
         DANMAKU("发弹幕按钮", "播放控件", true, true),
         PAUSE_ICON("暂停播放图标", "播放控件", true, true),
@@ -62,6 +63,7 @@ internal object PlayerControlPolicy {
         Item.SERIES_MORE -> "仅隐藏三点菜单入口，保留长按菜单与其设置"
         Item.SPEED_ENTRY -> "仅隐藏顶部原生倍速入口，不改变播放倍速或长按菜单"
         Item.HOT_COMMENT -> "仅隐藏热评容器，不影响评论列表或弹幕"
+        Item.AI_DECLARATION -> "仅隐藏本机播放页的 AI 生成声明文字；不修改作品标记、其他作者声明或发布数据"
         Item.HOT_COMMENT_EXPAND -> "仅匹配热评内独立展开文字，合并渲染时保留"
         Item.WATCH_FULLSCREEN -> "仅匹配明确的全屏观看入口，不改变视频尺寸"
         Item.SERIES_SELECTOR -> "仅隐藏全集底部选集入口，保留进度条及其他入口"
