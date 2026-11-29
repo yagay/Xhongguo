@@ -110,7 +110,8 @@ internal object MediaMetadataRepository {
                         val id=identity(m)
                         val sdk=NativePlaybackSession.videoId(e)
                         val result=chain.proceed()
-                        if(w!=null && e!=null)NativeHostContractResolver.observeRender(w,e)
+                        if(w!=null && e!=null && !NativeRuntimeProfile.reference(loader))
+                            NativeHostContractResolver.observeRender(w,e)
                         if(w!=null && e!=null && m!=null && id!=null) {
                             val work=Runnable {
                                 FeatureFaultGuard.run("media-native-render-model") {

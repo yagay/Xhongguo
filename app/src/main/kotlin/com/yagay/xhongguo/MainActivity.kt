@@ -40,22 +40,30 @@ open class MainActivity : Activity() {
     private var checkingRoot = false
     private var busy = false
     private var stopResult = ""
-    private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val changedPreferences=linkedSetOf<String>()
+    private var availabilityChanged=false
+    private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (::settings.isInitialized && !isFinishing && !isDestroyed) {
+            changedPreferences.add(key ?: "*")
             shell.removeCallbacks(refreshTask)
             shell.postDelayed(refreshTask, 120L)
         }
     }
     private val refreshTask = Runnable {
         if (!isFinishing && !isDestroyed && ::settings.isInitialized) {
+            val keys=changedPreferences.toSet()
+            val availability=availabilityChanged
+            changedPreferences.clear();availabilityChanged=false
             settings.refresh()
-            if(tab!=FEATURES)showTab(tab)
-            else { theme().window(window);renderNavigation() }
+            val rebuild=DashboardRefreshPolicy.rebuild(tab,keys,availability)
+            if(rebuild)showTab(tab)
+            else if(tab==FEATURES) { theme().window(window);renderNavigation() }
         }
     }
     private val availabilityObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             if (::shell.isInitialized) {
+                availabilityChanged=true
                 shell.removeCallbacks(refreshTask); shell.postDelayed(refreshTask, 120L)
             }
         }
@@ -143,6 +151,7 @@ open class MainActivity : Activity() {
         contentResolver.unregisterContentObserver(availabilityObserver)
         contentResolver.unregisterContentObserver(runtimeObserver)
         if (::shell.isInitialized) { shell.removeCallbacks(refreshTask); shell.removeCallbacks(runtimeRefresh) }
+        changedPreferences.clear();availabilityChanged=false
         super.onPause()
     }
     override fun onSaveInstanceState(outState: Bundle) {

@@ -62,6 +62,10 @@ internal object SystemMediaBridge {
     private val lateMetadataTasks=EpochTaskGroup(handler)
     private val legacyStartTasks=EpochTaskGroup(handler)
     private var legacyStartCandidate=WeakReference<Any>(null)
+    private data class CardContent(val life:Long,val epoch:Long,val title:String,val subtitle:String,
+        val artwork:Bitmap?,val playing:Boolean,val previous:Boolean,val next:Boolean)
+    // Publisher-thread confined; successful posts only, never suppress a failed post.
+    private val recentCards=RecentPublication<CardContent>(1200L)
     private var notificationRequested=false
     private var metadataRequest=0L
     private var lastMetadataQueuedEpoch=-1L
@@ -1002,6 +1006,11 @@ internal object SystemMediaBridge {
 
     fun onNativeVideoStart(candidate: Any?, reason: String) {
         if (!enabled || candidate == null) return
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            val weak=WeakReference(candidate)
+            handler.post { weak.get()?.let { onNativeVideoStart(it,reason) } }
+            return
+        }
         rememberVideoContext(candidate)
         rememberController(candidate)
         rememberLayer(candidate)
@@ -1497,9 +1506,11 @@ internal object SystemMediaBridge {
         val life=publicationLife.get()
         val epoch=presentationEpoch
         notificationRequested=true
+        val content=CardContent(life,epoch,title,subtitle,artwork,playing,episode.previous,episode.next)
         publication.offer(publisher,LatestMediaPublication.Slot.NOTIFICATION) {
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             val started=SystemClock.uptimeMillis()
+            if(recentCards.matches(content,started))return@offer
             try {
             val action = Intent(TOGGLE_ACTION).setPackage(ctx.packageName)
             val toggleIntent = PendingIntent.getBroadcast(ctx, 790114, action,
@@ -1557,6 +1568,7 @@ internal object SystemMediaBridge {
                 .build()
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             manager.notify(NOTIFICATION_ID, notification)
+            recentCards.published(content,SystemClock.uptimeMillis())
             handler.post {
                 if(validPublication(media,life) && presentationEpoch==epoch && !reportedCard) {
                     reportedCard=true
@@ -1606,6 +1618,7 @@ internal object SystemMediaBridge {
             // Retirement follows any in-flight publish on the same worker.
             // New-session jobs are enqueued after this retirement.
             publisher.post {
+                recentCards.clear()
                 runCatching { manager?.cancel(NOTIFICATION_ID) }
                 runCatching { retired?.isActive=false;retired?.release() }
             }

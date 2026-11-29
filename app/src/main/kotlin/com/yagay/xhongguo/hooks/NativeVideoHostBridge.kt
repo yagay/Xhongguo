@@ -51,6 +51,7 @@ internal object NativeVideoHostBridge {
     private val verifications=java.util.IdentityHashMap<Any,()->Unit>()
     fun cancelVerification(engine:Any) {
         if(Looper.myLooper()==Looper.getMainLooper())verifications.remove(engine)?.invoke()
+        else main.post { verifications.remove(engine)?.invoke() }
     }
     private var frameHook=false
     private data class Measure(val parent:WeakReference<View>,val width:Int,val height:Int)
@@ -534,13 +535,12 @@ internal object NativeVideoHostBridge {
         cancelVerification(engine)
         val watch=FrameWatch()
         var watched:View?=null
-        var pending:Runnable?=null
+        val tasks=EpochTaskGroup(main)
         fun stopWatch() {
             watched?.let { if(frameWatches[it]===watch) frameWatches.remove(it) }
         }
         val cancel:()->Unit={
-            pending?.let { main.removeCallbacks(it) }
-            pending=null
+            tasks.cancel()
             stopWatch()
         }
         verifications[engine]=cancel
@@ -549,9 +549,8 @@ internal object NativeVideoHostBridge {
             cancel()
         }
         fun inspect(attempt:Int) {
-            val task=Runnable {
-                pending=null
-                if(!runCatching(stillCurrent).getOrDefault(false)) { finish();return@Runnable }
+            tasks.postDelayed({
+                if(!runCatching(stillCurrent).getOrDefault(false)) { finish();return@postDelayed }
                 val c=contract
                 var detail="unbound"
                 var geometry=false
@@ -611,9 +610,7 @@ internal object NativeVideoHostBridge {
                         runCatching { restoreRenderer(c,w,engine,original) }
                     inspect(attempt+1)
                 }
-            }
-            pending=task
-            main.postDelayed(task,if(attempt==0)100L else 250L)
+            },if(attempt==0)100L else 250L)
         }
         inspect(0)
     }

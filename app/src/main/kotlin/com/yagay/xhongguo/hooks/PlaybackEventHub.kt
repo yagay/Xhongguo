@@ -32,7 +32,10 @@ internal object PlaybackEventHub {
         PlaybackTimelineProvider.invalidate()
         PlaybackDisplaySnapshot.invalidate()
         if(kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
-        if(kind==PlaybackEventKind.RELEASE)NativePlaybackQuality.onReleased(engine)
+        if(kind==PlaybackEventKind.RELEASE) {
+            NativePlaybackQuality.onReleased(engine)
+            NativeVideoHostBridge.cancelVerification(engine)
+        }
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
         timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
