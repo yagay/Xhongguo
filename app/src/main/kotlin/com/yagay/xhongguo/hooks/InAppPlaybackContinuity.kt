@@ -707,8 +707,10 @@ internal object InAppPlaybackContinuity {
                     val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
                     val result = chain.proceed()
                     if (detailFragment.get() === chain.thisObject) clearDetail()
-                    if (a != null) PageMiniPresentation.returnedToPlayer(a)
+                    if (a != null) {
+                        PageMiniPresentation.returnedToPlayer(a)
                         InAppAudioBar.returnedToPlayer(a)
+                    }
                     if (a != null && held?.owner === a &&
                         held?.reason?.startsWith("continuity-series") == true) clear("series-fragment-visible")
                     result
