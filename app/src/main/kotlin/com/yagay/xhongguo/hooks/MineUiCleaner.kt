@@ -87,17 +87,9 @@ internal object MineUiCleaner {
     private fun collectVisibleText(root: View, limit: Int = 1800): List<TextView> =
         collectText(root, limit, false)
     private fun collectText(root: View, limit: Int, includeHidden: Boolean): List<TextView> {
-        val result = ArrayList<TextView>()
-        val queue = java.util.ArrayDeque<View>()
-        queue.add(root)
-        var inspected = 0
-        while (queue.isNotEmpty() && inspected++ < limit) {
-            val v = queue.removeFirst()
-            if (!includeHidden && (v.visibility != View.VISIBLE || !v.isShown)) continue
-            if (v is TextView && v.text.isNotBlank()) result.add(v)
-            if (v is ViewGroup) for (i in 0 until v.childCount) queue.add(v.getChildAt(i))
-        }
-        return result
+        val index=UiTraversalEngine.current() ?: UiTraversalEngine()
+        return index.walk(root,limit) { includeHidden || (it.visibility==View.VISIBLE && it.isShown) }
+            .filterIsInstance<TextView>().filter { it.text.isNotBlank() }
     }
     private fun rect(v: View): android.graphics.Rect {
         val xy = IntArray(2)

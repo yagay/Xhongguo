@@ -22,8 +22,7 @@ internal object SeriesEpisodeLabel {
     @Volatile private var enabled=false
     private val main=Handler(Looper.getMainLooper())
     private var owner=WeakReference<Activity>(null)
-    private data class Edit(val view:WeakReference<TextView>,val original:CharSequence,val applied:String)
-    private var edit:Edit?=null
+    private var editedView=WeakReference<TextView>(null)
     private var cachedEngine=WeakReference<Any>(null)
     private var cachedGeneration=-1L
     private var cachedVideoId:String?=null
@@ -76,15 +75,10 @@ internal object SeriesEpisodeLabel {
         cachedEngine.clear();cachedGeneration=-1L;cachedVideoId=null
         cachedEpisode=null;lastRead=0L;lastScan=0L
     }
-    fun nativeText(v:TextView):String {
-        val e=edit
-        return if(e?.view?.get()===v && v.text.toString()==e.applied)e.original.toString() else v.text.toString()
-    }
+    fun nativeText(v:TextView):String=PlaybackTextCleanup.original(v).toString()
     private fun restore() {
-        val e=edit ?: return
-        edit=null
-        val v=e.view.get() ?: return
-        if(v.text.toString()==e.applied)v.text=e.original
+        editedView.get()?.let { PlaybackTextCleanup.release(it,"episode-label") }
+        editedView.clear()
     }
     private fun rect(v:View,root:View):Rect? {
         if(!v.isAttachedToWindow || !v.isShown || v.width<=0 || v.height<=0)return null
@@ -105,7 +99,7 @@ internal object SeriesEpisodeLabel {
     private fun texts(v:View,depth:Int=0,result:MutableList<TextView>) {
         if(depth>28 || !v.isShown || v.alpha<=.05f || v.tag=="XHONGGUO_IN_APP_VIDEO_WINDOW")return
         if(v is TextView)result.add(v)
-        if(v is ViewGroup)for(i in 0 until v.childCount)texts(v.getChildAt(i),depth+1,result)
+        for(child in UiTraversalEngine.childList(v))texts(child,depth+1,result)
     }
     private fun selector(root:View):Pair<TextView,String>? {
         val d=root.resources.displayMetrics.density
@@ -162,7 +156,7 @@ internal object SeriesEpisodeLabel {
         val (view,detail)=selector(a.window.decorView) ?: run { restore();report("未找到可见原生标签 page=$page");return }
         val album=SeriesEpisodeLabelPolicy.album(nativeText(view))
         if(page==NativeBusinessResolver.Page.FEED && !album) { restore();return }
-        if(edit?.view?.get()!==view)restore()
+        if(editedView.get()!==view)restore()
         if(changed || lastRead==0L || now-lastRead>=1200L) {
             val shared=MediaMetadataRepository.sharedNative(a,engine)
             val info=if(shared!=null)shared.observed else if(page==NativeBusinessResolver.Page.FEED)
@@ -177,14 +171,10 @@ internal object SeriesEpisodeLabel {
             lastRead=now
         }
         val number=SeriesEpisodeLabelPolicy.current(cachedEpisode,detail) ?: run { restore();report("标签匹配但当前集数未验证 page=$page album=$album");return }
-        val old=edit
-        val original=if(old?.view?.get()===view && view.text.toString()==old.applied)old.original
-            else SpannedString(view.text)
+        val original=PlaybackTextCleanup.original(view)
         val range=SeriesEpisodeLabelPolicy.prefixRange(original) ?: run { restore();return }
-        val replacement=SpannableStringBuilder(original).replace(range.first,range.last+1,"第${number}集")
-        if(view.text.toString()==replacement.toString())return
-        edit=Edit(WeakReference(view),original,replacement.toString())
-        view.text=replacement
+        editedView=WeakReference(view)
+        if(!PlaybackTextCleanup.replace(view,"episode-label",range,"第${number}集"))return
         FeatureTrace.feature("series_current_episode_label",Stage.APPLIED,view.javaClass.name+" page="+page+" album="+album,"series-episode-label")
         LogUtil.info("全集选集入口: 已显示第${number}集 generation=$generation")
     }

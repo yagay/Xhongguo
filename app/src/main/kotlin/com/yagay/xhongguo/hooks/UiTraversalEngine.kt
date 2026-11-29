@@ -4,28 +4,61 @@ import android.view.View
 import android.view.ViewGroup
 import java.util.IdentityHashMap
 
-/** Scan-local only. Repeated subtree queries reuse the same bounded traversal.
- * Never retain a hierarchy across a native bind, layout or Activity change. */
+/** A synchronous, scan-local hierarchy index. Never reused across layout/bind
+ * callbacks. Visibility and text are read live after preceding mutations. */
 internal class UiTraversalEngine {
+    private val edges=IdentityHashMap<View,List<View>>()
     private val cached=IdentityHashMap<View,List<View>>()
+    private val memoized=IdentityHashMap<View,MutableMap<String,Any>>()
+    fun direct(root:View):List<View> {
+        if(root !is ViewGroup)return emptyList()
+        edges[root]?.takeIf { it.size==root.childCount && it.all { child->child.parent===root } }?.let { return it }
+        return (0 until root.childCount).mapNotNull { root.getChildAt(it) }.also {
+            if(edges.size<6000)edges[root]=it
+        }
+    }
     fun children(root:View):List<View> {
         cached[root]?.let { return it }
-        return collect(root).also { if(cached.size<64)cached[root]=it }
+        return walk(root,6000).also { if(cached.size<64)cached[root]=it }
+    }
+    /** Keep per-feature pruning semantics while sharing native child lookups. */
+    fun walk(root:View,limit:Int,accept:(View)->Boolean={true}):List<View> {
+        val out=ArrayList<View>()
+        val queue=java.util.ArrayDeque<View>()
+        queue.add(root)
+        var visited=0
+        while(queue.isNotEmpty() && visited++<limit) {
+            val node=queue.removeFirst()
+            if(!accept(node))continue
+            out.add(node)
+            for(child in direct(node)) {
+                if(visited+queue.size>=limit)break
+                queue.addLast(child)
+            }
+        }
+        return out
+    }
+    @Suppress("UNCHECKED_CAST")
+    fun <T:Any> memo(root:View,key:String,build:()->T):T {
+        memoized[root]?.get(key)?.let { return it as T }
+        return build().also { if(memoized.size<128 || memoized.containsKey(root))
+            memoized.getOrPut(root) { HashMap() }[key]=it }
     }
     companion object {
-        fun collect(root:View,limit:Int=6000):List<View> {
-            val out=ArrayList<View>()
-            val queue=java.util.ArrayDeque<View>()
-            queue.add(root)
-            while(queue.isNotEmpty() && out.size<limit) {
-                val node=queue.removeFirst()
-                out.add(node)
-                if(node is ViewGroup)for(i in 0 until node.childCount) {
-                    if(out.size+queue.size>=limit)break
-                    node.getChildAt(i)?.let(queue::addLast)
-                }
-            }
-            return out
+        private val local=ThreadLocal<UiTraversalEngine>()
+        fun current():UiTraversalEngine?=local.get()
+        fun <T> scoped(block:(UiTraversalEngine)->T):T {
+            val prior=local.get()
+            if(prior!=null)return block(prior)
+            val index=UiTraversalEngine()
+            local.set(index)
+            try { return block(index) } finally { local.remove() }
         }
+        fun collect(root:View,limit:Int=6000):List<View> {
+            val index=current() ?: UiTraversalEngine()
+            return if(limit==6000)index.children(root) else index.walk(root,limit)
+        }
+        fun childList(root:View):List<View> =
+            current()?.direct(root) ?: if(root is ViewGroup)(0 until root.childCount).mapNotNull { root.getChildAt(it) } else emptyList()
     }
 }

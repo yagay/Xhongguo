@@ -103,10 +103,12 @@ internal object RightControlPacking {
         while (p != null) { if (p === root) return true; p = p.parent as? View }
         return false
     }
-    private fun nativeGroups(root:View):List<ViewGroup> {
+    private fun nativeGroups(root:View):List<ViewGroup> =
+        UiTraversalEngine.current()?.memo(root,"right-native-groups") { discoverNativeGroups(root) } ?: discoverNativeGroups(root)
+    private fun discoverNativeGroups(root:View):List<ViewGroup> {
         val legacy=listOf("t","u").mapNotNull { name ->
         runCatching {
-            val field=root.javaClass.getDeclaredField(name).apply { isAccessible=true }
+            val field=ContractResolver.namedField(root.javaClass,name) ?: return@runCatching null
             if(!ViewGroup::class.java.isAssignableFrom(field.type))return@runCatching null
             (field.get(root) as? ViewGroup)?.takeIf { it!==root && belongs(it,root) }
         }.getOrNull()
@@ -140,19 +142,9 @@ internal object RightControlPacking {
         }
         return target
     }
-    private fun groups(root: View): List<ViewGroup> {
-        val result = ArrayList<ViewGroup>()
-        val queue = java.util.ArrayDeque<View>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            val v = queue.removeFirst()
-            if (v is ViewGroup) {
-                if (NativeMetadataAccess.extendsType(v.javaClass,CONSTRAINT)) result.add(v)
-                for (i in 0 until v.childCount) v.getChildAt(i)?.let(queue::addLast)
-            }
-        }
-        return (nativeGroups(root)+result).distinct()
-    }
+    private fun groups(root:View):List<ViewGroup> =
+        (nativeGroups(root)+UiTraversalEngine.collect(root).filterIsInstance<ViewGroup>()
+            .filter { NativeMetadataAccess.extendsType(it.javaClass,CONSTRAINT) }).distinct()
     /** Require the host's existing complete reciprocal vertical chain. */
     private fun chain(group: ViewGroup): List<View>? {
         val children=(0 until group.childCount).map { group.getChildAt(it) }.filter { it.id>0 }

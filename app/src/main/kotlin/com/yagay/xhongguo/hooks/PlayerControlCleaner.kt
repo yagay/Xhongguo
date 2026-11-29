@@ -157,21 +157,25 @@ internal object PlayerControlCleaner {
         if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
             activity.isDestroyed || activity.isFinishing) { restore(); return }
         val decor = activity.window.decorView
-        val traversal=UiTraversalEngine()
+        val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
         fun children(root:View)=traversal.children(root)
         val nodes=children(decor)
-        val rights = nodes.filter { type(it, RIGHT) }
-        val headers = nodes.filter { type(it, HEADER) }
-        val pugc = nodes.filter { type(it,PUGC_INFO) }
+        val rights=ArrayList<View>();val headers=ArrayList<View>();val pugc=ArrayList<View>()
+        val infoPanels=ArrayList<View>();val seriesTitleBars=ArrayList<View>();val speedEntries=ArrayList<View>()
+        for(node in nodes) {
+            if(type(node,RIGHT))rights.add(node)
+            if(type(node,HEADER))headers.add(node)
+            if(type(node,PUGC_INFO))pugc.add(node)
+            if(type(node,INFO_PANEL))infoPanels.add(node)
+            if(scope==Scope.SERIES && type(node,SERIES_TITLE_BAR))seriesTitleBars.add(node)
+            if(type(node,SPEED_ENTRY))speedEntries.add(node)
+        }
         // AlbumDetailActivity also has non-player detail content; require a
         // native playback surface before using series settings there.
         if(NativeMetadataAccess.extendsType(activity.javaClass,ALBUM_ACTIVITY) &&
             (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { restore();return }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
-        val infoPanels = nodes.filter { type(it, INFO_PANEL) }
-        val seriesTitleBars = if (scope == Scope.SERIES) nodes.filter { type(it, SERIES_TITLE_BAR) } else emptyList()
-        val speedEntries = nodes.filter { type(it, SPEED_ENTRY) }
         if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
             seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { restore(); return }
@@ -473,7 +477,9 @@ internal object PlayerControlCleaner {
             }
         }
         // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
-        targets.keys.filter(legacyOwns).toList().forEach { targets.remove(it) }
+        // Visibility claims coexist; a legacy-owned hidden View can also have
+        // an independent rule. Special non-registry native owners stay excluded.
+        targets.keys.filter { legacyOwns(it) && !ViewMutationRegistry.owns(it) }.toList().forEach { targets.remove(it) }
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
         PlaybackTextCleanup.retain(textTargets.keys)
         for((view,ranges) in textTargets) {
@@ -499,7 +505,7 @@ internal object PlayerControlCleaner {
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.feature(featureId,Stage.MATCHED,shape)
-            if (v.visibility == View.VISIBLE) {
+            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v)) {
                 saved.putIfAbsent(v,Saved(item))
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
                 if(v.visibility!=View.VISIBLE)FeatureTrace.feature(featureId,Stage.APPLIED,shape)

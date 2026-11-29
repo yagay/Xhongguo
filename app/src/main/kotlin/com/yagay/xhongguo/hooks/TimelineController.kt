@@ -182,14 +182,10 @@ internal object TimelineController {
         val now=SystemClock.uptimeMillis()
         if(lastDiscovery!=0L && now-lastDiscovery<2500L)return
         lastDiscovery=now
-        val q=java.util.ArrayDeque<View>();q.add(r)
-        var seen=0;var matched=0
-        while(q.isNotEmpty() && seen++<5000) {
-            val v=q.removeFirst()
-            if(!v.isShown || v.alpha<=.05f)continue
-            if(NativeUiContract.isVideoSeekBar(v)) { matched++;register(v,"bounded lifecycle discovery") }
-            if(v is ViewGroup)for(i in 0 until v.childCount)q.add(v.getChildAt(i))
-        }
+        val nodes=(UiTraversalEngine.current() ?: UiTraversalEngine()).walk(r,5000) { it.isShown && it.alpha>.05f }
+        var matched=0
+        for(v in nodes)if(NativeUiContract.isVideoSeekBar(v)) { matched++;register(v,"bounded lifecycle discovery") }
+        val seen=nodes.size
         report("timeline.anchor",Stage.OBSERVED,"lifecycle discovery visited="+seen+" native="+matched+" registered="+nativeViews.size)
     }
     fun onMeasured(v:View) {

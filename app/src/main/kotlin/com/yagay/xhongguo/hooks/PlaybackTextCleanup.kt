@@ -5,37 +5,75 @@ import android.text.SpannedString
 import android.widget.TextView
 import java.util.WeakHashMap
 
-/** Local display text only. Host writes/recycling win; no modification of models. */
+/** Native text is the baseline. Each feature owns only its original-coordinate
+ * edits; a host rebind invalidates them all. Deletion wins over an overlapping
+ * label replacement, and releasing one feature preserves the others. */
 internal object PlaybackTextCleanup {
-    private data class Edit(val original:CharSequence,val applied:String)
+    private const val CLEANUP="player-control"
+    private data class Edit(val original:CharSequence,var applied:String,
+        val owners:MutableMap<String,List<TextReplacement>>)
     private val edits=WeakHashMap<TextView,Edit>()
-    fun active()=edits.isNotEmpty()
-    fun original(v:TextView):CharSequence {
-        val old=edits[v]
-        if(old!=null && v.text.toString()==old.applied)return old.original
-        if(old!=null)edits.remove(v)
-        return v.text
+    private fun current(v:TextView):Edit? {
+        val old=edits[v] ?: return null
+        if(v.text.toString()==old.applied)return old
+        edits.remove(v)
+        return null
     }
+    fun active()=edits.values.any { CLEANUP in it.owners }
+    fun original(v:TextView):CharSequence=current(v)?.original ?: v.text
     fun apply(v:TextView,ranges:List<IntRange>) {
-        val source=original(v)
-        if(ranges.isEmpty())return
-        val result=SpannableStringBuilder(source)
-        for(r in ranges.sortedByDescending { it.first }) {
-            if(r.first<0 || r.last>=result.length || r.isEmpty())return
-            result.delete(r.first,r.last+1)
+        if(ranges.isEmpty())release(v,CLEANUP)
+        else update(v,CLEANUP,ranges.map { TextReplacement(it,"") })
+    }
+    fun replace(v:TextView,owner:String,range:IntRange,text:String):Boolean=
+        update(v,owner,listOf(TextReplacement(range,text)))
+    private fun update(v:TextView,owner:String,changes:List<TextReplacement>):Boolean {
+        val old=current(v) ?: Edit(SpannedString(v.text),v.text.toString(),linkedMapOf())
+        if(changes.any { !TextReplacement.valid(it,old.original.length) })return false
+        old.owners[owner]=changes
+        edits[v]=old
+        return render(v,old)
+    }
+    private fun render(v:TextView,e:Edit):Boolean {
+        val result=SpannableStringBuilder(e.original)
+        for(change in TextReplacement.combine(e.original.length,e.owners.values.flatten()))
+            result.replace(change.range.first,change.range.last+1,change.text)
+        if(CLEANUP in e.owners) {
+            val len=result.toString().trimEnd().length
+            if(result.length>len)result.delete(len,result.length)
         }
-        val text=result.toString().trimEnd()
-        if(result.length>text.length)result.delete(text.length,result.length)
-        if(v.text.toString()==result.toString())return
-        edits[v]=Edit(SpannedString(source),result.toString())
+        val text=result.toString()
+        e.applied=text
+        if(v.text.toString()==text)return false
         v.text=result
+        return true
+    }
+    fun release(v:TextView,owner:String) {
+        val e=current(v) ?: return
+        if(e.owners.remove(owner)==null)return
+        if(e.owners.isEmpty()) {
+            edits.remove(v)
+            if(v.text.toString()!=e.original.toString())v.text=e.original
+        } else render(v,e)
     }
     fun retain(keep:Set<TextView>) {
-        for(v in edits.keys.toList())if(v !in keep)restore(v)
-    }
-    private fun restore(v:TextView) {
-        val e=edits.remove(v) ?: return
-        if(v.text.toString()==e.applied)v.text=e.original
+        for(v in edits.keys.toList())if(v !in keep)release(v,CLEANUP)
     }
     fun restoreAll()=retain(emptySet())
+}
+internal data class TextReplacement(val range:IntRange,val text:String) {
+    companion object {
+        fun valid(change:TextReplacement,length:Int)=!change.range.isEmpty() &&
+            change.range.first>=0 && change.range.last<length
+        fun combine(length:Int,changes:List<TextReplacement>):List<TextReplacement> {
+            val accepted=ArrayList<TextReplacement>()
+            val ordered=changes.filter { valid(it,length) }.sortedWith(
+                compareBy<TextReplacement> { it.text.isNotEmpty() }.thenBy { it.range.first })
+            for(c in ordered) {
+                if(accepted.none { it.range.first<=c.range.last && c.range.first<=it.range.last })
+                    accepted.add(c)
+            }
+            return accepted.sortedByDescending { it.range.first }
+        }
+    }
 }

@@ -2359,7 +2359,7 @@ object Hooks {
         val now = android.os.SystemClock.uptimeMillis()
         if (!force && now < gNextMineUiScanAt) return
         gNextMineUiScanAt = now + 750L
-        MineUiCleaner.scan(gCurrentActivity,roots ?: collectAllWindows())
+        UiTraversalEngine.scoped { MineUiCleaner.scan(gCurrentActivity,roots ?: collectAllWindows()) }
     }
 
     private val cleanupCoordinator by lazy {
@@ -2436,8 +2436,10 @@ object Hooks {
             if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
             restoreKnownLegacyViews(clean)
             if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
-            scanIndependentPlayerControls()
-            FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
+            UiTraversalEngine.scoped {
+                scanIndependentPlayerControls()
+                FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
+            }
             syncShortVideoMasks()
             syncCnHomeFragmentMasks()
             if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
