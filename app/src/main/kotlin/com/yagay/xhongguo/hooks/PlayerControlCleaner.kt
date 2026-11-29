@@ -227,7 +227,7 @@ internal object PlayerControlCleaner {
                 // branch, never as a generic right-side button.
                 for(avatar in avatarViews) {
                     val parent=avatar.parent as? ViewGroup ?: continue
-                    if(parent===right || RightControlPacking.nativeGroups(right).any { it===parent })continue
+                    if(parent===right || RightControlPacking.isPackingGroup(right,parent))continue
                     val branch=children(parent)
                     if(branch.any { type(it,COLLECT) || type(it,LIKE) || type(it,COMMENT) || type(it,SHARE_ADAPTER) ||
                         matches(it,"点赞","收藏","评论","分享") })continue

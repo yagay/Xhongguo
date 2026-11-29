@@ -123,6 +123,8 @@ internal object RightControlPacking {
         }
         return candidates.filter { outer->candidates.none { inner->inner!==outer && belongs(inner,outer) } }
     }
+    /** Expose only the containment predicate needed by the author-group cleaner. */
+    fun isPackingGroup(root:View,candidate:View):Boolean = nativeGroups(root).any { it===candidate }
     /** Promote only a single-action branch, never a wrapper containing another visible action. */
     fun slotFor(right:View,target:View):View {
         for(group in nativeGroups(right)) {
