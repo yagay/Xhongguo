@@ -1458,6 +1458,9 @@ internal object SystemMediaBridge {
         val media = session ?: return
         val episode = controls ?: EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
         lastEpisodeControls=episode
+        // Capture metadata before state and notification so a new episode's
+        // notification cannot be intentionally queued ahead of its metadata.
+        updateSessionMetadata()
         updateSessionState(playing,episode)
         val manager=notificationManager ?: return
         val title=seriesTitle ?: "红果短剧"
@@ -1528,7 +1531,7 @@ internal object SystemMediaBridge {
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             manager.notify(NOTIFICATION_ID, notification)
             handler.post {
-                if(validPublication(media,life) && !reportedCard) {
+                if(validPublication(media,life) && presentationEpoch==epoch && !reportedCard) {
                     reportedCard=true
                     LogUtil.info("系统媒体: MediaStyle 通知已发布 | pkg="+ctx.packageName+" worker=true")
                     LogUtil.incr("systemMediaNotificationPosted")

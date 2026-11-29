@@ -164,7 +164,9 @@ internal object NativePlaybackSession {
             // One outstanding retry per play request; superseded requests
             // stop before allocating another timer. Native callbacks can
             // confirm earlier and invalidate this request by serial.
-            val delays=longArrayOf(100L,250L,550L,900L,1700L)
+            // Native onPlaybackStateChanged/render callbacks are primary.
+            // Slow polling remains only while the exact request is pending.
+            val delays=longArrayOf(180L,420L,900L,2000L)
             fun schedule(index:Int) {
                 if(index>=delays.size || ticket!=serial)return
                 main.postDelayed({

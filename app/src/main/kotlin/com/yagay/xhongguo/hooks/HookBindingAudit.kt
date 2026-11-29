@@ -40,8 +40,10 @@ internal class HookBindingAudit {
         return try {
         val key = id to signature
         if (key in registrations) return true
+        NativeContractRegistry.mark(id,signature,NativeContractRegistry.State.DISCOVERED)
         FeatureTrace.route(id,Stage.DISCOVERY,signature)
         install()
+        NativeContractRegistry.mark(id,signature,NativeContractRegistry.State.REGISTERED)
         FeatureTrace.route(id,Stage.REGISTERED,signature)
         registrations.add(key)
         installed++
@@ -49,13 +51,14 @@ internal class HookBindingAudit {
         true
     } catch (e: Throwable) {
         failed++
+        NativeContractRegistry.mark(id,signature,NativeContractRegistry.State.FAILED)
         FeatureTrace.route(id,Stage.ERROR,signature+" "+e.javaClass.simpleName)
         LogUtil.warn("Hook审计: 安装失败 $id $signature " + e.javaClass.name + ": " + e.message)
         false
         }
     }
     fun report() {
-        LogUtil.info("Hook审计: helper installed=$installed missing=$missing failed=$failed")
+        LogUtil.info("Hook审计: helper installed=$installed missing=$missing failed=$failed contracts="+NativeContractRegistry.summary())
     }
     companion object {
         fun instanceVoid(method: Method, vararg params: String): Boolean =

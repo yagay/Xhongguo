@@ -14,6 +14,8 @@ internal object ViewMutationRegistry {
         mutating.set(true)
         try { apply(value) } finally { if(prior==null) mutating.remove() else mutating.set(prior) }
     }
+    fun owns(v:View):Boolean=android.os.Looper.myLooper()==android.os.Looper.getMainLooper() && entries[v]?.owners?.isNotEmpty()==true
+    fun desired(v:View):Int?=if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())entries[v]?.desired else null
     fun hide(v:View,owner:String,apply:(Int)->Unit) {
         val e=entries.getOrPut(v) { Entry(v.visibility,mutableSetOf()) }
         e.owners.add(owner)
@@ -26,7 +28,7 @@ internal object ViewMutationRegistry {
         if(v.visibility==View.GONE) write(e.desired,apply)
     }
     fun hostVisibility(v:View,desired:Int):Int? {
-        if(mutating.get()==true) return null
+        if(mutating.get()==true || android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) return null
         val e=entries[v] ?: return null
         e.desired=desired
         return if(desired==View.VISIBLE) View.GONE else desired

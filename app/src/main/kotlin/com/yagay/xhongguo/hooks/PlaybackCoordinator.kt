@@ -66,7 +66,7 @@ internal object PlaybackCoordinator {
         val stack=Thread.currentThread().stackTrace
         val transition=isTransitionPause(engine) || PlaybackStopPolicy.episodeSelection(stack)
         val transport=PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive()
-        val audio=AudioFocusCoordinator.blocksPauseProtection() || !permitsAutomaticPlayback()
+        val audio=AudioFocusCoordinator.blocksPauseProtection(stack) || !permitsAutomaticPlayback()
         val cleanup=PlaybackStopPolicy.cleanup(stack,operation)
         val lifecycle=InAppPlaybackContinuity.lifecycleStack(engine,operation,stack)
         val gesture=PlaybackStopPolicy.userGesture(stack) && !lifecycle

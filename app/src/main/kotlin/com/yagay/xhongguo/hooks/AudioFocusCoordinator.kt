@@ -346,7 +346,7 @@ internal object AudioFocusCoordinator {
             val target = resume.engine.get() ?: return@postDelayed
             ++externalResumeAttempts
             if (!regainAfterExternal() || !externalSilenceConfirmed() || callActive ||
-                focusLost || !validTicket(resume)) {
+                focusLost || hardInterrupted() || !validTicket(resume)) {
                 LogUtil.warn("音频协调: 外部音频恢复焦点未获批准 attempt=$externalResumeAttempts")
                 if (externalResumeAttempts < 3) scheduleExternalResume()
                 else cancelExternalResume("focus-unavailable")
@@ -379,11 +379,10 @@ internal object AudioFocusCoordinator {
         }, wait)
     }
 
-    fun blocksPauseProtection(): Boolean {
+    fun blocksPauseProtection(stack:Array<StackTraceElement>?=null): Boolean {
         if (interrupted()) return true
-        // Native focus callbacks may be observed before a framework request
-        // could be associated with a listener; never swallow such a pause.
-        return Thread.currentThread().stackTrace.any {
+        // Reuse the arbitration stack where already captured.
+        return (stack ?: Thread.currentThread().stackTrace).any {
             it.methodName.equals("onAudioFocusChange", true) ||
                 it.methodName.contains("audioFocusLoss", true)
         }

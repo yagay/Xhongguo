@@ -74,8 +74,9 @@ internal object NativeSwipePerformanceController {
             val getHandler=adapter.getDeclaredMethod("E3").apply { require(returnType==handler);isAccessible=true }
             // APK F() returns the existing sc5.y.h field. Read it directly,
             // avoiding any getter with a potential factory side effect.
-            val wrapper=load("sc5.y")
-            val engineField=wrapper.getDeclaredField("h").apply {
+            val hostContract=NativeHostContractResolver.resolve(loader) ?: error("native host contract missing")
+            val wrapper=hostContract.wrapper
+            val engineField=hostContract.engine.apply {
                 require(type.name==NativeHookContract.ENGINE && !Modifier.isStatic(modifiers));isAccessible=true
             }
             fun existingEngine(w:Any?):Any?=if(w!=null && wrapper.isInstance(w))engineField.get(w) else null

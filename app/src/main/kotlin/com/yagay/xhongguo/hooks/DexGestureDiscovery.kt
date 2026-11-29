@@ -16,7 +16,7 @@ import java.util.zip.ZipFile
  * and re-validate every cached candidate against the loaded class loader.
  * No native dependency and no global gesture hook. */
 internal object DexGestureDiscovery {
-    private const val CACHE_SCHEMA="shared-gesture-popup-quality-v4-chain-v6"
+    private const val CACHE_SCHEMA="native-contract-inventory-v7"
     private const val MAX_TOTAL=384L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,String)->Unit)
@@ -92,6 +92,7 @@ internal object DexGestureDiscovery {
         val qualities=linkedSetOf<DexSignatureIndex.QualitySelector>()
         val controllers=linkedSetOf<DexSignatureIndex.QualityController>()
         val preparedOwners=linkedSetOf<String>()
+        val failed=linkedSetOf<String>()
         for((path,name,size) in entries)ZipFile(File(path)).use { zip->
             val entry=zip.getEntry(name) ?: error("DEX changed")
             require(entry.size==size)
@@ -101,22 +102,30 @@ internal object DexGestureDiscovery {
                 while(n<bytes.size) { val read=stream.read(bytes,n,bytes.size-n);require(read>0);n+=read }
                 require(stream.read()==-1);bytes
             }
-            for(shape in DexSignatureIndex.search(data,"onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"))) {
-                if(NativeDoubleTapContract.matchesShape(shape,base))owners.add(shape.name)
+            val inventory=runCatching { DexSignatureIndex.inventory(data) }.getOrElse {
+                failed.addAll(listOf("gesture","popup","selector","controller","prepared"))
+                return@use
             }
-            // Both queries share the exact same decompressed DEX buffer.
-            popups.addAll(DexSignatureIndex.popup(data))
-            qualities.addAll(DexSignatureIndex.qualitySelectors(data))
-            controllers.addAll(DexSignatureIndex.qualityControllers(data))
-            preparedOwners.addAll(DexSignatureIndex.preparedVideoInfoOwners(data))
-            require(owners.size<=24 && popups.size<=8 && qualities.size<=8 && controllers.size<=8 && preparedOwners.size<=24)
+            failed.addAll(inventory.failed)
+            for(shape in inventory.gestures)if(NativeDoubleTapContract.matchesShape(shape,base))owners.add(shape.name)
+            popups.addAll(inventory.popups)
+            qualities.addAll(inventory.selectors)
+            controllers.addAll(inventory.controllers)
+            preparedOwners.addAll(inventory.prepared)
+            if(owners.size>24) { failed.add("gesture");owners.clear() }
+            if(popups.size>8) { failed.add("popup");popups.clear() }
+            if(qualities.size>8) { failed.add("selector");qualities.clear() }
+            if(controllers.size>8) { failed.add("controller");controllers.clear() }
+            if(preparedOwners.size>24) { failed.add("prepared");preparedOwners.clear() }
         }
-        val verified=validate(owners)
-        val popup=popups.singleOrNull()?.takeIf { DanmakuMenuCleaner.validate(loader,it) }
-        val quality=qualities.singleOrNull()?.takeIf { NativePlaybackQuality.validate(loader,it) }
-        val controller=controllers.singleOrNull()?.takeIf { quality!=null && NativePlaybackQuality.validateController(loader,it,quality) }
-        val prepared=preparedOwners.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
-        prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).putString("quality",quality?.encode()).putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet()).apply()
+        val verified=if("gesture" in failed)emptyList() else validate(owners)
+        val popup=popups.singleOrNull()?.takeIf { "popup" !in failed && DanmakuMenuCleaner.validate(loader,it) }
+        val quality=qualities.singleOrNull()?.takeIf { "selector" !in failed && NativePlaybackQuality.validate(loader,it) }
+        val controller=controllers.singleOrNull()?.takeIf { "controller" !in failed && quality!=null && NativePlaybackQuality.validateController(loader,it,quality) }
+        val prepared=if("prepared" in failed)emptyList() else preparedOwners.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
+        if(failed.isNotEmpty())LogUtil.warn("原生合同部分发现失败: "+failed.joinToString())
+        // Never persist an incomplete inventory as a successful negative result.
+        if(failed.isEmpty())prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).putString("quality",quality?.encode()).putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet()).apply()
         LogUtil.info("画质控制器 DEX candidates="+controllers.size+" verified="+(controller!=null))
         return Result(verified,popup,quality,controller,prepared,"DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size+" popup="+(popup!=null))
     }

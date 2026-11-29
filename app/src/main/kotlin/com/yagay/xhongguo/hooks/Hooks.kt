@@ -822,20 +822,20 @@ object Hooks {
         } catch (_: Throwable) {}
     }
 
-    private fun scanTreeRefreshAccessory(v: View?) {
-        if (v == null || !gMasterOn || !gRefreshOff) return
-        if (isRefreshAccessoryContainer(v)) {
-            hideRefreshAccessory(v)
-            return
-        }
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeRefreshAccessory(v.getChildAt(i))
+    private fun scanTreeRefreshAccessory(v:View?) {
+        if(gMasterOn && gRefreshOff)scanLegacyRules(v,LegacyUiRules.REFRESH)
     }
 
     private fun restoreRefreshAccessories() {
         val views = synchronized(gKnownRefreshAccessoryViews) {
             gKnownRefreshAccessoryViews.keys.toList().also { gKnownRefreshAccessoryViews.clear() }
         }
-        for (v in views) restoreView(v)
+        val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
+        for(v in views) {
+            if(clean && ((gControlOn && (quickMatch(v)||isKnownMainBottomNav(v)||isKnownFullSeriesEntry(v)||isKnownBottomBackdrop(v))) ||
+                (gPlayerOn && seriesToolbarKind(v)!=0) || (gProgressOff && isProgressBar(v))))continue
+            restoreView(v)
+        }
         if (views.isNotEmpty()) LogUtil.info("restore refresh accessories: ${views.size}")
     }
 
@@ -1857,10 +1857,9 @@ object Hooks {
         } catch (_: Throwable) {}
     }
 
-    private fun scanTreePlayer(v: View?) {
-        if (v == null || !gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        if (seriesToolbarKind(v) != 0) { hideSeriesToolbarView(v); return }
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreePlayer(v.getChildAt(i))
+    private fun scanTreePlayer(v:View?) {
+        if(gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused))
+            scanLegacyRules(v,LegacyUiRules.TOOLBAR)
     }
 
     private fun scanTreePlayerRestore(v: View?) {
@@ -1884,7 +1883,7 @@ object Hooks {
         synchronized(gSavedViewStates) {
             val old = gSavedViewStates[v]
             if (old == null) {
-                gSavedViewStates[v] = SavedViewState(desiredVisibility ?: v.visibility, v.alpha)
+                gSavedViewStates[v] = SavedViewState(desiredVisibility ?: ViewMutationRegistry.desired(v) ?: v.visibility, v.alpha)
             } else if (desiredVisibility != null) {
 
                 old.visibility = desiredVisibility
@@ -1919,7 +1918,7 @@ object Hooks {
         try {
             internalViewMutation {
                 v.alpha = state.alpha
-                v.visibility = state.visibility
+                v.visibility = if(ViewMutationRegistry.owns(v) && state.visibility==View.VISIBLE) View.GONE else state.visibility
             }
         } catch (_: Exception) {}
         try { v.requestLayout() } catch (_: Exception) {}
@@ -1938,7 +1937,7 @@ object Hooks {
             try {
                 internalViewMutation {
                     v.alpha = state.alpha
-                    v.visibility = state.visibility
+                    v.visibility = if(ViewMutationRegistry.owns(v) && state.visibility==View.VISIBLE) View.GONE else state.visibility
                 }
                 v.requestLayout()
                 (v.parent as? View)?.requestLayout()
@@ -2076,18 +2075,39 @@ object Hooks {
         if (v is ViewGroup) for (i in 0 until v.childCount) if (isRedGuoAd(v.getChildAt(i))) return true
         return false
     }
-    private fun scanTreeQuick(v: View?) {
-        if (v == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        LogUtil.incr("scanTree")
-
-        if (isNativeMainBottomFrame(v)) { collapseNativeMainBottomFrame(v); return }
-        if (isNativeVideoFeedBottomMask(v)) { collapseNativeVideoFeedBottomMask(v); return }
-        if (isHomeBottomBackdropMarker(v)) { collapseHomeBottomBackdrop(v); return }
-        if (isKnownBottomBackdrop(v)) { blindView(v); return }
-
-        if (isMainBottomNavContainer(v)) { blindView(v); return }
-        if (quickMatch(v)) { blindView(v); return }
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeQuick(v.getChildAt(i))
+    private fun applyQuickRule(v:View):Boolean {
+        if(isNativeMainBottomFrame(v))collapseNativeMainBottomFrame(v)
+        else if(isNativeVideoFeedBottomMask(v))collapseNativeVideoFeedBottomMask(v)
+        else if(isHomeBottomBackdropMarker(v))collapseHomeBottomBackdrop(v)
+        else if(isKnownBottomBackdrop(v) || isMainBottomNavContainer(v) || quickMatch(v))blindView(v)
+        else return false
+        return true
+    }
+    private fun scanLegacyRules(root:View?,mask:Int) {
+        if(root==null || mask==0)return
+        LegacyUiRules.walk(root,mask,{ node->
+            if(node is ViewGroup)List(node.childCount) { node.getChildAt(it) }.filterNotNull() else emptyList()
+        }) { node,active->
+            var matched=0
+            if(active and LegacyUiRules.QUICK!=0 && applyQuickRule(node))matched=matched or LegacyUiRules.QUICK
+            if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbarKind(node)!=0) {
+                hideSeriesToolbarView(node);matched=matched or LegacyUiRules.TOOLBAR
+            }
+            if(active and LegacyUiRules.PROGRESS!=0 && isProgressBar(node)) {
+                if(node.visibility==View.VISIBLE) {
+                    rememberViewState(node);setModuleVisibility(node,View.GONE);LogUtil.incr("progressHide")
+                }
+                matched=matched or LegacyUiRules.PROGRESS
+            }
+            if(active and LegacyUiRules.REFRESH!=0 && isRefreshAccessoryContainer(node)) {
+                hideRefreshAccessory(node);matched=matched or LegacyUiRules.REFRESH
+            }
+            matched
+        }
+    }
+    private fun scanTreeQuick(v:View?) {
+        if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
+            scanLegacyRules(v,LegacyUiRules.QUICK)
     }
     private fun restoreAllControls() {
         mainHandler.post {
@@ -2594,6 +2614,7 @@ object Hooks {
             val progress=isProgressBar(v)
             // Do not steal views still owned by another active cleanup role.
             val controls=quickMatch(v) || isKnownMainBottomNav(v) || isKnownFullSeriesEntry(v) || isKnownBottomBackdrop(v)
+            if(gMasterOn && gRefreshOff && synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews.containsKey(v) })continue
             if(clean && ((gControlOn && controls) || (gPlayerOn && toolbar) || (gProgressOff && progress)))continue
             if((controls && !isRedGuoAd(v)) || toolbar || progress)restoreView(v)
         }
@@ -2629,19 +2650,8 @@ object Hooks {
         return loc[1] > dm.heightPixels * 0.50f &&
             loc[1] < dm.heightPixels * 0.96f
     }
-    private fun scanTreeProgress(v: View?) {
-        if (v == null || !gMasterOn || !gProgressOff) return
-        if (isProgressBar(v)) {
-            try {
-                if (v.visibility == View.VISIBLE) {
-                    rememberViewState(v)
-                    setModuleVisibility(v, View.GONE)
-                    LogUtil.incr("progressHide")
-                }
-            } catch (_: Exception) {}
-            return
-        }
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeProgress(v.getChildAt(i))
+    private fun scanTreeProgress(v:View?) {
+        if(gMasterOn && gProgressOff)scanLegacyRules(v,LegacyUiRules.PROGRESS)
     }
     private fun scanTreeProgressRestore(v: View?) {
         if (v == null) return
@@ -2751,14 +2761,17 @@ object Hooks {
                 }
             }
             val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
-            if(clean && gControlOn)for(root in allRoots)scanTreeQuick(root)
-            if(clean && gPlayerOn)scanTreePlayer(decor)
-            if(clean && gProgressOff)for(root in allRoots)scanTreeProgress(root)
-            // A restoration can only affect a view we previously mutated.
-            // Never walk the entire decor for disabled cleanup features.
+            // A single traversal carries independent subtree rule masks.
+            // A rule matching a parent stops only that rule's descent.
+            val common=(if(clean && gControlOn)LegacyUiRules.QUICK else 0) or
+                (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0) or
+                (if(gMasterOn && gRefreshOff)LegacyUiRules.REFRESH else 0)
+            val toolbar=if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0
+            val roots=allRoots.distinct()
+            for(root in roots)scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
+            if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
             restoreKnownLegacyViews(clean)
-            if (gMasterOn && gRefreshOff) for (root in allRoots) scanTreeRefreshAccessory(root)
-            else restoreRefreshAccessories()
+            if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
             scanIndependentPlayerControls()
             FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
             syncShortVideoMasks()

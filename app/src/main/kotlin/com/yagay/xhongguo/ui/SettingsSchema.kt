@@ -123,7 +123,7 @@ internal object SettingsSchema {
             com.yagay.xhongguo.SettingsConsolidation.booleanValues(item.key,false)
             else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
         Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)
-        Kind.QUALITY_MODE -> mapOf("max_quality" to false,"quality_smooth" to false,"quality_balanced" to false)
+        Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
         Kind.SPEED_MODE -> mapOf("default_speed" to false,"default_speed_value" to 1f)
         Kind.DOWNLOAD_MODE -> limitKeys.associateWith { 99999 } + mapOf("download_limit_unlimit" to false)
         Kind.MODE -> mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false, "in_app_audio_bar" to false)

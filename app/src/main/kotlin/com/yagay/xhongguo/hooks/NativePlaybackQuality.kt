@@ -63,7 +63,7 @@ internal object NativePlaybackQuality {
                                 if(ResolutionPolicy.rank((resolution as? Enum<*>)?.name)<=0)return@run
                                 val requested=readDecision(model)?.preload
                                 if(recordDecision(model,epoch,1,resolution,original))
-                                    LogUtil.info("画质V4: prepared requested=$requested actual=$resolution matched="+(requested===resolution))
+                                    LogUtil.info("画质V4: selected-info requested=$requested actual=$resolution matched="+(requested===resolution))
                             }
                         }
                         original
@@ -165,7 +165,7 @@ internal object NativePlaybackQuality {
     private var lastGeneration=-1L
     private var lastVideoId:String?=null
     fun configure(master:Boolean,highest:Boolean,smooth:Boolean,balanced:Boolean=false) {
-        val next=if(!master)OFFICIAL else if(smooth)SMOOTH else if(highest && balanced)HIGHEST_BALANCED else if(highest)HIGHEST else OFFICIAL
+        val next=com.yagay.xhongguo.QualityModePolicy.read(master,highest,smooth,balanced)
         synchronized(decisionLock) {
             if(next!=mode) { policyEpoch++;VideoStreamRepository.reset(policyEpoch);mode=next }
         }
@@ -212,7 +212,12 @@ internal object NativePlaybackQuality {
                         // prepare transaction, or alter an already prepared stream.
                         if(native!=null && native.engine===candidate && native.model===chain.getArg(0))
                             return@Hooker chain.proceed()
-                        if(controllerArmed && preparedCount>0)return@Hooker chain.proceed()
+                        // Registration is not execution evidence. Outside a
+                        // verified native transaction, skip fallback only if
+                        // this exact model already has a selected prepared stream.
+                        val suppliedBefore=chain.getArg(0)
+                        if(suppliedBefore!=null && readDecision(suppliedBefore)?.prepared!=null)
+                            return@Hooker chain.proceed()
                         val depth=bindingDepth.get()
                         val prior=depth[candidate] ?: 0
                         depth[candidate]=prior+1
@@ -225,7 +230,10 @@ internal object NativePlaybackQuality {
                                     if(model!==supplied)return@run
                                     // Do not reconfigure an already running active decoder.
                                     if(NativePlaybackSession.engine()===candidate && NativePlaybackSession.playing(candidate))return@run
-                                    if(offline!=null && offline.resolution.parameterTypes[0].isInstance(model)) {
+                                    // If a native offline contract is present but
+                                    // cannot confirm online playback, fail open.
+                                    if(offline!=null) {
+                                        if(!offline.resolution.parameterTypes[0].isInstance(model))return@run
                                         val service=offline.service.invoke(null) ?: return@run
                                         if(offline.resolution.invoke(service,model)!=null)return@run
                                     }
@@ -400,9 +408,20 @@ internal object NativePlaybackQuality {
             current===highest
         }.getOrDefault(false)
     }
+    fun onReleased(engine:Any)=VideoStreamRepository.released(engine)
     fun onRender(engine:Any) {
-        if(Looper.myLooper()==Looper.getMainLooper())observe(engine)
-        else main.post { observe(engine) }
+        fun rendered() {
+            if(NativePlaybackSession.engine()!==engine || mode==OFFICIAL)return
+            FeatureFaultGuard.run("quality-render-evidence") {
+                val c=PlaybackSdkContract.quality(engine.javaClass) ?: return@run
+                val model=c.model.invoke(engine) ?: return@run
+                val resolution=c.current.invoke(engine) ?: return@run
+                VideoStreamRepository.rendered(engine,model,policyEpoch,resolution,NativePlaybackSession.generation())
+            }
+            observe(engine)
+        }
+        if(Looper.myLooper()==Looper.getMainLooper())rendered()
+        else main.post { rendered() }
     }
     fun apply()=observe(NativePlaybackSession.engine())
 }

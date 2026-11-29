@@ -10,8 +10,26 @@ internal object PlaybackEventHub {
         try { FeatureFaultGuard.run(route,action) }
         finally { UiWorkBudget.record("playback-event:"+route,started) }
     }
+    private val main=android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingOwner=java.lang.ref.WeakReference<Activity>(null)
+    private var pendingGeneration=-1L
+    private val uiRefresh=Runnable {
+        val a=pendingOwner.get() ?: return@Runnable
+        if(a.isFinishing || a.isDestroyed || !a.hasWindowFocus() ||
+            pendingGeneration!=NativePlaybackSession.generation())return@Runnable
+        timed("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(a) }
+        timed("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(a) }
+    }
+    private fun queueUi(activity:Activity?) {
+        if(activity==null)return
+        pendingOwner=java.lang.ref.WeakReference(activity)
+        pendingGeneration=NativePlaybackSession.generation()
+        main.removeCallbacks(uiRefresh)
+        main.postDelayed(uiRefresh,maxOf(32L,UiWorkBudget.optionalDelay()))
+    }
     fun publish(engine:Any,action:String,activity:Activity?) {
         PlaybackTimelineProvider.invalidate()
+        if(action.startsWith("release"))NativePlaybackQuality.onReleased(engine)
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
         timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
@@ -20,8 +38,8 @@ internal object PlaybackEventHub {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
-        timed("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(activity) }
-        timed("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(activity) }
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(activity)
+        else main.post { queueUi(activity) }
         timed("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         timed("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         timed("audio-coordinator") {
@@ -62,6 +80,7 @@ internal object PlaybackEventHub {
         FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
     }
     fun destroyed(a:Activity) {
+        if(pendingOwner.get()===a) { main.removeCallbacks(uiRefresh);pendingOwner.clear() }
         FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
         FeatureFaultGuard.run("series-episode-label-destroy") { SeriesEpisodeLabel.leave(a) }
         FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }

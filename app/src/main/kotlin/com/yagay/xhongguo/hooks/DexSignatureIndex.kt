@@ -77,9 +77,17 @@ internal object DexSignatureIndex {
             }
             error("invalid uleb128")
         }
+        // Each DEX has one reader. Cache offsets lazily; cap object caches
+        // to avoid retaining a decoded copy of large string tables.
+        private val offsets=IntArray(strings) { -1 }
+        private val descriptors=HashMap<Int,String>()
+        private val prototypes=HashMap<Int,Pair<String,List<String>>>()
         private fun stringStart(i:Int):Int {
             require(i in 0 until strings)
-            val c=Cursor(u32(stringOff+4*i));leb(c);return c.at
+            if(offsets[i]>=0)return offsets[i]
+            val c=Cursor(u32(stringOff+4*i));leb(c)
+            offsets[i]=c.at
+            return c.at
         }
         private fun equalString(i:Int,value:String):Boolean {
             val start=stringStart(i)
@@ -95,18 +103,24 @@ internal object DexSignatureIndex {
         }
         private fun descriptor(i:Int):String {
             require(i in 0 until types)
-            return ascii(u32(typeOff+4*i))
+            descriptors[i]?.let { return it }
+            val value=ascii(u32(typeOff+4*i))
+            if(descriptors.size<8192)descriptors[i]=value
+            return value
         }
         private fun javaName(desc:String)=desc.removePrefix("L").removeSuffix(";").replace('/','.')
         private fun proto(index:Int):Pair<String,List<String>> {
             require(index in 0 until protos)
+            prototypes[index]?.let { return it }
             val off=protoOff+12*index
             val at=u32(off+8)
             val args=if(at==0)emptyList() else {
                 range(at,1,4);val n=u32(at);require(n in 0..255)
                 range(at+4,n,2);List(n) { descriptor(u16(at+4+2*it)) }
             }
-            return descriptor(u32(off+4)) to args
+            val result=descriptor(u32(off+4)) to args
+            if(prototypes.size<8192)prototypes[index]=result
+            return result
         }
         private data class Call(val owner:String,val name:String,val result:String,val args:List<String>)
         private fun call(index:Int):Call {
@@ -508,6 +522,18 @@ internal object DexSignatureIndex {
             }
             return found
         }
+    }
+    data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
+        val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>)
+    fun inventory(bytes:ByteArray):Inventory {
+        val reader=Reader(bytes)
+        val failed=linkedSetOf<String>()
+        fun <T> query(id:String,block:()->List<T>):List<T> = try { block() } catch(e:Exception) {
+            failed.add(id);emptyList()
+        }
+        return Inventory(query("gesture") { reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512) },
+            query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
+            query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed)
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

@@ -13,8 +13,11 @@ internal object NativeRuntimeProfile {
     enum class Family { REFERENCE, MODERN, UNKNOWN }
     private const val HANDLER="com.dragon.read.component.shortvideo.impl.v2.view.adapter.PlayerHandlerExt"
     private val cache=WeakHashMap<ClassLoader,Family>()
+    private val lastUnknown=WeakHashMap<ClassLoader,Long>()
     @Synchronized fun family(loader:ClassLoader):Family {
         cache[loader]?.let { return it }
+        val now=android.os.SystemClock.uptimeMillis()
+        if(lastUnknown[loader]?.let { now-it in 0L..1000L }==true)return Family.UNKNOWN
         fun load(n:String)=Class.forName(n,false,loader)
         val modern=runCatching {
             val d=NativeHostContractResolver.resolve(loader) ?: return@runCatching false
@@ -41,7 +44,8 @@ internal object NativeRuntimeProfile {
         }
         // Cache positive structural evidence only. Allow late-loaded classes
         // to be retried; never permanently cache a transient missing class.
-        if(found!=Family.UNKNOWN)cache[loader]=found
+        if(found!=Family.UNKNOWN) { cache[loader]=found;lastUnknown.remove(loader) }
+        else lastUnknown[loader]=now
         LogUtil.info("原生合同族识别 family=$found modern=$modern reference=$reference")
         return found
     }

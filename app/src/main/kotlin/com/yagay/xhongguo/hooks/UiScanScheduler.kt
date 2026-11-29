@@ -27,10 +27,17 @@ internal class UiScanScheduler(private val handler: Handler,
         try { if (a.hasWindowFocus()) scan() else scanFocusedPopup() }
         finally { UiWorkBudget.record("ui-dirty-hint",lastScan) }
     }
+    // Keep a conservative watchdog only for lost layout observers or
+    // focused popups. Normal attached roots are entirely event-driven.
     private val fallback = object : Runnable {
         override fun run() {
             if (!running) return
-            request()
+            val a=activity.get()
+            if(a!=null && (observer?.isAlive!=true || !a.hasWindowFocus()))request()
+            if(a!=null && observer?.isAlive!=true) {
+                observer=a.window.decorView.viewTreeObserver
+                observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
+            }
             handler.postDelayed(this, 2000L)
         }
     }

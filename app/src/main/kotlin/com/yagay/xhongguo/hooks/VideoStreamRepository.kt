@@ -11,7 +11,11 @@ internal object VideoStreamRepository {
     data class Geometry(val width:Int,val height:Int)
     private data class Key(val hash:String,val name:String,val geometry:Geometry)
     private data class Evidence(val geometry:Geometry?,val key:Key?)
-    data class Snapshot(val preload:Any?,val prepared:Any?,val play:Any?,val geometry:Geometry?)
+    // 'prepared' is the selected VideoInfo, NOT proof of a live decoder.
+    enum class Phase { SELECTED, INFO_SELECTED, PLAY_SELECTED, RENDER_OBSERVED }
+    data class Snapshot(val preload:Any?,val prepared:Any?,val play:Any?,val geometry:Geometry?,val phase:Phase)
+    private data class Render(val engine:WeakReference<Any>,val model:WeakReference<Any>,val generation:Long,val resolution:Any)
+    private var rendered:Render?=null
     private data class Entry(val model:WeakReference<Any>,val epoch:Long,var at:Long,
         var preload:Any?=null,var prepared:Any?=null,var play:Any?=null,
         var preloadSize:Geometry?=null,var preparedSize:Geometry?=null,var playSize:Geometry?=null,
@@ -48,13 +52,33 @@ internal object VideoStreamRepository {
         val name=(resolution as? Enum<*>)?.name
         Evidence(geo,if(geo!=null && hash!=null && name!=null)Key(hash,name,geo) else null)
     }.getOrDefault(Evidence(null,null))
-    fun reset(next:Long)=synchronized(lock) { epoch=next;entries.clear() }
+    fun reset(next:Long)=synchronized(lock) { epoch=next;entries.clear();rendered=null }
+    fun rendered(engine:Any,model:Any,expected:Long,resolution:Any,generation:Long) {
+        synchronized(lock) {
+            if(expected==epoch)rendered=Render(WeakReference(engine),WeakReference(model),generation,resolution)
+        }
+    }
+    fun released(engine:Any) {
+        synchronized(lock) {
+            val r=rendered ?: return@synchronized
+            if(r.engine.get()!==engine)return@synchronized
+            val model=r.model.get()
+            if(model!=null)entries.removeAll { it.model.get()===model }
+            rendered=null
+        }
+    }
     private fun prune(now:Long) { entries.removeAll { it.model.get()==null || it.epoch!=epoch || now-it.at !in 0L..TTL } }
     fun read(model:Any,expected:Long):Snapshot?=synchronized(lock) {
         if(expected!=epoch)return@synchronized null
         prune(SystemClock.uptimeMillis())
         entries.firstOrNull { it.model.get()===model }?.let {
-            Snapshot(it.preload,it.prepared,it.play,it.playSize ?: it.preparedSize ?: it.preloadSize)
+            Snapshot(it.preload,it.prepared,it.play,it.playSize ?: it.preparedSize ?: it.preloadSize,
+                when {
+                    rendered?.model?.get()===model -> Phase.RENDER_OBSERVED
+                    it.play!=null -> Phase.PLAY_SELECTED
+                    it.prepared!=null -> Phase.INFO_SELECTED
+                    else -> Phase.SELECTED
+                })
         }
     }
     fun record(model:Any,expected:Long,stage:Int,resolution:Any,info:Any):Boolean {

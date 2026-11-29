@@ -27,9 +27,8 @@ internal object PlaybackTransport {
             val ok = if (NativeSeriesMiniBridge.audioOwned(engine))
                 NativeSeriesMiniBridge.managerTransport(play)
             else {
-                val method=engine.javaClass.methods.firstOrNull {
-                    it.name == (if(play) "play" else "pause") && HookBindingAudit.instanceVoid(it)
-                } ?: return false
+                val method=ContractResolver.method(engine.javaClass,if(play)"play" else "pause","void")
+                    ?.takeIf { HookBindingAudit.instanceVoid(it) } ?: return false
                 method.invoke(engine)
                 true
             }

@@ -135,8 +135,8 @@ internal object PlayerControlCleaner {
         // exact statement text before the entire container can be hidden.
         return v.takeIf { AiDeclarationPolicy.matches(ownText(label)) }
     }
-    private fun isCount(v: View): Boolean = v is TextView &&
-        Regex("^[0-9]+(?:[.,][0-9]+)?(?:万|亿|[kKwWmM])?$").matches(ownText(v))
+    private val countPattern=Regex("^[0-9]+(?:[.,][0-9]+)?(?:万|亿|[kKwWmM])?$")
+    private fun isCount(v: View): Boolean = v is TextView && countPattern.matches(ownText(v))
     private fun clickableSlot(v: View, boundary: View): View {
         var p = v
         while (p !== boundary) {

@@ -15,10 +15,20 @@ internal object VideoRenderController {
     // Both ownership adapters use a single synchronous mutation boundary.
     // A reentrant callback must not initiate another native transfer.
     private val transaction=ThreadLocal<Any>()
+    private val hostTickets=PresentationTickets()
+    private fun advance(engine:Any) { hostTickets.advance(engine) }
+    private fun guardedCurrent(engine:Any,check:()->Boolean):()->Boolean {
+        val ticket=hostTickets.ticket(engine)
+        return { hostTickets.ticket(engine)==ticket && check() }
+    }
     private fun mutate(engine:Any,block:()->Boolean):Boolean {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() || transaction.get()!=null)return false
         transaction.set(engine)
-        try { return block() } finally { transaction.remove() }
+        try {
+            val ok=block()
+            if(ok)advance(engine)
+            return ok
+        } finally { transaction.remove() }
     }
     fun plan(snapshot:NativeVideoHostBridge.Snapshot,engine:Any,target:Activity):Plan {
         val texture=snapshot.renderer?.type?.let { TextureView::class.java.isAssignableFrom(it) }==true
@@ -40,9 +50,9 @@ internal object VideoRenderController {
         mutate(engine) { NativeVideoHostBridge.restore(wrapper,engine,from,snapshot) }
     fun verifyNormal(wrapper:Any,engine:Any,snapshot:NativeVideoHostBridge.Snapshot,
                      current:()->Boolean,done:(Boolean)->Unit) =
-        NativeVideoHostBridge.verify(wrapper,engine,snapshot.host,"normal-return",current,done,original=snapshot)
+        NativeVideoHostBridge.verify(wrapper,engine,snapshot.host,"normal-return",guardedCurrent(engine,current),done,original=snapshot)
     fun verifyMini(wrapper:Any,engine:Any,host:FrameLayout,label:String,plan:Plan,
                    snapshot:NativeVideoHostBridge.Snapshot,current:()->Boolean,done:(Boolean)->Unit) =
-        NativeVideoHostBridge.verify(wrapper,engine,host,label,current,done,
+        NativeVideoHostBridge.verify(wrapper,engine,host,label,guardedCurrent(engine,current),done,
             fixedOriginal=snapshot.takeIf { plan.requiresFixed },expectedFixed=plan.fixedSize)
 }
