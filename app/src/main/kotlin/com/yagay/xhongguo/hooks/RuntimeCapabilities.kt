@@ -95,15 +95,11 @@ internal object RuntimeCapabilities {
                 "VideoContext verified playback callbacks"),
             Result("Native playback confirmation", c.controllerState.all { c.has(controller, it) },
                 "VideoController#onPlaybackStateChanged(TTVideoEngine,int)/onRenderStart(TTVideoEngine)"),
-            Result("TTVideoEngine timeline", m(c.ENGINE, "getCurrentPlaybackTime", "int") &&
-                m(c.ENGINE, "getDuration", "int"), "TTVideoEngine#getCurrentPlaybackTime/getDuration"),
+            Result("TTVideoEngine timeline", PlaybackSdkContract.hasTimeline(engine), "PlaybackSdkContract duration/position"),
             Result("TTVideoEngine video identity", m(c.ENGINE, "getVideoID", "java.lang.String") &&
                 m(c.ENGINE, "getPlaybackState", "int"), "TTVideoEngine#getVideoID/getPlaybackState"),
-            Result("Native playback resolution", m(c.ENGINE, "getVideoModel", c.MODEL) &&
-                m(c.ENGINE, "getCurrentResolution", c.RESOLUTION) &&
-                method(c.ENGINE, c.sig("findMaxQualityResolution", c.RESOLUTION, c.MODEL,
-                    c.RESOLUTION, static = true)) && m(c.ENGINE, "configResolution", "void", c.RESOLUTION),
-                "TTVideoEngine verified resolution API"),
+            Result("Native playback resolution", PlaybackSdkContract.quality(engine)!=null,
+                "PlaybackSdkContract IVideoModel#getSupportResolutions / configResolution"),
             Result("Native speed control", m(c.PARAMS, "setSpeed", c.PARAMS, "float") &&
                 m(c.ENGINE, "setPlaybackParams", "void", c.PARAMS), "PlaybackParams#setSpeed / TTVideoEngine#setPlaybackParams"),
             Result("Full-series current episode", type(c.SERIES) != null &&

@@ -172,12 +172,7 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
     }
     override fun performClick():Boolean { super.performClick();return true }
     companion object {
-        private fun method(engine:Any):Method? = engine.javaClass.methods.firstOrNull {
-            it.name=="seekTo" && it.parameterCount==2 && it.parameterTypes[0]==Int::class.javaPrimitiveType &&
-                it.parameterTypes[1].isInterface
-        } ?: engine.javaClass.methods.firstOrNull {
-            it.name=="seekTo" && it.parameterCount==1 && it.parameterTypes[0]==Int::class.javaPrimitiveType
-        }
+        private fun method(engine:Any):Method? = PlaybackSdkContract.seek(engine.javaClass)
         fun canSeek(engine:Any)=runCatching { method(engine)!=null }.getOrDefault(false)
         fun seek(engine:Any,s:PlaybackTimelineProvider.Sample,fraction:Float):Boolean {
             if(NativePlaybackSession.engine()!==engine ||

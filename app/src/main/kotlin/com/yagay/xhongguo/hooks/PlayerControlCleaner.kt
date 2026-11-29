@@ -78,9 +78,12 @@ internal object PlayerControlCleaner {
     }
     private fun nativeText(owner: View, field: String, model: String, member: String): String =
         runCatching {
-            val f = owner.javaClass.getDeclaredField(field).apply { isAccessible = true }
-            if (f.type.name != model) return@runCatching ""
-            val obj = f.get(owner) ?: return@runCatching ""
+            val modelType=Class.forName(model,false,owner.javaClass.classLoader)
+            val f=ContractResolver.typedField(owner.javaClass,modelType)
+                ?: owner.javaClass.getDeclaredField(field).takeIf { it.type==modelType &&
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) }?.apply { isAccessible=true }
+                ?: return@runCatching ""
+            val obj=f.get(owner) ?: return@runCatching ""
             val value = obj.javaClass.getDeclaredField(member).apply { isAccessible = true }
             if (value.type != String::class.java) "" else (value.get(obj) as? String).orEmpty().trim()
         }.getOrDefault("")
@@ -136,7 +139,11 @@ internal object PlayerControlCleaner {
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
              bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false }) {
         if (Looper.myLooper() != Looper.getMainLooper()) return
-        val scope = when (activity?.javaClass?.name) { MAIN -> Scope.HOME; SERIES -> Scope.SERIES; else -> null }
+        val scope=when(NativeBusinessResolver.knownPage(activity?.javaClass)) {
+            NativeBusinessResolver.Page.FEED->Scope.HOME
+            NativeBusinessResolver.Page.SERIES->Scope.SERIES
+            else->null
+        }
         val chosen = selection.filter { it.scope == scope }.map { it.item }.toSet()
         if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
             activity.isDestroyed || activity.isFinishing) { restore(); return }

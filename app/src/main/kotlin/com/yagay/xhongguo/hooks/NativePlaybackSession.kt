@@ -58,7 +58,7 @@ internal object NativePlaybackSession {
         NativeMetadataAccess.extendsType(candidate.javaClass, ENGINE)
     fun state(candidate: Any?): Int? {
         if (!isEngine(candidate) || NativeMetadataAccess.call(candidate, "isReleased") == true) return null
-        return (NativeMetadataAccess.call(candidate, "getPlaybackState") as? Number)?.toInt()
+        return PlaybackSdkContract.state(candidate)
     }
     fun playing(candidate: Any?) = state(candidate) == 1
     fun engine(): Any? = current?.engine?.get()?.takeIf {
@@ -68,9 +68,7 @@ internal object NativePlaybackSession {
     fun currentFor(activity: Activity?): Any? =
         if (activity != null && owner() === activity) engine() else null
     fun generation(): Long = current?.generation ?: -1L
-    fun videoId(engine: Any?): String? =
-        NativeMetadataAccess.call(engine, "getVideoID")?.toString()?.trim()
-            ?.takeIf { it.isNotBlank() && it != "null" && it != "0" }
+    fun videoId(engine: Any?): String? = PlaybackSdkContract.videoId(engine)
 
     fun boundEngine(candidate: Any?): Any? {
         return NativeBusinessResolver.boundEngine(candidate)

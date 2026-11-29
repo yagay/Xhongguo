@@ -175,5 +175,12 @@ internal object FeatureFaultGuard {
         return try { block().also { success(name) } } catch (error: Exception) { failure(name, error); false }
         catch (error: LinkageError) { failure(name, error); false }
     }
+    /** Only wrap module-owned preparation. Never retry or swallow chain.proceed(). */
+    fun <T:Any> prepare(name:String,block:()->T?):T? {
+        if(!available(name))return null
+        return try { block().also { success(name) } }
+        catch(error:Exception) { failure(name,error);null }
+        catch(error:LinkageError) { failure(name,error);null }
+    }
     @Synchronized fun reset() { failures.clear() }
 }

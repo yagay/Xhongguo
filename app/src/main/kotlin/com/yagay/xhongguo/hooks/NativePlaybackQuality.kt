@@ -24,13 +24,11 @@ internal object NativePlaybackQuality {
         val generation = NativePlaybackSession.generation()
         val videoId = NativePlaybackSession.videoId(engine)
         return try {
-            val loader = engine.javaClass.classLoader ?: return false
-            val c = NativeHookContract
-            val resolution = c.load(loader, c.RESOLUTION) ?: return false
-            val engineType = c.load(loader, c.ENGINE) ?: return false
-            val model = engineType.getMethod("getIVideoModel").invoke(engine) ?: return false
-            val current = engineType.getMethod("getCurrentResolution").invoke(engine) ?: return false
-            val supported = model.javaClass.getMethod("getSupportResolutions").invoke(model) as? Array<*> ?: return false
+            val contract=PlaybackSdkContract.quality(engine.javaClass) ?: return false
+            val resolution=contract.current.returnType
+            val model=contract.model.invoke(engine) ?: return false
+            val current=contract.current.invoke(engine) ?: return false
+            val supported=contract.supported.invoke(model) as? Array<*> ?: return false
             val highest = ResolutionPolicy.highest(supported) ?: return false
             if (!resolution.isInstance(highest)) return false
             if (appliedEngine.get() !== engine || appliedModel.get() !== model ||
@@ -42,7 +40,7 @@ internal object NativePlaybackQuality {
             }
             if (NativePlaybackSession.engine() !== engine ||
                 NativePlaybackSession.generation() != generation ||
-                engineType.getMethod("getIVideoModel").invoke(engine) !== model) return false
+                contract.model.invoke(engine) !== model) return false
             val currentRank = ResolutionPolicy.rank((current as? Enum<*>)?.name)
             val targetRank = ResolutionPolicy.rank((highest as? Enum<*>)?.name)
             if (currentRank >= targetRank) {
@@ -60,7 +58,7 @@ internal object NativePlaybackQuality {
             val now = SystemClock.elapsedRealtime()
             if (attempts >= 2 || (attempts > 0 && now - lastRequest < 1200L)) return false
             attempts++; lastRequest = now
-            engineType.getMethod("configResolution", resolution).invoke(engine, highest)
+            contract.config.invoke(engine,highest)
             LogUtil.info("最高画质V2: 请求 current=$current target=$highest attempt=$attempts")
             LogUtil.incr("maxQualityRequested")
             false

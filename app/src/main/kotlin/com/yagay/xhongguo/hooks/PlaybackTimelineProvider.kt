@@ -9,14 +9,8 @@ internal object PlaybackTimelineProvider {
         if (NativePlaybackSession.engine() !== engine) return null
         val generation = NativePlaybackSession.generation()
         val id = NativePlaybackSession.videoId(engine)
-        // Use the same public no-argument reflection as the proven media bridge.
-        fun number(name: String): Long? = runCatching {
-            (engine.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }
-                ?.invoke(engine) as? Number)?.toLong()
-        }.getOrNull()
-        val duration = number("getDuration") ?: return null
-        val position = number("getCurrentPlaybackTimeAsync")?.takeIf { it in 0L..(duration.coerceAtLeast(0L) + 5000L) }
-            ?: number("getCurrentPlaybackTime") ?: return null
+        val duration=PlaybackSdkContract.duration(engine) ?: return null
+        val position=PlaybackSdkContract.position(engine,duration) ?: return null
         if (generation != NativePlaybackSession.generation() || id != NativePlaybackSession.videoId(engine) ||
             NativePlaybackSession.engine() !== engine || duration !in 1000L..86_400_000L ||
             position !in 0L..(duration + 5000L)) return null
