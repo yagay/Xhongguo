@@ -16,6 +16,41 @@ internal class UiIcon(context: Context, private val kind: String, tint: Int) : V
         val s = minOf(width, height) * .75f / 24f
         canvas.save(); canvas.translate((width - 24*s)/2, (height - 24*s)/2); canvas.scale(s,s)
         when (kind) {
+            "chevron-down", "chevron-up", "chevron-right" -> {
+                canvas.drawPath(Path().apply {
+                    when(kind) {
+                        "chevron-up" -> { moveTo(5f,15f);lineTo(12f,8f);lineTo(19f,15f) }
+                        "chevron-right" -> { moveTo(9f,5f);lineTo(16f,12f);lineTo(9f,19f) }
+                        else -> { moveTo(5f,9f);lineTo(12f,16f);lineTo(19f,9f) }
+                    }
+                },paint)
+            }
+            "panel-top","panel-right","panel-bottom" -> {
+                canvas.drawRoundRect(3f,3f,21f,21f,2f,2f,paint)
+                when(kind) {
+                    "panel-top" -> canvas.drawLine(3f,9f,21f,9f,paint)
+                    "panel-right" -> canvas.drawLine(15f,3f,15f,21f,paint)
+                    else -> canvas.drawLine(3f,15f,21f,15f,paint)
+                }
+            }
+            "info" -> {
+                canvas.drawCircle(12f,12f,9f,paint);canvas.drawLine(12f,11f,12f,17f,paint)
+                canvas.drawCircle(12f,7.5f,.7f,paint)
+            }
+            "scan" -> canvas.drawPath(Path().apply {
+                moveTo(9f,3f);lineTo(3f,3f);lineTo(3f,9f)
+                moveTo(15f,3f);lineTo(21f,3f);lineTo(21f,9f)
+                moveTo(21f,15f);lineTo(21f,21f);lineTo(15f,21f)
+                moveTo(9f,21f);lineTo(3f,21f);lineTo(3f,15f)
+            },paint)
+            "eye-off" -> {
+                canvas.drawPath(Path().apply { moveTo(3f,12f);quadTo(12f,1f,21f,12f);quadTo(12f,23f,3f,12f);close() },paint)
+                canvas.drawLine(4f,4f,20f,20f,paint)
+            }
+            "copy" -> {
+                canvas.drawRoundRect(7f,7f,21f,21f,2f,2f,paint)
+                canvas.drawPath(Path().apply { moveTo(4f,16f);lineTo(3f,16f);lineTo(3f,3f);lineTo(16f,3f);lineTo(16f,4f) },paint)
+            }
             "home" -> {
                 canvas.drawPath(Path().apply { moveTo(3f,11f); lineTo(12f,3f); lineTo(21f,11f) },paint)
                 canvas.drawPath(Path().apply { moveTo(5f,10f); lineTo(5f,21f); lineTo(10f,21f); lineTo(10f,15f); lineTo(14f,15f); lineTo(14f,21f); lineTo(19f,21f); lineTo(19f,10f) },paint)

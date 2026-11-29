@@ -37,6 +37,8 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
         }.getOrDefault(brand()) else brand()
     val onAccent = if (dark) Color.BLACK else Color.WHITE
     val accentSoft = blend(surface, accent, if (dark) .16f else .10f)
+    val controlOutline = blend(surface, secondary, if (dark) .35f else .26f)
+    val accentOutline = blend(surface, accent, if (dark) .58f else .42f)
     private fun brand() = if (dark) 0xffe9bc74.toInt() else 0xff946018.toInt()
     private fun blend(a: Int, b: Int, f: Float): Int = Color.rgb(
         (Color.red(a) * (1-f) + Color.red(b) * f).toInt(),
@@ -71,6 +73,49 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     fun clickBackground(color: Int = surface, radius: Int = 12) =
         RippleDrawable(ColorStateList.valueOf(if (dark) 0x24ffffff else 0x16000000),
             shape(color, radius), shape(Color.WHITE, radius))
+    /** Shared, visibly bounded interactive surfaces for both settings hosts. */
+    fun outlinedClick(color:Int=surface,stroke:Int=controlOutline,radius:Int=10) =
+        RippleDrawable(ColorStateList.valueOf(if(dark) 0x28ffffff else 0x18000000),
+            shape(color,radius).apply { setStroke(dp(1),stroke) },shape(Color.WHITE,radius))
+    fun categoryBackground(expanded:Boolean)=outlinedClick(
+        if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,12)
+    fun groupBackground(expanded:Boolean)=outlinedClick(
+        if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,10)
+    fun counter(expanded:Boolean=false)=label("",12,if(expanded)accent else secondary,true).apply {
+        background=shape(if(expanded)blend(surface,accent,.20f) else muted,7)
+        gravity=Gravity.CENTER;setPadding(dp(7),dp(4),dp(7),dp(4))
+        minWidth=dp(38)
+    }
+    fun segment(value:String,selected:Boolean,onClick:()->Unit)=label(value,14,
+        if(selected)onAccent else text,true).apply {
+        gravity=Gravity.CENTER; minimumHeight=dp(48);isFocusable=true;isSelected=selected
+        background=if(selected)outlinedClick(accent,accent,9) else outlinedClick(muted,controlOutline,9)
+        setPadding(dp(8),dp(4),dp(8),dp(4));setOnClickListener { onClick() }
+    }
+    fun valueBackground(active:Boolean=false,available:Boolean=true)=outlinedClick(
+        if(active && available)accentSoft else muted,
+        if(active && available)accentOutline else controlOutline,8)
+    fun outlinedAction(value:String,icon:String?=null,stacked:Boolean=false,onClick:()->Unit):LinearLayout {
+        val button=LinearLayout(context).apply {
+            orientation=if(stacked)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER;minimumHeight=dp(if(stacked && !compact)56 else 48)
+            background=outlinedClick(surface,accentOutline,10)
+            setPadding(dp(6),dp(4),dp(6),dp(4));isFocusable=true
+            contentDescription=value;setOnClickListener { onClick() }
+        }
+        if(icon!=null)button.addView(UiIcon(context,icon,accent).apply {
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        },LinearLayout.LayoutParams(dp(22),dp(22)).apply {
+            if(!stacked)marginEnd=dp(5)
+        })
+        button.addView(label(value,if(compact)12 else 13,accent,true).apply {
+            gravity=Gravity.CENTER;maxLines=2
+        },LinearLayout.LayoutParams(if(stacked)-1 else -2,-2))
+        return button
+    }
+    fun sectionHint(value:String)=label(value,12,secondary,true).apply {
+        setPadding(dp(2),dp(8),dp(2),dp(5))
+    }
     fun label(value: String, size: Int = 14, tint: Int = text, bold: Boolean = false) =
         TextView(context).apply {
             this.text = value; textSize = size.toFloat(); setTextColor(tint)
@@ -81,7 +126,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
     fun action(value: String, onClick: () -> Unit): TextView = label(value, 14, accent, true).apply {
         gravity = Gravity.CENTER; minimumHeight = dp(48); minimumWidth = dp(48)
         setPadding(dp(12), 0, dp(12), 0)
-        background = clickBackground(page); isFocusable = true; setOnClickListener { onClick() }
+        background = outlinedClick(surface,controlOutline,9); isFocusable = true; setOnClickListener { onClick() }
     }
     fun window(window: Window) {
         window.statusBarColor = page; window.navigationBarColor = page
