@@ -1,0 +1,332 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.content.SharedPreferences
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewTreeObserver
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.PlayerControlPolicy
+import com.yagay.xhongguo.TimelinePreferences
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+import kotlin.math.ceil
+
+/** Event-driven native timeline. One data timer, no recurring view-tree
+ * traversal, no root overlay, no synthetic seek or touch interception. */
+internal object TimelineController {
+    private data class Config(val enabled:Boolean=false,val home:Boolean=true,val series:Boolean=true,
+        val appearance:TimelinePreferences.Appearance=TimelinePreferences.read { _,d->d },
+        val hideHome:Boolean=false,val hideSeries:Boolean=false,val restoreOnPause:Boolean=false)
+    @Volatile private var config=Config()
+    private val main=Handler(Looper.getMainLooper())
+    private var activity=WeakReference<Activity>(null)
+    private var root=WeakReference<View>(null)
+    private val nativeViews=WeakHashMap<View,Boolean>()
+    private var session:TimelineSession?=null
+    private var touching=false
+    private var lastTouch=0L
+    private var previousData:Pair<Long,Boolean>?=null
+    private var lastReport=""
+    private var lastReportAt=0L
+    private val reconcileTask=Runnable { guarded("timeline.lifecycle"){ reconcile() } }
+    private val dataTask=Runnable { dataTick() }
+    private val global=ViewTreeObserver.OnGlobalLayoutListener { request() }
+    private val attach=object:View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v:View){ request() }
+        override fun onViewDetachedFromWindow(v:View) {
+            nativeViews.remove(v)
+            if(session?.view===v)release("native view detached")
+            request()
+        }
+    }
+    private fun report(route:String,stage:Stage,detail:String) {
+        val reason=route+" "+stage+" "+detail
+        val now=SystemClock.uptimeMillis()
+        if(reason!=lastReport || now-lastReportAt>=10000) {
+            lastReport=reason;lastReportAt=now
+            FeatureTrace.feature("timeline_enabled",stage,detail.take(320),route)
+            LogUtil.info("播放时间: "+reason)
+        }
+    }
+    private fun guarded(route:String,block:()->Unit) {
+        if(!FeatureFaultGuard.available(route)) { release("isolated "+route);return }
+        FeatureFaultGuard.run(route) {
+            try { block() }
+            catch(e:Exception) { release("module exception");throw e }
+            catch(e:LinkageError) { release("module linkage error");throw e }
+        }
+    }
+    fun active()=config.enabled
+    fun configure(prefs:SharedPreferences) {
+        val selected=PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
+        fun hidden(scope:PlayerControlPolicy.Scope)=prefs.getBoolean("progress_off",false) ||
+            selected.any { it.scope==scope && it.item==PlayerControlPolicy.Item.PROGRESS }
+        val next=Config(prefs.getBoolean("master_on",false) && prefs.getBoolean("timeline_enabled",true),
+            prefs.getBoolean("timeline_home",true),prefs.getBoolean("timeline_series",true),
+            TimelinePreferences.read { k,d->prefs.getInt(k,d) },hidden(PlayerControlPolicy.Scope.HOME),
+            hidden(PlayerControlPolicy.Scope.SERIES),prefs.getBoolean("restore_controls_pause",false))
+        if(next==config)return
+        config=next
+        main.post {
+            release("settings changed")
+            previousData=null
+            report("timeline.lifecycle",Stage.CONFIG,"enabled="+config.enabled+" "+config.appearance)
+            if(config.enabled) { request();startData() }
+            else { main.removeCallbacks(dataTask);main.removeCallbacks(reconcileTask) }
+        }
+    }
+    private fun request(delay:Long=40L) {
+        if(config.enabled && activity.get()!=null && !main.hasCallbacks(reconcileTask))
+            main.postDelayed(reconcileTask,delay)
+    }
+    private fun startData() {
+        if(config.enabled && activity.get()!=null && !main.hasCallbacks(dataTask))main.post(dataTask)
+    }
+    private fun detachRoot() {
+        root.get()?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(global)
+        root.clear()
+    }
+    fun resume(a:Activity) {
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post { resume(a) };return}
+        if(activity.get()!==a) {
+            release("activity changed");detachRoot();touching=false;previousData=null
+            activity=WeakReference(a)
+            val v=a.window.decorView;root=WeakReference(v)
+            v.viewTreeObserver.addOnGlobalLayoutListener(global)
+        }
+        if(config.enabled){request();startData()}
+    }
+    fun leave(a:Activity?) {
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post { leave(a) };return}
+        if(a!=null && activity.get()===a) {
+            release("activity left");detachRoot();activity.clear();touching=false;previousData=null
+            main.removeCallbacks(reconcileTask);main.removeCallbacks(dataTask)
+        }
+    }
+    fun onPlaybackEvent(a:Activity?) {
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post { onPlaybackEvent(a) };return}
+        if(a!=null && a.hasWindowFocus() && NativePlaybackSession.currentFor(a)!=null && activity.get()!==a)resume(a)
+        else if(config.enabled){request();startData()}
+    }
+    fun onUiScan(a:Activity?) {
+        // Compatibility entry from the existing UI scheduler. No scanning here.
+        if(config.enabled && a!=null && a.hasWindowFocus() && activity.get()!==a &&
+            NativePlaybackSession.currentFor(a)!=null)resume(a)
+    }
+    fun observeTouch(a:Activity?,event:MotionEvent?) {
+        if(!config.enabled || a!==activity.get() || event==null)return
+        when(event.actionMasked) {
+            MotionEvent.ACTION_DOWN->{touching=true;lastTouch=SystemClock.uptimeMillis()}
+            MotionEvent.ACTION_MOVE->lastTouch=SystemClock.uptimeMillis()
+            MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{touching=false;lastTouch=SystemClock.uptimeMillis();request(180)}
+        }
+    }
+    private fun canChange(v:View):Boolean {
+        val now=SystemClock.uptimeMillis()
+        return (!touching || now-lastTouch>10000L) && now-lastTouch>=150L && !v.isPressed
+    }
+    private fun register(v:View) {
+        if(!NativeTimelineContract.supports(v))return
+        if(nativeViews.put(v,true)==null) {
+            v.addOnAttachStateChangeListener(attach)
+            request()
+        }
+    }
+    fun onMeasured(v:View) {
+        // onMeasure may run before the view is attached. Record actual native
+        // instances without reading or writing host geometry here.
+        guarded("timeline.measure") {
+            register(v)
+            val s=session
+            if(s?.view===v && (s.state==TimelineSession.State.PREPARING ||
+                    s.geometry?.width!=v.measuredWidth || s.geometry?.height!=v.measuredHeight))request()
+        }
+    }
+    fun onDraw(v:View,canvas:Canvas) {
+        // Always observe the native view even before the user enables time.
+        // The WeakHashMap never retains the view or a strong callback closure.
+        guarded("timeline.render") {
+            if(!nativeViews.containsKey(v))register(v)
+            if(!config.enabled)return@guarded
+            val s=session ?: return@guarded
+            if(s.view!==v || (s.state!=TimelineSession.State.VERIFIED && s.state!=TimelineSession.State.ACTIVE))return@guarded
+            val a=activity.get() ?: return@guarded
+            if(!a.hasWindowFocus() || NativePlaybackSession.currentFor(a)!==s.engine ||
+                NativePlaybackSession.generation()!=s.generation || !s.track.owns() ||
+                s.geometry?.width!=v.width || s.geometry?.height!=v.height) { request();return@guarded }
+            val plan=s.plan ?: return@guarded
+            if(v.isLayoutRequested)return@guarded
+            if(s.renderer.draw(canvas,plan.box,s.text)) {
+                s.state=TimelineSession.State.ACTIVE
+                if(!s.effectRecorded) {
+                    s.effectRecorded=true
+                    report("timeline.render",Stage.APPLIED,"native canvas page="+s.page+" type="+v.javaClass.name+" side="+plan.side)
+                }
+            }
+        }
+    }
+    private fun isVisible(v:View,r:View):Boolean {
+        if(!v.isAttachedToWindow || !v.isShown || v.width<=0 || v.height<=0 || v.windowVisibility!=View.VISIBLE)return false
+        var cursor:View?=v
+        while(cursor!=null && cursor!==r) {
+            if(cursor.alpha<=.05f || cursor.tag=="XHONGGUO_IN_APP_VIDEO_WINDOW")return false
+            cursor=cursor.parent as? View
+        }
+        if(cursor!==r || r.alpha<=.05f)return false
+        val visible=Rect()
+        if(!v.getLocalVisibleRect(visible))return false
+        val d=r.resources.displayMetrics.density
+        return visible.width()>=v.width*.95f && visible.height()>=v.height &&
+            v.width>=maxOf(r.width*.35f,120*d) && v.height<=80*d
+    }
+    private fun page(a:Activity,engine:Any):NativeBusinessResolver.Page {
+        val p=NativeBusinessResolver.page(a,engine)
+        if(p!=NativeBusinessResolver.Page.UNKNOWN)return p
+        // The session owner must already have been confirmed by currentFor.
+        if(NativeMetadataAccess.extendsType(a.javaClass,
+            "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"))return NativeBusinessResolver.Page.SERIES
+        return p
+    }
+    private fun eligible(p:NativeBusinessResolver.Page,s:PlaybackTimelineProvider.Sample):Boolean {
+        if(p==NativeBusinessResolver.Page.UNKNOWN || NativePlaybackSession.ownership()==NativePlaybackSession.Ownership.AUDIO_MANAGER)return false
+        val home=p==NativeBusinessResolver.Page.FEED
+        if(if(home)!config.home else !config.series)return false
+        if((if(home)config.hideHome else config.hideSeries) && !(config.restoreOnPause && !s.playing))return false
+        return !(config.appearance.timing==1 && !s.playing || config.appearance.timing==2 && s.playing)
+    }
+    private fun release(reason:String) {
+        val s=session ?: return
+        session=null
+        val restored=runCatching { s.track.restore() }.getOrDefault(false)
+        s.state=TimelineSession.State.RESTORED
+        s.view.invalidate()
+        report("timeline.restore",Stage.RESTORED,reason+" ownedPaddingRestored="+restored)
+    }
+    private fun block(s:TimelineSession,reason:String) {
+        val restored=s.track.restore()
+        s.plan=null;s.state=TimelineSession.State.BLOCKED;s.effectRecorded=false
+        s.view.invalidate()
+        report("timeline.layout",Stage.BLOCKED,reason+" restored="+restored)
+    }
+    private fun dataTick() {
+        try {
+            if(!config.enabled)return
+            guarded("timeline.data") {
+                val a=activity.get() ?: return@guarded
+                val e=NativePlaybackSession.currentFor(a)
+                val sample=e?.let { PlaybackTimelineProvider.read(it) }
+                val data=sample?.let { it.generation to it.playing }
+                val s=session
+                if(data!=previousData) { previousData=data;request() }
+                if(!a.hasWindowFocus() || e==null || sample==null) {
+                    if(s!=null)release("foreground data unavailable")
+                    return@guarded
+                }
+                if(s!=null) {
+                    if(!s.matches(e,sample,s.page) || !eligible(s.page,sample) ||
+                        s.geometry?.durationDigits!=PlaybackTimelineProvider.format(sample.duration).length)request()
+                    else {
+                        val text=s.renderer.text(sample)
+                        if(s.text!=text){s.text=text;s.view.invalidate()}
+                        if(s.state==TimelineSession.State.PREPARING &&
+                            SystemClock.uptimeMillis()-s.requestedAt>=1000)request()
+                    }
+                }
+            }
+        }finally {
+            if(config.enabled && activity.get()!=null)main.postDelayed(dataTask,500L)
+        }
+    }
+    private fun reconcile() {
+        val a=activity.get() ?: run { release("no activity");return }
+        val r=root.get() ?: run { release("no root");return }
+        if(!config.enabled || a.isDestroyed || a.isFinishing || !a.hasWindowFocus()) { release("not foreground");return }
+        val engine=NativePlaybackSession.currentFor(a) ?: run { release("no playback owner");report("timeline.session",Stage.BLOCKED,"no confirmed owner");return }
+        val sample=PlaybackTimelineProvider.read(engine) ?: run { release("sample unavailable");report("timeline.data",Stage.BLOCKED,"duration/position unavailable");return }
+        val p=page(a,engine)
+        if(!eligible(p,sample)) { release("page or timing disabled");return }
+        val candidates=nativeViews.keys.toList().filter { isVisible(it,r) && NativeTimelineContract.supports(it) }
+        val view=candidates.singleOrNull()
+        if(view==null) {
+            release("native candidate not unique")
+            report("timeline.session",Stage.MISSING,"page="+p+" candidates="+candidates.size)
+            return
+        }
+        var s=session
+        if(s!=null && (s.view!==view || !s.matches(engine,sample,p))) {
+            release("playback identity changed");s=null
+        }
+        if(s==null) {
+            val metrics=view.resources.displayMetrics
+            s=TimelineSession(view,engine,sample.generation,sample.videoId,p,
+                TimelineRenderer(metrics.density,metrics.scaledDensity,config.appearance),TimelineTrackAdapter(view))
+            session=s
+            report("timeline.session",Stage.MATCHED,"page="+p+" "+view.javaClass.name+" "+view.width+"x"+view.height)
+        }
+        s.text=s.renderer.text(sample)
+        val now=SystemClock.uptimeMillis()
+        if(!canChange(view)) { request(180);return }
+        val previous=s.geometry
+        val changed=previous==null || previous.width!=view.width || previous.height!=view.height ||
+            previous.durationDigits!=PlaybackTimelineProvider.format(sample.duration).length ||
+            previous.direction!=view.layoutDirection
+        if(previous!=null && !changed && !s.track.owns()) {
+            // Host owns the newer padding. Do not continually fight its writes.
+            block(s,"native padding ownership lost");return
+        }
+        if(changed && previous!=null) {
+            release("geometry changed");request();return
+        }
+        if(s.state==TimelineSession.State.BLOCKED && !changed)return
+        val planned=s.plan
+        if(planned!=null) {
+            if(s.track.verify(planned)) {
+                if(s.state==TimelineSession.State.PREPARING) {
+                    s.state=TimelineSession.State.VERIFIED
+                    report("timeline.track",Stage.MATCHED,"native measured length verified side="+planned.side+" reserve="+planned.reserve)
+                    report("timeline.touch",Stage.OBSERVED,"native touch handler retained; no synthetic seek")
+                    view.invalidate()
+                }
+                return
+            }
+            if(view.isLayoutRequested && now-s.requestedAt<1000){request(100);return}
+            if(s.state==TimelineSession.State.PREPARING && now-s.requestedAt<1000){request(100);return}
+            // Only one failed adjustment per geometry. A text-only fallback
+            // may use existing padding once the original layout is restored.
+            val restored=s.track.restore()
+            s.plan=null;s.fallbackOnly=true;s.state=TimelineSession.State.RESOLVED
+            report("timeline.track",Stage.BLOCKED,"native geometry did not verify; restored="+restored)
+            request(100);return
+        }
+        if(view.isLayoutRequested){request(100);return}
+        val padding=s.track.original
+        val length=NativeTimelineContract.measuredLength(view)
+        if(length==null || view.layoutDirection!=View.LAYOUT_DIRECTION_LTR ||
+            !TimelineLayoutEngine.validTrack(view.width,padding,length)) {
+            s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection)
+            block(s,"unverified native track geometry");return
+        }
+        val d=view.resources.displayMetrics.density
+        s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection)
+        val size=s.renderer.measure(view.height,sample.duration) ?: run { block(s,"numeric ink exceeds native band");return }
+        val ap=config.appearance
+        val plan=TimelineLayoutEngine.plan(view.width,view.height,padding,size.width,size.height,
+            ceil(ap.margin*d).toInt(),ceil(maxOf(ap.gap,4)*d).toInt(),ap.horizontal,
+            maxOf(ceil(view.width*.55f).toInt(),ceil(120*d).toInt()),ap.mode==0 && !s.fallbackOnly)
+            ?:run { block(s,"no safe native end reservation; page="+p+" band="+view.height+" label="+size.width+"x"+size.height);return }
+        if(!s.track.apply(plan)){request(100);return}
+        s.plan=plan;s.requestedAt=now;s.state=TimelineSession.State.PREPARING;s.effectRecorded=false
+        report("timeline.measure",Stage.MATCHED,"native="+view.width+"x"+view.height+" text="+size.width+"x"+size.height+" fontPx="+size.fontPx)
+        report("timeline.layout",Stage.MATCHED,"side="+plan.side+" reserve="+plan.reserve+" local="+plan.box)
+        report("timeline.track",Stage.TRIGGERED,"waiting for native measure; mode="+ap.mode)
+        request()
+    }
+}

@@ -427,7 +427,7 @@ object Hooks {
 
         if (key == DOWNLOAD_LIMIT_PREF || key == "master_on") editor.commit()
         else editor.apply()
-        if (key == "master_on" || key.startsWith("timeline_")) gPrefs?.let { PlayerTimelineOverlay.configure(it) }
+        if (key == "master_on" || key.startsWith("timeline_") || key.startsWith("player_control_") || key=="progress_off" || key=="restore_controls_pause") gPrefs?.let { PlayerTimelineOverlay.configure(it) }
         if (key == "master_on" || key == "series_current_episode_label") gPrefs?.let { SeriesEpisodeLabel.configure(it) }
         appCtx?.let {
             gPrefs?.let { prefs->FeatureTrace.initialize(it,prefs) }
@@ -2704,7 +2704,7 @@ object Hooks {
     private val uiScanScheduler by lazy {
         UiScanScheduler(mainHandler, { gMasterOn && (gControlOn || gPlayerOn ||
             gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
-            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || PlayerTimelineOverlay.active() || SeriesEpisodeLabel.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
+            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || SeriesEpisodeLabel.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     private fun scanVisibleUi() {
         FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
@@ -4275,6 +4275,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
+        if(pkg==TargetNames.CN_PACKAGE)NativeTimelineContract.install(module,classLoader,bindingAudit)
         if(pkg==TargetNames.CN_PACKAGE) {
             NativeRightControls.install(module,classLoader,bindingAudit)
             // Read-only evidence for future host migration. Do not add a
