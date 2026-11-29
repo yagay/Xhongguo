@@ -16,7 +16,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 
 /**
- * CN 7.4.2.32 experimental series exit backend. Use the official shared-player
+ * Audited native series exit backend (7.4.2.32 and 7.4.7.67). Use the official shared-player
  * exit -> continuous player manager, then bind its renderer to a fresh in-app
  * FrameLayout. No WindowManager overlay, PiP, new decoder, or release blocking.
  */
@@ -228,7 +228,12 @@ internal object NativeSeriesMiniBridge {
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                 publish: (Any,String,Activity?) -> Unit) {
         publisher = publish
-        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        if (pkg != TargetNames.CN_PACKAGE) return
+        val modern=version=="7.4.7.67"
+        if(!modern && version!=NativeHookContract.APK_VERSION) {
+            log("未验证的全集音频交接版本 $version；保留通用页面播放保护")
+            return
+        }
         try {
             fun load(name: String) = Class.forName(name,false,loader)
             fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
@@ -243,31 +248,48 @@ internal object NativeSeriesMiniBridge {
             val adapter = load(base+"a")
             val seriesAdapter = load(base+"f")
             val handler = load(base+"PlayerHandlerExt")
-            val core=ReferenceHostContract.resolve(loader,true)
+            // New APK host shape is discovered independently of obfuscated class names.
+            // The exit business path still requires bytecode evidence and exact signatures.
+            val core=if(modern) {
+                val dynamic=NativeHostContractResolver.resolve(loader) ?: error("native host shape missing")
+                val wrapperType=field(handler,"f",load("sc5.f")).type
+                require(wrapperType.isAssignableFrom(dynamic.wrapper))
+                val holder=wrapperType.getMethod("getSurfaceHolder").returnType
+                require(holder==dynamic.holder.type)
+                val engineType=load(NativeHookContract.ENGINE)
+                val read=method(wrapperType,"F",engineType)
+                val host=method(wrapperType,"z",FrameLayout::class.java)
+                val bind=method(wrapperType,dynamic.bind.name,void,FrameLayout::class.java,holder,bool,bool,bool,java.lang.Integer::class.java)
+                ReferenceHostContract.Core(wrapperType,holder,read,host,bind)
+            }else ReferenceHostContract.resolve(loader,true)
             val wrapper=core.wrapper
-            val managerType=load("n65.b")
+            val managerType=load(if(modern)"uc5.e" else "n65.b")
             val video = load(NativeHookContract.VIDEO)
             val managerField = field(managerType,"a",managerType).apply {
                 require(java.lang.reflect.Modifier.isStatic(modifiers))
             }
             // Never evaluate a static value during onPackageReady.
-            val c = Contract(managerField,field(managerType,"d",wrapper),field(managerType,"f",video),
+            val c = Contract(managerField,field(managerType,"d",wrapper),field(managerType,if(modern)"j" else "f",video),
                 core.engine,core.host,core.bind,
-                method(wrapper,"I1",void,bool),method(wrapper,"W",void,bool),
+                method(wrapper,if(modern)"setRadioMode" else "I1",void,bool),method(wrapper,if(modern)"Z" else "W",void,bool),
                 method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
-                method(fragment,"Ah",seriesAdapter),method(adapter,"C3",handler),field(handler,"f",wrapper),
+                method(fragment,if(modern)"Bi" else "Ah",seriesAdapter),method(adapter,if(modern)"E3" else "C3",handler),field(handler,"f",wrapper),
                 field(video,"vid",String::class.java),field(video,"seriesId",String::class.java),
-                field(video,"episodesId",String::class.java),field(managerType,"j",List::class.java))
+                field(video,"episodesId",String::class.java),field(managerType,if(modern)"n" else "j",List::class.java))
+            require(listOf(c.wrapper,c.model,c.queue).all { java.lang.reflect.Modifier.isStatic(it.modifiers) })
             val finish = method(series,"finish",void)
             // vh() reads launch context Bundle directly before finish, and otherwise
             // pauses via T0(). Scope the official share/audio flags to this call.
-            val exitPrepare = method(fragment,"vh",void)
-            val fragmentContext = field(load("com.dragon.read.component.shortvideo.impl.AbsSeriesFragment"),"b",load("i95.n"))
-            val launchContext = method(load("i95.b"),"e",load("nq4.t"))
-            val launchBundle = field(load("g95.a"),"d",Bundle::class.java)
-            val extras = method(series,"S3",Bundle::class.java)
-            val ph = method(fragment,"ph",void)
-            val eh = method(fragment,"Eh",bool)
+            val exitPrepare = method(fragment,if(modern)"zi" else "vh",void)
+            val fragmentContext = field(load("com.dragon.read.component.shortvideo.impl.AbsSeriesFragment"),"b",load(if(modern)"sf5.r" else "i95.n"))
+            val launchContext = method(load(if(modern)"sf5.b" else "i95.b"),"e",load(if(modern)"qv4.x" else "nq4.t"))
+            val launchBundle = field(load(if(modern)"of5.a" else "g95.a"),"d",Bundle::class.java)
+            val extras = method(series,if(modern)"e4" else "S3",Bundle::class.java)
+            val ph = method(fragment,if(modern)"ti" else "ph",if(modern)bool else void)
+            val eh = method(fragment,if(modern)"Ji" else "Eh",bool)
+            // The newer video Surface transaction is not yet validated; audio
+            // modes must not depend on it or silently substitute a video window.
+            fun modeEligible()=InAppPlaybackContinuity.enabled && (!modern || !InAppMiniPlayer.displayEnabled)
             val next = method(managerType,"playNext",void)
             val release = c.release
             fun hook(m: Method, name: String, block: (XposedInterface.Chain) -> Any?): Boolean =
@@ -282,7 +304,7 @@ internal object NativeSeriesMiniBridge {
                     val owner = NativeMetadataAccess.call(f,"getActivity") as? Activity
                     val current = NativePlaybackSession.currentFor(owner)
                     if (owner != null) PageMiniPresentation.beforeNativeExit(owner)
-                    val selected = contract != null && InAppPlaybackContinuity.enabled &&
+                    val selected = contract != null && modeEligible() &&
                         onMain() && owner != null && alive(owner) && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
                         !AudioFocusCoordinator.blocksPauseProtection() && !busy()
@@ -299,7 +321,7 @@ internal object NativeSeriesMiniBridge {
                         if (actual !== current || existing != null) null else nativeBundle
                     }.getOrNull() else null
                     if (bundle == null) {
-                        if (contract != null && InAppPlaybackContinuity.enabled && owner != null)
+                        if (contract != null && modeEligible() && owner != null)
                             log("全集 vh 未进入共享准备 selected=$selected current=" + (current != null) +
                                 " playing=" + NativePlaybackSession.playing(current) + " busy=" + busy())
                         chain.proceed()
@@ -323,7 +345,7 @@ internal object NativeSeriesMiniBridge {
                     val e = exit
                     if (contract == null || e == null || chain.thisObject !== e.owner || !onMain() ||
                         result !is Bundle) result
-                    else Bundle(result).apply { putBoolean(SHARE,true) }
+                    else Bundle(result).apply { putBoolean(SHARE,true); if(modern)putBoolean(AUDIO,true) }
                 },
                 hook(eh,"series-mini-exit-mode") { chain ->
                     if (contract != null && onMain() && phScope != null && chain.thisObject === phScope) true
@@ -391,13 +413,13 @@ internal object NativeSeriesMiniBridge {
                     val owner = chain.thisObject as? Activity
                     if (owner != null) PageMiniPresentation.beforeNativeExit(owner)
                     val current = NativePlaybackSession.currentFor(owner)
-                    val can = contract != null && InAppPlaybackContinuity.enabled && onMain() && owner != null &&
+                    val can = contract != null && modeEligible() && onMain() && owner != null &&
                         alive(owner) && !busy() && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
                         runCatching { wrapper(c) == null }.getOrDefault(false)
                     if (!can || owner == null || current == null) chain.proceed()
                     else {
-                        val candidate = Exit(owner,current,InAppPlaybackContinuity.enabled)
+                        val candidate = Exit(owner,current,true)
                         exit = candidate
                         log("全集 finish: 尝试官方共享交接")
                         LogUtil.incr("seriesMiniExitRequested")
@@ -442,7 +464,7 @@ internal object NativeSeriesMiniBridge {
                     }
                 }
             )
-            if (hooks.all { it }) { contract = c; log("7.4.2.32 原生共享/宿主合同已验证；单例延迟到实际退出时读取") }
+            if (hooks.all { it }) { contract = c; log("$version 原生共享/音频合同已验证；单例延迟到实际退出时读取，modern=$modern") }
             else log("合同 Hook 不完整，关闭全集小窗实验功能")
         } catch (e: Throwable) { LogUtil.error("剧集应用内小窗合同绑定失败",e) }
     }
