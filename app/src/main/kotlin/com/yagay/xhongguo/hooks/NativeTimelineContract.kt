@@ -42,7 +42,7 @@ internal object NativeTimelineContract {
         }
     }
     fun measuredLength(v:View):Float?=runCatching {
-        if(!supports(v))return null
+        if(!supports(v))return@runCatching null
         (length?.invoke(v) as? Number)?.toFloat()?.takeIf { it.isFinite() && it>0 }
     }.getOrNull()
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {

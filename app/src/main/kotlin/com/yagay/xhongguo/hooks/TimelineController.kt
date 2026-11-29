@@ -43,6 +43,7 @@ internal object TimelineController {
         override fun onViewAttachedToWindow(v:View){ request() }
         override fun onViewDetachedFromWindow(v:View) {
             nativeViews.remove(v)
+            v.removeOnAttachStateChangeListener(this)
             if(session?.view===v)release("native view detached")
             request()
         }
@@ -146,8 +147,7 @@ internal object TimelineController {
         guarded("timeline.measure") {
             register(v)
             val s=session
-            if(s?.view===v && (s.state==TimelineSession.State.PREPARING ||
-                    s.geometry?.width!=v.measuredWidth || s.geometry?.height!=v.measuredHeight))request()
+            if(s?.view===v && s.state!=TimelineSession.State.BLOCKED)request()
         }
     }
     fun onDraw(v:View,canvas:Canvas) {
@@ -159,7 +159,7 @@ internal object TimelineController {
             val s=session ?: return@guarded
             if(s.view!==v || (s.state!=TimelineSession.State.VERIFIED && s.state!=TimelineSession.State.ACTIVE))return@guarded
             val a=activity.get() ?: return@guarded
-            if(!a.hasWindowFocus() || NativePlaybackSession.currentFor(a)!==s.engine ||
+            if(!v.isShown || !v.isAttachedToWindow || !a.hasWindowFocus() || NativePlaybackSession.currentFor(a)!==s.engine ||
                 NativePlaybackSession.generation()!=s.generation || !s.track.owns() ||
                 s.geometry?.width!=v.width || s.geometry?.height!=v.height) { request();return@guarded }
             val plan=s.plan ?: return@guarded
@@ -223,11 +223,12 @@ internal object TimelineController {
                 val a=activity.get() ?: return@guarded
                 val e=NativePlaybackSession.currentFor(a)
                 val sample=e?.let { PlaybackTimelineProvider.read(it) }
-                val data=sample?.let { it.generation to it.playing }
+                val data=sample?.takeIf { a.hasWindowFocus() }?.let { it.generation to it.playing }
                 val s=session
                 if(data!=previousData) { previousData=data;request() }
                 if(!a.hasWindowFocus() || e==null || sample==null) {
                     if(s!=null)release("foreground data unavailable")
+                    previousData=null
                     return@guarded
                 }
                 if(s!=null) {
@@ -278,14 +279,14 @@ internal object TimelineController {
         val changed=previous==null || previous.width!=view.width || previous.height!=view.height ||
             previous.durationDigits!=PlaybackTimelineProvider.format(sample.duration).length ||
             previous.direction!=view.layoutDirection
-        if(previous!=null && !changed && !s.track.owns()) {
-            // Host owns the newer padding. Do not continually fight its writes.
-            block(s,"native padding ownership lost");return
-        }
         if(changed && previous!=null) {
             release("geometry changed");request();return
         }
         if(s.state==TimelineSession.State.BLOCKED && !changed)return
+        if(previous!=null && !changed && !s.track.owns()) {
+            // Host owns the newer padding. Do not continually fight its writes.
+            block(s,"native padding ownership lost");return
+        }
         val planned=s.plan
         if(planned!=null) {
             if(s.track.verify(planned)) {
@@ -297,7 +298,12 @@ internal object TimelineController {
                 }
                 return
             }
-            if(view.isLayoutRequested && now-s.requestedAt<1000){request(100);return}
+            // A transient layout request after verification is not evidence of
+            // failure. Retain the transaction until the actual next measure.
+            if(view.isLayoutRequested && (s.state!=TimelineSession.State.PREPARING || now-s.requestedAt<1000)) {
+                if(s.state==TimelineSession.State.PREPARING)request(100)
+                return
+            }
             if(s.state==TimelineSession.State.PREPARING && now-s.requestedAt<1000){request(100);return}
             // Only one failed adjustment per geometry. A text-only fallback
             // may use existing padding once the original layout is restored.
