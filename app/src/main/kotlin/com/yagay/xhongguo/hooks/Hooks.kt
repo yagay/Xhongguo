@@ -4182,6 +4182,7 @@ object Hooks {
             return
         }
         LogUtil.info("── installBusinessHooks ── pkg=$pkg")
+        InAppAudioBar.bottomBar = { activity -> findMallBottomBarRoot(activity) }
         InAppMiniPlayer.openHomeTab = { activity ->
             val tab = nativeTabClickForLabel(activity, "首页")
             if (tab != null) tab.performClick()

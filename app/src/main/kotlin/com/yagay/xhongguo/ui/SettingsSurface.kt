@@ -419,7 +419,7 @@ internal class SettingsSurface(
             }).filter { it.isNotBlank() }.distinct().joinToString("\n")
     }
     private fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
-        SettingsSchema.Kind.MODE -> arrayOf("关闭","持续播放","小窗播放")[mode()]
+        SettingsSchema.Kind.MODE -> arrayOf("关闭","持续播放","迷你播放条","小窗播放")[mode()]
         SettingsSchema.Kind.SPEED -> "${prefs.getFloat(item.key,1f)}×"
         SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","隐藏数字","全部隐藏")[actionMode(item.key)]
         SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${prefs.getFloat("default_speed_value",1f)}×" else "关闭"
@@ -497,7 +497,9 @@ internal class SettingsSurface(
         parent.addView(row)
         if (remember) rows[item.key]=row
     }
-    private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback")) 1 else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 2 else 0
+    private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"))
+        if(rawEnabled("in_app_audio_bar")) 2 else 1
+        else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 3 else 0
     private fun choices(title: String, labels: Array<String>, checked: Int, apply: (Int) -> Unit) {
         AlertDialog.Builder(theme.dialogContext()).setTitle(title)
             .setSingleChoiceItems(labels, checked) { dialog, i -> dialog.dismiss(); apply(i) }
@@ -516,8 +518,8 @@ internal class SettingsSurface(
                 }
             }
             SettingsSchema.Kind.DOWNLOAD_MODE -> editLimits(true)
-            SettingsSchema.Kind.MODE -> choices(item.title, arrayOf("关闭", "持续播放（无小窗）", "小窗播放"), mode()) { i ->
-                set(mapOf("in_app_continuous_playback" to (i == 1), "in_app_mini_player" to (i == 2)))
+            SettingsSchema.Kind.MODE -> choices(item.title, arrayOf("关闭", "持续播放（无显示）", "持续播放（迷你播放条）", "视频小窗播放"), mode()) { i ->
+                set(mapOf("in_app_continuous_playback" to (i == 1 || i == 2), "in_app_audio_bar" to (i == 2), "in_app_mini_player" to (i == 3)))
             }
             SettingsSchema.Kind.SPEED -> {
                 val options = SettingsSchema.speedOptions

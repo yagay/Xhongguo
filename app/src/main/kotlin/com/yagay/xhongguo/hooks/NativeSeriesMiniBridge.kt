@@ -94,6 +94,21 @@ internal object NativeSeriesMiniBridge {
         }.getOrNull()
     }
     fun audioOwned(engine: Any?) = engine != null && active?.audioOnly == true && managerEngine() === engine
+    fun audioBarEngine(activity:Activity):Any? {
+        val a=active ?: return null
+        if(!a.audioOnly || a.returning || a.feedTakeover ||
+            a.task!=activity.taskId || a.packageName!=activity.packageName ||
+            activity.javaClass.name==SERIES) return null
+        return managerEngine()
+    }
+    fun audioBarInfo(engine:Any):FullSeriesMediaInfo.Info {
+        val a=active ?: return FullSeriesMediaInfo.Info()
+        val c=contract ?: return FullSeriesMediaInfo.Info()
+        if(managerEngine()!==engine) return FullSeriesMediaInfo.Info()
+        val model=currentModel(c)
+        if(!matchesModel(c,a,model)) return FullSeriesMediaInfo.Info()
+        return FullSeriesMediaInfo.infoForVideoData(model)
+    }
 
     /** Adapter restore can take the original engine back from native audio.
      * Never release that engine; drop our bookkeeping only after native
@@ -175,6 +190,7 @@ internal object NativeSeriesMiniBridge {
                 a.engine = actual
                 publisher?.let { NativePlaybackSession.confirmTransferred(actual,it) }
                 log("官方音频接管确认，未创建小窗")
+                InAppAudioBar.refresh()
             } else if (attempt < 5) confirmAudio(a,attempt+1)
             else log("官方音频接管尚未确认播放；不强制重播")
         }, if (attempt == 0) 0L else 350L)
@@ -439,6 +455,7 @@ internal object NativeSeriesMiniBridge {
         if (!enabledFor(a)) { close("disabled"); return }
         if (activity.packageName != a.packageName || activity.taskId != a.task) return
         if (a.audioOnly) {
+            InAppAudioBar.refresh()
             if (activity.javaClass.name == SERIES) {
                 hideDisplay("series-page")
                 a.presentation.requestNormal()
@@ -611,6 +628,7 @@ internal object NativeSeriesMiniBridge {
                 .putExtra("is_from_outside_push",1)
                 .putExtra(SHARE,true).putExtra(AUDIO,true)
             a.returning = true
+            InAppAudioBar.hideWindow()
             a.presentation.requestNormal()
             a.presentation.beginRestore()
             if (!hideDisplay("return-to-series")) { a.returning = false; a.presentation.fail(); return@guarded }
@@ -649,6 +667,7 @@ internal object NativeSeriesMiniBridge {
         val old = active
         active = null
         if (old != null) InAppMiniPlayer.unmountTransferred(old.engine)
+        InAppAudioBar.refresh()
         log("会话结束 reason=$reason")
     }
     fun close(reason: String) {

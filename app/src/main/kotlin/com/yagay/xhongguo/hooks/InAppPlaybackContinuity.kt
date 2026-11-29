@@ -295,6 +295,8 @@ internal object InAppPlaybackContinuity {
         log("已开启原生无 Surface 播放 reason=" + h.reason + " previous=$old")
     }
     private fun clear(reason: String) {
+        if(reason!="native-pause" && reason!="audio-interruption")
+            InAppAudioBar.clearPage(reason)
         val h = held ?: return
         held = null
         if (reason != "native-pause" && reason != "audio-interruption")
@@ -337,7 +339,12 @@ internal object InAppPlaybackContinuity {
         schedulePageMini(h)
     }
     private fun schedulePageMini(h: Hold) {
-        if (!InAppMiniPlayer.displayEnabled || h.wrapper == null) return
+        if(h.wrapper==null) return
+        if(InAppAudioBar.enabled) {
+            InAppAudioBar.requestPage(h.owner,h.engine,h.reason)
+            return
+        }
+        if (!InAppMiniPlayer.displayEnabled) return
         PageMiniPresentation.schedule(h.owner,h.engine,h.wrapper!!,
             { foreground.get() ?: h.owner },
             { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine },
@@ -345,12 +352,13 @@ internal object InAppPlaybackContinuity {
     }
     fun onDisplayModeChanged() {
         if (!InAppMiniPlayer.displayEnabled) PageMiniPresentation.hide("audio-mode")
-        else held?.let { schedulePageMini(it) }
+        held?.let { schedulePageMini(it) }
     }
     fun beforeTab(a: Activity, tab: String) {
         if (!enabled) return
         if (tab == "首页") {
             PageMiniPresentation.hide("home-tab")
+            InAppAudioBar.clearPage("home-tab")
             clearDrawer()
             clear("home-tab")
             NativeSeriesMiniBridge.onExplicitHome(a)
@@ -414,13 +422,17 @@ internal object InAppPlaybackContinuity {
         if(NativePlaybackSession.confirmedPlaying(NativePlaybackSession.currentFor(a)))
             playerNavigationUntil=0L
         PageMiniPresentation.onResumed(a)
+        InAppAudioBar.onPageResumed(a)
         val h = held ?: return
         if (a === h.owner && h.reason.startsWith("activity:")) clear("owner-resumed")
         else if (a !== h.owner && playerPage(a)) clear("another-player-page")
         else schedulePageMini(h)
     }
     fun onDestroyed(a: Activity?) {
-        if (a != null) PageMiniPresentation.onDestroyed(a)
+        if (a != null) {
+            PageMiniPresentation.onDestroyed(a)
+            InAppAudioBar.onPageDestroyed(a)
+        }
         if (foreground.get() === a) foreground.clear()
         if (drawerOwner.get() === a) clearDrawer()
         if (held?.owner === a) { clearDetail(); clear("owner-destroyed") }
@@ -431,6 +443,7 @@ internal object InAppPlaybackContinuity {
      * backend. Never resume here: it owns its single recovery budget. */
     fun onProcessBackground(backgroundEnabled: Boolean) {
         PageMiniPresentation.hide("background")
+        InAppAudioBar.hideWindow()
         NativeSeriesMiniBridge.hideDisplay("background")
         userLeaving = true
         internalUntil = 0L
@@ -626,6 +639,7 @@ internal object InAppPlaybackContinuity {
                         invisibleDepth--
                         clearDrawer()
                         PageMiniPresentation.returnedToPlayer(a)
+                        InAppAudioBar.returnedToPlayer(a)
                         if (held?.owner === a && held?.reason == "feed-drawer") clear("drawer-closed")
                         log("刷剧原生侧栏关闭 E4")
                     }
@@ -676,6 +690,7 @@ internal object InAppPlaybackContinuity {
                         if (a != null && drawerOwner.get() === a) {
                             clearDrawer()
                             PageMiniPresentation.returnedToPlayer(a)
+                        InAppAudioBar.returnedToPlayer(a)
                             if (held?.owner === a && held?.reason == "native-main-drawer") clear("main-drawer-closed")
                         }
                     }
@@ -693,6 +708,7 @@ internal object InAppPlaybackContinuity {
                     val result = chain.proceed()
                     if (detailFragment.get() === chain.thisObject) clearDetail()
                     if (a != null) PageMiniPresentation.returnedToPlayer(a)
+                        InAppAudioBar.returnedToPlayer(a)
                     if (a != null && held?.owner === a &&
                         held?.reason?.startsWith("continuity-series") == true) clear("series-fragment-visible")
                     result
@@ -749,8 +765,9 @@ internal object InAppPlaybackContinuity {
                             val pos = index ?: (NativeMetadataAccess.call(pg.get(pr),"getCurrentItem") as? Int)
                                 ?: return@safely
                             if (key.invoke(ad,pos) != "page_series" ||
-                                !PageMiniPresentation.hasPresentation(a)) return@safely
+                                !(PageMiniPresentation.hasPresentation(a) || InAppAudioBar.hasPage(a))) return@safely
                             PageMiniPresentation.returnedToPlayer(a)
+                        InAppAudioBar.returnedToPlayer(a)
                             clearDetail()
                             if (held?.owner === a &&
                                 held?.reason?.startsWith("continuity-series") == true)

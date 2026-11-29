@@ -13,6 +13,7 @@ internal object PlaybackEventHub {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
+        FeatureFaultGuard.run("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         FeatureFaultGuard.run("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         FeatureFaultGuard.run("audio-coordinator") {
             if(action=="play" || action=="start") AudioFocusCoordinator.onPlaying(engine,activity)
@@ -25,6 +26,7 @@ internal object PlaybackEventHub {
         if(!preserveBackground) {
             InAppPlaybackContinuity.onResumed(a)
             NativeSeriesMiniBridge.onResumed(a)
+            InAppAudioBar.onResumed(a)
         }
     }
     fun pausing(a:Activity?) {
@@ -35,11 +37,13 @@ internal object PlaybackEventHub {
     }
     fun stopping(a:Activity?) {
         FeatureFaultGuard.run("lifecycle-media-stop") { SystemMediaBridge.onActivityStopped(a) }
+        FeatureFaultGuard.run("audio-bar-stop") { InAppAudioBar.onStopped(a) }
     }
     fun stopped(a:Activity?) {
         FeatureFaultGuard.run("lifecycle-background-stop") { BackgroundSeriesTransitionGuard.onActivityStopped(a) }
     }
     fun userLeave(a:Activity?) {
+        FeatureFaultGuard.run("audio-bar-leave") { InAppAudioBar.hideWindow() }
         FeatureFaultGuard.run("lifecycle-continuity-leave") { InAppPlaybackContinuity.onUserLeave(a) }
         FeatureFaultGuard.run("lifecycle-background-leave") { BackgroundSeriesTransitionGuard.onUserLeaveHint(a) }
         FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
