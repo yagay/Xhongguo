@@ -1,0 +1,30 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import com.yagay.xhongguo.MainHook
+
+/** Installs verified native feature contracts in their original dependency order.
+ * Legacy registration and lifecycle ownership remain outside this entry point. */
+internal object NativeFeatureInstaller {
+    fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,versionCode:Long,
+                audit:HookBindingAudit,front:()->Activity?,publish:(Any,String,Activity?)->Unit,
+                settingsEnabled:()->Boolean,openSettings:()->Unit):Boolean {
+        if(pkg==TargetNames.CN_PACKAGE)NativeTimelineContract.install(module,loader,audit)
+        if(pkg==TargetNames.CN_PACKAGE) {
+            NativeRightControls.install(module,loader,audit)
+            MediaMetadataRepository.install(module,loader,version,audit)
+            // Read-only evidence for future host migration. Do not add a
+            // second observer to the already verified 74232 transaction.
+            if(!NativeRuntimeProfile.reference(loader))NativeHostContractResolver.installObserver(module,loader,audit)
+        }
+        InAppPlaybackContinuity.installNativeEntry(module, loader, pkg, version, audit, publish)
+        InAppPlaybackContinuity.install(module, loader, pkg, version, audit) front
+        NativeVideoHostBridge.install(module,loader,pkg,version,audit)
+        SameProductHotspots.install(module,loader,pkg,version,audit)
+        PageMiniPresentation.install(loader,pkg,version)
+        NativeSeriesMiniBridge.install(module, loader, pkg, version, audit, publish)
+        NativeMineMenu.install(module, loader, pkg, version, versionCode, audit)
+        DanmakuMenuCleaner.install(module,loader,pkg,version,audit)
+        return VideoMenuCleaner.install(module,loader,pkg,version,audit,settingsEnabled,openSettings)
+    }
+}

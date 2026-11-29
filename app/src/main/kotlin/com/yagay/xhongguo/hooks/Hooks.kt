@@ -3757,28 +3757,11 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
-        if(pkg==TargetNames.CN_PACKAGE)NativeTimelineContract.install(module,classLoader,bindingAudit)
-        if(pkg==TargetNames.CN_PACKAGE) {
-            NativeRightControls.install(module,classLoader,bindingAudit)
-            MediaMetadataRepository.install(module,classLoader,detected.first,bindingAudit)
-            // Read-only evidence for future host migration. Do not add a
-            // second observer to the already verified 74232 transaction.
-            if(!NativeRuntimeProfile.reference(classLoader))NativeHostContractResolver.installObserver(module,classLoader,bindingAudit)
-        }
-        InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
-        InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
-        NativeVideoHostBridge.install(module,classLoader,pkg,detected.first,bindingAudit)
-        SameProductHotspots.install(module,classLoader,pkg,detected.first,bindingAudit)
-        PageMiniPresentation.install(classLoader,pkg,detected.first)
-        NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
-        NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
-        DanmakuMenuCleaner.install(module,classLoader,pkg,detected.first,bindingAudit)
-        if (VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit,
-                { gVideoLongPressSettingsOn }, {
-                    val activity = gCurrentActivity
-                    if (activity != null && !activity.isFinishing && !activity.isDestroyed)
-                        openLongPressModuleSettings(activity)
-                })) longPressBindings++
+        if(NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,detected.second.toLong(),
+                bindingAudit,{ gCurrentActivity },::publishNativeEngine,{ gVideoLongPressSettingsOn }) {
+                val activity=gCurrentActivity
+                if(activity!=null && !activity.isFinishing && !activity.isDestroyed)openLongPressModuleSettings(activity)
+            })longPressBindings++
         val registrar=NativeHookRegistrar(module,bindingAudit)
         fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
             registrar.methods(clazz,methodName,hookId,block)

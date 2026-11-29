@@ -112,13 +112,16 @@ internal class SettingsSurface(
         if(!activity.isDestroyed && !activity.isFinishing)refreshBindings()
         com.yagay.xhongguo.SettingsWriteDispatcher.submit({ write(transaction) }) { ok ->
             saving=false
-            if(!activity.isDestroyed && !activity.isFinishing) {
-                refresh()
-                if(ok)callbacks.forEach { it() }
-                else Toast.makeText(activity,"保存或同步失败，请检查当前设置",Toast.LENGTH_LONG).show()
+            try {
+                if(!activity.isDestroyed && !activity.isFinishing) {
+                    refresh()
+                    if(ok)callbacks.forEach { callback->runCatching(callback) }
+                    else Toast.makeText(activity,"保存或同步失败，请检查当前设置",Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                // Persist queued edits even if the settings Activity was closed.
+                flushWrites()
             }
-            // Persist queued edits even if the settings Activity was closed.
-            flushWrites()
         }
     }
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }

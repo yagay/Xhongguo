@@ -1,7 +1,6 @@
 package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.MainHook
-import com.yagay.xhongguo.FeatureTrace
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Method
@@ -29,14 +28,10 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
             module.hook(method).setId("xh_observe_"+id)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(Hooker { chain->
-                    val pending=ArrayList<Pair<String,()->Unit>>(route.observers.size)
-                    for((key,observer) in route.observers) {
-                        val after=FeatureFaultGuard.prepare(key+":capture") { observer(chain) }
-                        if(after!=null)pending.add(key to after)
-                    }
-                    val result=chain.proceed()
-                    for((key,after) in pending.asReversed())FeatureFaultGuard.run(key+":publish") { after() }
-                    result
+                    NativeObserverPipeline.invoke(route.observers,chain,
+                        captureGuard={ key,work->FeatureFaultGuard.prepare(key+":capture",work) },
+                        publishGuard={ key,work->FeatureFaultGuard.run(key+":publish",work) },
+                        native={ chain.proceed() })
                 })
         }
         if(installed)routes[method]=route

@@ -7,8 +7,14 @@ import android.os.SystemClock
  * checks remain in the caller, not in this scheduling primitive. */
 internal class EpochTaskGroup(private val handler:Handler) {
     private val token=Any()
-    fun cancel()=handler.removeCallbacksAndMessages(token)
+    private val generation=java.util.concurrent.atomic.AtomicLong()
+    fun cancel() {
+        generation.incrementAndGet()
+        handler.removeCallbacksAndMessages(token)
+    }
     fun postDelayed(block:()->Unit,delay:Long) {
-        handler.postAtTime(Runnable(block),token,SystemClock.uptimeMillis()+delay.coerceAtLeast(0L))
+        val ticket=generation.get()
+        handler.postAtTime(Runnable { if(generation.get()==ticket)block() },token,
+            SystemClock.uptimeMillis()+delay.coerceAtLeast(0L))
     }
 }
