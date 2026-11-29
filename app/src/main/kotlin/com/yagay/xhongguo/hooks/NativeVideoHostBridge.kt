@@ -58,6 +58,7 @@ internal object NativeVideoHostBridge {
         if (pkg != TargetNames.CN_PACKAGE) return
         if(version=="7.4.7.67") {
             installModern(module,loader,audit)
+            ExtraSurfaceMiniBackend.install(module,loader,audit)
             return
         }
         if(version!=NativeHookContract.APK_VERSION)return

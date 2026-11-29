@@ -1,0 +1,196 @@
+package com.yagay.xhongguo.hooks
+
+import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.TextureView
+import android.widget.FrameLayout
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+import java.lang.reflect.Method
+import java.util.WeakHashMap
+
+/** 74767's native TextureRender handoff uses option 141 and extra output 1.
+ * This experimental display path never changes the engine's primary holder.
+ * Native handoff always wins; do not replace its draw listener. */
+internal object ExtraSurfaceMiniBackend {
+    private const val EXTRA_OPTION = 141
+    private const val OUTPUT = 1
+    private val main = Handler(Looper.getMainLooper())
+    private val lock = Any()
+    private val internal = ThreadLocal<Boolean>()
+    private val foreign = WeakHashMap<Any,Boolean>()
+    private data class Contract(val texture:Method,val output:Method,val option:Method,
+        val handler:Method,val primary:Method)
+    @Volatile private var contract:Contract?=null
+    private var active:Lease?=null
+
+    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        runCatching {
+            val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
+            val surface=Class.forName("com.ss.texturerender.VideoSurface",false,loader)
+            val c=Contract(engine.getMethod("getTextureSurface"),surface.getMethod("setExtraRenderSurface",Surface::class.java,Integer.TYPE),
+                surface.getMethod("setIntOption",Integer.TYPE,Integer.TYPE),surface.getMethod("getRenderhandler"),
+                surface.getMethod("getRenderSurface"))
+            require(c.texture.returnType==surface && c.output.returnType==Void.TYPE &&
+                c.option.returnType==Void.TYPE && c.handler.returnType==Handler::class.java &&
+                c.primary.returnType==Surface::class.java)
+            val option=audit.attempt("mini-extra-native-option",c.option.toGenericString()) {
+                module.hook(c.option).setId("xh_mini_extra_native_option")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        val s=chain.thisObject
+                        val key=chain.getArg(0) as? Int
+                        val value=chain.getArg(1) as? Int
+                        if(internal.get()!=true && s!=null && key==EXTRA_OPTION && value!=null)
+                            nativeClaim(s,value!=0)
+                        chain.proceed()
+                    })
+            }
+            val output=audit.attempt("mini-extra-native-output",c.output.toGenericString()) {
+                module.hook(c.output).setId("xh_mini_extra_native_output")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        val s=chain.thisObject
+                        if(internal.get()!=true && s!=null) nativeClaim(s,chain.getArg(0)!=null)
+                        chain.proceed()
+                    })
+            }
+            if(option && output)contract=c
+            LogUtil.info("官方额外渲染合同 option=$option output=$output")
+        }.onFailure { LogUtil.warn("额外渲染合同不可用 "+it.javaClass.simpleName) }
+    }
+
+    private fun own(block:()->Unit) {
+        val old=internal.get()
+        internal.set(true)
+        try { block() } finally { if(old==null)internal.remove() else internal.set(old) }
+    }
+
+    /** Called before the native command. Stop our output before the official
+     * handoff is queued, and never clear the official output afterwards. */
+    private fun nativeClaim(surface:Any,busy:Boolean) {
+        synchronized(lock) {
+            foreign[surface]=busy
+            val l=active?.takeIf { it.renderer===surface } ?: return
+            l.displaced=true
+            if(l.started)runCatching { own { l.disable() } }
+            main.post { l.fail("native-handoff") }
+        }
+    }
+
+    fun prepare(engine:Any,current:()->Boolean,ready:()->Unit,failed:(String)->Unit):Lease? {
+        val c=contract ?: return null
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        return runCatching {
+            val s=c.texture.invoke(engine) as? Surface ?: return@runCatching null
+            if(!s.isValid || (c.primary.invoke(s) as? Surface)?.isValid!=true)return@runCatching null
+            val handler=c.handler.invoke(s) as? Handler ?: return@runCatching null
+            synchronized(lock) {
+                if(active!=null || foreign[s]==true)return@runCatching null
+                Lease(c,engine,s,handler,current,ready,failed).also { active=it }
+            }
+        }.onFailure { LogUtil.warn("额外渲染准备失败 "+it.javaClass.simpleName) }.getOrNull()
+    }
+
+    internal class Lease internal constructor(private val contractValue:Any,private val engine:Any,
+        val renderer:Surface,private val render:Handler,private val current:()->Boolean,
+        private val ready:()->Unit,private val failed:(String)->Unit):TextureView.SurfaceTextureListener {
+        private val c0 get()=contractValue as Contract
+        private var view:TextureView?=null
+        private var surface:Surface?=null
+        private var retained:SurfaceTexture?=null
+        @Volatile private var closed=false
+        @Volatile private var finished=false
+        @Volatile var displaced=false
+        @Volatile var started=false
+        private var drawn=false
+        private var lastFrame=0L
+        private var failureSent=false
+        private var watchdog:Runnable?=null
+        fun disable() { c0.option.invoke(renderer,EXTRA_OPTION,0) }
+        fun mount(host:FrameLayout):Boolean {
+            if(closed || view!=null)return false
+            val v=TextureView(host.context)
+            view=v
+            v.surfaceTextureListener=this
+            host.addView(v,FrameLayout.LayoutParams(-1,-1))
+            val check=object:Runnable {
+                override fun run() {
+                    if(closed)return
+                    val valid=runCatching { current() && c0.texture.invoke(engine)===renderer &&
+                        renderer.isValid && (c0.primary.invoke(renderer) as? Surface)?.isValid==true }.getOrDefault(false)
+                    val timedOut=NativePlaybackSession.playing(engine) &&
+                        android.os.SystemClock.uptimeMillis()-lastFrame>2200L
+                    if(!valid || displaced || !drawn || timedOut)fail(if(displaced)"native-handoff" else "extra-frame-timeout")
+                    else main.postDelayed(this,1000L)
+                }
+            }
+            watchdog=check
+            main.postDelayed(check,2200L)
+            return true
+        }
+        override fun onSurfaceTextureAvailable(texture:SurfaceTexture,width:Int,height:Int) {
+            if(closed || displaced || !current()) { fail("extra-stale");return }
+            val target=Surface(texture)
+            surface=target
+            val ok=runCatching {
+                synchronized(lock) {
+                    require(active===this && foreign[renderer]!=true && !displaced)
+                    own {
+                        started=true
+                        c0.option.invoke(renderer,EXTRA_OPTION,1)
+                        c0.output.invoke(renderer,target,OUTPUT)
+                    }
+                }
+            }.isSuccess
+            if(!ok)fail("extra-bind-failed")
+        }
+        override fun onSurfaceTextureSizeChanged(texture:SurfaceTexture,width:Int,height:Int)=Unit
+        override fun onSurfaceTextureUpdated(texture:SurfaceTexture) {
+            if(closed || displaced || !current())return
+            lastFrame=android.os.SystemClock.uptimeMillis()
+            if(!drawn) {
+                drawn=true
+                LogUtil.info("额外渲染首帧成功，原生宿主未迁移")
+                ready()
+            }
+        }
+        override fun onSurfaceTextureDestroyed(texture:SurfaceTexture):Boolean {
+            if(finished)return true
+            retained=texture
+            if(!closed)fail("extra-view-destroyed")
+            return false
+        }
+        fun fail(reason:String) {
+            if(closed || failureSent)return
+            failureSent=true
+            failed(reason)
+        }
+        /** Disable first; keep the SurfaceTexture until the render handler
+         * processes the disable command. No primary Surface is changed. */
+        fun close(after:()->Unit={}) {
+            if(closed) { after();return }
+            closed=true
+            watchdog?.let { main.removeCallbacks(it) }
+            synchronized(lock) {
+                if(active===this) {
+                    if(started && !displaced)runCatching { own { disable() } }
+                        .onFailure { LogUtil.warn("额外渲染关闭失败 "+it.javaClass.simpleName) }
+                    active=null
+                }
+            }
+            val finish=Runnable {
+                if(!finished) {
+                    finished=true
+                    surface?.release();surface=null
+                    retained?.release();retained=null
+                    LogUtil.info("额外渲染已关闭 displaced=$displaced")
+                    after()
+                }
+            }
+            if(!render.post { main.post(finish) })main.post(finish)
+        }
+    }
+}
