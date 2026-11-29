@@ -12,7 +12,9 @@ import android.os.Bundle
 /** One module-owned settings file, shared with the hooked target via an allowlisted provider. */
 object ModuleSettingsStore {
     const val PREF_FILE = "lspilot_kejiyu"
-    val URI: Uri = Uri.parse("content://com.yagay.xhongguo.settings/config")
+    // Pure settings metadata is also used by JVM regression tests. Resolve
+    // Android framework objects only when the provider is actually accessed.
+    val URI: Uri by lazy { Uri.parse("content://com.yagay.xhongguo.settings/config") }
     private val baseBooleans = setOf(
         "master_on", "status_bar", "control_hide", "player_bar", "ad_block",
         "pull_refresh", "top_zone", "nav_bar_off", "progress_off",
