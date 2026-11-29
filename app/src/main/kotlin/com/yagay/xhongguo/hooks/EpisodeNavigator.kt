@@ -219,7 +219,10 @@ internal object EpisodeNavigator {
 
     fun controls(activity: Activity?, engine: Any?): Controls {
         if (pending != null || AudioFocusCoordinator.blocksEpisodeNavigation()) return Controls()
-        val target = resolve(activity, engine) ?: return Controls()
+        if(engine==null || PlaybackTransport.current()!==engine) return Controls()
+        if(NativeSeriesMiniBridge.audioOwned(engine))return NativeSeriesMiniBridge.audioEpisodeControls(engine)
+        val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
+        val target = resolve(owner, engine) ?: return Controls()
         return Controls(
             previous = target.model.previousVideoId != null,
             next = target.model.nextVideoId != null
@@ -236,7 +239,10 @@ internal object EpisodeNavigator {
             LogUtil.info("系统媒体切集: 已有待确认指令，忽略重复按钮")
             return false
         }
-        val target = resolve(activity, engine)
+        if(engine==null || PlaybackTransport.current()!==engine || !PlaybackCoordinator.permitsAutomaticPlayback())return false
+        if(NativeSeriesMiniBridge.audioOwned(engine))return NativeSeriesMiniBridge.navigateAudioEpisode(direction,engine)
+        val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
+        val target = resolve(owner, engine)
         if (target == null) {
             val now = SystemClock.uptimeMillis()
             if (now - lastUnsupportedAt > 1500L) {
