@@ -1,0 +1,3 @@
+# Dynamic sidebar model
+
+Both supplied APKs retain the generated serializer descriptor com.dragon.read.kmp.mine.model.SidebarFunctionItemModel and the six element names. The reader validates descriptor element order and the six encodeNullableSerializableElement calls, including constant element indices, matching immediately preceding model field reads and exact field types. It does not invoke the serializer. The stable native list getter accepts the verified homogeneous model only; existing audited n/a/b layout remains a fallback. An unsupported serializer shape leaves original lists unchanged. UI fallback remains available. No account or source model mutation.

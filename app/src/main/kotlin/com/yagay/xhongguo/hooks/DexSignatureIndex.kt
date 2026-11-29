@@ -513,6 +513,104 @@ internal object DexSignatureIndex {
         /** Constructor argument order comes from direct iput-object writes,
          * not reflection field order. Reject branches, aliases and overwritten
          * input registers instead of guessing a layout. */
+        /** Resolve serialized field roles from stable descriptor names and
+         * exact per-element encode arguments. The obfuscated serializer and
+         * model owner names are outputs. Unsupported bytecode is rejected. */
+        fun sidebarModels():List<SidebarModelContract.Match> {
+            val expected=listOf(SidebarModelContract.SERIAL_NAME)+SidebarModelContract.elements
+            val markerIds=expected.map { findString(it) ?: return emptyList() }
+            val markerSet=markerIds.toSet()
+            val serialize=findString("serialize") ?: return emptyList()
+            val prefix="L"+SidebarModelContract.PREFIX.replace('.','/')
+            val owners=methodsNamed(serialize).map { u16(methodOff+8*it) }
+                .distinct().filter { descriptor(it).startsWith(prefix) }.toList()
+            val output=ArrayList<SidebarModelContract.Match>()
+            for(off in classesFor(owners)) {
+                val data=u32(off+24);if(data==0)continue
+                val declarations=classMembers(data).declarations
+                val init=declarations.singleOrNull { d->call(d.index).name=="<clinit>" && d.code>0 } ?: continue
+                fun descriptorMatches():Boolean {
+                    val code=init.code;range(code,1,16)
+                    val size=u32(code+12);if(size !in 1..512)return false
+                    range(code+16,size,2);val end=code+16+size*2
+                    var at=code+16
+                    val found=ArrayList<Int>()
+                    var elements=0
+                    while(at<end) {
+                        val word=u16(at);val op=word and 255
+                        val width=instructionWidth(word,at,size,end) ?: return false
+                        if(op==0x1a || op==0x1b) {
+                            val index=if(op==0x1a)u16(at+2) else u32(at+2)
+                            if(index in markerSet)found.add(index)
+                        }
+                        if(op in 0x6e..0x72 || op in 0x74..0x78) {
+                            val c=call(u16(at+2))
+                            if(c.owner=="Lkotlinx/serialization/internal/PluginGeneratedSerialDescriptor;" &&
+                                c.name=="addElement" && c.args==listOf("Ljava/lang/String;","Z"))elements++
+                        }
+                        at+=width*2
+                    }
+                    return found==markerIds && elements==6
+                }
+                if(!descriptorMatches())continue
+                val writer=declarations.singleOrNull { d->
+                    val c=call(d.index)
+                    d.code>0 && c.name=="serialize" && c.result=="V" &&
+                        c.args==listOf("Lkotlinx/serialization/encoding/Encoder;","Ljava/lang/Object;")
+                } ?: continue
+                val code=writer.code;range(code,1,16);val size=u32(code+12)
+                if(size !in 1..2048)continue
+                range(code+16,size,2);val end=code+16+size*2
+                val constants=HashMap<Int,Int>()
+                val reads=ArrayList<Pair<Int,Int>>()
+                var at=code+16
+                var previous:Pair<Int,Int>?=null
+                var valid=true
+                while(at<end && valid) {
+                    val word=u16(at);val op=word and 255
+                    val width=instructionWidth(word,at,size,end)
+                    if(width==null) { valid=false;break }
+                    var next:Pair<Int,Int>?=null
+                    when(op) {
+                        0x12->constants[(word ushr 8) and 15]=(word.toShort().toInt() shr 12)
+                        0x13->constants[word ushr 8]=u16(at+2).toShort().toInt()
+                        0x14->constants[word ushr 8]=u32(at+2)
+                        0x0a,0x0b,0x0c,0x1f,0x62->constants.remove(word ushr 8)
+                        0x54->{
+                            val dst=(word ushr 8) and 15
+                            constants.remove(dst);next=dst to u16(at+2)
+                        }
+                        0x72->{
+                            val c=call(u16(at+2))
+                            if(c.owner=="Lkotlinx/serialization/encoding/CompositeEncoder;" &&
+                                c.name=="encodeNullableSerializableElement") {
+                                val registers=u16(at+4)
+                                val indexRegister=(registers ushr 8) and 15
+                                val valueRegister=(word ushr 8) and 15
+                                val prior=previous
+                                if(word ushr 12!=5 || constants[indexRegister]!=reads.size ||
+                                    prior==null || prior.first!=valueRegister || prior.second !in 0 until fields)valid=false
+                                else reads.add(prior)
+                            }
+                        }
+                        0x0e,0x28,0x38,0x39,0x71->Unit
+                        else->valid=false
+                    }
+                    previous=next;at+=width*2
+                }
+                if(!valid || reads.size!=6)continue
+                val indices=reads.map { it.second }
+                if(indices.distinct().size!=6)continue
+                val ownerIds=indices.map { u16(fieldOff+8*it) }.distinct()
+                val modelOwner=ownerIds.singleOrNull() ?: continue
+                if(!descriptor(modelOwner).startsWith(prefix))continue
+                if(indices.map { descriptor(u16(fieldOff+8*it+2)) }!=SidebarModelContract.types)continue
+                output.add(SidebarModelContract.Match(javaName(descriptor(modelOwner)),
+                    indices.map { ascii(u32(fieldOff+8*it+4)) }))
+                require(output.size<=8)
+            }
+            return output
+        }
         fun liveFeedRoutes():List<LiveFeedRoutes.Match> {
             val owner=findType("L"+LiveFeedRoutes.OWNER.replace('.','/')+";") ?: return emptyList()
             val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
@@ -628,7 +726,8 @@ internal object DexSignatureIndex {
     }
     data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
         val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
-        val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList())
+        val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList(),
+        val sidebarModels:List<SidebarModelContract.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles):Inventory {
         val reader=Reader(bytes)
         val failed=linkedSetOf<String>()
@@ -642,7 +741,7 @@ internal object DexSignatureIndex {
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
-            query("live-feed") { reader.liveFeedRoutes() })
+            query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

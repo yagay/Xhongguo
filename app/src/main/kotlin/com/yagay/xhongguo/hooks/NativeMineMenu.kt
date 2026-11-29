@@ -93,14 +93,7 @@ internal object NativeMineMenu {
         fun load(name: String) = Class.forName(name, false, loader)
         try {
             val controller = load("com.dragon.read.kmp.mine.sidebar.MineSidebarController")
-            val model = load("com.dragon.read.kmp.mine.model.n")
-            val title = field(model, "b", String::class.java)
-            val typeId=ContractResolver.typedField(model,java.lang.Integer::class.java)
-                ?: error("sidebar model id ambiguous")
-            require(model.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.let { fields->
-                fields.size==6 && fields.count { it.type==String::class.java }==4 &&
-                fields.count { it.type==java.lang.Boolean::class.java }==1
-            })
+            val fallback=SidebarModelContract.auditedFallback(loader)
             val enumType = load("com.dragon.read.rpc.model.MyTabCellType")
             val getValue = enumType.getMethod("getValue")
             require(enumType.isEnum && getValue.returnType == Integer.TYPE)
@@ -124,7 +117,9 @@ internal object NativeMineMenu {
                         val original = chain.proceed()
                         FeatureFaultGuard.prepare("mine-sidebar-model") {
                             val list=original as? List<*> ?: return@prepare null
-                            if(list.any { it==null || it.javaClass!=model })return@prepare null
+                            val binding=SidebarModelContract.current(loader) ?: fallback ?: return@prepare null
+                            if(list.any { it==null || it.javaClass!=binding.model })return@prepare null
+                            val title=binding.title;val typeId=binding.id
                             val selected=drawer
                             val discovered=linkedSetOf<String>()
                             val removed=ArrayList<String>()

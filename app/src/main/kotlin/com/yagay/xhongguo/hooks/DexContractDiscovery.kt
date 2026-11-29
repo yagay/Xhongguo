@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v10"
+    private const val CACHE_SCHEMA="native-contract-roles-v11"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -113,6 +113,10 @@ internal object DexContractDiscovery {
         val liveCached=values("live_routes","live-feed")
         var live=liveCached.mapNotNull(LiveFeedRoutes.Match::decode).filter { LiveFeedCleaner.resolve(loader,it)!=null }
         if(live.size!=liveCached.size || LiveFeedRoutes.unique(live).size!=live.size)invalid.add("live-feed")
+        val sidebarCached=encoded("sidebar_model","sidebar")
+        var sidebar=sidebarCached?.let(SidebarModelContract.Match::decode)
+            ?.takeIf { SidebarModelContract.accept(loader,it) }
+        if(sidebarCached!=null && sidebar==null)invalid.add("sidebar")
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live,
@@ -126,6 +130,7 @@ internal object DexContractDiscovery {
         val preparedOwners=linkedSetOf<String>()
         val menuLayouts=linkedSetOf<List<String>>()
         val liveRoutes=linkedSetOf<LiveFeedRoutes.Match>()
+        val sidebarModels=linkedSetOf<SidebarModelContract.Match>()
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -149,6 +154,8 @@ internal object DexContractDiscovery {
                     controllers.addAll(inventory.controllers);preparedOwners.addAll(inventory.prepared)
                     if(inventory.menuFields.isNotEmpty())menuLayouts.add(inventory.menuFields)
                     liveRoutes.addAll(inventory.liveRoutes)
+                    sidebarModels.addAll(inventory.sidebarModels)
+                    if(sidebarModels.size>8) { failed.add("sidebar");sidebarModels.clear() }
                     if(owners.size>24) { failed.add("gesture");owners.clear() }
                     if(popups.size>8) { failed.add("popup");popups.clear() }
                     if(qualities.size>8) { failed.add("selector");qualities.clear() }
@@ -192,6 +199,11 @@ internal object DexContractDiscovery {
             live=if("live-feed" in failed)emptyList() else unique.filter { LiveFeedCleaner.resolve(loader,it)!=null }
             complete("live-feed",live.size==unique.size)
         }
+        if("sidebar" in requested) {
+            sidebar=sidebarModels.singleOrNull()?.takeIf { "sidebar" !in failed && SidebarModelContract.accept(loader,it) }
+            complete("sidebar",sidebarModels.size!=1 || sidebar!=null)
+            FeatureTrace.route("mine-native-drawer",if(sidebar!=null)Stage.MATCHED else Stage.MISSING,"serializer field roles DEX")
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
@@ -199,7 +211,8 @@ internal object DexContractDiscovery {
             .putString("popup",popup?.encode()).putString("quality",quality?.encode())
             .putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet())
             .putString("menu_owner",menuOwner).putString("menu_fields",menu?.joinToString("|"))
-            .putStringSet("live_routes",live.map { it.encode() }.toSet()).apply()
+            .putStringSet("live_routes",live.map { it.encode() }.toSet())
+            .putString("sidebar_model",sidebar?.encode()).apply()
         val unresolved=requested-done
         if(unresolved.isNotEmpty())LogUtil.warn("动态合同待验证: "+unresolved.joinToString())
         return Result(verified,popup,quality,controller,prepared,live,
