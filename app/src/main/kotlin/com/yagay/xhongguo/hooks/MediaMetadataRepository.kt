@@ -30,6 +30,8 @@ internal object MediaMetadataRepository {
     private var revision=0L
     fun revision()=revision
     fun businessIdentity(engine:Any):String? = bindings.firstOrNull { it.engine.get()===engine }?.businessId
+    fun boundSeriesId(engine:Any):String? =
+        bindings.firstOrNull { it.engine.get()===engine && it.engineId==NativePlaybackSession.videoId(engine) }?.info?.seriesId
     private fun identity(model:Any?):String? {
         if(model==null)return null
         var cls:Class<*>?=model.javaClass
@@ -170,26 +172,42 @@ internal object MediaMetadataRepository {
         retained=Retained(WeakReference(engine),gen,sdk,businessId ?: previous?.businessId,output)
         return output
     }
+    private var pendingCaptureEngine=WeakReference<Any>(null)
+    private var pendingCaptureOwner=WeakReference<Activity>(null)
+    private var pendingCaptureGeneration=-1L
+    private val pendingCapture=Runnable { captureLatest() }
+    private fun captureLatest() {
+        val engine=pendingCaptureEngine.get() ?: return
+        if(NativePlaybackSession.engine()!==engine || NativePlaybackSession.generation()!=pendingCaptureGeneration)return
+        val delay=UiWorkBudget.optionalDelay()
+        if(delay>0L) { main.postDelayed(pendingCapture,delay);return }
+        val started=android.os.SystemClock.uptimeMillis()
+        try {
+            FeatureFaultGuard.run("media-session-capture") {
+                read(NativePlaybackSession.owner() ?: pendingCaptureOwner.get(),engine,false,null,null,null)
+            }
+        } finally {
+            UiWorkBudget.finishOptional()
+            UiWorkBudget.record("metadata-capture-settled",started)
+        }
+    }
     fun onPlaybackEvent(engine:Any,action:String,activity:Activity?) {
         if(action=="stop" || action.startsWith("release")) {
+            if(pendingCaptureEngine.get()===engine) {
+                main.removeCallbacks(pendingCapture)
+                pendingCaptureEngine.clear();pendingCaptureOwner.clear()
+            }
             forget(engine)
             if(awaitingRender.get()===engine)awaitingRender.clear()
             return
         }
         if(action!="play" || NativePlaybackSession.engine()!==engine)return
         val owner=NativePlaybackSession.owner() ?: activity
-        // Collect independently of the system-media switch; the pager fallback
-        // gets a second bounded probe before navigation hides the original UI.
-        fun capture() {
-            if(NativePlaybackSession.engine()===engine)
-                read(owner,engine,false,null,null,null)
-        }
-        capture()
-        val gen=NativePlaybackSession.generation()
-        for(delay in longArrayOf(400,1000,1800))main.postDelayed({
-            if(NativePlaybackSession.generation()==gen && NativePlaybackSession.engine()===engine)
-                FeatureFaultGuard.run("media-session-capture") { capture() }
-        },delay)
+        pendingCaptureEngine=WeakReference(engine)
+        pendingCaptureOwner=WeakReference(owner)
+        pendingCaptureGeneration=NativePlaybackSession.generation()
+        main.removeCallbacks(pendingCapture)
+        main.postDelayed(pendingCapture,maxOf(60L,UiWorkBudget.optionalDelay()))
     }
     fun beforeNavigation(activity:Activity?,engine:Any) {
         if(NativePlaybackSession.engine()===engine)read(activity,engine,false,null,null,null)

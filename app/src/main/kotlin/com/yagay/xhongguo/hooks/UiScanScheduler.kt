@@ -21,11 +21,11 @@ internal class UiScanScheduler(private val handler: Handler,
         val a = activity.get()
         if (!running || a == null || a.isDestroyed || a.isFinishing ||
             !enabled()) return
-        val wait=maxOf(UiWorkBudget.delay(),(lastScan+850L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        val wait=maxOf(UiWorkBudget.optionalDelay(),(lastScan+850L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
         if(wait>0L) { pending=true;handler.postDelayed(task,wait);return }
         lastScan=android.os.SystemClock.uptimeMillis()
         try { if (a.hasWindowFocus()) scan() else scanFocusedPopup() }
-        finally { UiWorkBudget.record("ui-scan",lastScan) }
+        finally { UiWorkBudget.finishOptional();UiWorkBudget.record("ui-scan",lastScan) }
     }
     private val fallback = object : Runnable {
         override fun run() {
@@ -49,7 +49,7 @@ internal class UiScanScheduler(private val handler: Handler,
     fun request() {
         if (!running || pending || !enabled()) return
         pending = true
-        handler.postDelayed(task, maxOf(250L,UiWorkBudget.delay()))
+        handler.postDelayed(task, maxOf(250L,UiWorkBudget.optionalDelay()))
     }
     fun stop() {
         running = false

@@ -175,36 +175,73 @@ internal object SystemMediaBridge {
     private var lastMetadataArt: Bitmap? = null
     private var metadataSyncGeneration = 0L
     private var collectingPresentation=false
+    private var publishingPresentation=false
+    private var nativeEventDepth=0
+    private var presentationEpoch=0L
+    private var capturedEpoch=-1L
+    private var presentationPhase=0
     private val pendingPresentation=Runnable { flushPresentation() }
-    /** Ownership and play/pause state are still processed synchronously.
-     * Coalesce only the expensive metadata, timeline and platform UI calls
-     * during foreground navigation; background and explicit transport bypass. */
+    private fun canDeferForeground():Boolean =
+        android.os.Looper.myLooper()==android.os.Looper.getMainLooper() &&
+        enabled && !requestedBackgroundPlayback && !PlaybackCoordinator.isAppBackground() &&
+        !userCommandInProgress && !PlaybackTransport.inProgress() && !AudioFocusCoordinator.interrupted() &&
+        foregroundActivity.get()?.isDestroyed==false
+    private fun queuePresentation(delay:Long=32L) {
+        if(!handler.hasCallbacks(pendingPresentation))
+            handler.postDelayed(pendingPresentation,maxOf(delay,UiWorkBudget.optionalDelay()))
+    }
     private fun deferPresentation():Boolean {
         if(collectingPresentation)return true
-        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() ||
-            !enabled || requestedBackgroundPlayback || userCommandInProgress ||
-            PlaybackTransport.inProgress() || AudioFocusCoordinator.interrupted() ||
-            foregroundActivity.get()?.isDestroyed!=false || !UiWorkBudget.busy())return false
-        if(!handler.hasCallbacks(pendingPresentation))
-            handler.postDelayed(pendingPresentation,maxOf(100L,UiWorkBudget.delay()))
+        if(publishingPresentation || !canDeferForeground())return false
+        // Foreground native callbacks never perform optional media publication,
+        // even if a device's pager observer is absent.
+        if(nativeEventDepth==0 && !UiWorkBudget.busy() && presentationPhase==0 &&
+            !handler.hasCallbacks(pendingPresentation))return false
+        queuePresentation()
         return true
     }
     private fun flushPresentation() {
-        if(!enabled || deferPresentation())return
+        if(!enabled)return
+        if(canDeferForeground() && UiWorkBudget.optionalDelay()>0L) {
+            queuePresentation();return
+        }
+        if(capturedEpoch!=presentationEpoch) {
+            presentationPhase=0
+            capturedEpoch=presentationEpoch
+        }
         val started=SystemClock.uptimeMillis()
-        collectingPresentation=true
+        val phase=presentationPhase
+        publishingPresentation=true
         try {
-            if(videoEngine.get()!=null) {
-                captureNativePlayEntity("settled")
-                readCurrentTimeline()
+            when(phase) {
+                0 -> {
+                    collectingPresentation=true
+                    try {
+                        if(videoEngine.get()!=null) {
+                            captureNativePlayEntity("settled")
+                            readCurrentTimeline()
+                        }
+                    } finally { collectingPresentation=false }
+                    presentationPhase=1
+                }
+                1 -> {
+                    updateSessionMetadata()
+                    presentationPhase=2
+                }
+                else -> {
+                    if(knownPlaying || reportedCard)updateMediaNotification(knownPlaying)
+                    else updateSessionState(knownPlaying)
+                    if(knownPlaying)scheduleTimelinePoll(900L)
+                    presentationPhase=0
+                    LogUtil.incr("systemMediaSettledBatch")
+                }
             }
-        } finally { collectingPresentation=false }
-        updateSessionMetadata()
-        if(knownPlaying || reportedCard)updateMediaNotification(knownPlaying)
-        else updateSessionState(knownPlaying)
-        if(knownPlaying)scheduleTimelinePoll(900L)
-        UiWorkBudget.record("media-settled-batch",started)
-        LogUtil.incr("systemMediaSettledBatch")
+        } finally {
+            publishingPresentation=false
+            UiWorkBudget.finishOptional()
+            UiWorkBudget.record("media-settled-phase-"+phase,started)
+        }
+        if(presentationPhase!=0)queuePresentation()
     }
     private val delayedMetadataSync = Runnable {
         if (!enabled || session == null || deferPresentation()) return@Runnable
@@ -506,8 +543,10 @@ internal object SystemMediaBridge {
             LogUtil.info("系统媒体: 统一媒体元数据已绑定 reason=$reason" +
                 " source=$source title=" + (title != null) +
                 " episode=" + (episode != null))
-            updateSessionMetadata()
-            if (reportedCard) updateMediaNotification(knownPlaying)
+            if(!collectingPresentation) {
+                updateSessionMetadata()
+                if (reportedCard) updateMediaNotification(knownPlaying)
+            }
         }
         return full
     }
@@ -660,15 +699,22 @@ internal object SystemMediaBridge {
      * never confuse a hook *installation* with a runtime playback event.
      */
     fun onNativeEngineCommand(candidate: Any?, action: String) {
-        if (!enabled || candidate == null) return
-        if (!NativePlaybackSession.isEngine(candidate)) return
+        if (!enabled || candidate == null || !NativePlaybackSession.isEngine(candidate))return
+        if(action!="play" && videoEngine.get()!==candidate)return
+        presentationEpoch++
+        nativeEventDepth++
+        try { handleNativeEngineCommand(candidate,action) }
+        finally { nativeEventDepth-- }
+    }
+    private fun handleNativeEngineCommand(candidate:Any,action:String) {
         if (action == "play") {
             if (videoEngine.get() !== candidate) {
                 // Switching episodes can replace TTVideoEngine even within
                 // the SAME drama. Preserve its official poster and title
                 // until a native series ID actually changes.
                 val activity = foregroundActivity.get()
-                val incomingSeries=MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,candidate)
+                val incomingSeries=if(canDeferForeground())MediaMetadataRepository.boundSeriesId(candidate)
+                    else MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,candidate)
                 val sameSeries = incomingSeries != null &&
                     incomingSeries == currentSeriesIdentity
                 durationMs = -1L
@@ -711,17 +757,14 @@ internal object SystemMediaBridge {
             LogUtil.info("系统媒体: 忽略非当前 TTVideoEngine." + action)
             return
         }
-        val playbackState = try {
-            candidate.javaClass.getMethod("getPlaybackState").invoke(candidate)
-        } catch (_: Throwable) { null }
+        val playbackState = NativePlaybackSession.state(candidate)
         LogUtil.info("系统媒体: TTVideoEngine.$action invoked; state=" +
             (playbackState?.toString() ?: "?"))
         LogUtil.incr("systemMediaNativeEngineCommand")
         // Track the actual active engine's pause on BOTH player pages.
         // Recovery is allowed only after ActivityManager confirms background.
-        val playerPage = NativeBusinessResolver.page(foregroundActivity.get(), candidate)
         if (action == "pause" && PlaybackCoordinator.permitsAutomaticPlayback() &&
-            playerPage != NativeBusinessResolver.Page.UNKNOWN) {
+            NativeBusinessResolver.page(foregroundActivity.get(), candidate) != NativeBusinessResolver.Page.UNKNOWN) {
             lastLifecyclePauseAt = SystemClock.uptimeMillis()
             lastLifecyclePauseEngine = WeakReference(candidate)
             lastLifecyclePauseWasPlaying = knownPlaying
@@ -998,7 +1041,12 @@ internal object SystemMediaBridge {
     }
 
     fun onNativePlayback(playing: Boolean, source: String, candidate: Any? = null) {
-        if (!enabled) return
+        if(!enabled)return
+        nativeEventDepth++
+        try { handleNativePlayback(playing,source,candidate) }
+        finally { nativeEventDepth-- }
+    }
+    private fun handleNativePlayback(playing:Boolean,source:String,candidate:Any?) {
         val confirmed = NativePlaybackSession.engine()
         if (confirmed != null && candidate != null &&
             !NativePlaybackSession.matches(candidate, confirmed)) return
@@ -1022,6 +1070,7 @@ internal object SystemMediaBridge {
                 " page=" + (currentMetadataPage ?: "?"))
         }
         val stateChanged = knownPlaying != playing
+        if(stateChanged)presentationEpoch++
         knownPlaying = playing
         if (playing) EpisodeNavigator.onNativePlayback(
             foregroundActivity.get(), videoEngine.get(), true)
@@ -1462,6 +1511,7 @@ internal object SystemMediaBridge {
 
     fun stop() {
         handler.removeCallbacks(pendingPresentation)
+        presentationEpoch++;presentationPhase=0;capturedEpoch=-1L
         if (backgroundFlagApplied && originalBackgroundFlag != null) {
             setNativeBackgroundAllowance(originalBackgroundFlag == true)
         }

@@ -2701,20 +2701,20 @@ object Hooks {
     private fun scheduleFullScan() {
         if(mainHandler.hasCallbacks(deferredFullScan))return
         val cooldown=(lastScanFinished+1000L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
-        mainHandler.postDelayed(deferredFullScan,maxOf(100L,cooldown,UiWorkBudget.delay()))
+        mainHandler.postDelayed(deferredFullScan,maxOf(100L,cooldown,UiWorkBudget.optionalDelay()))
     }
     private fun runPendingFullScan() {
         if(!fullScanRequested)return
         val a=gCurrentActivity
         if(a==null || a.isDestroyed || a.isFinishing) { fullScanRequested=false;return }
         if(!a.hasWindowFocus()) { fullScanRequested=false;return }
-        if(UiWorkBudget.busy() || android.os.SystemClock.uptimeMillis()-lastScanFinished<1000L) {
+        if(UiWorkBudget.optionalDelay()>0L || android.os.SystemClock.uptimeMillis()-lastScanFinished<1000L) {
             scheduleFullScan();return
         }
         fullScanRequested=false
         fullScanRunning=true
         try { performFullScan() }
-        finally { lastScanFinished=android.os.SystemClock.uptimeMillis();fullScanRunning=false }
+        finally { lastScanFinished=android.os.SystemClock.uptimeMillis();fullScanRunning=false;UiWorkBudget.finishOptional() }
     }
     // Every caller, including pause, series-window and settings callbacks,
     // requests the same coalesced pass. There is no synchronous bypass.
@@ -6007,34 +6007,11 @@ object Hooks {
             LogUtil.info("  ✓ verified recycler bind overloads=" + methods.size)
         } catch (e: Throwable) { LogUtil.warn("  Native recycler bind unavailable: " + e.javaClass.simpleName) }
 
-        // Observe only the actual vertical pager RecyclerView. Never alter
-        // scroll state, intercept gestures or scan the hierarchy on a frame.
-        runCatching {
-            val rv=Class.forName("androidx.recyclerview.widget.RecyclerView",false,classLoader)
-            val pager=Class.forName("androidx.viewpager2.widget.ViewPager2",false,classLoader)
-            val orientation=pager.getMethod("getOrientation").apply { require(returnType==Integer.TYPE) }
-            val scroll=rv.getDeclaredMethod("dispatchOnScrollStateChanged",Integer.TYPE).apply {
-                require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
-                isAccessible=true
-            }
-            bindingAudit.attempt("vertical-pager-scroll-budget",scroll.toGenericString()) {
-                module.hook(scroll).setId("xh_vertical_pager_scroll_budget")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
-                        val view=chain.thisObject as? View
-                        val state=chain.getArg(0) as? Int
-                        if(view!=null && state!=null && android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
-                            FeatureFaultGuard.run("vertical-pager-scroll-budget") {
-                                val owner=gCurrentActivity
-                                val parent=view.parent
-                                if(gMasterOn && owner!=null && owner.hasWindowFocus() &&
-                                    NativeBusinessResolver.knownPage(owner.javaClass)!=NativeBusinessResolver.Page.UNKNOWN &&
-                                    pager.isInstance(parent) && orientation.invoke(parent)==1 &&
-                                    isInsideCurrentActivityDecor(view))UiWorkBudget.scrollState(view,owner,state)
-                            }
-                        chain.proceed()
-                    })
-            }
-        }.onFailure { LogUtil.warn("竖屏滑动状态观察不可用 "+it.javaClass.simpleName) }
+        // Prefer the already registered native OnScrollListener implementation.
+        // Fall back to independent verified RecyclerView state entry points.
+        // Never subclass a host class from the module's own ClassLoader.
+        NativePagerScrollObserver.install(module,classLoader,bindingAudit,
+            { if(gMasterOn)gCurrentActivity else null })
         try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); module.hook(c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java)).setId("sw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gRefreshOff) false else chain.proceed() }); swipeBindingReady = true; LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
 
         if (gNames.topZoneTouch.isNotBlank()) try { val c = Class.forName(gNames.topZoneTouch, false, classLoader); module.hook(c.getDeclaredMethod("onTouchEvent", android.view.MotionEvent::class.java)).setId("tz1").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gTopZoneOn && handleTopZoneEvent(chain.getArg(0) as? android.view.MotionEvent)) true else chain.proceed() }); LogUtil.info("  ✓ ${gNames.topZoneTouch}") } catch (e: Exception) { LogUtil.warn("  ${gNames.topZoneTouch} 未找到") }
@@ -6046,6 +6023,7 @@ object Hooks {
                 .intercept(Hooker { chain ->
                     val ev = chain.getArg(0) as? android.view.MotionEvent
                     val activity = chain.thisObject as? Activity
+                    if(gMasterOn)UiWorkBudget.touch(activity,ev)
                     try { observeNativeTabTouch(ev, activity) } catch (e: Throwable) {
                         LogUtil.warn("应用内小窗触摸导航检测失败: " + e.message)
                     }
@@ -6085,6 +6063,7 @@ object Hooks {
                             val activity = chain.thisObject as? Activity
                             try {
                                 val event = chain.getArg(0) as? android.view.MotionEvent
+                                if(gMasterOn)UiWorkBudget.touch(activity,event)
                                 PlayerTimelineOverlay.observeTouch(activity,event)
                                 observeVideoLongPress(event, activity)
                             } catch (e: Throwable) {

@@ -46,7 +46,17 @@ internal object TimelineController {
     private var lastReport=""
     private var lastReportAt=0L
     private var lastReconcile=0L
-    private val reconcileTask=Runnable { guarded("timeline.lifecycle"){ val started=SystemClock.uptimeMillis();lastReconcile=started;try { reconcile() } finally { UiWorkBudget.record("timeline",started) } } }
+    private val reconcileTask=Runnable { runReconcile() }
+    private fun runReconcile() {
+        val delay=UiWorkBudget.optionalDelay()
+        if(delay>0L) { request(delay);return }
+        guarded("timeline.lifecycle") {
+            val started=SystemClock.uptimeMillis();lastReconcile=started
+            try { reconcile() } finally {
+                UiWorkBudget.finishOptional();UiWorkBudget.record("timeline",started)
+            }
+        }
+    }
     private val dataTask=Runnable { dataTick() }
     private val global=ViewTreeObserver.OnGlobalLayoutListener { request() }
     private val attach=object:View.OnAttachStateChangeListener {
@@ -96,7 +106,7 @@ internal object TimelineController {
     }
     private fun request(delay:Long=40L) {
         if(config.enabled && activity.get()!=null && !main.hasCallbacks(reconcileTask))
-            main.postDelayed(reconcileTask,maxOf(delay,UiWorkBudget.delay(),(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)))
+            main.postDelayed(reconcileTask,maxOf(delay,UiWorkBudget.optionalDelay(),(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)))
     }
     private fun startData() {
         if(config.enabled && activity.get()!=null && !main.hasCallbacks(dataTask))main.post(dataTask)
@@ -352,7 +362,7 @@ internal object TimelineController {
             guarded("timeline.data") {
                 val a=activity.get() ?: return@guarded
                 val e=NativePlaybackSession.currentFor(a)
-                if(UiWorkBudget.busy())return@guarded
+                if(UiWorkBudget.optionalDelay()>0L)return@guarded
                 if(e!=null && hidden(a,e)) { if(session!=null)release("player page hidden");previousData=null;return@guarded }
                 val sample=e?.let { PlaybackTimelineProvider.read(it) }
                 val data=sample?.takeIf { a.hasWindowFocus() }?.let { it.generation to it.playing }

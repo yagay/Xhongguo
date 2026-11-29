@@ -36,6 +36,53 @@ internal object UiWorkBudget {
     private var scrollView=WeakReference<View>(null)
     private var scrollOwner=WeakReference<Activity>(null)
     private var scrollUntil=0L
+    private var touchOwner=WeakReference<Activity>(null)
+    private var touchUntil=0L
+    private var touchDownX=0f
+    private var touchDownY=0f
+    private var verticalDrag=false
+    /** Existing Activity dispatch observer, before original input dispatch.
+     * No input consumption, hierarchy scan, new global touch hook or per-move
+     * reflection. A short initial hold also covers the pre-DRAGGING interval. */
+    fun touch(activity:Activity?,event:android.view.MotionEvent?) {
+        if(activity==null || event==null || Looper.myLooper()!=Looper.getMainLooper())return
+        val now=SystemClock.uptimeMillis()
+        when(event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                if(NativeBusinessResolver.knownPage(activity.javaClass)==NativeBusinessResolver.Page.UNKNOWN ||
+                    NativePlaybackSession.currentFor(activity)==null || !activity.hasWindowFocus())return
+                touchOwner=WeakReference(activity)
+                touchDownX=event.x;touchDownY=event.y;verticalDrag=false
+                touchUntil=now+220L
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if(touchOwner.get()!==activity)return
+                if(!verticalDrag) {
+                    val dx=kotlin.math.abs(event.x-touchDownX)
+                    val dy=kotlin.math.abs(event.y-touchDownY)
+                    if(dy>android.view.ViewConfiguration.get(activity).scaledTouchSlop && dy>dx) {
+                        verticalDrag=true
+                        navigation("player-touch-drag")
+                        LogUtil.info("滑动保护触摸兜底启动")
+                    }
+                }
+                if(verticalDrag)touchUntil=now+260L
+            }
+            android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL -> {
+                if(touchOwner.get()!==activity)return
+                touchUntil=if(verticalDrag)now+450L else 0L
+                verticalDrag=false
+                touchOwner.clear()
+            }
+        }
+    }
+    fun touchDelay(now:Long):Long {
+        val owner=touchOwner.get()
+        if(owner!=null && (owner.isDestroyed || !owner.hasWindowFocus())) {
+            touchOwner.clear();touchUntil=0L;verticalDrag=false
+        }
+        return if(touchUntil>now)minOf(touchUntil,now+100L) else 0L
+    }
     fun scrollState(view:View,owner:Activity,state:Int) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         val now=SystemClock.uptimeMillis()
@@ -169,9 +216,16 @@ internal object UiWorkBudget {
         val now=SystemClock.uptimeMillis()
         val h=live(now)
         val deadline=if(h!=null)minOf(h.deadline,now+150L) else 0L
-        return (maxOf(until,deadline,episodeDelay(now),scrollDelay(now))-now).coerceAtLeast(0L)
+        return (maxOf(until,deadline,episodeDelay(now),scrollDelay(now),touchDelay(now))-now).coerceAtLeast(0L)
     }
     fun busy()=delay()>0L
+    private var optionalUntil=0L
+    // Optional tasks share a small post-work spacing window, independent of
+    // transport/lifecycle policy. Never hold native animation or input.
+    fun optionalDelay():Long=maxOf(delay(),(optionalUntil-SystemClock.uptimeMillis()).coerceAtLeast(0L))
+    fun finishOptional() {
+        if(Looper.myLooper()==Looper.getMainLooper())optionalUntil=SystemClock.uptimeMillis()+24L
+    }
     fun navigation(reason:String) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         val now=SystemClock.uptimeMillis()
@@ -206,6 +260,6 @@ internal object UiWorkBudget {
     }
     fun record(label:String,started:Long) {
         val elapsed=SystemClock.uptimeMillis()-started
-        if(elapsed>=12L)LogUtil.info("性能耗时 $label ${elapsed}ms")
+        if(elapsed>=8L)LogUtil.info("性能耗时 $label ${elapsed}ms")
     }
 }

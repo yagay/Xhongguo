@@ -174,10 +174,11 @@ internal object NativePlaybackSession {
         }
         val active = current ?: return
         if (active.engine.get() !== candidate) return
+        if ((action=="pause" || action=="stop" || action.startsWith("release")) &&
+            active.owner.get()?.hasWindowFocus()==true)
+            UiWorkBudget.navigation("active-engine-"+action)
         if (action.startsWith("release")) {
             // Keep optional UI work out of the old-release/new-play gap.
-            if(active.playing || active.owner.get()?.hasWindowFocus()==true)
-                UiWorkBudget.navigation("active-engine-release")
             current = null
         } else current = active.copy(playing = false)
         if (action != "pause" || active.playing)
