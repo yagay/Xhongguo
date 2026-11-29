@@ -40,7 +40,7 @@ internal object NativeSeriesMiniBridge {
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null),
         var hiddenHost: FrameLayout? = null, var visibleHost: FrameLayout? = null,
         var hiddenSnapshot: NativeVideoHostBridge.Snapshot? = null,
-        var dismissed: Boolean = false, val mountEpoch: PresentationEpoch = PresentationEpoch(),
+        var dismissed: Boolean = false, var feedTakeover:Boolean=false, val mountEpoch: PresentationEpoch = PresentationEpoch(),
         val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle())
     private var contract: Contract? = null
     private var exit: Exit? = null
@@ -111,11 +111,30 @@ internal object NativeSeriesMiniBridge {
     /** Returning from the series page must not automatically start a second
      * feed video over the retained native audio queue. Scope this to the
      * native feed visibility/lifecycle callback, not every play on home. */
+    /** Called only by the verified bottom-tab user navigation path.
+     * Do not treat automatic Activity resume as a user request. */
+    fun onExplicitHome(activity:Activity) {
+        val a=active ?: return
+        val c=contract ?: return
+        if(!onMain() || activity.javaClass.name!=NativeHookContract.MAIN ||
+            a.task!=activity.taskId || a.packageName!=activity.packageName) return
+        guarded("explicit-home") {
+            if(!owns(c,a) || engine(c,a.wrapper)!==a.engine ||
+                !matchesModel(c,a,currentModel(c))) return@guarded
+            a.feedTakeover=true
+            a.mountEpoch.invalidate()
+            // Restore hidden host before release; if restoration fails do
+            // not retry mini mounting over the explicit feed navigation.
+            val restored=hideDisplay("explicit-home")
+            log("用户主动选择首页，结束全集小窗 restored=$restored")
+            close("explicit-home-feed-takeover")
+        }
+    }
     fun blocksAutomaticFeedStart(candidate: Any?, activity: Activity?): Boolean {
         if (!InAppPlaybackContinuity.enabled || candidate == null || activity == null ||
             NativeBusinessResolver.knownPage(activity.javaClass) != NativeBusinessResolver.Page.FEED) return false
         val a = active ?: return false
-        if (!a.audioOnly || a.task != activity.taskId || a.packageName != activity.packageName) return false
+        if (!a.audioOnly || a.feedTakeover || a.task != activity.taskId || a.packageName != activity.packageName) return false
         val manager = managerEngine() ?: return false
         if (candidate === manager || !NativePlaybackSession.playing(manager)) return false
         val stack = Thread.currentThread().stackTrace
@@ -465,7 +484,7 @@ internal object NativeSeriesMiniBridge {
         if(!a.presentation.requestMini()) return
         val ticket = a.mountEpoch.next()
         main.postDelayed({
-            if (active !== a || a.returning || a.dismissed || !a.mountEpoch.valid(ticket) ||
+            if (active !== a || a.returning || a.dismissed || a.feedTakeover || !a.mountEpoch.valid(ticket) ||
                 !InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground()) return@postDelayed
             val c = contract ?: return@postDelayed

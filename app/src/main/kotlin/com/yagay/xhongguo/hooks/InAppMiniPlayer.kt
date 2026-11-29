@@ -27,6 +27,13 @@ import com.yagay.xhongguo.LogUtil
  */
 internal object InAppMiniPlayer {
     @Volatile var displayEnabled = false
+    @Volatile private var ratioMode=0
+    fun configureRatio(value:Int) {
+        val mode=value.coerceIn(0,2)
+        if(ratioMode==mode) return
+        ratioMode=mode
+        main.post { session?.let { layout(it) } }
+    }
     data class DisplayActions(val playing: () -> Boolean, val toggle: () -> Unit,
                               val expand: () -> Unit, val close: () -> Unit)
     private val main = Handler(Looper.getMainLooper())
@@ -51,7 +58,7 @@ internal object InAppMiniPlayer {
     fun onEngineCommand(engine: Any?, action: String, activity: Activity?) {
         val shown = session ?: return
         if (shown.engine === engine && action in setOf("play","pause"))
-            main.post { updatePlayButton(shown) }
+            main.post { if(session===shown) { updatePlayButton(shown); if(action=="play") layout(shown) } }
     }
     fun onActivityClosed(activity: Activity) {
         val shown = session ?: return
@@ -80,7 +87,7 @@ internal object InAppMiniPlayer {
         }
         override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
             super.onLayout(changed,l,t,r,b)
-            val fit=FixedHostGeometry.fit(size,width,height) ?: return
+            val fit=FixedHostGeometry.fit(size,width,height,ratioMode==2) ?: return
             source.pivotX=0f
             source.pivotY=0f
             source.scaleX=fit.scale
@@ -190,13 +197,25 @@ internal object InAppMiniPlayer {
         val root = s.overlay.parent as? FrameLayout ?: return
         val a = s.display ?: return
         if (root.width <= 0 || root.height <= 0) return
-        val w = dp(a, if (s.large) 176f else 124f).coerceAtMost((root.width - dp(a, 32f)).coerceAtLeast(1))
-        val h = (w * 16f / 9f).toInt().coerceAtMost((root.height - dp(a, 48f)).coerceAtLeast(1))
+        // Fixed viewport uses its actual full-size clipped host aspect;
+        // native-transfer uses the video's reported dimensions if available.
+        val sourceSize=s.fixedSize ?: NativeVideoHostBridge.videoSize(s.engine)
+        val dimensions=FixedHostGeometry.viewport(sourceSize,dp(a,if(s.large)176f else 124f),
+            (root.width-dp(a,32f)).coerceAtLeast(1),(root.height-dp(a,48f)).coerceAtLeast(1),ratioMode)
+        val w=dimensions.width
+        val h=dimensions.height
         val b = bounds(s, root, w, h)
-        s.overlay.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.LEFT).apply {
-            leftMargin = b.left + ((b.right - b.left) * s.x).toInt()
-            topMargin = b.top + ((b.bottom - b.top) * s.y).toInt()
+        val old=s.overlay.layoutParams as? FrameLayout.LayoutParams
+        val left=b.left+((b.right-b.left)*s.x).toInt()
+        val top=b.top+((b.bottom-b.top)*s.y).toInt()
+        if(old==null || old.width!=w || old.height!=h || old.leftMargin!=left || old.topMargin!=top ||
+            old.gravity!=(Gravity.TOP or Gravity.LEFT)) {
+            s.overlay.layoutParams = FrameLayout.LayoutParams(w,h,Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin=left; topMargin=top
+            }
         }
+        // Mode may change without changing the viewport dimensions.
+        (s.source.parent as? FixedViewport)?.requestLayout()
     }
     private enum class MiniGlyph { EXPAND, CLOSE, PLAY, PAUSE }
 

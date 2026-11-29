@@ -214,6 +214,11 @@ internal object NativeVideoHostBridge {
             } finally { if(prior==null) internal.remove() else internal.set(prior) }
         }.onFailure { LogUtil.error("统一宿主切换失败",it) }.getOrDefault(false)
     }
+    fun videoSize(engine:Any):FixedHostGeometry.Size? {
+        val w=(NativeMetadataAccess.call(engine,"getVideoWidth") as? Number)?.toInt() ?: return null
+        val h=(NativeMetadataAccess.call(engine,"getVideoHeight") as? Number)?.toInt() ?: return null
+        return FixedHostGeometry.size(w,h)
+    }
     fun fixedSize(original:Snapshot):FixedHostGeometry.Size? {
         val r=original.renderer ?: return null
         // TextureView participates in ordinary View transforms. Do not

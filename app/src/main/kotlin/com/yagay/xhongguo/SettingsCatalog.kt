@@ -29,7 +29,7 @@ internal object SettingsCatalog {
         "ui_theme", "ui_density", "ui_color", "notification_menu", "video_longpress_settings",
         "auto_hide_unsupported", "show_unsupported", "show_experimental" -> Page.MODULE
         "oled_protect", "official_playback_probe" -> Page.ADVANCED
-        "in_app_continuous_playback", "in_app_mini_player", "app_playback_mode" -> Page.BACKGROUND
+        "in_app_continuous_playback", "in_app_mini_player", "app_playback_mode", "mini_window_ratio" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
@@ -58,6 +58,7 @@ internal object SettingsCatalog {
             "audio_external_resume_delay_ms" -> listOf("audio_external_pause", "audio_external_auto_resume")
             "audio_focus_auto_resume", "audio_focus_pause_duck" -> listOf("audio_focus_pause")
             "audio_call_auto_resume" -> listOf("audio_call_pause")
+            "mini_window_ratio" -> listOf("in_app_mini_player")
             "default_speed_value" -> listOf("default_speed")
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
@@ -84,6 +85,7 @@ internal object SettingsCatalog {
         "audio_call_auto_resume" -> 31
         "in_app_continuous_playback" -> 10
         "in_app_mini_player" -> 20
+        "mini_window_ratio" -> 21
         "max_quality" -> 10
         "default_speed" -> 20
         "default_speed_value" -> 21

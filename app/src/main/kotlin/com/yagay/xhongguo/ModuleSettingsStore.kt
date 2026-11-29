@@ -43,6 +43,7 @@ object ModuleSettingsStore {
         when (key) {
             EXTERNAL_RESUME_DELAY -> value in 1000..10000
             "ui_theme" -> value in 0..3
+            "mini_window_ratio" -> value in 0..2
             "ui_density", "ui_color" -> value in 0..1
             else -> value in 1..999_999_999
         }
@@ -50,7 +51,7 @@ object ModuleSettingsStore {
     val FLOATS = setOf("default_speed_value")
     val INTS = setOf(
         "download_limit_one_day_episode", "download_limit_one_day_series",
-        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color"
+        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color", "mini_window_ratio"
     )
 
     fun prefs(ctx: Context): SharedPreferences =

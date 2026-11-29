@@ -349,7 +349,12 @@ internal object InAppPlaybackContinuity {
     }
     fun beforeTab(a: Activity, tab: String) {
         if (!enabled) return
-        if (tab == "首页") { PageMiniPresentation.hide("home-tab"); clearDrawer(); clear("home-tab") }
+        if (tab == "首页") {
+            PageMiniPresentation.hide("home-tab")
+            clearDrawer()
+            clear("home-tab")
+            NativeSeriesMiniBridge.onExplicitHome(a)
+        }
         else {
             internalUntil = SystemClock.uptimeMillis() + 2500L
             begin(a,"tab:$tab")
