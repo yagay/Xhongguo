@@ -1,5 +1,9 @@
 package com.yagay.xhongguo.hooks
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.view.View
+import java.lang.ref.WeakReference
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
@@ -16,7 +20,74 @@ internal object UiWorkBudget {
     private var longest=0L
     private var gaps=0
     private var frames=0
-    fun delay():Long=(until-SystemClock.uptimeMillis()).coerceAtLeast(0L)
+    // A shared-player transfer has an independent bounded lifetime. A native
+    // render callback may arrive before Y4, so keep evidence of the exact
+    // destination host and require the subsequent adopted ownership.
+    private class Handoff(val source:WeakReference<Activity>,val engine:WeakReference<Any>,
+        val started:Long,val deadline:Long) {
+        var target=WeakReference<Activity>(null)
+        var framedOwner=WeakReference<Activity>(null)
+        var framedHost=WeakReference<View>(null)
+        var framedEngine=WeakReference<Any>(null)
+    }
+    private var handoff:Handoff?=null
+    private fun live(now:Long=SystemClock.uptimeMillis()):Handoff? {
+        val h=handoff ?: return null
+        if(now>=h.deadline || h.engine.get()==null) {
+            handoff=null
+            LogUtil.info("全集交接保护结束 reason=timeout elapsed="+(now-h.started)+"ms")
+            return null
+        }
+        return h
+    }
+    fun beginSeriesHandoff(engine:Any?,source:Activity?) {
+        if(Looper.myLooper()!=Looper.getMainLooper() || engine==null || source==null ||
+            NativeBusinessResolver.knownPage(source.javaClass)!=NativeBusinessResolver.Page.FEED)return
+        val now=SystemClock.uptimeMillis()
+        val prior=live(now)
+        if(prior?.engine?.get()===engine && prior.source.get()===source)return
+        handoff=Handoff(WeakReference(source),WeakReference(engine),now,now+2200L)
+        navigation("native-series-entry")
+        LogUtil.info("全集交接保护开始 engine="+System.identityHashCode(engine))
+    }
+    fun seriesAdopted(engine:Any,owner:Activity) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val h=live() ?: return
+        if(h.engine.get()!==engine || h.source.get()===owner ||
+            NativeBusinessResolver.knownPage(owner.javaClass)!=NativeBusinessResolver.Page.SERIES)return
+        h.target=WeakReference(owner)
+        finishIfReady(h)
+    }
+    fun surfaceFirstFrame(engine:Any,host:View) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val h=live() ?: return
+        if(h.engine.get()!==engine || !host.isAttachedToWindow)return
+        var context:android.content.Context?=host.context
+        var owner:Activity?=null
+        repeat(10) {
+            val c=context
+            if(c is Activity) { owner=c;return@repeat }
+            if(c is ContextWrapper)context=c.baseContext else context=null
+        }
+        val a=owner ?: return
+        if(a===h.source.get() || NativeBusinessResolver.knownPage(a.javaClass)!=NativeBusinessResolver.Page.SERIES)return
+        h.framedOwner=WeakReference(a)
+        h.framedHost=WeakReference(host)
+        h.framedEngine=WeakReference(engine)
+        finishIfReady(h)
+    }
+    private fun finishIfReady(h:Handoff) {
+        val owner=h.target.get() ?: return
+        if(handoff!==h || h.framedOwner.get()!==owner || h.framedEngine.get()!==h.engine.get() ||
+            h.framedHost.get()?.isAttachedToWindow!=true || NativePlaybackSession.currentFor(owner)!==h.engine.get())return
+        handoff=null
+        until=maxOf(until,SystemClock.uptimeMillis()+100L)
+        LogUtil.info("全集交接保护结束 reason=surface-first-frame elapsed="+(SystemClock.uptimeMillis()-h.started)+"ms")
+    }
+    fun delay():Long {
+        val now=SystemClock.uptimeMillis()
+        return (maxOf(until,live(now)?.deadline ?: 0L)-now).coerceAtLeast(0L)
+    }
     fun busy()=delay()>0L
     fun navigation(reason:String) {
         if(Looper.myLooper()!=Looper.getMainLooper())return

@@ -242,6 +242,31 @@ internal object NativeVideoHostBridge {
                             result
                         })
                 }
+                // The SDK callback is distinct from synthetic onRenderStart and Surface creation.
+                runCatching {
+                    val first=d.wrapper.getDeclaredMethod("OnFirstFrameAfterSurfaceChange",d.engine.type).apply {
+                        require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
+                    }
+                    audit.attempt("native-series-surface-first-frame",first.toGenericString()) {
+                        module.hook(first).setId("xh_series_surface_first_frame").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(Hooker { chain ->
+                                val w=chain.thisObject;val e=chain.getArg(0)
+                                val result=chain.proceed()
+                                if(w!=null && e!=null) {
+                                    val work=Runnable { FeatureFaultGuard.run("native-series-surface-first-frame") {
+                                        if(c.engine.invoke(w)===e) {
+                                            val h=c.host.invoke(w) as? FrameLayout
+                                            val r=renderer(c,w)
+                                            if(h!=null && r!=null && within(r,h) && r.isAttachedToWindow)
+                                                UiWorkBudget.surfaceFirstFrame(e,h)
+                                        }
+                                    } }
+                                    if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                                }
+                                result
+                            })
+                    }
+                }.onFailure { LogUtil.warn("全集真实首帧观察不可用 "+it.javaClass.simpleName) }
                 // If the initial attach ran off main or before decoder
                 // creation, read its actual stored mode on the confirmed frame.
                 val render=d.wrapper.getDeclaredMethod("onRenderStart",d.engine.type)

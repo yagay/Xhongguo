@@ -2027,6 +2027,7 @@ object Hooks {
 
     private fun forcePauseRestoreControls() {
         if (!gMasterOn || !gRestoreControlsOnPause || !gVideoPaused) return
+        if(UiWorkBudget.busy()) { requestFullScan();return }
 
         if (gPlayerOn) {
             for ((toolbar, _) in knownSeriesToolbarSnapshot()) {
@@ -2091,12 +2092,7 @@ object Hooks {
             restoreFeedViewportBottomMargins(clear = false)
             restoreBottomLayoutReclaim()
             restoreShortVideoNativeControls()
-            val roots = collectAllWindows()
-            for (root in roots) {
-                scanTreeRestore(root)
-                scanTreePlayerRestore(root)
-                scanTreeProgressRestore(root)
-            }
+            restoreKnownLegacyViews(false)
 
             if (gRestoreControlsOnPause && gVideoPaused) forcePauseRestoreControls()
         }
@@ -2552,6 +2548,7 @@ object Hooks {
         NativePlaybackSession.observe(engine, action, activity, { gCurrentActivity }, ::publishNativeEngine)
     }
 
+    private var pauseUiOwner=java.lang.ref.WeakReference<Activity>(null)
     private fun setVideoPaused(paused: Boolean, reason: String = "callback") {
         val changed = gVideoPaused != paused
         gVideoPaused = paused
@@ -2559,6 +2556,11 @@ object Hooks {
         gLastVideoStateReason = reason
 
         if (!gMasterOn || !gRestoreControlsOnPause) return
+        val owner=gCurrentActivity
+        val ownerChanged=pauseUiOwner.get()!==owner
+        if(!changed && !ownerChanged)return
+        pauseUiOwner=java.lang.ref.WeakReference(owner)
+        if(UiWorkBudget.busy()) { requestFullScan(); return }
         if (paused) {
             restoreAllControls()
             restoreNativeBottomWindowColor(gCurrentActivity)
@@ -2583,6 +2585,18 @@ object Hooks {
             if (gPlayerOn) setVideoToolbarsVisible(false)
             mainHandler.post { scanAllWindows() }
             if (changed) LogUtil.info("video resumed: hide controls, reason=$reason")
+        }
+    }
+    private fun restoreKnownLegacyViews(clean:Boolean) {
+        val views=synchronized(gSavedViewStates) { gSavedViewStates.keys.toList() }
+        for(v in views) {
+            if(!v.isAttachedToWindow)continue
+            val toolbar=seriesToolbarKind(v)!=0
+            val progress=isProgressBar(v)
+            // Do not steal views still owned by another active cleanup role.
+            val controls=quickMatch(v) || isKnownMainBottomNav(v) || isKnownFullSeriesEntry(v) || isKnownBottomBackdrop(v)
+            if(clean && ((gControlOn && controls) || (gPlayerOn && toolbar) || (gProgressOff && progress)))continue
+            if((controls && !isRedGuoAd(v)) || toolbar || progress)restoreView(v)
         }
     }
     private fun scanTreeRestore(v: View?) {
@@ -2674,18 +2688,46 @@ object Hooks {
         MineUiCleaner.scan(gCurrentActivity, collectAllWindows())
     }
 
-    private val deferredFullScan=Runnable { gCurrentActivity?.takeIf { !it.isDestroyed && !it.isFinishing && it.hasWindowFocus() }?.let { scanAllWindows() } }
+    private var fullScanRunning=false
+    private var fullScanRequested=false
+    private var lastScanFinished=0L
+    private val deferredFullScan=Runnable { runPendingFullScan() }
     private fun requestFullScan() {
-        if(!mainHandler.hasCallbacks(deferredFullScan))mainHandler.postDelayed(deferredFullScan,maxOf(100L,UiWorkBudget.delay()))
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+            mainHandler.post { requestFullScan() };return
+        }
+        if(fullScanRunning)return
+        fullScanRequested=true
+        scheduleFullScan()
     }
-    private fun scanAllWindows() {
-        if(UiWorkBudget.busy()) { requestFullScan();return }
+    private fun scheduleFullScan() {
+        if(mainHandler.hasCallbacks(deferredFullScan))return
+        val cooldown=(lastScanFinished+1000L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        mainHandler.postDelayed(deferredFullScan,maxOf(100L,cooldown,UiWorkBudget.delay()))
+    }
+    private fun runPendingFullScan() {
+        if(!fullScanRequested)return
+        val a=gCurrentActivity
+        if(a==null || a.isDestroyed || a.isFinishing) { fullScanRequested=false;return }
+        if(!a.hasWindowFocus()) { fullScanRequested=false;return }
+        if(UiWorkBudget.busy() || android.os.SystemClock.uptimeMillis()-lastScanFinished<1000L) {
+            scheduleFullScan();return
+        }
+        fullScanRequested=false
+        fullScanRunning=true
+        try { performFullScan() }
+        finally { lastScanFinished=android.os.SystemClock.uptimeMillis();fullScanRunning=false }
+    }
+    // Every caller, including pause, series-window and settings callbacks,
+    // requests the same coalesced pass. There is no synchronous bypass.
+    private fun scanAllWindows() { requestFullScan() }
+    private fun performFullScan() {
         val scanStarted=android.os.SystemClock.uptimeMillis()
         FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
             if (gCurrentActivity == null) return
             scanShoppingTabIfNeeded(gCurrentActivity)
-            scanMineUiIfNeeded(force = true)
+            scanMineUiIfNeeded()
             val decor = gCurrentActivity!!.window.decorView
             gNames.hideIdNames.forEach { resolveEntryId(it, decor) }
             gNames.progressIdNames.forEach { resolveEntryId(it, decor, gProgressIdSet, "进度条资源") }
@@ -2693,17 +2735,13 @@ object Hooks {
             val allRoots = collectAllWindows()
             if(gMasterOn && gPlayerOn)installSeriesToolbarGuardsInTree(decor)
             if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
-            for (root in allRoots) {
-                if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) scanTreeQuick(root)
-                else scanTreeRestore(root)
-
-                if (root === decor) {
-                    if (gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)) scanTreePlayer(root)
-                    else scanTreePlayerRestore(root)
-                }
-            }
-            if (gMasterOn && gProgressOff && !(gRestoreControlsOnPause && gVideoPaused)) for (root in allRoots) scanTreeProgress(root)
-            else for (root in allRoots) scanTreeProgressRestore(root)
+            val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
+            if(clean && gControlOn)for(root in allRoots)scanTreeQuick(root)
+            if(clean && gPlayerOn)scanTreePlayer(decor)
+            if(clean && gProgressOff)for(root in allRoots)scanTreeProgress(root)
+            // A restoration can only affect a view we previously mutated.
+            // Never walk the entire decor for disabled cleanup features.
+            restoreKnownLegacyViews(clean)
             if (gMasterOn && gRefreshOff) for (root in allRoots) scanTreeRefreshAccessory(root)
             else restoreRefreshAccessories()
             scanIndependentPlayerControls()
@@ -2723,6 +2761,8 @@ object Hooks {
             gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || SeriesEpisodeLabel.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     private fun scanVisibleUi() {
+        if(fullScanRequested || fullScanRunning || UiWorkBudget.busy() ||
+            android.os.SystemClock.uptimeMillis()-lastScanFinished<850L)return
         FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
             val roots by lazy { collectAllWindows() }
@@ -2754,8 +2794,7 @@ object Hooks {
                 val allRoots3 = roots
                 for (root in allRoots3) scanTreeRefreshAccessory(root)
             }
-        } catch (_: Exception) {}
-    
+        } catch (_: Exception) {} finally { lastScanFinished=android.os.SystemClock.uptimeMillis() }
     }
     private fun scanIndependentPlayerControls() {
         if (!PlayerControlCleaner.active()) return
@@ -2767,7 +2806,7 @@ object Hooks {
         }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
-    private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mainHandler.removeCallbacks(deferredFullScan); mineScanPending = false }
+    private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mainHandler.removeCallbacks(deferredFullScan); fullScanRequested=false; mineScanPending = false }
     private fun applyToCurrent() {
         mainHandler.post {
             scanAllWindows()
@@ -3007,7 +3046,7 @@ object Hooks {
             }
             if (gStatusOn) applyCleanTop(act) else showStatusBar(act)
             if (gNavBarOff) applyNavBar(act) else showNavBar(act)
-            if (refreshLayout) refreshShortVideoWindowLayout(act)
+            if (refreshLayout && !UiWorkBudget.busy()) refreshShortVideoWindowLayout(act)
         }, delay)
     }
 
@@ -3019,8 +3058,8 @@ object Hooks {
         val act = owner as? Activity ?: activityFromFragment(owner) ?: return
         reapplyAfterWindowModeChange(act, reason, refreshLayout)
         mainHandler.postDelayed({
-            if (act.isFinishing) return@postDelayed
-            if (refreshLayout) refreshShortVideoWindowLayout(act)
+            if (act.isFinishing || act.isDestroyed || gCurrentActivity!==act) return@postDelayed
+            if (refreshLayout && !UiWorkBudget.busy()) refreshShortVideoWindowLayout(act)
             if (gRestoreControlsOnPause) {
                 refreshVideoPauseState("series-window:$reason")
             }

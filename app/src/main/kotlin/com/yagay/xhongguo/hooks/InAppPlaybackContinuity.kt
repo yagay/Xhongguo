@@ -133,6 +133,7 @@ internal object InAppPlaybackContinuity {
                 else {
                     val previous = nativeEntry.get()
                     val scope = NativeEntry(obj,actual(obj))
+                    UiWorkBudget.beginSeriesHandoff(actual(obj),activityOf(obj))
                     nativeEntry.set(scope)
                     try {
                         // Let the native implementation decide whether to cache
@@ -187,6 +188,7 @@ internal object InAppPlaybackContinuity {
                     LogUtil.incr("continuityNativeShareRestored")
                     val transferred = candidate != null && owner != null &&
                         NativePlaybackSession.confirmSharedOwner(candidate,owner,publish)
+                    if(transferred && candidate!=null && owner!=null)UiWorkBudget.seriesAdopted(candidate,owner)
                     if (transferred && obj != null && candidate != null) safely("shared-wrapper") {
                         val actualWrapper = wrapperField.get(getHandler.invoke(obj))
                         if (actualWrapper != null && getEngine.invoke(actualWrapper) === candidate)
