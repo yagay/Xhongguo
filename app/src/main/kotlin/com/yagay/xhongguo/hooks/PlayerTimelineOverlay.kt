@@ -166,7 +166,7 @@ internal object PlayerTimelineOverlay {
             }
             old=Binding(root,anchor.view,engine,s.generation,s.videoId,root.width,root.height,drawable,listener)
             binding=old;root.addOnLayoutChangeListener(listener);anchor.view.addOnLayoutChangeListener(listener)
-            report("timeline.anchor",Stage.MATCHED,search.evidence+" window="+root.width+"x"+root.height)
+            report("timeline.anchor",Stage.MATCHED,"page="+page+" "+search.evidence+" window="+root.width+"x"+root.height)
         }
         val b=old
         val now=SystemClock.uptimeMillis()
@@ -174,13 +174,15 @@ internal object PlayerTimelineOverlay {
         val margin=ceil(ap.margin*d).toInt();val gap=ceil(ap.gap*d).toInt()
         val reach=ceil(12*d).toInt()
         val ar=anchor.bounds
-        // For inline mode, keep the complete label inside the seek view;
-        // old 18sp settings no longer bleed into the selector. In fallback
-        // keep the same compact metrics for visual consistency.
-        val inlineFits=b.drawable.fit(ar.height())
+        // Both pages share a compact maximum. Only the ink of digits and
+        // punctuation must fit, not the unused font ascent/descent.
+        val commonBand=minOf(ar.height(),ceil(10.5f*d).toInt())
+        val inlineFits=b.drawable.fit(commonBand)
         if(!inlineFits) {
-            b.drawable.resetSize()
-            b.drawable.fit(ceil(16*d).toInt())
+            report("timeline.metrics",Stage.BLOCKED,"page="+page+" band="+ar.height()+" common="+commonBand+" density="+d)
+            if(!b.drawable.fit(ceil(14*d).toInt())) { b.hide();if(canChange)b.restore();return }
+        } else if(b.lastGeometry!=ar) {
+            report("timeline.metrics",Stage.MATCHED,"page="+page+" band="+ar.height()+" label="+b.drawable.labelHeight+" fontPx="+b.drawable.fontPixels+" density="+d)
         }
         val width=b.drawable.width(s.duration);val height=b.drawable.labelHeight
         val insets=root.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -206,6 +208,10 @@ internal object PlayerTimelineOverlay {
             report("timeline.inset",Stage.BLOCKED,"native geometry or collision changed; restored, using text-only fallback")
         } else if(ap.mode==0 && canChange && !b.rejected && inlineFits) {
             val track=NativeTimelineInset.track(anchor.view)
+            if(anchor.view.isLayoutRequested) {
+                report("timeline.inset",Stage.OBSERVED,"waiting for native layout page="+page)
+                return
+            }
             if(track==null) {
                 b.rejected=true
                 report("timeline.inset",Stage.MISSING,"native measured padding/length contract unavailable "+anchor.view.javaClass.name)
@@ -225,14 +231,14 @@ internal object PlayerTimelineOverlay {
                 report("timeline.inset",Stage.BLOCKED,"native reserve rejected "+reserve.placement.side)
             } else {
                 b.rejected=true
-                report("timeline.inset",Stage.BLOCKED,"no safe inline reserve height="+height+" band="+ar)
+                report("timeline.inset",Stage.BLOCKED,"no safe inline reserve page="+page+" label="+width+"x"+height+" band="+ar)
             }
             }
         }
         val place=TimelineTextPosition.resolve(area,box(ar),width,height,gap,reach,ap.horizontal,blocked,b.previous)
         if(place==null) {
             b.hide()
-            report("timeline.layout",Stage.BLOCKED,"no free text position native="+ar+" obstacles="+obstacles.take(6).joinToString { it.type+":"+it.bounds })
+            report("timeline.layout",Stage.BLOCKED,"no free text position page="+page+" label="+width+"x"+height+" native="+ar+" obstacles="+obstacles.take(6).joinToString { it.type+":"+it.bounds })
             return
         }
         show(b,place,s)
