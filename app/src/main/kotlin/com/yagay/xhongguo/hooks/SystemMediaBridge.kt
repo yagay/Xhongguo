@@ -214,7 +214,7 @@ internal object SystemMediaBridge {
             captureNativePlayEntity("periodic")
             updateSessionMetadata()
             updateSessionState(knownPlaying)
-            val available = EpisodeNavigator.controls(foregroundActivity.get(), videoEngine.get())
+            val available = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (available != lastEpisodeControls && reportedCard) {
                 lastEpisodeControls = available
                 updateMediaNotification(knownPlaying)
@@ -252,11 +252,12 @@ internal object SystemMediaBridge {
             }?.invoke(engine) as? Boolean
             if (released == true) return
 
-            val nativeDuration = reflectNumber(engine, "getDuration")?.toLong()
-            val nativePosition = (
-                reflectNumber(engine, "getCurrentPlaybackTimeAsync")
-                    ?: reflectNumber(engine, "getCurrentPlaybackTime")
-                )?.toLong()
+            val confirmed=PlaybackTimelineProvider.read(engine)
+            // Keep legacy sampling only when no confirmed session exists.
+            val nativeDuration = confirmed?.duration ?: if(NativePlaybackSession.engine()==null)
+                reflectNumber(engine,"getDuration")?.toLong() else null
+            val nativePosition = confirmed?.position ?: if(NativePlaybackSession.engine()==null)
+                (reflectNumber(engine,"getCurrentPlaybackTimeAsync") ?: reflectNumber(engine,"getCurrentPlaybackTime"))?.toLong() else null
             val loaded = reflectNumber(engine, "getLoadedProgress")?.toInt()
             val speed = reflectNumber(engine, "getPlaybackSpeed")?.toFloat()
 
@@ -1235,9 +1236,7 @@ internal object SystemMediaBridge {
 
     private fun requestEpisode(direction: Int, reason: String) {
         if (!enabled) return
-        val accepted = if (NativeSeriesMiniBridge.audioOwned(audioFocusEngine()))
-            direction == 1 && NativeSeriesMiniBridge.nextAudioEpisode()
-        else EpisodeNavigator.navigate(direction, foregroundActivity.get(), videoEngine.get())
+        val accepted = EpisodeNavigator.navigate(direction,foregroundActivity.get(),PlaybackTransport.current())
         LogUtil.info("系统媒体切集: request source=$reason" +
             " direction=$direction accepted=$accepted")
         updateSessionState(knownPlaying)
@@ -1319,8 +1318,7 @@ internal object SystemMediaBridge {
             var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
             if (canSeek) actions = actions or PlaybackState.ACTION_SEEK_TO
-            val episode = EpisodeNavigator.controls(
-                foregroundActivity.get(), videoEngine.get())
+            val episode = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (episode.previous)
                 actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             if (episode.next)
@@ -1353,8 +1351,7 @@ internal object SystemMediaBridge {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val icon = if (playing) android.R.drawable.ic_media_pause
                 else android.R.drawable.ic_media_play
-            val episode = EpisodeNavigator.controls(
-                foregroundActivity.get(), videoEngine.get())
+            val episode = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
             val notification = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(seriesTitle ?: "红果短剧")
