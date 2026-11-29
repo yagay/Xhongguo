@@ -1454,25 +1454,9 @@ internal object SystemMediaBridge {
         try {
             val canSeek = durationMs > 0L && positionMs >= 0L &&
                 videoEngine.get() != null
-            var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-            if (canSeek) actions = actions or PlaybackState.ACTION_SEEK_TO
             val episode = controls ?: PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
-            if (episode.previous)
-                actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-            if (episode.next)
-                actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-            val builder = PlaybackState.Builder()
-                .setActions(actions)
-                .setState(
-                    if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                    if (positionMs >= 0L) positionMs
-                        else PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                    if (playing) actualPlaybackSpeed else 0f,
-                    SystemClock.elapsedRealtime()
-                )
-            if (bufferedMs >= 0L) builder.setBufferedPosition(bufferedMs)
-            val state=builder.build()
+            val state=MediaPlaybackStateFactory.build(playing,canSeek,positionMs,bufferedMs,actualPlaybackSpeed,episode,
+                SystemClock.elapsedRealtime())
             val life=publicationLife.get()
             val epoch=presentationEpoch
             publication.offer(publisher,LatestMediaPublication.Slot.STATE) {
@@ -1512,60 +1496,8 @@ internal object SystemMediaBridge {
             val started=SystemClock.uptimeMillis()
             if(recentCards.matches(content,started))return@offer
             try {
-            val action = Intent(TOGGLE_ACTION).setPackage(ctx.packageName)
-            val toggleIntent = PendingIntent.getBroadcast(ctx, 790114, action,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val icon = if (playing) android.R.drawable.ic_media_pause
-                else android.R.drawable.ic_media_play
-            val notification = Notification.Builder(ctx, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(title)
-                .setContentText(subtitle)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setCategory(Notification.CATEGORY_TRANSPORT)
-                .setOnlyAlertOnce(true)
-                .setOngoing(playing)
-                .setShowWhen(false)
-                .setContentIntent(
-                    PendingIntent.getActivity(ctx, 790115,
-                        launchIntent(ctx) ?: Intent(Intent.ACTION_MAIN)
-                            .setPackage(ctx.packageName),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                )
-                .apply {
-                    val actionIndices = ArrayList<Int>()
-                    var actionNumber = 0
-                    if (episode.previous) {
-                        val prev = PendingIntent.getBroadcast(ctx, 790116,
-                            Intent(PREVIOUS_ACTION).setPackage(ctx.packageName),
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                        addAction(Notification.Action.Builder(
-                            android.R.drawable.ic_media_previous, "上一集", prev).build())
-                        actionIndices.add(actionNumber++)
-                    }
-                    addAction(Notification.Action.Builder(
-                        icon, if (playing) "暂停" else "播放", toggleIntent).build())
-                    actionIndices.add(actionNumber++)
-                    if (episode.next) {
-                        val next = PendingIntent.getBroadcast(ctx, 790117,
-                            Intent(NEXT_ACTION).setPackage(ctx.packageName),
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                        addAction(Notification.Action.Builder(
-                            android.R.drawable.ic_media_next, "下一集", next).build())
-                        actionIndices.add(actionNumber++)
-                    }
-                    setStyle(Notification.MediaStyle()
-                        .setMediaSession(token)
-                        .setShowActionsInCompactView(*actionIndices.toIntArray()))
-                }
-                .apply {
-                    // Fallback for older/expanded notifications; Android 13+
-                    // media cards use ART/DISPLAY_ICON in MediaMetadata.
-                    artwork?.let { art ->
-                        if (!art.isRecycled) setLargeIcon(art)
-                    }
-                }
-                .build()
+            val notification=MediaNotificationFactory.build(ctx,CHANNEL,token,title,subtitle,artwork,
+                playing,episode,launchIntent(ctx),TOGGLE_ACTION,PREVIOUS_ACTION,NEXT_ACTION)
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             manager.notify(NOTIFICATION_ID, notification)
             recentCards.published(content,SystemClock.uptimeMillis())

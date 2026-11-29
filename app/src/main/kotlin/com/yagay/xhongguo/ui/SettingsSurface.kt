@@ -58,6 +58,8 @@ internal class SettingsSurface(
     private var boundKeys = emptySet<String>()
     private var updating = false
     private var saving = false
+    private val pendingWrites=linkedMapOf<String,Any>()
+    private val pendingSaved=ArrayList<()->Unit>()
     private val history = activity.getSharedPreferences("ui_search_history", Context.MODE_PRIVATE)
     private val favorites = activity.getSharedPreferences("ui_favorites", Context.MODE_PRIVATE)
     private val pinned = linkedSetOf("system_media_playback").apply {
@@ -92,21 +94,31 @@ internal class SettingsSurface(
             (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
     private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
-        if(saving) { refreshBindings();return }
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
             Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
             refresh()
             return
         }
+        pendingWrites.putAll(values)
+        pendingSaved.add(onSaved)
+        flushWrites()
+    }
+    private fun flushWrites() {
+        if(saving || pendingWrites.isEmpty())return
+        val transaction=pendingWrites.toMap()
+        val callbacks=pendingSaved.toList()
+        pendingWrites.clear();pendingSaved.clear()
         saving=true
-        refreshBindings()
-        val transaction=values.toMap()
+        if(!activity.isDestroyed && !activity.isFinishing)refreshBindings()
         com.yagay.xhongguo.SettingsWriteDispatcher.submit({ write(transaction) }) { ok ->
             saving=false
-            if(activity.isDestroyed || activity.isFinishing)return@submit
-            refresh()
-            if(ok)onSaved()
-            else Toast.makeText(activity,"保存或同步失败，请检查当前设置",Toast.LENGTH_LONG).show()
+            if(!activity.isDestroyed && !activity.isFinishing) {
+                refresh()
+                if(ok)callbacks.forEach { it() }
+                else Toast.makeText(activity,"保存或同步失败，请检查当前设置",Toast.LENGTH_LONG).show()
+            }
+            // Persist queued edits even if the settings Activity was closed.
+            flushWrites()
         }
     }
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }

@@ -52,11 +52,14 @@ internal object ResolutionPolicy {
         }
     }
     fun highest(values:Array<*>):Any?=highest(values.asIterable())
-    fun highest(values:Iterable<*>):Any? {
+    fun highest(values:Iterable<*>):Any?=highestBy(values,0) { rank((it as? Enum<*>)?.name) }
+    fun highestLegacy(values:Iterable<*>):Any?=highestBy(values,Int.MIN_VALUE,::rankLegacy)
+    private fun highestBy(values:Iterable<*>,minimum:Int,ranking:(Any?)->Int):Any? {
         var best:Any?=null
-        var bestRank=0
+        var bestRank=minimum
         for(value in values) {
-            val rank=rank((value as? Enum<*>)?.name)
+            if(value==null)continue
+            val rank=ranking(value)
             if(rank>bestRank) { best=value;bestRank=rank }
         }
         return best

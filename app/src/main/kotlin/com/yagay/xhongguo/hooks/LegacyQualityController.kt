@@ -15,17 +15,8 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
             val getter=ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") ?: return null
             val array = getter.invoke(model) ?: return null
             val count = java.lang.reflect.Array.getLength(array)
-            var best: Any? = null
-            var bestRank = Int.MIN_VALUE
-            for (i in 0 until count) {
-                val r = java.lang.reflect.Array.get(array, i) ?: continue
-                val rank = resolutionRank(r)
-                if (rank > bestRank) {
-                    bestRank = rank
-                    best = r
-                }
-            }
-            best
+            ResolutionPolicy.highestLegacy(Iterable { (0 until count).asSequence()
+                .map { java.lang.reflect.Array.get(array,it) }.iterator() })
         } catch (e: Throwable) {
             LogUtil.warn("最高画质：读取支持清晰度失败: $e")
             null
@@ -41,15 +32,22 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
         } catch (_: Throwable) {}
         if (!enabled()) return
         try {
-            val method = engine.javaClass.methods.firstOrNull {
-                it.name == "configResolution" && it.parameterCount == 1 &&
-                    it.parameterTypes[0].isInstance(highest)
-            } ?: return
-            method.invoke(engine, highest)
-            LogUtil.incr("maxQualityApply")
+            applyEngine(engine,highest)
         } catch (e: Throwable) {
             LogUtil.warn("最高画质：应用失败: $e")
         }
+    }
+
+    private fun applyEngine(engine:Any,resolution:Any) {
+        val method=PlaybackSdkContract.quality(engine.javaClass)?.config
+            ?.takeIf { it.parameterTypes[0].isInstance(resolution) }
+            ?: ClassMemberIndex.publicMethods(engine.javaClass).singleOrNull {
+                it.name=="configResolution" && it.parameterCount==1 &&
+                    it.parameterTypes[0].isInstance(resolution) && it.returnType==Void.TYPE &&
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic
+            } ?: return
+        method.invoke(engine,resolution)
+        LogUtil.incr("maxQualityApply")
     }
 
     fun applyHighestViaController(controller: Any?, highest: Any?): Boolean {
@@ -92,12 +90,7 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
         } catch (_: Throwable) { emptyList() }
         for ((engine, highest) in engines) {
             try {
-                val method = engine.javaClass.methods.firstOrNull {
-                    it.name == "configResolution" && it.parameterCount == 1 &&
-                        it.parameterTypes[0].isInstance(highest)
-                } ?: continue
-                method.invoke(engine, highest)
-                LogUtil.incr("maxQualityApply")
+                applyEngine(engine,highest)
             } catch (_: Throwable) {}
         }
     }
