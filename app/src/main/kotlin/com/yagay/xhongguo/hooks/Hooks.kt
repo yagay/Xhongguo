@@ -4271,6 +4271,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
+        if(pkg==TargetNames.CN_PACKAGE)NativeRightControls.install(module,classLoader,bindingAudit)
         InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
         NativeVideoHostBridge.install(module,classLoader,pkg,detected.first,bindingAudit)

@@ -42,7 +42,7 @@ internal object PlayerControlCleaner {
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
     fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active()
-    private fun type(v: View, name: String) = NativeMetadataAccess.extendsType(v.javaClass, name)
+    private fun type(v: View, name: String) = if(name==RIGHT)NativeRightControls.isRoot(v) else NativeMetadataAccess.extendsType(v.javaClass, name)
     // Exact APK-backed accessors; never target generic image or text siblings.
     private fun titleBarChild(bar: View, getter: String, resultType: String): View? = runCatching {
         val method = bar.javaClass.getMethod(getter)

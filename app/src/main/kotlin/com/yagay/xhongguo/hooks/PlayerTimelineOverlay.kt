@@ -172,10 +172,14 @@ internal object PlayerTimelineOverlay {
         for(v in nodes) {
             if(within(v,host.native) || within(host.native,v))continue
             val id=resource(v)
-            if(id in setOf("acl","hg2","hh")) {
+            val selector=NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.component.shortvideo.impl.catalogview.KmpShortSeriesCatalogView")
+            val info=NativeRightControls.isRoot(v) ||
+                NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.component.shortvideo.impl.infopanel.ShortSeriesInfoPanelV2") ||
+                NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView")
+            if(id in setOf("acl","hg2","hh") || selector || info) {
                 val r=rect(v,root) ?: continue
                 if(!overlaps(r))continue
-                if(id=="hh" && page==NativeBusinessResolver.Page.SERIES)bottom=minOf(bottom,r.top)
+                if((id=="hh" || selector) && page==NativeBusinessResolver.Page.SERIES)bottom=minOf(bottom,r.top)
                 else if(r.top<bottom && r.bottom>top)top=maxOf(top,r.bottom)
             }
         }
@@ -194,6 +198,14 @@ internal object PlayerTimelineOverlay {
                 }
             }
         }
+        // New structural route is conservative: text/icons in the proposed
+        // row are obstacles even when the new APK no longer has named groups.
+        if(host.native===host.band)for(v in nodes) {
+            if(within(v,host.native) || within(host.native,v))continue
+            if(v !is TextView && v !is ImageView && (v is ViewGroup || v.contentDescription.isNullOrBlank()))continue
+            val r=contentBounds(v,root) ?: continue
+            if(overlaps(r) && r.top<bottom && r.bottom>top)return null
+        }
         val safe=TimelineBandGeometry.fitNativeRow(left,top,right,bottom,
             config.appearance.height,d) ?: return null
         return Rect(safe.left,safe.top,safe.right,safe.bottom)
@@ -207,10 +219,25 @@ internal object PlayerTimelineOverlay {
             descendants(frame) { nodes.add(it) }
             fun unique(id:String,predicate:(View)->Boolean={true})=
                 nodes.filter { resource(it)==id && predicate(it) }.singleOrNull()
-            val viewport=unique("i5d") { it.javaClass.simpleName=="RoundFrameLayout" } ?: continue
-            val band=unique("hvk") { it is FrameLayout && (it.parent as? View)?.let { p->resource(p)=="i3i" }==true } ?: continue
-            val native=band.parent as? View ?: continue
-            val host=Host(frame,viewport,band,native)
+            val legacyViewport=unique("i5d") { it.javaClass.simpleName=="RoundFrameLayout" }
+            val legacyBand=unique("hvk") { it is FrameLayout && (it.parent as? View)?.let { p->resource(p)=="i3i" }==true }
+            val legacyNative=legacyBand?.parent as? View
+            val legacy=if(legacyViewport!=null && legacyBand!=null && legacyNative!=null &&
+                nodes.any { NativeUiContract.isVideoSeekBar(it) && within(it,legacyNative) })
+                Host(frame,legacyViewport,legacyBand,legacyNative) else null
+            val host=legacy ?: run {
+                val viewport=nodes.filter { NativeMetadataAccess.extendsType(it.javaClass,
+                    "com.dragon.read.component.shortvideo.impl.v2.view.holder.RoundFrameLayout") &&
+                    rect(it,root)?.let { r->r.width()>=root.width*.65f && r.height()>=root.height*.5f }==true }.singleOrNull()
+                    ?: return@run null
+                val seek=nodes.filter { NativeUiContract.isVideoSeekBar(it) &&
+                    rect(it,root)?.let { r->r.width()>=root.width*.65f && r.height()<=root.resources.displayMetrics.density*60 }==true }.singleOrNull()
+                    ?: return@run null
+                if(within(viewport,seek) || within(seek,viewport))return@run null
+                // Hide only the native seekbar itself; no unverified parent
+                // container, sibling gesture layer or other playback control.
+                Host(frame,viewport,seek,seek)
+            } ?: continue
             val row=safeRow(root,host,page) ?: continue
             plans.add(Plan(host,row))
         }

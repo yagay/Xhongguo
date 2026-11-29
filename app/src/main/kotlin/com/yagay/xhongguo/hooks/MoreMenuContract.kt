@@ -5,7 +5,8 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 
 /** The stable Compose capture in 7.3.5.32 and 7.4.2.32 has the same parameter
- * roles despite different obfuscated model/image types. Never bind by version alone. */
+ * roles despite different obfuscated model/image types. 7.4.7.67 adds an
+ * optional trailing MutableState; retain it unchanged. Never bind by version alone. */
 internal class MoreMenuContract private constructor(
     val capture:Constructor<*>,val model:Class<*>,val keyType:Class<*>,
     val fields:List<Field>,val metadata:Field,val copy:Constructor<*>,
@@ -32,7 +33,8 @@ internal class MoreMenuContract private constructor(
             val ui=load(PREFIX+"ui.MorePanelScreenKt\$a")
             val ctor=ui.declaredConstructors.single { c->
                 val p=c.parameterTypes
-                p.size==13 && p[0].name==PREFIX+"state.MorePanelPresentation" &&
+                p.size in 13..14 && (p.size==13 || p[13].name=="androidx.compose.runtime.MutableState") &&
+                    p[0].name==PREFIX+"state.MorePanelPresentation" &&
                     p[1].name=="androidx.compose.ui.Modifier" && p[2]==Boolean::class.javaPrimitiveType &&
                     !p[3].isPrimitive && p[4]==Long::class.javaPrimitiveType &&
                     p[5]==Boolean::class.javaPrimitiveType && p[6]==Boolean::class.javaPrimitiveType &&

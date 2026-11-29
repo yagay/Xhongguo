@@ -103,23 +103,16 @@ internal object NativeBusinessResolver {
     fun boundEngine(candidate: Any?): Any? {
         if (candidate == null) return null
         if (NativeMetadataAccess.extendsType(candidate.javaClass, ENGINE)) return candidate
-        val observed = ArrayList<Any>(2)
-        for (name in listOf("getVideoEngine", "getTTVideoEngine")) {
-            val getter = noArg(candidate.javaClass, name) {
-                NativeMetadataAccess.extendsType(it, ENGINE)
-            } ?: continue
-            val actual = runCatching { getter.invoke(candidate) }.getOrNull()
-            if (actual != null && NativeMetadataAccess.extendsType(actual.javaClass, ENGINE) &&
-                observed.none { it === actual }) observed.add(actual)
+        // 74767 getTTVideoEngine() can invoke the engine factory. Never call it
+        // as a probe. Read the existing field on a verified wrapper instead.
+        val hasGetter=listOf("getVideoEngine","getTTVideoEngine").any { name->
+            noArg(candidate.javaClass,name) { NativeMetadataAccess.extendsType(it,ENGINE) }!=null
         }
-        if (observed.isNotEmpty()) return observed.singleOrNull()
-        // Fallback only on an existing object with the player wrapper contract.
-        if (noArg(candidate.javaClass, "getSurfaceHolder") == null ||
-            shape(candidate.javaClass).methods.none { it.name == "pause" &&
-                it.parameterCount == 0 && it.returnType == Void.TYPE } ||
-            shape(candidate.javaClass).methods.none { it.name in setOf("resume", "play") &&
-                it.parameterCount == 0 && it.returnType == Void.TYPE }) return null
-        return fieldsOf(candidate, ENGINE).singleOrNull()
+        val hasWrapper=noArg(candidate.javaClass,"getSurfaceHolder")!=null &&
+            shape(candidate.javaClass).methods.any { it.name=="pause" && it.parameterCount==0 && it.returnType==Void.TYPE } &&
+            shape(candidate.javaClass).methods.any { it.name in setOf("resume","play") && it.parameterCount==0 && it.returnType==Void.TYPE }
+        if(hasGetter || hasWrapper)return fieldsOf(candidate,ENGINE).singleOrNull()
+        return null
     }
     fun knownPage(type: Class<*>?): Page = when {
         NativeMetadataAccess.extendsType(type, SERIES) -> Page.SERIES
