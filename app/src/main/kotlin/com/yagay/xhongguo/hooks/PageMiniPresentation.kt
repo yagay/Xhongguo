@@ -316,19 +316,14 @@ internal object PageMiniPresentation {
             if (!ok) {
                 fail(owner); if(hide("mount-failed"))InAppAudioBar.fallback(owner,engine,reason); return
             }
-            InAppAudioBar.videoMounted(engine)
-            cycle.mounted()
-            val host = active.mini
-            log("绑定同一播放器 engine=" + System.identityHashCode(engine) + " page=" + target.javaClass.simpleName +
-                " backend="+(if(active.fixed) "fixed-viewport" else "native-transfer"))
-            if (host != null) VideoRenderController.verifyMini(wrapper,engine,host,"page-mini",plan,active.snapshot,
-                { lease === active && !active.returning && active.mini === host && current() }, { ready ->
-                    InAppMiniPlayer.describeTransferred(engine,"page-host-check")
-                    if (!ready) {
-                        fail(owner)
-                        if(hide("surface-unavailable"))InAppAudioBar.fallback(owner,engine,reason)
-                    }
-                })
+            val host=active.mini
+            log("绑定同一播放器 engine="+System.identityHashCode(engine)+" page="+target.javaClass.simpleName+
+                " backend="+(if(active.fixed)"fixed-viewport" else "native-transfer"))
+            VideoRenderController.mountedMini(cycle,wrapper,engine,host,"page-mini",plan,active.snapshot,
+                { lease===active && !active.returning && active.mini===host && current() }) {
+                fail(owner)
+                if(hide("surface-unavailable"))InAppAudioBar.fallback(owner,engine,reason)
+            }
         } catch (e: Throwable) {
             LogUtil.error("V3 页面小窗显示失败",e)
             fail(owner)

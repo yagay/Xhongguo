@@ -333,10 +333,7 @@ internal object NativePlaybackQuality {
                         val actual=c.modelSupported.invoke(model) as? Array<*> ?: return@prepare null
                         val allowed=c.allowed.invoke(null) as? List<*> ?: return@prepare null
                         if(allowed.isEmpty() || supplied.isEmpty() || actual.isEmpty())return@prepare null
-                        val candidates=supplied.filterNotNull().filter { r->
-                            actual.any { it===r } && allowed.any { it===r } &&
-                                ResolutionPolicy.rank((r as? Enum<*>)?.name)>0
-                        }.distinct()
+                        val candidates=ResolutionPolicy.candidates(supplied,actual,allowed)
                         if(candidates.isEmpty() || candidates.none { it===original })return@prepare null
                         val service=c.service.invoke(null) ?: return@prepare null
                         if(c.offline.invoke(service,model)!=null)return@prepare null

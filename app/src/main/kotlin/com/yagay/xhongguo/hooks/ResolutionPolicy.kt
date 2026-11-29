@@ -37,6 +37,20 @@ internal object ResolutionPolicy {
             else->((ContractResolver.legacyValue(value,"getIndex") as? Number)?.toInt() ?: 0)-10000
         }
     }
+    /** Actual, supplied and native-allowed values must agree by identity.
+     * Keep original order and ranking; never trust an enum ordinal. */
+    fun candidates(supplied:Array<*>,actual:Array<*>,allowed:List<*>):List<Any> {
+        val supported=java.util.IdentityHashMap<Any,Boolean>()
+        val permitted=java.util.IdentityHashMap<Any,Boolean>()
+        for(value in actual)if(value!=null)supported[value]=true
+        for(value in allowed)if(value!=null)permitted[value]=true
+        val seen=java.util.IdentityHashMap<Any,Boolean>()
+        return buildList {
+            for(value in supplied)if(value!=null && supported.containsKey(value) &&
+                permitted.containsKey(value) && rank((value as? Enum<*>)?.name)>0 &&
+                seen.put(value,true)==null)add(value)
+        }
+    }
     fun highest(values:Array<*>):Any?=highest(values.asIterable())
     fun highest(values:Iterable<*>):Any? {
         var best:Any?=null

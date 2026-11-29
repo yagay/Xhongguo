@@ -648,17 +648,14 @@ internal object NativeSeriesMiniBridge {
                     if (a.audioOnly) { a.presentation.fail(); if(hideDisplay("host-bind-failed"))InAppAudioBar.fallback(null,actual,"manager-host-bind-failed") }
                     else if (attempt < 4) scheduleMount(a,attempt+1) else close("host-bind-failed")
                 } else {
-                    InAppAudioBar.videoMounted(actual)
-                    a.presentation.mounted()
-                    val expected = actual
-                    val targetHost = a.visibleHost
-                    if (targetHost != null) VideoRenderController.verifyMini(a.wrapper,expected,targetHost,"manager-mini",plan,snapshot,
-                        { active === a && a.engine === expected && a.display.get() === activity &&
-                            a.mountEpoch.valid(ticket) && a.visibleHost === targetHost && !a.returning },
-                        { ready ->
-                            InAppMiniPlayer.describeTransferred(expected,"manager-host-check")
-                            if (!ready) { a.presentation.fail(); if(hideDisplay("surface-unavailable"))InAppAudioBar.fallback(null,expected,"manager-surface-unavailable") }
-                        })
+                    val expected=actual
+                    val targetHost=a.visibleHost
+                    VideoRenderController.mountedMini(a.presentation,a.wrapper,expected,targetHost,"manager-mini",plan,snapshot,
+                        { active===a && a.engine===expected && a.display.get()===activity &&
+                            a.mountEpoch.valid(ticket) && a.visibleHost===targetHost && !a.returning }) {
+                        a.presentation.fail()
+                        if(hideDisplay("surface-unavailable"))InAppAudioBar.fallback(null,expected,"manager-surface-unavailable")
+                    }
 
                 }
             }

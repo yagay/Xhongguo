@@ -21,7 +21,30 @@ internal object VideoStreamRepository {
         var preloadSize:Geometry?=null,var preparedSize:Geometry?=null,var playSize:Geometry?=null,
         var preparedKey:Key?=null)
     private val lock=Any()
-    private val entries=ArrayList<Entry>()
+    private val expired=java.lang.ref.ReferenceQueue<Any>()
+    private class ModelKey(value:Any,queue:java.lang.ref.ReferenceQueue<Any>?=null):WeakReference<Any>(value,queue) {
+        private val hash=System.identityHashCode(value)
+        override fun hashCode()=hash
+        override fun equals(other:Any?):Boolean {
+            if(this===other)return true
+            val value=get() ?: return false
+            return other is ModelKey && other.get()===value
+        }
+    }
+    private val entries=LinkedHashMap<ModelKey,Entry>()
+    private val preparedKeys=HashMap<Key,Int>()
+    private var nextExpiry=Long.MAX_VALUE
+    private fun keyChange(old:Key?,next:Key?) {
+        if(old==next)return
+        if(old!=null) {
+            val count=(preparedKeys[old] ?: 1)-1
+            if(count<=0)preparedKeys.remove(old) else preparedKeys[old]=count
+        }
+        if(next!=null)preparedKeys[next]=(preparedKeys[next] ?: 0)+1
+    }
+    private fun remove(key:ModelKey) {
+        entries.remove(key)?.let { keyChange(it.preparedKey,null) }
+    }
     private var epoch=0L
     private const val TTL=120000L
     private data class Access(val int:Method,val str:Method)
@@ -52,7 +75,9 @@ internal object VideoStreamRepository {
         val name=(resolution as? Enum<*>)?.name
         Evidence(geo,if(geo!=null && hash!=null && name!=null)Key(hash,name,geo) else null)
     }.getOrDefault(Evidence(null,null))
-    fun reset(next:Long)=synchronized(lock) { epoch=next;entries.clear();rendered=null }
+    fun reset(next:Long)=synchronized(lock) {
+        epoch=next;entries.clear();preparedKeys.clear();nextExpiry=Long.MAX_VALUE;rendered=null
+    }
     fun rendered(engine:Any,model:Any,expected:Long,resolution:Any,generation:Long) {
         synchronized(lock) {
             if(expected==epoch)rendered=Render(WeakReference(engine),WeakReference(model),generation,resolution)
@@ -63,15 +88,29 @@ internal object VideoStreamRepository {
             val r=rendered ?: return@synchronized
             if(r.engine.get()!==engine)return@synchronized
             val model=r.model.get()
-            if(model!=null)entries.removeAll { it.model.get()===model }
+            if(model!=null)remove(ModelKey(model))
             rendered=null
         }
     }
-    private fun prune(now:Long) { entries.removeAll { it.model.get()==null || it.epoch!=epoch || now-it.at !in 0L..TTL } }
+    private fun prune(now:Long) {
+        while(true) {
+            val key=expired.poll() as? ModelKey ?: break
+            remove(key)
+        }
+        if(now<nextExpiry)return
+        nextExpiry=Long.MAX_VALUE
+        val iterator=entries.entries.iterator()
+        while(iterator.hasNext()) {
+            val (key,e)=iterator.next()
+            if(key.get()==null || e.epoch!=epoch || now-e.at !in 0L..TTL) {
+                keyChange(e.preparedKey,null);iterator.remove()
+            } else nextExpiry=minOf(nextExpiry,e.at+TTL+1L)
+        }
+    }
     fun read(model:Any,expected:Long):Snapshot?=synchronized(lock) {
         if(expected!=epoch)return@synchronized null
         prune(SystemClock.uptimeMillis())
-        entries.firstOrNull { it.model.get()===model }?.let {
+        entries[ModelKey(model)]?.let {
             Snapshot(it.preload,it.prepared,it.play,it.playSize ?: it.preparedSize ?: it.preloadSize,
                 when {
                     rendered?.model?.get()===model -> Phase.RENDER_OBSERVED
@@ -87,10 +126,17 @@ internal object VideoStreamRepository {
         return synchronized(lock) {
             if(expected!=epoch)return@synchronized false
             prune(now)
-            val e=entries.firstOrNull { it.model.get()===model } ?: Entry(WeakReference(model),epoch,now).also {
-                entries.add(it);while(entries.size>64)entries.removeAt(0)
+            val lookup=ModelKey(model)
+            val e=entries[lookup] ?: run {
+                val key=ModelKey(model,expired)
+                Entry(key,epoch,now).also {
+                    entries[key]=it
+                    while(entries.size>64)remove(entries.keys.first())
+                }
             }
             e.at=now
+            nextExpiry=minOf(nextExpiry,now+TTL+1L)
+            val oldPrepared=e.preparedKey
             val prior=when(stage) {0->e.preload;1->e.prepared;else->e.play}
             when(stage) {
                 0->{ if(prior!==resolution) { e.prepared=null;e.preparedSize=null;e.preparedKey=null }
@@ -98,18 +144,19 @@ internal object VideoStreamRepository {
                 1->{ e.prepared=resolution;e.preparedSize=ev.geometry;e.preparedKey=ev.key }
                 else->{ e.play=resolution;e.playSize=ev.geometry }
             }
+            keyChange(oldPrepared,e.preparedKey)
             prior!==resolution
         }
     }
     fun hasPrepared(expected:Long):Boolean=synchronized(lock) {
         if(expected!=epoch)return@synchronized false
-        prune(SystemClock.uptimeMillis());entries.any { it.preparedKey!=null }
+        prune(SystemClock.uptimeMillis());preparedKeys.isNotEmpty()
     }
     fun wasPrepared(info:Any,resolution:Any,expected:Long):Boolean {
         val key=evidence(info,resolution).key ?: return false
         return synchronized(lock) {
             if(expected!=epoch)return@synchronized false
-            prune(SystemClock.uptimeMillis());entries.any { it.preparedKey==key }
+            prune(SystemClock.uptimeMillis());preparedKeys.containsKey(key)
         }
     }
 }

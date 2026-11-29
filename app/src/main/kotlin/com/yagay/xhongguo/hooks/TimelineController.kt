@@ -144,7 +144,10 @@ internal object TimelineController {
     fun onUiScan(a:Activity?) {
         // Existing scheduler is an event hint; never scan the whole window on a time tick.
         if(config.enabled && a!=null && a.hasWindowFocus() && NativePlaybackSession.currentFor(a)!=null) {
-            if(activity.get()!==a)resume(a) else if(session==null)request()
+            if(activity.get()!==a)resume(a) else {
+                if(session==null)request()
+                startData()
+            }
         }
     }
     fun observeTouch(a:Activity?,event:MotionEvent?) {
@@ -397,8 +400,9 @@ internal object TimelineController {
             }
         }finally {
             val a=activity.get()
-            if(config.enabled && a!=null && !a.isDestroyed && !a.isFinishing) {
-                val delay=if(a.hasWindowFocus() && session!=null)500L else 1200L
+            if(config.enabled && a!=null && !a.isDestroyed && !a.isFinishing &&
+                NativePlaybackSession.currentFor(a)!=null) {
+                val delay=if(a.hasWindowFocus() && session!=null && previousData?.second==true)500L else 1200L
                 RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.TIMELINE_DATA,delay,dataTask)
             }
         }

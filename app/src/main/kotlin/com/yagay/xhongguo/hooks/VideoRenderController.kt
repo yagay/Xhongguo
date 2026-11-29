@@ -51,6 +51,18 @@ internal object VideoRenderController {
     }
     fun restore(wrapper:Any,engine:Any,from:FrameLayout?,snapshot:NativeVideoHostBridge.Snapshot)=
         mutate(engine) { NativeVideoHostBridge.restore(wrapper,engine,from,snapshot) }
+    /** Common success/verification transaction. The adapter retains its
+     * native rollback and fallback policy; this layer owns display state. */
+    fun mountedMini(cycle:VideoPresentationCoordinator.Cycle,wrapper:Any,engine:Any,host:FrameLayout?,
+                    label:String,plan:Plan,snapshot:NativeVideoHostBridge.Snapshot,
+                    current:()->Boolean,failed:()->Unit) {
+        InAppAudioBar.videoMounted(engine)
+        cycle.mounted()
+        if(host!=null)verifyMini(wrapper,engine,host,label,plan,snapshot,current) { ready->
+            InAppMiniPlayer.describeTransferred(engine,label+"-host-check")
+            if(!ready)failed()
+        }
+    }
     fun verifyNormal(wrapper:Any,engine:Any,snapshot:NativeVideoHostBridge.Snapshot,
                      current:()->Boolean,done:(Boolean)->Unit) =
         NativeVideoHostBridge.verify(wrapper,engine,snapshot.host,"normal-return",guardedCurrent(engine,current),done,original=snapshot)

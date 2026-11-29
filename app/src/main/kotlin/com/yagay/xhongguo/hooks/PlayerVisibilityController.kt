@@ -21,7 +21,14 @@ internal object PlayerVisibilityController {
         var candidate:PlayerVisibilityPolicy.State=PlayerVisibilityPolicy.State.UNKNOWN,
         var stable:Int=0,var delivered:PlayerVisibilityPolicy.State?=null,var idle:Int=0)
     private var active:Watch?=null
-    private val tick=Runnable { sample() }
+    private var tickAt=0L
+    private val tick=Runnable { tickAt=0L;sample() }
+    private fun schedule(delay:Long) {
+        val due=android.os.SystemClock.uptimeMillis()+delay
+        if(tickAt!=0L && tickAt<=due)return
+        main.removeCallbacks(tick);tickAt=due
+        main.postAtTime(tick,due)
+    }
     private fun alive(a:Activity)=!a.isFinishing && !a.isDestroyed
     fun feedSelected(a:Activity,selected:Boolean) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
@@ -72,14 +79,14 @@ internal object PlayerVisibilityController {
             return
         }
         active=Watch(WeakReference(owner),WeakReference(engine),gen,front,allowed,deliver)
-        main.removeCallbacks(tick);main.postDelayed(tick,120L)
+        schedule(120L)
     }
     fun wake() {
         val w=active ?: return
         w.idle=0
-        main.removeCallbacks(tick);main.postDelayed(tick,80L)
+        schedule(80L)
     }
-    fun cancel() { active=null;main.removeCallbacks(tick) }
+    fun cancel() { active=null;tickAt=0L;main.removeCallbacks(tick) }
     fun destroyed(a:Activity) {
         feed.remove(a)
         if(active?.owner?.get()===a)cancel()
@@ -120,7 +127,7 @@ internal object PlayerVisibilityController {
         }
         if(active!==w)return
         val live=PageMiniPresentation.hasLivePresentation(owner) || InAppAudioBar.hasPage(owner)
-        if(live || ++w.idle<9)main.postDelayed(tick,if(live)400L else 160L)
+        if(live || ++w.idle<9)schedule(if(live)400L else 160L)
         else cancel()
     }
 }

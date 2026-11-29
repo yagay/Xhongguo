@@ -120,6 +120,47 @@ internal object DexSignatureIndex {
             return (0 until types).firstOrNull { equalString(u32(typeOff+4*it),value) }
                 .also { typeMatches[value]=it }
         }
+        // One compact index per Reader, shared by the inventory queries.
+        // Do not retain decoded copies of the entire DEX method table.
+        private class MethodIndex(val heads:IntArray,val next:IntArray,val names:Map<Int,List<Int>>)
+        private val methodIndex by lazy {
+            val heads=IntArray(protos) { -1 }
+            val next=IntArray(methods) { -1 }
+            val watched=findStrings(listOf("onDoubleTap","setPlaySpeed","selectVideoInfoToPlay")).toSet()
+            val names=HashMap<Int,MutableList<Int>>()
+            for(i in methods-1 downTo 0) {
+                val off=methodOff+8*i
+                val p=u16(off+2)
+                require(p in heads.indices)
+                next[i]=heads[p];heads[p]=i
+                val n=u32(off+4)
+                if(n in watched)names.getOrPut(n) { ArrayList() }.add(i)
+            }
+            MethodIndex(heads,next,names.mapValues { it.value.asReversed() })
+        }
+        private fun methodsForProtos(ids:Collection<Int>):Sequence<Int> = sequence {
+            val idx=methodIndex
+            for(p in ids) {
+                require(p in idx.heads.indices)
+                var i=idx.heads[p]
+                while(i>=0) { yield(i);i=idx.next[i] }
+            }
+        }
+        private fun methodsNamed(id:Int):Sequence<Int> {
+            val known=methodIndex.names[id]
+            return known?.asSequence() ?: (0 until methods).asSequence().filter { u32(methodOff+8*it+4)==id }
+        }
+        private val classOffsets by lazy {
+            IntArray(types) { -1 }.also { offsets->
+                for(i in 0 until classes) {
+                    val off=classOff+32*i;val owner=u32(off)
+                    require(owner in offsets.indices && offsets[owner]==-1)
+                    offsets[owner]=off
+                }
+            }
+        }
+        private fun classesFor(owners:Collection<Int>):List<Int> =
+            owners.mapNotNull { classOffsets.getOrNull(it)?.takeIf { off->off>=0 } }.sorted()
         private fun ascii(i:Int):String {
             val start=stringStart(i)
             var end=start
@@ -213,14 +254,12 @@ internal object DexSignatureIndex {
             }
             val candidates=HashMap<Int,Int>()
             val owners=HashSet<Int>()
-            for(i in 0 until methods) {
+            for(i in methodsForProtos(matching.keys)) {
                 val off=methodOff+i*8;val role=matching[u16(off+2)] ?: continue
                 candidates[i]=role;owners.add(u16(off))
             }
             val output=ArrayList<Popup>()
-            for(i in 0 until classes) {
-                val off=classOff+i*32;val owner=u32(off)
-                if(owner !in owners)continue
+            for(off in classesFor(owners)) {
                 val data=u32(off+24);if(data==0)continue
                 val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
                 require(counts.all { it in 0..65535 })
@@ -292,14 +331,11 @@ internal object DexSignatureIndex {
             val preload=ids(listOf("getPreloadResolution 720P","getPreloadResolution default 720P","getPreloadResolution resolution:"))
             if(play.isEmpty() || preload.isEmpty())return emptyList()
             val candidates=HashSet<Int>();val owners=HashSet<Int>()
-            for(i in 0 until methods) {
-                val off=methodOff+i*8
-                if(u16(off+2) in protosMatching) { candidates.add(i);owners.add(u16(off)) }
+            for(i in methodsForProtos(protosMatching)) {
+                candidates.add(i);owners.add(u16(methodOff+i*8))
             }
             val output=ArrayList<QualitySelector>()
-            for(i in 0 until classes) {
-                val off=classOff+i*32
-                if(u32(off) !in owners)continue
+            for(off in classesFor(owners)) {
                 val data=u32(off+24);if(data==0)continue
                 val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
                 require(counts.all { it in 0..65535 })
@@ -374,10 +410,7 @@ internal object DexSignatureIndex {
                 "configResolutionBeforePlay resolution :")).toSet()
             if(markers.isEmpty())return emptyList()
             val owners=linkedSetOf<Int>()
-            for(i in 0 until methods) {
-                val off=methodOff+i*8
-                if(u32(off+4)==speed)owners.add(u16(off))
-            }
+            for(i in methodsNamed(speed))owners.add(u16(methodOff+i*8))
             val roles=HashMap<Int,Int>()
             for(i in 0 until protos) {
                 val (ret,args)=proto(i)
@@ -385,9 +418,9 @@ internal object DexSignatureIndex {
                     roles[i]=if(args.size==1)1 else 2
             }
             val output=ArrayList<QualityController>()
-            for(i in 0 until classes) {
-                val off=classOff+i*32;val owner=u32(off)
-                if(owner !in owners || u32(off+4) and (0x200 or 0x400)!=0)continue
+            for(off in classesFor(owners)) {
+                val owner=u32(off)
+                if(u32(off+4) and (0x200 or 0x400)!=0)continue
                 val data=u32(off+24);if(data==0)continue
                 val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
                 require(counts.all { it in 0..65535 })
@@ -452,14 +485,14 @@ internal object DexSignatureIndex {
             val name=findString("selectVideoInfoToPlay") ?: return emptyList()
             val matching=(0 until protos).filter { proto(it)==(info to listOf(model)) }.toSet()
             val targets=HashSet<Int>();val owners=HashSet<Int>()
-            for(i in 0 until methods) {
+            for(i in methodsNamed(name)) {
                 val off=methodOff+i*8
-                if(u32(off+4)==name && u16(off+2) in matching) { targets.add(i);owners.add(u16(off)) }
+                if(u16(off+2) in matching) { targets.add(i);owners.add(u16(off)) }
             }
             val out=ArrayList<String>()
-            for(i in 0 until classes) {
-                val off=classOff+i*32;val owner=u32(off)
-                if(owner !in owners || u32(off+4) and (0x200 or 0x400)!=0)continue
+            for(off in classesFor(owners)) {
+                val owner=u32(off)
+                if(u32(off+4) and (0x200 or 0x400)!=0)continue
                 val ownerName=descriptor(owner)
                 if(!ownerName.startsWith("Lcom/dragon/read/component/shortvideo/impl/"))continue
                 val data=u32(off+24);if(data==0)continue
@@ -502,18 +535,17 @@ internal object DexSignatureIndex {
                 matching[i]=args.indices.all { u16(at+4+2*it)==args[it] }
             }
             val hits=BooleanArray(methods)
-            val owners=BooleanArray(types)
-            for(i in 0 until methods) {
+            val owners=HashSet<Int>()
+            for(i in methodsNamed(name)) {
                 val off=methodOff+8*i
                 val proto=u16(off+2);val owner=u16(off)
-                if(u32(off+4)==name && proto in matching.indices && matching[proto] && owner in owners.indices) {
-                    hits[i]=true;owners[owner]=true
+                if(proto in matching.indices && matching[proto] && owner in 0 until types) {
+                    hits[i]=true;owners.add(owner)
                 }
             }
             val found=ArrayList<Shape>()
-            for(i in 0 until classes) {
-                val off=classOff+32*i;val owner=u32(off)
-                if(owner !in owners.indices || !owners[owner])continue
+            for(off in classesFor(owners)) {
+                val owner=u32(off)
                 val data=u32(off+24)
                 if(data==0)continue
                 val c=Cursor(data)
