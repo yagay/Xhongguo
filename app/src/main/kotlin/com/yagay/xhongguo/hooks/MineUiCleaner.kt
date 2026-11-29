@@ -71,7 +71,7 @@ internal object MineUiCleaner {
         }
     }
     private fun hide(view: View, states: MutableMap<View, Int>, reason: String) {
-        if (view.visibility == View.GONE) return
+        if(view.visibility==View.GONE && !ViewMutationRegistry.owns(view))return
         synchronized(states) { if (!states.containsKey(view)) states[view] = view.visibility }
         val before=view.visibility
         ViewMutationRegistry.hide(view,"mine-ad") { view.visibility=it }
@@ -128,7 +128,7 @@ internal object MineUiCleaner {
         restoreRows { view, _ -> view === item || item is ViewGroup && isDescendant(view, item) }
     }
     private fun hideRow(view: View, label: String, drawer: Boolean) {
-        if (view.visibility != View.VISIBLE || rows.containsKey(view)) return
+        if((view.visibility!=View.VISIBLE && ViewMutationRegistry.desired(view)!=View.VISIBLE) || rows.containsKey(view))return
         val lp = view.layoutParams
         val collapse = recycler(view.parent as? View) && lp != null
         val margins = if (collapse && lp is ViewGroup.MarginLayoutParams)

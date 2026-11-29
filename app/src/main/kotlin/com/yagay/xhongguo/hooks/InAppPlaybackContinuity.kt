@@ -143,17 +143,16 @@ internal object InAppPlaybackContinuity {
                     val old = actual(chain.thisObject)
                     if (held?.engine === old) clear("official-adapter-q")
                     if (drawerEngine.get() === old) clearDrawer()
-                    val previous = handoffPause.get()
-                    val previousBusiness = nativeBusinessPause.get()
+                    val previousBusiness=nativeBusinessPause.get()
                     nativeBusinessPause.set(true)
-                    if (old != null) handoffPause.set(old)
                     try {
-                        LogUtil.incr("continuityNativeAdapterPause")
-                        log("放行官方 J2 -> q 主动暂停 shared=" + scope?.shared)
-                        chain.proceed()
+                        NativeTransitionContext.withOldEngine(old) {
+                            LogUtil.incr("continuityNativeAdapterPause")
+                            log("放行官方 J2 -> q 主动暂停 shared="+scope?.shared)
+                            chain.proceed()
+                        }
                     } finally {
-                        if (previous == null) handoffPause.remove() else handoffPause.set(previous)
-                        if (previousBusiness == null) nativeBusinessPause.remove() else nativeBusinessPause.set(previousBusiness)
+                        if(previousBusiness==null)nativeBusinessPause.remove() else nativeBusinessPause.set(previousBusiness)
                     }
                 }
             }

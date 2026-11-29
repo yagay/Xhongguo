@@ -958,9 +958,7 @@ object Hooks {
         "com.dragon.read.component.biz.impl.mall.activity.MallPageActivity"
     private const val MAIN_TAB_ACTIVITY =
         "com.dragon.read.pages.main.MainFragmentActivity"
-    private val gOriginalShoppingTabVisibility = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Int>()
-    )
+    private val shoppingTabClaims=UiVisibilityOwner("shopping-tab")
     private var gNextShoppingTabScanAt = 0L
 
     private fun isShoppingMallDisabled(): Boolean =
@@ -1053,10 +1051,7 @@ object Hooks {
         return null
     }
 
-    private fun isKnownShoppingTabView(view: View?): Boolean = view != null &&
-        synchronized(gOriginalShoppingTabVisibility) {
-            gOriginalShoppingTabVisibility.containsKey(view)
-        }
+    private fun isKnownShoppingTabView(view:View?):Boolean=view!=null && shoppingTabClaims.owns(view)
 
     private fun isWithinShoppingTab(view: View?): Boolean {
         var node = view
@@ -1069,39 +1064,22 @@ object Hooks {
     }
 
     private fun restoreShoppingTabViews() {
-        val saved = synchronized(gOriginalShoppingTabVisibility) {
-            gOriginalShoppingTabVisibility.entries.map { it.key to it.value }.also {
-                gOriginalShoppingTabVisibility.clear()
-            }
-        }
-        for ((item, visibility) in saved) {
-            try {
-                setModuleVisibility(item, visibility)
-                item.requestLayout()
-                (item.parent as? ViewGroup)?.requestLayout()
-            } catch (_: Throwable) {}
-        }
-        if (saved.isNotEmpty()) LogUtil.info("商城导航已恢复: " + saved.size)
+        val count=shoppingTabClaims.restoreAll()
+        if(count>0)LogUtil.info("商城导航已恢复: "+count)
     }
 
     private fun enforceShoppingTabHidden(act: Activity?) {
         if (!isShoppingMallDisabled()) {
-            if (gOriginalShoppingTabVisibility.isNotEmpty()) restoreShoppingTabViews()
+            if(shoppingTabClaims.active())restoreShoppingTabViews()
             return
         }
         if (act?.javaClass?.name != MAIN_TAB_ACTIVITY || act.isFinishing) return
         try {
             val root = findMallBottomBarRoot(act) ?: return
             val item = findShoppingTabView(root) ?: return
-            synchronized(gOriginalShoppingTabVisibility) {
-                if (!gOriginalShoppingTabVisibility.containsKey(item)) {
-                    gOriginalShoppingTabVisibility[item] = item.visibility
-                }
-            }
-            if (item.visibility != View.GONE) {
-                setModuleVisibility(item, View.GONE)
-                item.requestLayout()
-                (item.parent as? ViewGroup)?.requestLayout()
+            val changed=item.visibility!=View.GONE
+            shoppingTabClaims.hide(item)
+            if(changed) {
                 LogUtil.info("首页仅隐藏商城 Tab, parent=" +
                     (item.parent as? View)?.javaClass?.name)
                 LogUtil.incr("shoppingTabHide")
@@ -1439,17 +1417,6 @@ object Hooks {
     }
 
 
-    private fun scanTreePlayerRestore(v: View?) {
-        if (v == null) return
-        val knownKind = synchronized(gKnownSeriesToolbars) { gKnownSeriesToolbars[v] ?: 0 }
-        val kind = if (knownKind != 0) knownKind else seriesToolbarKind(v)
-        if (kind != 0) {
-            rememberSeriesToolbar(v, kind)
-            if (!(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gControlOn && quickMatch(v)) || (gProgressOff && isProgressBar(v))))) restoreView(v)
-            return
-        }
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreePlayerRestore(v.getChildAt(i))
-    }
     private inline fun <T> internalViewMutation(block: () -> T): T {
         val old = gInternalViewMutation.get() == true
         gInternalViewMutation.set(true)
@@ -1541,7 +1508,9 @@ object Hooks {
                 }
             }
             internalViewMutation {
-                v.visibility = View.VISIBLE
+                // Release of playback cleanup must not resurrect a view
+                // still hidden by unrelated ad/mall/native cleanup.
+                if(!ViewMutationRegistry.owns(v))v.visibility=View.VISIBLE
                 v.alpha = 1f
                 v.translationX = 0f
                 v.translationY = 0f
@@ -1641,10 +1610,10 @@ object Hooks {
         for ((v, state) in entries) {
             try {
                 internalViewMutation {
-                    v.visibility = state.visibility
-                    v.alpha = state.alpha
-                    v.translationX = state.translationX
-                    v.translationY = state.translationY
+                    if(!ViewMutationRegistry.owns(v) && v.visibility==View.VISIBLE)v.visibility=state.visibility
+                    if(v.alpha==1f)v.alpha=state.alpha
+                    if(v.translationX==0f)v.translationX=state.translationX
+                    if(v.translationY==0f)v.translationY=state.translationY
                 }
                 v.requestLayout()
             } catch (_: Throwable) {}
@@ -1871,7 +1840,8 @@ object Hooks {
 
             synchronized(gCleanMaskViews) { gCleanMaskViews.remove(mask) }
             val saved = synchronized(gSavedViewStates) { gSavedViewStates[mask] }
-            if (saved != null) restoreView(mask) else internalViewMutation { mask.visibility = original }
+            if(saved!=null)restoreView(mask)
+            else if(!ViewMutationRegistry.owns(mask))internalViewMutation { mask.visibility=original }
             LogUtil.incr("shortMaskDirectRestore")
         } catch (e: Throwable) {
             LogUtil.warn("restore short-video mask failed: ${holder.javaClass.name}: $e")
@@ -2218,11 +2188,18 @@ object Hooks {
             if((controls && !isRedGuoAd(v)) || toolbar || progress)restoreView(v)
         }
     }
-    private fun scanTreeRestore(v: View?) {
-        if (v == null) return
-        if ((quickMatch(v) || isKnownMainBottomNav(v) || isKnownFullSeriesEntry(v) || isKnownBottomBackdrop(v)) && !isRedGuoAd(v) &&
-            !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gPlayerOn && seriesToolbarKind(v)!=0) || (gProgressOff && isProgressBar(v))))) restoreView(v)
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeRestore(v.getChildAt(i))
+    private fun scanTreeRestore(v:View?) {
+        if(v==null)return
+        // Restore only owned views, not every descendant of a recycled cell.
+        val views=synchronized(gSavedViewStates) { gSavedViewStates.keys.toList() }
+        for(node in views) {
+            var cursor:View?=node
+            while(cursor!=null && cursor!==v)cursor=cursor.parent as? View
+            if(cursor!==v)continue
+            if((quickMatch(node) || isKnownMainBottomNav(node) || isKnownFullSeriesEntry(node) || isKnownBottomBackdrop(node)) &&
+                !isRedGuoAd(node) && !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) &&
+                    ((gPlayerOn && seriesToolbarKind(node)!=0) || (gProgressOff && isProgressBar(node)))))restoreView(node)
+        }
     }
 
     private val progressPages=setOf("com.dragon.read.pages.main.MainFragmentActivity",
@@ -2250,12 +2227,6 @@ object Hooks {
         return loc[1] > dm.heightPixels * 0.50f &&
             loc[1] < dm.heightPixels * 0.96f
     }
-    private fun scanTreeProgressRestore(v: View?) {
-        if (v == null) return
-        if (isProgressBar(v) && !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gControlOn && quickMatch(v)) || (gPlayerOn && seriesToolbarKind(v)!=0)))) restoreView(v)
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeProgressRestore(v.getChildAt(i))
-    }
-
     private fun collectAllWindows(): MutableList<View> {
         val roots = mutableListOf<View>()
         try {
@@ -5223,12 +5194,10 @@ object Hooks {
 
                 if (isShoppingMallDisabled() && view != null && targetVisibility != null &&
                     isKnownShoppingTabView(view)) {
-                    synchronized(gOriginalShoppingTabVisibility) {
-                        gOriginalShoppingTabVisibility[view] = targetVisibility
-                    }
-                    if (targetVisibility != View.GONE) {
-                        val args = chain.args.toTypedArray()
-                        args[0] = View.GONE
+                    val replacement=shoppingTabClaims.hostRequested(view,targetVisibility)
+                    if(replacement!=null && replacement!=targetVisibility) {
+                        val args=chain.args.toTypedArray()
+                        args[0]=replacement
                         return@ham chain.proceed(args)
                     }
                 }
