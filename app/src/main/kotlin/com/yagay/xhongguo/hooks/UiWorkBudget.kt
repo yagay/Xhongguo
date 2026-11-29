@@ -86,7 +86,9 @@ internal object UiWorkBudget {
     }
     fun delay():Long {
         val now=SystemClock.uptimeMillis()
-        return (maxOf(until,live(now)?.deadline ?: 0L)-now).coerceAtLeast(0L)
+        val h=live(now)
+        val deadline=if(h!=null)minOf(h.deadline,now+150L) else 0L
+        return (maxOf(until,deadline)-now).coerceAtLeast(0L)
     }
     fun busy()=delay()>0L
     fun navigation(reason:String) {

@@ -2549,6 +2549,7 @@ object Hooks {
     }
 
     private var pauseUiOwner=java.lang.ref.WeakReference<Activity>(null)
+    private var pauseUiPending=false
     private fun setVideoPaused(paused: Boolean, reason: String = "callback") {
         val changed = gVideoPaused != paused
         gVideoPaused = paused
@@ -2560,7 +2561,8 @@ object Hooks {
         val ownerChanged=pauseUiOwner.get()!==owner
         if(!changed && !ownerChanged)return
         pauseUiOwner=java.lang.ref.WeakReference(owner)
-        if(UiWorkBudget.busy()) { requestFullScan(); return }
+        if(UiWorkBudget.busy()) { pauseUiPending=true;requestFullScan(); return }
+        pauseUiPending=false
         if (paused) {
             restoreAllControls()
             restoreNativeBottomWindowColor(gCurrentActivity)
@@ -2735,6 +2737,22 @@ object Hooks {
             val allRoots = collectAllWindows()
             if(gMasterOn && gPlayerOn)installSeriesToolbarGuardsInTree(decor)
             if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
+            if(pauseUiPending) {
+                pauseUiPending=false
+                if(gMasterOn && gRestoreControlsOnPause) {
+                    if(gVideoPaused) {
+                        restoreFeedViewportBottomMargins(clear=false)
+                        restoreBottomLayoutReclaim()
+                        restoreShortVideoNativeControls()
+                        restoreNativeBottomWindowColor(gCurrentActivity)
+                        setVideoToolbarsVisible(true)
+                        forcePauseRestoreControls()
+                    } else {
+                        restorePauseForcedViews()
+                        if(gPlayerOn)setVideoToolbarsVisible(false)
+                    }
+                }
+            }
             val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
             if(clean && gControlOn)for(root in allRoots)scanTreeQuick(root)
             if(clean && gPlayerOn)scanTreePlayer(decor)
