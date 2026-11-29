@@ -173,20 +173,9 @@ internal object SystemMediaBridge {
     // Keep artwork/title across episodes only if the native series ID matches.
     private var currentSeriesIdentity: String? = null
     private var currentMetadataPage: String? = null
-    private var coverArt: Bitmap? = null
-    private var artworkRequestUrl: String? = null
-    private var artworkRequestedAt = 0L
-    private var artworkFailedUrl: String? = null
-    private var artworkFailedAt = 0L
-    private var currentArtworkUrl: String? = null
-    private var artworkGeneration = 0L
-    private var artworkSubscription: MediaArtworkLoader.Subscription? = null
-    private fun invalidateArtworkRequest() {
-        artworkSubscription?.cancel()
-        artworkSubscription = null
-        artworkGeneration++
-    }
-    private var lastArtworkDiagnosticAt = 0L
+    private val artwork=MediaArtworkBinding({ appContext },{ enabled },{ videoEngine.get() },
+        { updateSessionMetadata();updateMediaNotification(knownPlaying) })
+    private val coverArt:Bitmap? get()=artwork.bitmap
     private var lastMetadataSignature: String? = null
     private var lastMetadataArt: Bitmap? = null
     private var metadataSyncGeneration = 0L
@@ -374,61 +363,6 @@ internal object SystemMediaBridge {
         }
     }
 
-    /**
-     * Artwork MUST come from official *series-level* Saas fields
-     * (episodesCover/smallEpisodesCover), never from a playing video frame,
-     * episodeCover, generic cover or UI ImageViews.
-     * Guard each asynchronous bitmap with both engine identity and generation:
-     * a previous drama must never overwrite the active media notification.
-     */
-    private fun requestNativeArtwork(raw: String?, reason: String) {
-        if (!enabled || raw.isNullOrBlank()) return
-        val ctx = appContext ?: return
-        val url = MediaArtworkLoader.normalize(raw)
-        if (url == null) {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastArtworkDiagnosticAt > 15000L) {
-                lastArtworkDiagnosticAt = now
-                LogUtil.info("系统媒体: 原生封面字段存在，但并非可识别的 HTTPS 图片地址" +
-                    " reason=$reason")
-                LogUtil.incr("systemMediaArtworkUrlUnsupported")
-            }
-            return
-        }
-        val now = SystemClock.uptimeMillis()
-        if (url == artworkFailedUrl && now - artworkFailedAt in 0L..15_000L) return
-        if (url == artworkRequestUrl && (coverArt != null ||
-            now - artworkRequestedAt < 90_000L)) return
-        artworkRequestUrl = url
-        artworkRequestedAt = now
-        val generation = artworkGeneration
-        val ownerEngine = videoEngine.get()
-        LogUtil.info("系统媒体: 已发现原生系列海报，准备异步读取 reason=$reason")
-        LogUtil.incr("systemMediaArtworkRequested")
-        artworkSubscription?.cancel()
-        artworkSubscription = MediaArtworkLoader.load(ctx, url) { bitmap, source ->
-            if (!enabled || generation != artworkGeneration ||
-                ownerEngine !== videoEngine.get() ||
-                artworkRequestUrl != url) return@load
-            if (bitmap == null || bitmap.isRecycled) {
-                artworkFailedUrl = url
-                artworkFailedAt = SystemClock.uptimeMillis()
-                artworkRequestUrl = null
-                LogUtil.warn("系统媒体: 封面加载失败 source=$source retryAfterMs=15000")
-                LogUtil.incr("systemMediaArtworkUnavailable")
-            } else {
-                artworkFailedUrl = null
-                artworkFailedAt = 0L
-                coverArt = bitmap
-                updateSessionMetadata()
-                updateMediaNotification(knownPlaying)
-                LogUtil.info("系统媒体: 媒体封面已写入 MediaSession source=$source" +
-                    " size=" + bitmap.width + "x" + bitmap.height)
-                LogUtil.incr("systemMediaArtworkApplied")
-            }
-        }
-    }
-
     private fun updateSessionMetadata(force: Boolean = false) {
         if(deferPresentation())return
         val media=session ?: return
@@ -510,19 +444,14 @@ internal object SystemMediaBridge {
             // change must invalidate the old title, poster and late callback.
             seriesTitle = null
             episodeTitle = null
-            coverArt = null
-            currentArtworkUrl = null
-            invalidateArtworkRequest()
-            artworkRequestUrl = null
-            artworkRequestedAt = 0L
+            artwork.transition(false)
             lastMetadataArt = null
             lastMetadataSignature = null
         }
         if (resolvedSeriesId != null) currentSeriesIdentity = resolvedSeriesId
         if (activity != null) currentMetadataPage =
             if (isFullSeries) "series" else "feed"
-        if (artworkUrl != null) currentArtworkUrl = artworkUrl
-        requestNativeArtwork(currentArtworkUrl, "unified:$reason")
+        artwork.update(artworkUrl,"unified:$reason")
         var changed = identityChanged || businessChanged || transition
         if (title != null && title != seriesTitle) {
             seriesTitle = title
@@ -582,13 +511,9 @@ internal object SystemMediaBridge {
             episodeTitle = null
             if (!sameSeries) {
                 seriesTitle = null
-                coverArt = null
-                currentArtworkUrl = null
                 currentSeriesIdentity = null
             }
-            invalidateArtworkRequest()
-            artworkRequestUrl = null
-            artworkRequestedAt = 0L
+            artwork.transition(sameSeries)
             durationMs = -1L
             positionMs = -1L
             bufferedMs = -1L
@@ -716,14 +641,10 @@ internal object SystemMediaBridge {
                 actualPlaybackSpeed = 1f
                 if (!sameSeries) {
                     seriesTitle = null
-                    coverArt = null
-                    currentArtworkUrl = null
-                    currentSeriesIdentity = null
+                     currentSeriesIdentity = null
                 }
                 episodeTitle = null
-                invalidateArtworkRequest()
-                artworkRequestUrl = null
-                artworkRequestedAt = 0L
+                artwork.transition(sameSeries)
                 handler.removeCallbacks(delayedMetadataSync)
                 metadataSyncGeneration++
                 lastMetadataSignature = null
@@ -1465,11 +1386,7 @@ internal object SystemMediaBridge {
         episodeTitle = null
         currentSeriesIdentity = null
         currentMetadataPage = null
-        coverArt = null
-        currentArtworkUrl = null
-        invalidateArtworkRequest()
-        artworkRequestUrl = null
-        artworkRequestedAt = 0L
+        artwork.clear()
         lastMetadataSignature = null
         lastMetadataArt = null
         lastLifecyclePauseAt = 0L
@@ -1494,8 +1411,6 @@ internal object SystemMediaBridge {
         videoEngine.clear()
         foregroundActivity.clear()
         HomeFeedMediaInfo.clearSnapshot()
-        artworkFailedUrl = null
-        artworkFailedAt = 0L
         originalBackgroundFlag = null
         originalBackgroundHost.clear()
     }
