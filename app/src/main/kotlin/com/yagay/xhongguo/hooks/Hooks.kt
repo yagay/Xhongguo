@@ -304,7 +304,9 @@ object Hooks {
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
-        PlayerControlCleaner.configure(com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) }.filterNot { it.item == com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet())
+        val playerControlSelection=com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) }.filterNot { it.item == com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet()
+        SameProductHotspots.configure(gMasterOn,playerControlSelection)
+        PlayerControlCleaner.configure(playerControlSelection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
         DanmakuMenuCleaner.configure(prefs,gMasterOn)
         VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
@@ -4300,6 +4302,7 @@ object Hooks {
         InAppPlaybackContinuity.installNativeEntry(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         InAppPlaybackContinuity.install(module, classLoader, pkg, detected.first, bindingAudit) { gCurrentActivity }
         NativeVideoHostBridge.install(module,classLoader,pkg,detected.first,bindingAudit)
+        SameProductHotspots.install(module,classLoader,pkg,detected.first,bindingAudit)
         PageMiniPresentation.install(classLoader,pkg,detected.first)
         NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)

@@ -40,6 +40,7 @@ internal object PlayerControlPolicy {
         EXPAND("展开按钮", "视频信息", true, true),
         DANMAKU("发弹幕按钮", "播放控件", true, true),
         PAUSE_ICON("暂停播放图标", "播放控件", true, true),
+        SAME_PRODUCT_HOTSPOTS("搜同款热点", "播放控件", true, true),
         ALBUM_ENTRY("底部合集入口", "播放控件", true, true),
         ALBUM_ICON("合集图标", "播放控件", true, true),
         ALBUM_NAME("合集名称", "播放控件", true, true),
@@ -93,6 +94,7 @@ internal object PlayerControlPolicy {
         Item.SERIES_SELECTOR -> "仅隐藏全集底部选集入口，保留进度条及其他入口"
         Item.SERIES_SELECTOR_ARROW -> "仅隐藏独立且有明确语义的选集箭头，合并渲染时保留"
         Item.CLEAR_SCREEN_ENTRY -> "仅匹配明确标记为清屏的原生按钮，待真机确认"
+        Item.SAME_PRODUCT_HOTSPOTS -> "清理暂停播放时的搜同款圆点、搜索标签及点击区域；不受暂停恢复控件设置影响"
         Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
         Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "仅隐藏独立原生数字控件；Compose 合并渲染时不强拆"
         Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "原生信息区匹配文字或模型；合集当前集数与介绍合并时支持安全拆分"
