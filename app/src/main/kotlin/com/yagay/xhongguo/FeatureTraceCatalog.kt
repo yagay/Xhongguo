@@ -8,7 +8,7 @@ internal object FeatureTraceCatalog {
         key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER->"player.control.v2"
         key in VideoMenuPolicy.keys || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
         key in DanmakuMenuPolicy.keys->"menu.danmaku.popup.v2"
-        key.startsWith("timeline_")->"player.timeline.native.v2"
+        key.startsWith("timeline_")->"player.timeline.text.v3"
         key=="series_current_episode_label"->"player.episode.identity.v2"
         key in MineMenuPolicy.drawer.keys || key=="hide_mine_drawer"->"mine.sidebar.enum.v1"
         key in MineMenuPolicy.shortcuts.keys || key=="hide_mine_shortcuts"->"mine.shortcut.model.v1"
@@ -57,7 +57,7 @@ internal object FeatureTraceCatalog {
         route=="video-menu-cleaner" || route=="video-menu-model"->VideoMenuPolicy.keys+VideoMenuPolicy.MASTER
         route.startsWith("video-menu-settings")->setOf("video_longpress_settings")
         route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
-        route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
+        route.startsWith("timeline.") || route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
         route=="series-episode-label"->setOf("series_current_episode_label")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf("double_tap_comment")
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
@@ -91,7 +91,7 @@ internal object FeatureTraceCatalog {
         "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","native view type / ancestor / semantic role")
         "menu.more.model.v2"->listOf("MorePanelScreenKt","MoreItemKey","five List fields + metadata","13/14 constructor roles")
         "menu.danmaku.popup.v2"->listOf("DanmakuActionId","ActionPanelBiz","show skipped, pause slot held by others","showHover, id=","shared state constructor")
-        "player.timeline.native.v2"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position")
+        "player.timeline.text.v3"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position","getProgressOrigin/getProgressLength","ViewOverlay Drawable","horizontal free-interval placement")
         "player.episode.identity.v2"->listOf("SaasVideoData","SaaSUgcPostData","AlbumDetailModel","vid","vidIndex","active engine identity","native selector label")
         "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction")
         "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","VideoGestureDetectLayout","CenterAnimationResConfigsWrap")

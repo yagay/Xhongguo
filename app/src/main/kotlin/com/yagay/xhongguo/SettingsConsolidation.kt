@@ -7,7 +7,7 @@ internal object SettingsConsolidation {
     val timer = VideoMenuPolicy.key("SCHEDULED_STOP")
     val timerAlias = VideoMenuPolicy.key("SCHEDULED_STOP_OPTION")
     val legacy = setOf("control_hide","player_bar","progress_off")
-    val retired = setOf("ad_block","auto_hide_unsupported","show_unsupported","show_experimental")
+    val retired = setOf("ad_block","auto_hide_unsupported","show_unsupported","show_experimental") + TimelinePreferences.retired
     val pairs = PlayerControlPolicy.Scope.entries.flatMap { scope ->
         listOf(PlayerControlPolicy.Item.COLLECT to PlayerControlPolicy.Item.COLLECT_COUNT,
             PlayerControlPolicy.Item.COMMENT to PlayerControlPolicy.Item.COMMENT_COUNT,
