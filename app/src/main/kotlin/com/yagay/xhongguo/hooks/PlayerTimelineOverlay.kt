@@ -13,4 +13,5 @@ internal object PlayerTimelineOverlay {
     fun onPlaybackEvent(a:Activity?)=TimelineController.onPlaybackEvent(a)
     fun onUiScan(a:Activity?)=TimelineController.onUiScan(a)
     fun observeTouch(a:Activity?,event:MotionEvent?)=TimelineController.observeTouch(a,event)
+    fun onViewAdded(v:android.view.View)=TimelineController.onViewAdded(v)
 }

@@ -19,10 +19,15 @@ internal object NativeTimelineContract {
     private var type:Class<*>?=null
     private var length:Method?=null
     private var installed=false
+    private val observed=mutableSetOf<String>()
+    private fun evidence(route:String,v:View) {
+        val key=route+":"+v.javaClass.name
+        if(observed.add(key))FeatureTrace.feature("timeline_enabled",Stage.TRIGGERED,v.javaClass.name,route)
+    }
     private val eligible=java.util.WeakHashMap<Class<*>,Boolean>()
     fun supports(v:View):Boolean {
         val base=type ?: return false
-        if(!installed || !base.isInstance(v))return false
+        if(length==null || !base.isInstance(v))return false
         return eligible.getOrPut(v.javaClass) {
             // Verified subclass inherits draw and measure; unknown overrides
             // may change geometry or draw after the base callback.
@@ -69,12 +74,11 @@ internal object NativeTimelineContract {
                         val result=chain.proceed()
                         if(Looper.myLooper()==Looper.getMainLooper()) {
                             val v=chain.thisObject as? View
-                            if(v!=null)TimelineController.onMeasured(v)
+                            if(v!=null) { evidence("timeline.measure",v);TimelineController.onMeasured(v) }
                         }
                         result
                     })
             }
-            if(!measured)return
             installed=audit.attempt("timeline.contract",draw.toGenericString()) {
                 module.hook(draw).setId("xh_timeline_v4_draw")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -85,13 +89,13 @@ internal object NativeTimelineContract {
                         if(Looper.myLooper()==Looper.getMainLooper()) {
                             val v=chain.thisObject as? View
                             val canvas=chain.getArg(0) as? Canvas
-                            if(v!=null && canvas!=null)TimelineController.onDraw(v,canvas)
+                            if(v!=null && canvas!=null) { evidence("timeline.native-draw",v);TimelineController.onNativeDraw(v) }
                         }
                         result
                     })
             }
-            FeatureTrace.feature("timeline_enabled",if(installed)Stage.MATCHED else Stage.MISSING,
-                "SDK draw/measure/touch signatures; measured length required","timeline.contract")
+            FeatureTrace.feature("timeline_enabled",if(installed && measured)Stage.MATCHED else Stage.OBSERVED,
+                "SDK signatures validated; native callbacks are observations, not rendering dependencies","timeline.contract")
         }catch(e:Exception) {
             FeatureTrace.feature("timeline_enabled",Stage.MISSING,e.javaClass.name,"timeline.contract")
         }catch(e:LinkageError) {

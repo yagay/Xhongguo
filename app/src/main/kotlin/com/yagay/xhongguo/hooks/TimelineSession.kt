@@ -14,6 +14,7 @@ internal class TimelineSession(val view:View,val engine:Any,
     var geometry:Geometry?=null
     var plan:TimelineLayoutEngine.Plan?=null
     var text=""
+    var drawable:android.graphics.drawable.Drawable?=null
     var requestedAt=0L
     var effectRecorded=false
     var fallbackOnly=false

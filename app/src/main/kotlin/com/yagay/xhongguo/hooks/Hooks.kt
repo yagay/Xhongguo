@@ -5896,7 +5896,7 @@ object Hooks {
 
                 val result = chain.proceed()
                 try {
-                    if (v != null) { installSeriesToolbarGuardsInTree(v); requestMineWindowScan() }
+                    if (v != null) { PlayerTimelineOverlay.onViewAdded(v); installSeriesToolbarGuardsInTree(v); requestMineWindowScan() }
                     if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham result
                     LogUtil.incr("addView")
                     if (v != null) {

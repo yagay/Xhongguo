@@ -91,7 +91,7 @@ internal object FeatureTraceCatalog {
         "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","native view type / ancestor / semantic role")
         "menu.more.model.v2"->listOf("MorePanelScreenKt","MoreItemKey","five List fields + metadata","13/14 constructor roles")
         "menu.danmaku.popup.v2"->listOf("DanmakuActionId","ActionPanelBiz","show skipped, pause slot held by others","showHover, id=","shared state constructor")
-        "player.timeline.native.v4"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position","getProgressLength","onMeasure(int,int)","onDraw(Canvas)","native touch/padding contract","local track reservation")
+        "player.timeline.native.v4"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position","getProgressLength","onMeasure(int,int)","onDraw(Canvas)","native touch/padding contract","local track reservation","native ViewOverlay drawable","bounded lifecycle discovery")
         "player.episode.identity.v2"->listOf("SaasVideoData","SaaSUgcPostData","AlbumDetailModel","vid","vidIndex","active engine identity","native selector label")
         "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction")
         "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","VideoGestureDetectLayout","CenterAnimationResConfigsWrap")
