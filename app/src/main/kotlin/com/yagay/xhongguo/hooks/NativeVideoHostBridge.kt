@@ -76,12 +76,12 @@ internal object NativeVideoHostBridge {
                 t.getDeclaredMethod(n,*args).apply { require(returnType==type); isAccessible=true }
             val core=ReferenceHostContract.resolve(loader)
             val holder=core.holder;val b=Boolean::class.javaPrimitiveType!!
-            val i=Int::class.javaPrimitiveType!!;val helper=load("q65.v");val config=load("m65.q")
+            val i=Int::class.javaPrimitiveType!!;val helper=load(NativeFamilyContract.reference.render.helper);val config=load(NativeFamilyContract.reference.render.config)
             val c=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
                 NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core),method(holder,"getView",View::class.java),
                 method(holder,"isSurfaceAvailable",b),method(holder,"a",Void.TYPE,i),
-                field(load("q65.p"),"a",helper),field(load("q65.s"),"a",helper),
-                field(load("q65.u"),"j",i),field(load("q65.x"),"j",config),
+                field(load(NativeFamilyContract.reference.render.surface),"a",helper),field(load(NativeFamilyContract.reference.render.texture),"a",helper),
+                field(load(NativeFamilyContract.reference.render.oldMode),"j",i),field(load(NativeFamilyContract.reference.render.newMode),"j",config),
                 field(config,"a",i),field(load("q65.h"),"m",i),
                 field(config,"b",java.lang.Integer::class.java),field(config,"c",Float::class.javaPrimitiveType!!),
                 config.getDeclaredConstructor(i,java.lang.Integer::class.java,Float::class.javaPrimitiveType!!).apply { isAccessible=true },
@@ -108,8 +108,8 @@ internal object NativeVideoHostBridge {
                 // APK m65.i.b is the exact q65.s renderer. Observe the native
                 // listener; do not replace it or consume SurfaceTexture.
                 runCatching {
-                    val listener=load("m65.i")
-                    val render=field(listener,"b",load("q65.s"))
+                    val listener=load(NativeFamilyContract.reference.render.listener)
+                    val render=field(listener,"b",load(NativeFamilyContract.reference.render.texture))
                     val updated=method(listener,"onSurfaceTextureUpdated",Void.TYPE,android.graphics.SurfaceTexture::class.java)
                     frameHook=audit.attempt("native-mini-frame-observe",updated.toGenericString()) {
                         module.hook(updated).setId("native-mini-frame-observe")
@@ -130,7 +130,7 @@ internal object NativeVideoHostBridge {
     private fun installModern(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         runCatching {
             val d=NativeHostContractResolver.resolve(loader) ?: error("dynamic host")
-            require(d.wrapper.name=="sc5.y")
+            require(d.wrapper.name==NativeFamilyContract.modern.host.wrapper)
             val holder=d.holder.type
             val engine=d.engineRead()
             val host=d.hostRead()
@@ -140,9 +140,9 @@ internal object NativeVideoHostBridge {
             fun field(owner:Class<*>,name:String,type:Class<*>)=owner.getDeclaredField(name).apply {
                 require(this.type==type);isAccessible=true
             }
-            val q=load("xc5.q");val t=load("xc5.t");val helper=load("xc5.w")
+            val q=load(NativeFamilyContract.modern.render.surface);val t=load(NativeFamilyContract.modern.render.texture);val helper=load(NativeFamilyContract.modern.render.helper)
             require(android.view.SurfaceView::class.java.isAssignableFrom(q) && TextureView::class.java.isAssignableFrom(t))
-            val oldHelper=load("xc5.v");val newHelper=load("xc5.y");val cfg=load("tc5.q")
+            val oldHelper=load(NativeFamilyContract.modern.render.oldMode);val newHelper=load(NativeFamilyContract.modern.render.newMode);val cfg=load(NativeFamilyContract.modern.render.config)
             val i=Integer.TYPE;val f=java.lang.Float.TYPE
             val modeSetter=holder.getMethod("a",i).apply { require(returnType==Void.TYPE) }
             val c=Contract(engine,host,d.bind,d.holder,d.nativeView,holder.getMethod("isSurfaceAvailable"),
@@ -194,7 +194,7 @@ internal object NativeVideoHostBridge {
                     }
                 }
                 runCatching {
-                    val listener=load("tc5.i")
+                    val listener=load(NativeFamilyContract.modern.render.listener)
                     val render=field(listener,"b",t)
                     val updated=listener.getDeclaredMethod("onSurfaceTextureUpdated",android.graphics.SurfaceTexture::class.java)
                     frameHook=audit.attempt("modern-mini-frame-observe",updated.toGenericString()) {

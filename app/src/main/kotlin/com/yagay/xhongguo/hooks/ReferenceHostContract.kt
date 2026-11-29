@@ -12,9 +12,9 @@ internal object ReferenceHostContract {
     data class Core(val wrapper:Class<*>,val holder:Class<*>,val engine:Method,val host:Method,val bind:Method)
     private val cached=java.util.WeakHashMap<Class<*>,java.lang.ref.WeakReference<Core>>()
     @Synchronized fun resolve(loader:ClassLoader,interfaceOwner:Boolean=false):Core {
-        val wrapper=Class.forName(if(interfaceOwner)"l65.f" else "l65.x",false,loader)
+        val wrapper=Class.forName(if(interfaceOwner)NativeFamilyContract.reference.host.iface else NativeFamilyContract.reference.host.wrapper,false,loader)
         cached[wrapper]?.get()?.let { return it }
-        val holder=Class.forName("q65.a",false,loader)
+        val holder=Class.forName(NativeFamilyContract.reference.host.holder,false,loader)
         val engineType=Class.forName(NativeHookContract.ENGINE,false,loader)
         val bool=Boolean::class.javaPrimitiveType!!
         fun verified(name:String,result:Class<*>,vararg args:Class<*>):Method {
@@ -26,7 +26,7 @@ internal object ReferenceHostContract {
             return (matches.singleOrNull { it.name==name } ?: matches.single()).apply { isAccessible=true }
         }
         val core=Core(wrapper,holder,verified("I",engineType),verified("D",FrameLayout::class.java),
-            verified("z",Void.TYPE,FrameLayout::class.java,holder,bool,bool,bool,java.lang.Integer::class.java))
+            verified(NativeFamilyContract.reference.host.bind,Void.TYPE,FrameLayout::class.java,holder,bool,bool,bool,java.lang.Integer::class.java))
         cached[wrapper]=java.lang.ref.WeakReference(core)
         return core
     }

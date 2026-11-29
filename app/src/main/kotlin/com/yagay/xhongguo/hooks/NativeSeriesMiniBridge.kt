@@ -185,7 +185,7 @@ internal object NativeSeriesMiniBridge {
     private fun episodeMethod(c:Contract,direction:Int):Method? {
         val name=when {
             direction==1 -> "playNext"
-            direction==-1 && c.managerField.type.name=="uc5.e" -> "A0"
+            direction==-1 && c.managerField.type.name==NativeFamilyContract.modern.series.manager -> NativeFamilyContract.modern.series.previous
             else -> return null
         }
         return runCatching { c.managerField.type.getDeclaredMethod(name).apply {
@@ -301,7 +301,7 @@ internal object NativeSeriesMiniBridge {
             val readHost=NativeHostContractResolver.hostRead(loader,reference?.host)
             // The renderer and audio exit mutations still require their
             // audited business transaction; the identity readers do not.
-            val managerType=load(if(modern)"uc5.e" else "n65.b")
+            val managerType=load(requireNotNull(NativeFamilyContract.resolve(loader)).series.manager)
             val video = load(NativeHookContract.VIDEO)
             fun uniqueStatic(type:Class<*>):Field=managerType.declaredFields.single {
                 it.type==type && java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isSynthetic
@@ -310,22 +310,22 @@ internal object NativeSeriesMiniBridge {
             // Never evaluate a static value during onPackageReady.
             val c = Contract(managerField,uniqueStatic(wrapper),uniqueStatic(video),
                 readEngine,readHost,bind,
-                method(wrapper,if(modern)"setRadioMode" else "I1",void,bool),method(wrapper,if(modern)"Z" else "W",void,bool),
+                method(wrapper,requireNotNull(NativeFamilyContract.resolve(loader)).series.radio,void,bool),method(wrapper,requireNotNull(NativeFamilyContract.resolve(loader)).series.noSurface,void,bool),
                 method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
-                method(fragment,if(modern)"Bi" else "Ah",seriesAdapter),access.getHandler,access.activeWrapper,
+                method(fragment,requireNotNull(NativeFamilyContract.resolve(loader)).series.adapter,seriesAdapter),access.getHandler,access.activeWrapper,
                 field(video,"vid",String::class.java),field(video,"seriesId",String::class.java),
-                field(video,"episodesId",String::class.java),field(managerType,if(modern)"n" else "j",List::class.java))
+                field(video,"episodesId",String::class.java),field(managerType,requireNotNull(NativeFamilyContract.resolve(loader)).series.queue,List::class.java))
             require(listOf(c.wrapper,c.model,c.queue).all { java.lang.reflect.Modifier.isStatic(it.modifiers) })
             val finish = method(series,"finish",void)
             // vh() reads launch context Bundle directly before finish, and otherwise
             // pauses via T0(). Scope the official share/audio flags to this call.
-            val exitPrepare = method(fragment,if(modern)"zi" else "vh",void)
-            val fragmentContext = field(load("com.dragon.read.component.shortvideo.impl.AbsSeriesFragment"),"b",load(if(modern)"sf5.r" else "i95.n"))
-            val launchContext = method(load(if(modern)"sf5.b" else "i95.b"),"e",load(if(modern)"qv4.x" else "nq4.t"))
-            val launchBundle = field(load(if(modern)"of5.a" else "g95.a"),"d",Bundle::class.java)
-            val extras = method(series,if(modern)"e4" else "S3",Bundle::class.java)
-            val ph = method(fragment,if(modern)"ti" else "ph",if(modern)bool else void)
-            val eh = method(fragment,if(modern)"Ji" else "Eh",bool)
+            val exitPrepare = method(fragment,requireNotNull(NativeFamilyContract.resolve(loader)).series.prepare,void)
+            val fragmentContext = field(load("com.dragon.read.component.shortvideo.impl.AbsSeriesFragment"),"b",load(requireNotNull(NativeFamilyContract.resolve(loader)).series.context))
+            val launchContext = method(load(requireNotNull(NativeFamilyContract.resolve(loader)).series.contextOwner),"e",load(requireNotNull(NativeFamilyContract.resolve(loader)).series.contextResult))
+            val launchBundle = field(load(requireNotNull(NativeFamilyContract.resolve(loader)).series.bundleOwner),"d",Bundle::class.java)
+            val extras = method(series,requireNotNull(NativeFamilyContract.resolve(loader)).series.extras,Bundle::class.java)
+            val ph = method(fragment,requireNotNull(NativeFamilyContract.resolve(loader)).series.exit,if(modern)bool else void)
+            val eh = method(fragment,requireNotNull(NativeFamilyContract.resolve(loader)).series.canExit,bool)
             // The newer video Surface transaction is not yet validated; audio
             // modes must not depend on it or silently substitute a video window.
             fun modeEligible()=InAppPlaybackContinuity.enabled

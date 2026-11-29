@@ -102,10 +102,10 @@ internal object InAppPlaybackContinuity {
                 if(modern)null else ReferenceHostContract.resolve(loader,true).engine)
             val bool = Boolean::class.javaPrimitiveType!!
             val int = Int::class.javaPrimitiveType!!
-            val entry = method(feed,if(modern)"I2" else "J2",Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
+            val entry = method(feed,requireNotNull(NativeFamilyContract.resolve(loader)).entry.open,Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
                 bool,java.lang.Integer::class.java,java.lang.Boolean::class.java,java.lang.Boolean::class.java)
-            val pause = method(adapter,if(modern)"n" else "q",Void.TYPE)
-            val cache = method(adapter,if(modern)"a3" else "Z2",Void.TYPE,int,String::class.java,String::class.java,bool,bool)
+            val pause = method(adapter,requireNotNull(NativeFamilyContract.resolve(loader)).entry.pause,Void.TYPE)
+            val cache = method(adapter,requireNotNull(NativeFamilyContract.resolve(loader)).entry.cache,Void.TYPE,int,String::class.java,String::class.java,bool,bool)
             val restore = method(adapter,"Y4",bool,bool)
             fun actual(obj: Any?): Any? = runCatching {
                 if (obj == null || !adapter.isInstance(obj)) null
@@ -548,7 +548,7 @@ internal object InAppPlaybackContinuity {
             it.className==NativeHookContract.FRAGMENT && it.methodName=="a1"
         }
         val outer=stack.indexOfFirst {
-            it.className=="yy4.c1" && it.methodName=="onPageScrollStateChanged"
+            it.className==NativeFamilyContract.modern.page.outer && it.methodName=="onPageScrollStateChanged"
         }
         return fragment>=0 && outer>fragment && stack.drop(outer+1).any {
             it.className=="androidx.viewpager.widget.ViewPager" &&
@@ -566,7 +566,7 @@ internal object InAppPlaybackContinuity {
             return true
         }
         return invisibleDepth > 0 || stack.any {
-            it.className == "nt4.b1" && it.methodName == "onPageScrollStateChanged" ||
+            it.className == NativeFamilyContract.reference.page.outer && it.methodName == "onPageScrollStateChanged" ||
                 it.className == "sw3.f" && it.methodName == "onDrawerOpened"
         } || stack.any {
             (it.className.startsWith("com.dragon.read.") || it.className.startsWith("androidx.") ||
@@ -727,7 +727,7 @@ internal object InAppPlaybackContinuity {
         // The 74767 APK directly writes wrapper.U and holder.i in Z(boolean);
         // F() is a field read, unlike the lazy getTTVideoEngine(). Only lease
         // this flag after validating the known implementation and signatures.
-        val surfaceContract=if(NativeRuntimeProfile.modern(loader) && c.wrapper.name=="sc5.y") runCatching {
+        val surfaceContract=if(NativeRuntimeProfile.modern(loader) && c.wrapper.name==NativeFamilyContract.modern.host.wrapper) runCatching {
             val bool=Boolean::class.javaPrimitiveType!!
             val read=c.engineRead()
             val set=c.wrapper.getDeclaredMethod("Z",bool).apply { require(returnType==Void.TYPE);isAccessible=true }
@@ -817,7 +817,7 @@ internal object InAppPlaybackContinuity {
         // The actual outer pager selected callback updates the page key and
         // is independent of the inner episode pager/fragment visibility.
         runCatching {
-            val pager=Class.forName("yy4.c1",false,loader)
+            val pager=Class.forName(NativeFamilyContract.modern.page.outer,false,loader)
             val controller=requireNotNull(NativeSeriesPageContract.resolve(loader)).presenter.type
             val parent=ContractResolver.typedField(pager,controller) ?: error("outer pager owner")
             val method=pager.getDeclaredMethod("onPageSelected",Integer.TYPE).apply { require(returnType==Void.TYPE) }
@@ -1028,7 +1028,7 @@ internal object InAppPlaybackContinuity {
                     val a = NativeMetadataAccess.call(obj,"getActivity") as? Activity
                     val engine = currentEngine(a)
                     val fromDetailPager = Thread.currentThread().stackTrace.any {
-                        it.className == "nt4.b1" && it.methodName == "onPageScrollStateChanged"
+                        it.className == NativeFamilyContract.reference.page.outer && it.methodName == "onPageScrollStateChanged"
                     }
                     val eligible = contract != null && enabled && onMain() && obj != null &&
                         a != null && engine != null && NativePlaybackSession.playing(engine) &&
@@ -1054,7 +1054,7 @@ internal object InAppPlaybackContinuity {
                 // Its selected callback writes presenter.j; restore before the
                 // native series view resumes so it never resumes into mini host.
                 try {
-                    val outer = load("nt4.b1")
+                    val outer = load(NativeFamilyContract.reference.page.outer)
                     val pages=requireNotNull(NativeSeriesPageContract.resolve(loader))
                     val presenter=pages.presenter.type
                     val context=load("g95.a")

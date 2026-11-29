@@ -21,11 +21,11 @@ internal object NativeRuntimeProfile {
         fun load(n:String)=Class.forName(n,false,loader)
         val modern=runCatching {
             val d=NativeHostContractResolver.resolve(loader) ?: return@runCatching false
-            val iface=load("sc5.f")
+            val iface=load(NativeFamilyContract.modern.host.iface)
             val handler=load(HANDLER)
-            d.wrapper.name=="sc5.y" && iface.isAssignableFrom(d.wrapper) &&
+            d.wrapper.name==NativeFamilyContract.modern.host.wrapper && iface.isAssignableFrom(d.wrapper) &&
                 handler.getDeclaredField("f").let { it.type==iface && !Modifier.isStatic(it.modifiers) } &&
-                d.wrapperInterface==iface && d.bind.name=="e" &&
+                d.wrapperInterface==iface && d.bind.name==NativeFamilyContract.modern.host.bind &&
                 d.host.type==FrameLayout::class.java
         }.getOrDefault(false)
         val reference=runCatching {
@@ -33,7 +33,7 @@ internal object NativeRuntimeProfile {
             val iface=ReferenceHostContract.resolve(loader,true)
             val handler=load(HANDLER)
             iface.wrapper.isAssignableFrom(core.wrapper) && core.holder==iface.holder &&
-                core.bind.name=="z" && core.engine.name=="I" && core.host.name=="D" &&
+                core.bind.name==NativeFamilyContract.reference.host.bind && core.engine.name=="I" && core.host.name=="D" &&
                 handler.getDeclaredField("f").let { it.type==iface.wrapper && !Modifier.isStatic(it.modifiers) } &&
                 ReferenceHostContract.holderField(core).type==core.holder
         }.getOrDefault(false)

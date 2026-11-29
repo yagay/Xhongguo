@@ -250,7 +250,7 @@ internal object NativeSwipePerformanceController {
                 result
             })
             var renderBound=0
-            for((i,name) in listOf("xc5.v","xc5.y").withIndex()) {
+            for((i,name) in listOf(NativeFamilyContract.modern.render.oldMode,NativeFamilyContract.modern.render.newMode).withIndex()) {
                 val method=load(name).getDeclaredMethod("setVideoSize",Int::class.javaPrimitiveType,Int::class.javaPrimitiveType)
                     .apply { require(returnType==Boolean::class.javaPrimitiveType) }
                 if(hook("xh_swipe_render_size_"+i,method,Hooker { chain->
