@@ -6,6 +6,7 @@ internal object PlayerControlPolicy {
     enum class Scope(val prefix: String, val title: String) { HOME("home", "首页刷剧"), SERIES("series", "全集播放") }
     enum class Item(val label: String, val group: String, val home: Boolean, val series: Boolean) {
         MENU("左上角菜单", "顶部控件", true, false),
+        ALBUM_TAB("合集", "顶部控件", true, false),
         FOLLOW_TAB("关注", "顶部控件", true, false),
         COMIC_TAB("漫剧", "顶部控件", true, false),
         REAL_TAB("真人剧", "顶部控件", true, false),
@@ -22,7 +23,12 @@ internal object PlayerControlPolicy {
         LIKE("点赞按钮及其数字", "右侧控件", true, true),
         LIKE_COUNT("点赞数量", "右侧控件", true, true),
         SHARE("分享按钮", "右侧控件", true, true),
+        SHARE_LABEL("分享文字", "右侧控件", true, true),
+        AUTHOR_CARD("作者头像及关注入口", "右侧控件", true, true),
+        AUTHOR_AVATAR("作者头像", "右侧控件", true, true),
+        AUTHOR_FOLLOW("作者关注按钮", "右侧控件", true, true),
         PREMIERE("红果首发标识", "视频信息", true, true),
+        AUTHOR_NAME("作者名称", "视频信息", true, true),
         TITLE("短剧标题", "视频信息", true, true),
         TAGS("分类标签", "视频信息", true, true),
         ACTORS("演员信息", "视频信息", true, true),
@@ -34,6 +40,11 @@ internal object PlayerControlPolicy {
         EXPAND("展开按钮", "视频信息", true, true),
         DANMAKU("发弹幕按钮", "播放控件", true, true),
         PAUSE_ICON("暂停播放图标", "播放控件", true, true),
+        ALBUM_ENTRY("底部合集入口", "播放控件", true, true),
+        ALBUM_ICON("合集图标", "播放控件", true, true),
+        ALBUM_NAME("合集名称", "播放控件", true, true),
+        ALBUM_COUNT("合集更新集数", "播放控件", true, true),
+        ALBUM_ARROW("合集箭头", "播放控件", true, true),
         FULL_SERIES("全集入口", "播放控件", true, false),
         WATCH_FULLSCREEN("全屏观看按钮", "播放控件", true, true),
         SERIES_SELECTOR("底部选集入口", "播放控件", false, true),
@@ -62,6 +73,13 @@ internal object PlayerControlPolicy {
         Item.SERIES_EPISODE -> "仅隐藏标题栏集数，不影响实际集数和选集"
         Item.SERIES_MORE -> "仅隐藏三点菜单入口，保留长按菜单与其设置"
         Item.SPEED_ENTRY -> "仅隐藏顶部原生倍速入口，不改变播放倍速或长按菜单"
+        Item.AUTHOR_CARD -> "隐藏右侧原生作者头像组合入口（包括组合内关注按钮）"
+        Item.AUTHOR_AVATAR, Item.AUTHOR_FOLLOW -> "独立原生子控件可单独隐藏；Compose 合并绘制时保留，使用整组入口清理"
+        Item.AUTHOR_NAME -> "仅隐藏原生作者信息，不影响剧名或作者账号"
+        Item.ALBUM_ENTRY -> "仅隐藏合集入口，保留同层进度条及其他控件"
+        Item.ALBUM_NAME, Item.ALBUM_COUNT -> "支持独立文字及可确认的合集组合文本，保留其他内容"
+        Item.ALBUM_ICON, Item.ALBUM_ARROW -> "仅隐藏可独立识别的合集图标或箭头；合并绘制时保留"
+        Item.SHARE_LABEL -> "仅隐藏分享文字，不影响分享按钮"
         Item.HOT_COMMENT -> "仅隐藏热评容器，不影响评论列表或弹幕"
         Item.AI_DECLARATION -> "仅隐藏本机播放页的 AI 生成声明文字；不修改作品标记、其他作者声明或发布数据"
         Item.HOT_COMMENT_EXPAND -> "仅匹配热评内独立展开文字，合并渲染时保留"
@@ -71,7 +89,7 @@ internal object PlayerControlPolicy {
         Item.CLEAR_SCREEN_ENTRY -> "仅匹配明确标记为清屏的原生按钮，待真机确认"
         Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
         Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "仅隐藏独立原生数字控件；Compose 合并渲染时不强拆"
-        Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "仅在原生信息区匹配明确文字或模型字段；同一文本合并时保留"
+        Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "原生信息区匹配文字或模型；合集当前集数与介绍合并时支持安全拆分"
         Item.TOP_MASK, Item.BOTTOM_MASK, Item.PAUSE_ICON, Item.RED_DOT -> "仅识别明确的原生标识；当前客户端效果待验证"
         Item.COLLECT, Item.COMMENT, Item.LIKE -> "隐藏对应交互入口；不改变收藏、评论或点赞状态"
         else -> "原生控件或明确语义匹配；未识别时保留"

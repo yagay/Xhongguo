@@ -18,6 +18,12 @@ import java.util.WeakHashMap
  * Resource names in 7.4.2.32 are mostly obfuscated, so unproven candidates fail open.
  */
 internal object PlayerControlCleaner {
+    private const val ALBUM_ACTIVITY = "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"
+    private const val PUGC_INFO = "com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcMainInfoView"
+    private const val PUGC_FOLLOW = "com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcFollowButton"
+    private const val AVATAR = "com.dragon.read.compose.AvatarComposeComponent"
+    private const val POST = "com.dragon.read.component.shortvideo.data.ugc.SaaSUgcPostData"
+    private const val USER = "com.dragon.read.component.shortvideo.data.ugc.SaaSPostUserInfo"
     private const val RIGHT = "com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
     private const val HEADER = "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView"
     private const val BOTTOM = "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView"
@@ -41,7 +47,7 @@ internal object PlayerControlCleaner {
     private var mutating = false
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
-    fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active()
+    fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
     private fun type(v: View, name: String) = if(name==RIGHT)NativeRightControls.isRoot(v) else NativeMetadataAccess.extendsType(v.javaClass, name)
     // Exact APK-backed accessors; never target generic image or text siblings.
     private fun titleBarChild(bar: View, getter: String, resultType: String): View? = runCatching {
@@ -50,7 +56,7 @@ internal object PlayerControlCleaner {
         val child = method.invoke(bar) as? View ?: return@runCatching null
         child.takeIf { it !== bar && inside(it, bar) }
     }.getOrNull()
-    private fun ownText(v: View): String = (v as? TextView)?.text?.toString()?.trim().orEmpty()
+    private fun ownText(v: View): String = (v as? TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty()
     private fun desc(v: View): String = v.contentDescription?.toString()?.trim().orEmpty()
     private fun entry(v: View): String = runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("")
     private fun matches(v: View, vararg labels: String): Boolean =
@@ -102,6 +108,7 @@ internal object PlayerControlCleaner {
     fun restore() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         RightControlPacking.restoreAll()
+        PlaybackTextCleanup.restoreAll()
         val previous = saved.entries.map { it.key to it.value }
         saved.clear()
         for ((v, old) in previous) runCatching {
@@ -123,7 +130,8 @@ internal object PlayerControlCleaner {
     private fun uniqueLabel(root: View, labels: Set<String>): View? =
         children(root).filter { ownText(it) in labels || desc(it) in labels }.singleOrNull()
     private fun scopedTabs(nodes: List<View>, labels: Set<String>): View? {
-        val hits = nodes.filter { ownText(it) in labels }
+        val hits = nodes.filter { ownText(it) in labels &&
+            (it.isShown || saved.containsKey(it)) && exactAncestor(it,HEADER)==null && exactAncestor(it,BOTTOM)==null && exactAncestor(it,RIGHT)==null }
         if (hits.map(::ownText).distinct().size < 3) return null
         // Find the smallest ancestor containing the distinct tab labels;
         // refuse a full decor/root match or a container holding playback overlays.
@@ -142,7 +150,7 @@ internal object PlayerControlCleaner {
         val scope=when(NativeBusinessResolver.knownPage(activity?.javaClass)) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
-            else->null
+            else->if(NativeMetadataAccess.extendsType(activity?.javaClass,ALBUM_ACTIVITY))Scope.SERIES else null
         }
         val chosen = selection.filter { it.scope == scope }.map { it.item }.toSet()
         if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
@@ -151,6 +159,11 @@ internal object PlayerControlCleaner {
         val nodes = children(decor)
         val rights = nodes.filter { type(it, RIGHT) }
         val headers = nodes.filter { type(it, HEADER) }
+        val pugc = nodes.filter { type(it,PUGC_INFO) }
+        // AlbumDetailActivity also has non-player detail content; require a
+        // native playback surface before using series settings there.
+        if(NativeMetadataAccess.extendsType(activity.javaClass,ALBUM_ACTIVITY) &&
+            (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { restore();return }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
         val infoPanels = nodes.filter { type(it, INFO_PANEL) }
@@ -158,8 +171,9 @@ internal object PlayerControlCleaner {
         val speedEntries = nodes.filter { type(it, SPEED_ENTRY) }
         if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
-            seriesTitleBars.none { it.isShown }) { restore(); return }
+            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { restore(); return }
         val targets = LinkedHashMap<View, Item>()
+        val textTargets=linkedMapOf<TextView,List<IntRange>>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
         for (bar in seriesTitleBars) {
             // ShortSeriesSingleFragment uses this SDK title bar through gs4.b:
@@ -183,8 +197,37 @@ internal object PlayerControlCleaner {
             val target = if (wrapper != null && wrapper.childCount == 1 && wrapper.getChildAt(0) === speed) wrapper else speed
             add(target, Item.SPEED_ENTRY)
         }
+        // PUGC native author components are used by the info and right-side
+        // presentations. A Compose avatar may draw both face and follow badge.
+        // Never pretend individual drawing elements are separate native Views.
+        for(author in pugc) {
+            val sub=children(author)
+            sub.filter { type(it,PUGC_FOLLOW) }.forEach { add(it,Item.AUTHOR_FOLLOW) }
+            sub.filter { type(it,AVATAR) }.forEach { add(it,Item.AUTHOR_CARD) }
+            val username=runCatching {
+                val user=Class.forName(USER,false,author.javaClass.classLoader)
+                val value=ContractResolver.typedField(author.javaClass,user)?.get(author) ?: return@runCatching null
+                value.javaClass.getField("userName").get(value) as? String
+            }.getOrNull()?.trim().orEmpty()
+            val nameField=ContractResolver.typedField(author.javaClass,TextView::class.java)
+            val name=runCatching { nameField?.get(author) as? TextView }.getOrNull()
+            if(name!=null && inside(name,author) && username.isNotBlank() && ownText(name) in setOf(username,"@$username"))add(name,Item.AUTHOR_NAME)
+        }
         for (right in rights) {
             val sub = children(right)
+            val avatars=sub.filter { type(it,AVATAR) }
+            for(avatar in avatars) {
+                add(RightControlPacking.slotFor(right,avatar),Item.AUTHOR_CARD)
+                // If the avatar is fused in Compose, independent options must
+                // not remove both. Explicit standalone native children only.
+                val avatarImage=uniqueLabel(avatar,setOf("头像","作者头像","用户头像"))
+                if(avatarImage is ImageView && avatarImage!==avatar)add(avatarImage,Item.AUTHOR_AVATAR)
+                uniqueLabel(avatar,setOf("关注","关注作者","加关注","取消关注","已关注"))?.takeIf { it!==avatar }?.let { add(it,Item.AUTHOR_FOLLOW) }
+            }
+            sub.filter { type(it,PUGC_FOLLOW) }.forEach { add(it,Item.AUTHOR_FOLLOW) }
+            uniqueLabel(right,setOf("头像","作者头像","用户头像"))?.takeIf { it is ImageView }?.let { add(it,Item.AUTHOR_AVATAR) }
+            uniqueLabel(right,setOf("关注","关注作者","加关注","取消关注","已关注"))?.let { add(clickableSlot(it,right),Item.AUTHOR_FOLLOW) }
+            sub.filterIsInstance<TextView>().filter { ownText(it)=="分享" }.singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
             for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
                 Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {
                 val native = sub.filter { type(it, cls) }
@@ -213,11 +256,33 @@ internal object PlayerControlCleaner {
         val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
         for (header in headers) {
             val sub = children(header)
+            val post=runCatching {
+                val t=Class.forName(POST,false,header.javaClass.classLoader)
+                ContractResolver.typedField(header.javaClass,t)?.get(header)
+            }.getOrNull()
+            val userName=runCatching {
+                val user=post?.javaClass?.getField("userInfo")?.get(post) ?: return@runCatching null
+                user.javaClass.getField("userName").get(user) as? String
+            }.getOrNull()?.trim().orEmpty()
             val titles = setOf(nativeText(header,"j",detailClass,"episodesTitle"), nativeText(header,"l",dataClass,"seriesName")).filter { it.isNotBlank() }.toSet()
             val descriptions = setOf(nativeText(header,"j",detailClass,"episodesIntroduction"),nativeText(header,"j",detailClass,"seriesIntro"),
                 nativeText(header,"l",dataClass,"videoDesc")).filter { it.isNotBlank() }.toSet()
             for (v in sub) {
                 val text = ownText(v)
+                if(post!=null && v is TextView) {
+                    if(userName.isNotBlank() && text in setOf(userName,"@$userName"))add(v,Item.AUTHOR_NAME)
+                    // The compound episode/title text belongs to the UGC header.
+                    // Keep spans and let existing DESCRIPTION/EPISODE settings control it.
+                    if(AlbumControlText.episode(text)!=null) {
+                        val source=PlaybackTextCleanup.original(v).toString()
+                        val ranges=AlbumControlText.episodeRemoval(source,chosen)
+                        if(ranges.isNotEmpty()) {
+                            if(ranges.single()==source.indices) {
+                                add(v,Item.DESCRIPTION)
+                            } else textTargets[v]=ranges
+                        }
+                    }
+                }
                 if (text == "红果首发") add(v, Item.PREMIERE)
                 if (text in titles || desc(v) == "短剧标题") add(v, Item.TITLE)
                 if (text in descriptions || desc(v) == "剧情介绍") add(v, Item.DESCRIPTION)
@@ -236,7 +301,7 @@ internal object PlayerControlCleaner {
         // "作者声明：内容由AI生成" and "内容由AI生成". Match only the
         // standalone native text inside that exact playback information view.
         if(Item.AI_DECLARATION in chosen) {
-            for(bottom in nodes.filter { type(it,BOTTOM) }) {
+            for(bottom in nodes.filter { type(it,BOTTOM) || type(it,HEADER) || type(it,INFO_PANEL) }) {
                 val labels=children(bottom).filterIsInstance<TextView>().filter {
                     AiDeclarationPolicy.matches(ownText(it))
                 }
@@ -282,6 +347,56 @@ internal object PlayerControlCleaner {
             val compose=nodes.filter { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") }
             if(selectorCandidates.isEmpty())add(compose.singleOrNull(),Item.SERIES_SELECTOR)
         }
+        // Album entry: identify the compact clickable row containing the
+        // native album-format text. A shared progress bar may live in its
+        // parent, so use only a dedicated subtree, never the whole bottom panel.
+        val albumRows=linkedMapOf<View,TextView>()
+        val density=decor.resources.displayMetrics.density
+        for(label in nodes.filterIsInstance<TextView>()) {
+            if(!AlbumControlText.albumPrefix(ownText(label)))continue
+            var current:View?=label
+            repeat(6) {
+                val v=current ?: return@repeat
+                current=v.parent as? View
+                val sub=children(v)
+                if(sub.any { progress(it) || type(it,RIGHT) || type(it,HEADER) || type(it,HOT_COMMENT) })return@repeat
+                val semantic=AlbumControlText.album(ownText(label))!=null ||
+                    sub.any { AlbumControlText.isCount(ownText(it)) }
+                val known=saved[v]?.item==Item.ALBUM_ENTRY
+                if(semantic && (known || v.width>=decor.width*.5f && v.height in (24*density).toInt()..(96*density).toInt() &&
+                        (v.isClickable || v.hasOnClickListeners()))) {
+                    albumRows[v]=label;current=null
+                }
+            }
+        }
+        // Multiple pages may be attached during feed transitions. Only act on
+        // an unambiguous active row, or on an already-owned hidden row.
+        val visibleRows=albumRows.filter { (v,_)->v.isShown || saved[v]?.item==Item.ALBUM_ENTRY }
+        visibleRows.entries.singleOrNull()?.let { (row,label)->
+            add(row,Item.ALBUM_ENTRY)
+            val sub=children(row)
+            val labelSource=PlaybackTextCleanup.original(label).toString()
+            val ranges=AlbumControlText.albumRemoval(labelSource,chosen)
+            if(ranges.isNotEmpty() && Item.ALBUM_ENTRY !in chosen)textTargets[label]=ranges
+            sub.filterIsInstance<TextView>().filter { it!==label && AlbumControlText.isCount(ownText(it)) }.singleOrNull()?.let { add(it,Item.ALBUM_COUNT) }
+            // If the row uses separate title text, require the only remaining
+            // nonempty label, and never hide an unknown fused label.
+            if(ownText(label)=="合集")sub.filterIsInstance<TextView>().filter {
+                it!==label && ownText(it).isNotBlank() && !AlbumControlText.isCount(ownText(it)) &&
+                    ownText(it)!="合集" && !AiDeclarationPolicy.matches(ownText(it))
+            }.singleOrNull()?.let { add(it,Item.ALBUM_NAME) }
+            uniqueLabel(row,setOf("合集图标","合集标识"))?.takeIf { it!==row && it!==label }?.let { add(it,Item.ALBUM_ICON) }
+            uniqueLabel(row,setOf("展开合集","收起合集","进入合集","合集箭头","展开选集","收起选集"))?.takeIf { it!==row && it!==label }?.let { add(it,Item.ALBUM_ARROW) }
+        }
+        // Named native clean-screen accessors survive obfuscation of the
+        // catalog toolbar owner. Invoke only within that exact namespace.
+        if(Item.CLEAR_SCREEN_ENTRY in chosen)for(v in nodes) {
+            if(!v.javaClass.name.startsWith("com.dragon.read.component.shortvideo.impl.catalogview."))continue
+            for(getter in listOf("getCleanScreenEnterIconView","getCleanScreenExitIconView")) {
+                val icon=runCatching { ContractResolver.method(v.javaClass,getter,"android.view.View")?.invoke(v) as? View }.getOrNull()
+                if(icon!=null && icon!==v && inside(icon,v))add(clickableSlot(icon,v),Item.CLEAR_SCREEN_ENTRY)
+            }
+        }
         for (v in nodes) {
             if (type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
             if (fullSeries(v)) add(v, Item.FULL_SERIES)
@@ -298,7 +413,7 @@ internal object PlayerControlCleaner {
             if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
         }
         if (scope == Scope.HOME) {
-            val topLabels = linkedMapOf("关注" to Item.FOLLOW_TAB,"漫剧" to Item.COMIC_TAB,"真人剧" to Item.REAL_TAB,"推荐" to Item.RECOMMEND_TAB)
+            val topLabels = linkedMapOf("合集" to Item.ALBUM_TAB,"关注" to Item.FOLLOW_TAB,"漫剧" to Item.COMIC_TAB,"真人剧" to Item.REAL_TAB,"推荐" to Item.RECOMMEND_TAB)
             scopedTabs(nodes,topLabels.keys)?.let { top ->
                 for ((label,item) in topLabels) add(uniqueLabel(top,setOf(label))?.let { clickableSlot(it,top) },item)
                 val container = top.parent as? ViewGroup
@@ -317,6 +432,9 @@ internal object PlayerControlCleaner {
         }
         // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
         targets.keys.filter(legacyOwns).toList().forEach { targets.remove(it) }
+        textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
+        PlaybackTextCleanup.retain(textTargets.keys)
+        for((view,ranges) in textTargets)PlaybackTextCleanup.apply(view,ranges)
         val stale = saved.keys.filter { it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
@@ -333,7 +451,7 @@ internal object PlayerControlCleaner {
             val key = scope.prefix + ":" + item.name
             if (logged.add(key)) LogUtil.info("播放器控件识别: $key class=" + v.javaClass.name + " id=" + entry(v))
         }
-        val hiddenButtons = targets.filterValues { it in setOf(Item.COLLECT, Item.COMMENT, Item.LIKE, Item.SHARE) }.keys
+        val hiddenButtons = targets.filterValues { it in setOf(Item.COLLECT, Item.COMMENT, Item.LIKE, Item.SHARE,Item.AUTHOR_CARD) }.keys
         RightControlPacking.update(rights, hiddenButtons)
     }
 }
