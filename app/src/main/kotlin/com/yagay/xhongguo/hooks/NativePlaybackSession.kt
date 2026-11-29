@@ -71,8 +71,20 @@ internal object NativePlaybackSession {
         NativeMetadataAccess.call(it, "isReleased") != true
     }
     fun owner(): Activity? = current?.owner?.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
-    fun currentFor(activity: Activity?): Any? =
-        if (activity != null && owner() === activity) engine() else null
+    fun currentFor(activity:Activity?):Any? {
+        val s=current ?: return null
+        if(activity==null || s.owner.get()!==activity || activity.isDestroyed || activity.isFinishing)return null
+        return s.engine.get()?.takeIf { NativeMetadataAccess.call(it,"isReleased")!=true && current===s }
+    }
+    /** Immutable identity read for display data. Still validate live SDK
+     * state/VID before accepting a timeline sample. */
+    data class Identity(val engine:Any,val generation:Long,val videoId:String?,val ownership:Ownership)
+    fun identity(candidate:Any):Identity? {
+        val s=current ?: return null
+        if(s.engine.get()!==candidate || NativeMetadataAccess.call(candidate,"isReleased")==true)return null
+        val vid=videoId(candidate)
+        return if(current===s)Identity(candidate,s.generation,vid,s.ownership) else null
+    }
     fun generation(): Long = current?.generation ?: -1L
     fun videoId(engine: Any?): String? = PlaybackSdkContract.videoId(engine)
 

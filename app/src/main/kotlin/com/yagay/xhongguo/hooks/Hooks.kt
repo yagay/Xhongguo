@@ -268,6 +268,9 @@ object Hooks {
         if (NativePlaybackHooks.installedTransportCount > 0)
             com.yagay.xhongguo.RuntimeStatus.report(ctx, "native_transport")
     }
+    private data class AppliedSettings(val values:Map<String,*>,val profile:String,val doubleTap:Boolean,val oled:Boolean)
+    @Volatile private var appliedSettings:AppliedSettings?=null
+    @Volatile private var reconciledSettings:Map<String,*>?=null
     private fun initPrefs(ctx: Context,mirror:Boolean=true) {
         DexGestureDiscovery.attach(ctx)
         reportHookStatus(ctx)
@@ -294,6 +297,8 @@ object Hooks {
         // It remains independent of the master feature switch.
         OfficialPlaybackProbe.attach(ctx.applicationContext)
         FeatureTrace.initialize(ctx,prefs)
+        val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady)
+        if(appliedSettings==snapshot)return
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
@@ -350,6 +355,8 @@ object Hooks {
         // and toolbar substitutions are guarded at their call sites.
         // Never silently disable user-selected feature preferences based on
         // a missing legacy compatibility entry.
+        appliedSettings=snapshot
+        if(reconciledSettings==null)reconciledSettings=snapshot.values
     }
 
     private fun ensureSettingsObserver(ctx:Context) {
@@ -391,38 +398,51 @@ object Hooks {
     }
     private fun applyMirroredSettings(context:Context) {
         com.yagay.xhongguo.RuntimeStatus.report(context,"settings_sync")
-            val previouslyHiddenControls = gMasterOn && gControlOn
-            val previouslyHiddenPlayer = gMasterOn && gPlayerOn
-            val previousQuality = gMaxQualityOn
-            val previousRestore = gRestoreControlsOnPause
-            initPrefs(context,mirror=false)
+        val before=reconciledSettings
+        val previousHiddenControls=gMasterOn && gControlOn
+        val previousHiddenPlayer=gMasterOn && gPlayerOn
+        val previousQuality=gMaxQualityOn
+        val previousRestore=gRestoreControlsOnPause
+        initPrefs(context,mirror=false)
+        val after=appliedSettings?.values ?: return
+        val groups=if(before==null)RuntimeSettingsDelta.Group.entries.toSet()
+            else RuntimeSettingsDelta.groups(RuntimeSettingsDelta.changed(before,after))
+        if(RuntimeSettingsDelta.Group.CLEANUP in groups) {
             PlayerControlCleaner.restore()
-            if (previousQuality && !gMaxQualityOn) NativePlaybackQuality.reset()
-            if (!previousRestore && gRestoreControlsOnPause) refreshVideoPauseState("module-settings", gVideoPaused)
-            gNextMineUiScanAt = 0L
-            NativeSeriesMiniBridge.onModeChanged()
-            if (isShoppingMallDisabled()) {
-                gNextShoppingTabScanAt = 0L
-                mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity, force = true) }
+            if(!previousRestore && gRestoreControlsOnPause)refreshVideoPauseState("module-settings",gVideoPaused)
+            gNextMineUiScanAt=0L
+            if(isShoppingMallDisabled()) {
+                gNextShoppingTabScanAt=0L
+                mainHandler.post { scanShoppingTabIfNeeded(gCurrentActivity,force=true) }
             } else restoreShoppingTabViews()
-            if (!gMasterOn || (previouslyHiddenControls && !gControlOn)) {
+            // Compare persisted old flags too: an Activity resume may already
+            // have applied the new snapshot before the observer callback.
+            val wasControls=previousHiddenControls || (before?.get("master_on")==true && before["control_hide"]==true)
+            val wasPlayer=previousHiddenPlayer || (before?.get("master_on")==true && before["player_bar"]==true)
+            if(!gMasterOn || (wasControls && !gControlOn)) {
                 restoreAllSavedViews()
                 restoreShortVideoNativeControls()
                 setVideoToolbarsVisible(true)
                 restoreNativeBottomWindowColor(gCurrentActivity)
-            } else if (previouslyHiddenPlayer && !gPlayerOn) {
+            } else if(wasPlayer && !gPlayerOn) {
                 restoreShortVideoNativeControls()
                 setVideoToolbarsVisible(true)
             }
             applyToCurrent()
-            gCurrentActivity?.let { activity ->
-                if (gMasterOn && gStatusOn) applyCleanTop(activity) else showStatusBar(activity)
-                if (gMasterOn && gNavBarOff) applyNavBar(activity) else showNavBar(activity)
-            }
-            createNotification(context)
-            if (gMasterOn && gMaxQualityOn) legacyQuality.applyHighestToKnownEngines()
-            scheduleDefaultSpeedApply("module-settings")
-            LogUtil.info("模块 App 配置已同步到红果进程")
+        }
+        if(RuntimeSettingsDelta.Group.PRESENTATION in groups)NativeSeriesMiniBridge.onModeChanged()
+        if(RuntimeSettingsDelta.Group.WINDOW in groups)gCurrentActivity?.let { activity ->
+            if(gMasterOn && gStatusOn)applyCleanTop(activity) else showStatusBar(activity)
+            if(gMasterOn && gNavBarOff)applyNavBar(activity) else showNavBar(activity)
+        }
+        if(RuntimeSettingsDelta.Group.NOTIFICATION in groups)createNotification(context)
+        if(RuntimeSettingsDelta.Group.QUALITY in groups) {
+            if((previousQuality || before?.get("max_quality")==true) && !gMaxQualityOn)NativePlaybackQuality.reset()
+            if(gMasterOn && gMaxQualityOn)legacyQuality.applyHighestToKnownEngines()
+        }
+        if(RuntimeSettingsDelta.Group.SPEED in groups)scheduleDefaultSpeedApply("module-settings")
+        reconciledSettings=after
+        LogUtil.info("模块 App 配置已同步到红果进程 groups="+groups.joinToString(","))
     }
 
     private fun configureAudioFocus(ctx: Context) {
@@ -591,18 +611,7 @@ object Hooks {
         return false
     }
 
-    private val resourceEntryCache=java.util.WeakHashMap<android.content.res.Resources,MutableMap<Int,String>>()
-    private fun viewEntryName(v: View?): String {
-        if(v==null || v.id<=0)return ""
-        return try {
-            val res=v.resources;val id=v.id
-            synchronized(resourceEntryCache) {
-                val cache=resourceEntryCache.getOrPut(res){ HashMap() }
-                if(cache.size>=4096)cache.clear()
-                cache[id] ?: res.getResourceEntryName(id).also { cache[id]=it }
-            }
-        } catch (_: Throwable) { "" }
-    }
+    private fun viewEntryName(v:View?):String=ResourceNameIndex.entry(v)
 
     private fun collectUiTexts(root: View?, maxDepth: Int = 4): List<String> {
         if (root == null) return emptyList()
@@ -3789,6 +3798,8 @@ object Hooks {
         gTargetVersionCode = detected.second
 
         gNames = TargetNames.namesFor(pkg, detected.first, classLoader)
+        appliedSettings=null
+        reconciledSettings=null
         FeatureFaultGuard.reset()
         AudioFocusCoordinator.install(module)
         val runtimeCapabilities = RuntimeCapabilities.inspect(classLoader, pkg, detected.first)

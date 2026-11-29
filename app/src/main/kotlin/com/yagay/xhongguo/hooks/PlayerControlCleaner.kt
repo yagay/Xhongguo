@@ -59,7 +59,7 @@ internal object PlayerControlCleaner {
     }.getOrNull()
     private fun ownText(v: View): String = (v as? TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty()
     private fun desc(v: View): String = v.contentDescription?.toString()?.trim().orEmpty()
-    private fun entry(v: View): String = runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("")
+    private fun entry(v:View):String=ResourceNameIndex.entry(v)
     private fun matches(v: View, vararg labels: String): Boolean =
         ownText(v) in labels || desc(v) in labels
     private fun children(root:View):List<View> = UiTraversalEngine.collect(root)

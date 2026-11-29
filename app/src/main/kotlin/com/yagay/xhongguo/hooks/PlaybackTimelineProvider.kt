@@ -12,9 +12,9 @@ internal object PlaybackTimelineProvider {
     fun readForDisplay(engine:Any):Sample?=read(engine,160L)
     fun read(engine:Any):Sample?=read(engine,48L)
     private fun read(engine:Any,maxAge:Long):Sample? {
-        if (NativePlaybackSession.engine() !== engine) return null
-        val generation = NativePlaybackSession.generation()
-        val id = NativePlaybackSession.videoId(engine)
+        val identity=NativePlaybackSession.identity(engine) ?: return null
+        val generation=identity.generation
+        val id=identity.videoId
         val onMain=android.os.Looper.myLooper()==android.os.Looper.getMainLooper()
         val now=android.os.SystemClock.uptimeMillis()
         if(onMain && id!=null && !PlaybackTransport.inProgress()) {
@@ -23,8 +23,8 @@ internal object PlaybackTimelineProvider {
         }
         val duration=PlaybackSdkContract.duration(engine) ?: return null
         val position=PlaybackSdkContract.position(engine,duration) ?: return null
-        if (generation != NativePlaybackSession.generation() || id != NativePlaybackSession.videoId(engine) ||
-            NativePlaybackSession.engine() !== engine || duration !in 1000L..86_400_000L ||
+        val verified=NativePlaybackSession.identity(engine) ?: return null
+        if (generation!=verified.generation || id!=verified.videoId || duration !in 1000L..86_400_000L ||
             position !in 0L..(duration + 5000L)) return null
         val result=Sample(generation, id, position.coerceAtMost(duration), duration, NativePlaybackSession.playing(engine))
         if(onMain && id!=null && !PlaybackTransport.inProgress())cached=Cached(java.lang.ref.WeakReference(engine),now,result)

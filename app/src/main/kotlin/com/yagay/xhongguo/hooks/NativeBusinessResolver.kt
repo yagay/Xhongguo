@@ -32,11 +32,11 @@ internal object NativeBusinessResolver {
             val c = cursor ?: return@repeat
             if (c.name.startsWith("android.") || c.name.startsWith("java.") ||
                 c.name.startsWith("androidx.")) { cursor = null; return@repeat }
-            fields.addAll(runCatching { c.declaredFields.toList() }.getOrDefault(emptyList())
+            fields.addAll(runCatching { ClassMemberIndex.fields(c) }.getOrDefault(emptyList())
                 .filter { !Modifier.isStatic(it.modifiers) && !it.type.isPrimitive }.take(128))
             cursor = c.superclass
         }
-        val methods = runCatching { type.methods.toList() }.getOrDefault(emptyList())
+        val methods = runCatching { ClassMemberIndex.publicMethods(type) }.getOrDefault(emptyList())
             .filter { !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic }
         val value = Shape(fields, methods)
         shapes[type] = value

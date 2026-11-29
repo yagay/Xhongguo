@@ -844,17 +844,17 @@ internal object SystemMediaBridge {
         if (candidate != null) {
             rememberVideoContext(candidate)
             val playEntity = try {
-                candidate.javaClass.getMethod("getPlayEntity").invoke(candidate)
+                ContractResolver.legacyValue(candidate,"getPlayEntity")
             } catch (_: Throwable) { null }
             NativePlayEntityInfo.remember(playEntity)
             val playing = nativeIsPlaying(candidate)
             val boundLayer = try {
-                candidate.javaClass.getMethod("getLayerHostMediaLayout").invoke(candidate)
+                ContractResolver.legacyValue(candidate,"getLayerHostMediaLayout")
             } catch (_: Throwable) { null }
             if (boundLayer != null) {
                 rememberLayer(boundLayer)
                 val boundEntity = try {
-                    boundLayer.javaClass.getMethod("getBindPlayEntity").invoke(boundLayer)
+                    ContractResolver.legacyValue(boundLayer,"getBindPlayEntity")
                 } catch (_: Throwable) { null }
                 NativePlayEntityInfo.remember(boundEntity)
             }

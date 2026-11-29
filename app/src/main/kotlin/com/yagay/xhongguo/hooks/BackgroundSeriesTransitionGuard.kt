@@ -41,26 +41,20 @@ internal object BackgroundSeriesTransitionGuard {
 
     private fun active(): Boolean = SystemMediaBridge.enabled
 
-    private fun taskVisible(activity: Activity): Boolean? {
-        return try {
-            val manager = activity.getSystemService(Context.ACTIVITY_SERVICE)
-                as? ActivityManager ?: return null
-            manager.appTasks.firstOrNull {
-                it.taskInfo.taskId == activity.taskId
-            }?.taskInfo?.isVisible
-        } catch (e: Throwable) {
-            LogUtil.warn("后台切集守护: 任务可见性检测不可用 " +
-                e.javaClass.simpleName)
-            null
-        }
+    private fun taskVisible(activity:Activity)=LifecycleEvidence.taskVisible(activity)
+    private fun processImportance()=LifecycleEvidence.importance()
+    private val probeToken=Any()
+    private fun cancelProbes()=main.removeCallbacksAndMessages(probeToken)
+    private fun scheduleProbe(activity:Activity,source:String,delay:Long) {
+        val owner=WeakReference(activity)
+        main.postAtTime({
+            val a=owner.get()
+            if(a!=null && !a.isDestroyed && !a.isFinishing && !taskBackgrounded)inspectBackground(a,source)
+        },probeToken,SystemClock.uptimeMillis()+delay)
     }
-
-    private fun processImportance(): Int {
-        val state = ActivityManager.RunningAppProcessInfo()
-        return try {
-            ActivityManager.getMyMemoryState(state)
-            state.importance
-        } catch (_: Throwable) { -1 }
+    fun onProcessEvidence(activity:Activity,importance:Int) {
+        if(!active() || taskBackgrounded || activity.javaClass.name!=FEED)return
+        inspectBackground(activity,"shared-process-probe",taskVisible(activity),importance)
     }
 
     /**
@@ -70,19 +64,16 @@ internal object BackgroundSeriesTransitionGuard {
      * was not visible. Capture it immediately, before the official series
      * Activity's launch can make the task visible again.
      */
-    private fun inspectBackground(activity: Activity, source: String) {
-        if (!active()) return
-        val visibility = taskVisible(activity)
-        val importance = processImportance()
-        val confirmedHidden = visibility == false ||
-            (visibility == null &&
-                importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE &&
-                !activity.hasWindowFocus())
+    private fun inspectBackground(activity:Activity,source:String,
+        visibility:Boolean?=taskVisible(activity),importance:Int=processImportance()) {
+        if(!active())return
+        val confirmedHidden=LifecycleEvidence.taskHidden(visibility,importance,activity.hasWindowFocus())
         if (confirmedHidden && activity.javaClass.name == FEED) {
             if (!taskBackgrounded) {
                 lastInvisibleAt = SystemClock.uptimeMillis()
                 sourceActivity = WeakReference(activity)
                 taskBackgrounded = true
+                cancelProbes()
                 LogUtil.info("后台切集守护: 已确认刷剧任务在后台" +
                     " source=" + source + " taskVisible=" + visibility +
                     " importance=" + importance +
@@ -104,21 +95,18 @@ internal object BackgroundSeriesTransitionGuard {
         // The 20:31:32 diagnostic showed official series playback began
         // ~150 ms after onUserLeaveHint, ahead of both delayed probes.
         // A synchronous "false" is safe; true/unknown is not.
-        if (taskVisible(activity) == false)
-            inspectBackground(activity, "pause-immediate")
-        main.postDelayed({
-            inspectBackground(activity, "pause+250ms")
-        }, 250L)
-        main.postDelayed({
-            inspectBackground(activity, "pause+650ms")
-        }, 650L)
+        cancelProbes()
+        val visible=taskVisible(activity)
+        if(visible==false)inspectBackground(activity,"pause-immediate",visible)
+        if(!taskBackgrounded) {
+            scheduleProbe(activity,"pause+250ms",250L)
+            scheduleProbe(activity,"pause+650ms",650L)
+        }
     }
 
     fun onActivityStopped(activity: Activity?) {
         if (!active() || activity?.javaClass?.name != FEED) return
-        main.postDelayed({
-            inspectBackground(activity, "stop+350ms")
-        }, 350L)
+        if(!taskBackgrounded)scheduleProbe(activity,"stop+350ms",350L)
     }
 
     fun onUserLeaveHint(activity: Activity?) {
@@ -132,7 +120,7 @@ internal object BackgroundSeriesTransitionGuard {
         if (visible == false) {
             // TaskInfo reports invisibility before process importance drops:
             // the UI thread must not wait for the 250/650 ms callbacks.
-            inspectBackground(activity, "user-leave-immediate")
+            inspectBackground(activity,"user-leave-immediate",visible,importance)
         }
     }
 
@@ -143,7 +131,7 @@ internal object BackgroundSeriesTransitionGuard {
         val visibility = taskVisible(activity)
         if (!taskBackgrounded && activity.javaClass.name == FEED &&
             visibility == false) {
-            inspectBackground(activity, "native-series-launch-immediate")
+            inspectBackground(activity,"native-series-launch-immediate",visibility)
         }
         if (taskBackgrounded && visibility != true && !activity.hasWindowFocus()) {
             launchTaskId = activity.taskId
@@ -203,6 +191,7 @@ internal object BackgroundSeriesTransitionGuard {
             SystemClock.uptimeMillis() - pendingSeriesAt in 0L..10_000L
 
         if (!sameAutoSeries) {
+            cancelProbes()
             if (taskBackgrounded) {
                 taskBackgrounded = false
                 pendingRelocation = false

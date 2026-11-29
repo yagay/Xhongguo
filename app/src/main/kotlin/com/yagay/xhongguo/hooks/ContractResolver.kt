@@ -17,7 +17,7 @@ internal object ContractResolver {
     }
     fun method(owner:Class<*>,name:String,result:String,vararg params:String):Method? =
         resolve(Key(owner,"public:"+name,listOf(result)+params)) {
-            owner.methods.filter { m->m.name==name && m.returnType.name==result &&
+            ClassMemberIndex.publicMethods(owner).filter { m->m.name==name && m.returnType.name==result &&
                 m.parameterTypes.map { it.name }==params.toList() &&
                 !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) &&
                 !m.isBridge && !m.isSynthetic }.singleOrNull()
@@ -26,7 +26,7 @@ internal object ContractResolver {
      * Typed native contracts continue to use method(), not this compatibility path. */
     fun legacyNoArg(owner:Class<*>,name:String):Method? =
         resolve(Key(owner,"legacy-noarg:"+name,emptyList())) {
-            owner.methods.firstOrNull { it.name==name && it.parameterCount==0 }
+            ClassMemberIndex.publicMethods(owner).firstOrNull { it.name==name && it.parameterCount==0 }
         } as? Method
     fun namedField(owner:Class<*>,name:String):Field? =
         resolve(Key(owner,"named-field:"+name,emptyList())) {
@@ -43,7 +43,7 @@ internal object ContractResolver {
         if(owner==null)null else runCatching { legacyNoArg(owner.javaClass,name)?.invoke(owner) }.getOrNull()
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =
         resolve(Key(owner,"enum-getter",listOf(enum.name))) {
-            owner.declaredMethods.filter { m->m.returnType==enum && m.parameterCount==0 &&
+            ClassMemberIndex.declaredMethods(owner).filter { m->m.returnType==enum && m.parameterCount==0 &&
                 !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) &&
                 !m.isSynthetic && !m.isBridge }.singleOrNull()?.apply { isAccessible=true }
         } as? Method
@@ -55,7 +55,7 @@ internal object ContractResolver {
                 val current=cursor ?: return@repeat
                 if(current.name.startsWith("android.") || current.name.startsWith("java.") ||
                     current.name.startsWith("androidx.")) { cursor=null;return@repeat }
-                candidates+=current.declaredFields.filter { it.type==type && !Modifier.isStatic(it.modifiers) }
+                candidates+=ClassMemberIndex.fields(current).filter { it.type==type && !Modifier.isStatic(it.modifiers) }
                 cursor=current.superclass
             }
             candidates.singleOrNull()?.apply { isAccessible=true }

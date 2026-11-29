@@ -138,15 +138,14 @@ internal object PlaybackCoordinator {
         val task=Runnable {
             backgroundProbe=null
             if(epoch!=lifecycleEpoch || !continuityRequested())return@Runnable
-            val info = android.app.ActivityManager.RunningAppProcessInfo()
-            val confirmed = runCatching {
-                android.app.ActivityManager.getMyMemoryState(info)
-                info.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-            }.getOrDefault(false)
-            if(confirmed) {
+            val importance=LifecycleEvidence.importance()
+            if(LifecycleEvidence.processHidden(importance)) {
                 onBackgroundConfirmed()
+                FeatureFaultGuard.run("lifecycle-series-evidence") {
+                    BackgroundSeriesTransitionGuard.onProcessEvidence(activity,importance)
+                }
                 FeatureFaultGuard.run("lifecycle-media-background") {
-                    SystemMediaBridge.onConfirmedBackground(activity,info.importance)
+                    SystemMediaBridge.onConfirmedBackground(activity,importance)
                 }
             }
         }
