@@ -17,7 +17,14 @@ internal object PauseArbitration {
  * compatibility mode; the default mode protects a verified active session.
  * Never suppress cleanup, explicit transport, audio interruption or a real
  * episode change. Unknown stop() is opt-in, release is never protected. */
+/** Lazy evidence belongs to one synchronous native invocation only. */
+internal class PauseCallEvidence {
+    val stack:Array<StackTraceElement> by lazy(LazyThreadSafetyMode.NONE) { Thread.currentThread().stackTrace }
+}
+
 internal object PlaybackStopPolicy {
+    private val cleanupMethods=setOf("onCompletion","onError","release","releaseAsync","playNext","playPrevious")
+    private val gestureMethods=setOf("onClick","performClick","onSingleTapUp","onSingleTapConfirmed","onMediaButtonEvent")
     enum class Operation { PAUSE, STOP, RELEASE }
     enum class Reason { DISABLED, CLEANUP, TRANSITION, TRANSPORT, AUDIO, USER_GESTURE, UNVERIFIED, BACKGROUND, LIFECYCLE, DEFAULT_PROTECTION, NATIVE }
     data class Evidence(
@@ -48,10 +55,10 @@ internal object PlaybackStopPolicy {
             it.className.startsWith("com.dragon.read.component.shortvideo.impl.v2.view.adapter."))
     }
     fun cleanup(stack:Array<StackTraceElement>,op:Operation) = stack.any {
-        it.methodName in setOf("onCompletion","onError","release","releaseAsync","playNext","playPrevious") ||
+        it.methodName in cleanupMethods ||
             (op==Operation.PAUSE && it.methodName=="stop")
     }
     fun userGesture(stack:Array<StackTraceElement>) = stack.any {
-        it.methodName in setOf("onClick","performClick","onSingleTapUp","onSingleTapConfirmed","onMediaButtonEvent")
+        it.methodName in gestureMethods
     }
 }

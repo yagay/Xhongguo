@@ -125,19 +125,19 @@ internal object NativeMineMenu {
                         FeatureFaultGuard.prepare("mine-sidebar-model") {
                             val list=original as? List<*> ?: return@prepare null
                             if(list.any { it==null || it.javaClass!=model })return@prepare null
-                            discover(list.mapNotNull { item -> MineMenuPolicy.drawerLabel(title.get(item) as? String).ifBlank { ids[typeId.get(item) as? Int].orEmpty() }.takeIf { it.isNotBlank() } }.toSet())
-                            val selected = drawer
-                            val removed = ArrayList<String>()
-                            val filtered = list.filter { item ->
-                                val text = MineMenuPolicy.drawerLabel(title.get(item) as? String)
-                                val typed = ids[typeId.get(item) as? Int]
-                                // Exact known label, or verified enum with no display label.
-                                // An explicit protected/unknown label is never replaced by an ID guess.
-                                val label = if (text.isBlank()) typed else text
-                                val drop = label != null && label in selected
-                                if (drop) removed.add(label!!)
+                            val selected=drawer
+                            val discovered=linkedSetOf<String>()
+                            val removed=ArrayList<String>()
+                            val filtered=list.filter { item ->
+                                val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
+                                // Explicit labels win; use enum only when the display label is blank.
+                                val label=text.ifBlank { ids[typeId.get(item) as? Int].orEmpty() }
+                                if(label.isNotBlank())discovered.add(label)
+                                val drop=label.isNotBlank() && label in selected
+                                if(drop)removed.add(label)
                                 !drop
                             }
+                            discover(discovered)
                             report(true, list.size, removed)
                             if (removed.isEmpty()) original else filtered
                         } ?: original

@@ -27,6 +27,7 @@ internal object NativePlaybackHooks {
                         val activity = foreground()
                         val replacingPause = method.name == "pause" &&
                             PlaybackCoordinator.isTransitionPause(candidate)
+                        val pauseCall=if(method.name=="pause")PauseCallEvidence() else null
                         val blocked = when (method.name) {
                             "play", "start" -> FeatureFaultGuard.test("series-audio-feed-auto-start") {
                                 NativeSeriesMiniBridge.blocksAutomaticFeedStart(candidate,activity)
@@ -36,13 +37,13 @@ internal object NativePlaybackHooks {
                                 AudioFocusCoordinator.blocksNativeBackgroundStart(candidate, activity)
                             }
                             "pause" -> PlaybackCoordinator.protectPause(candidate,
-                                PlaybackCoordinator.PauseLayer.ENGINE)
+                                PlaybackCoordinator.PauseLayer.ENGINE,call=pauseCall)
                             "stop" -> PlaybackCoordinator.protectStop(candidate)
                             else -> false
                         }
                         if (blocked) return@Hooker null
                         if (method.name == "pause" && !replacingPause) FeatureFaultGuard.run("native-pause-intent") {
-                            InAppPlaybackContinuity.observeUnclassifiedPause(candidate)
+                            InAppPlaybackContinuity.observeUnclassifiedPause(candidate,pauseCall)
                             // User intent is handled before arbitration by PlaybackCoordinator.
                         }
                         val result = chain.proceed()

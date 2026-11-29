@@ -59,7 +59,8 @@ internal object PlaybackCoordinator {
     /** All native pause and stop entry points share one permission decision.
      * UI navigation hooks only establish presentation/ownership evidence. */
     fun decidePause(candidate: Any?, layer: PauseLayer, verifiedEngine: Any? = null,
-                    operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE): PauseDecision {
+                    operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
+                    call:PauseCallEvidence?=null): PauseDecision {
         if (candidate == null || !continuityRequested())return PauseDecision.ALLOW
         val engine=verifiedEngine ?: if(layer==PauseLayer.ENGINE)candidate
             else NativePlaybackSession.boundEngine(candidate)
@@ -74,14 +75,13 @@ internal object PlaybackCoordinator {
             reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.TRANSPORT,false)
             return PauseDecision.ALLOW
         }
-        val stack=Thread.currentThread().stackTrace
+        val stack=call?.stack ?: Thread.currentThread().stackTrace
         val transition=isTransitionPause(engine) || PlaybackStopPolicy.episodeSelection(stack)
         val audio=AudioFocusCoordinator.blocksPauseProtection(stack) || !permitsAutomaticPlayback()
         val cleanup=PlaybackStopPolicy.cleanup(stack,operation)
         val lifecycle=InAppPlaybackContinuity.lifecycleStack(engine,operation,stack)
         val gesture=PlaybackStopPolicy.userGesture(stack) && !lifecycle
-        val verified=engine!=null && NativePlaybackSession.engine()===engine &&
-            NativePlaybackSession.confirmedPlaying(engine)
+        val verified=NativePlaybackSession.confirmedPlaying(engine)
         // A synchronous click without navigation evidence may be the native
         // play/pause control. Fail open rather than trap the user in playback.
         // Record intent before calling the engine so recovery cannot undo it.
@@ -106,7 +106,7 @@ internal object PlaybackCoordinator {
         val permission=PlaybackStopPolicy.decide(evidence)
         if(permission.protect && FeatureFaultGuard.test("continuity-pause") {
             InAppPlaybackContinuity.keepLifecyclePause(engine,
-                permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation,lifecycle)
+                permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation,lifecycle,stack)
         }) {
             reportPermission(layer,operation,engine,permission.reason,true)
             return PauseDecision.IN_APP
@@ -125,8 +125,8 @@ internal object PlaybackCoordinator {
         reportPermission(layer,operation,engine,permission.reason,false)
         return PauseDecision.ALLOW
     }
-    fun protectPause(candidate:Any?,layer:PauseLayer,verifiedEngine:Any?=null):Boolean =
-        decidePause(candidate,layer,verifiedEngine)!=PauseDecision.ALLOW
+    fun protectPause(candidate:Any?,layer:PauseLayer,verifiedEngine:Any?=null,call:PauseCallEvidence?=null):Boolean =
+        decidePause(candidate,layer,verifiedEngine,call=call)!=PauseDecision.ALLOW
     fun protectStop(candidate:Any?):Boolean =
         decidePause(candidate,PauseLayer.ENGINE,candidate,PlaybackStopPolicy.Operation.STOP)!=PauseDecision.ALLOW
 

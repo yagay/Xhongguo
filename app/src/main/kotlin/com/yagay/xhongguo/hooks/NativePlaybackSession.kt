@@ -21,9 +21,11 @@ internal object NativePlaybackSession {
         val generation: Long, val ownership: Ownership = Ownership.PAGE)
     enum class Ownership { PAGE, SHARED_ADAPTER, AUDIO_MANAGER }
     fun ownership(): Ownership? = current?.ownership
-    fun confirmedPlaying(candidate: Any?): Boolean =
-        candidate != null && current?.engine?.get() === candidate && current?.playing == true &&
-            playing(candidate)
+    fun confirmedPlaying(candidate: Any?): Boolean {
+        val snapshot=current ?: return false
+        return candidate!=null && snapshot.engine.get()===candidate && snapshot.playing &&
+            playing(candidate) && current===snapshot
+    }
 
     /** Native Y4 already transferred ownership. Do not adopt preloads. */
     fun confirmSharedOwner(candidate: Any, activity: Activity,

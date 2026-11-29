@@ -39,6 +39,45 @@ internal object ContractResolver {
             }
             found
         } as? Field
+    // Nearest-class-first fallback for explicit compatibility member names.
+    // Cache only member metadata, never instance values or invocation failures.
+    private fun legacyMembers(owner:Class<*>,name:String,methods:Boolean):List<Any> {
+        @Suppress("UNCHECKED_CAST")
+        return resolve(Key(owner,if(methods)"legacy-declared:"+name else "legacy-fields:"+name,emptyList())) {
+            val result=ArrayList<Any>()
+            var cursor:Class<*>?=owner
+            while(cursor!=null) {
+                val type=cursor
+                runCatching {
+                    val member=if(methods)ClassMemberIndex.declaredMethods(type).firstOrNull {
+                        it.name==name && it.parameterCount==0
+                    } else type.getDeclaredField(name)
+                    member?.let { result.add(it) }
+                }
+                cursor=type.superclass
+            }
+            result
+        } as? List<Any> ?: emptyList()
+    }
+    fun legacyReadField(instance:Any,name:String):Any? {
+        for(member in legacyMembers(instance.javaClass,name,false))try {
+            return (member as Field).apply { isAccessible=true }.get(instance)
+        } catch(_:Throwable) {}
+        return null
+    }
+    fun legacyWriteField(instance:Any,name:String,value:Any?):Boolean {
+        for(member in legacyMembers(instance.javaClass,name,false))try {
+            (member as Field).apply { isAccessible=true }.set(instance,value)
+            return true
+        } catch(_:Throwable) {}
+        return false
+    }
+    fun legacyInvokeDeclared(instance:Any,name:String):Any? {
+        for(member in legacyMembers(instance.javaClass,name,true))try {
+            return (member as Method).apply { isAccessible=true }.invoke(instance)
+        } catch(_:Throwable) {}
+        return null
+    }
     fun legacyValue(owner:Any?,name:String):Any? =
         if(owner==null)null else runCatching { legacyNoArg(owner.javaClass,name)?.invoke(owner) }.getOrNull()
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =

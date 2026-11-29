@@ -194,6 +194,7 @@ internal object MineUiCleaner {
         return best
     }
     private fun cleanShortcuts(decor: View, labels: List<TextView>) {
+        if(!hideAds && labels.none { normalized(it.text) in shortcutSelection })return
         val container = findShortcutContainer(decor, labels) ?: return
         findMinePage(container, decor.height, decor.width)?.let { minePage = WeakReference(it) }
         val inside = labels.filter { isDescendant(it, container) && normalized(it.text) in policy.shortcuts.values }
@@ -238,7 +239,7 @@ internal object MineUiCleaner {
         return best
     }
     private fun cleanDrawer(screen: android.graphics.Rect, labels: List<TextView>) {
-        if (drawerSelection.isEmpty()) return
+        if (drawerSelection.isEmpty() || labels.none { policy.drawerLabel(it.text) in drawerSelection }) return
         val panel = findDrawer(screen, labels) ?: return
         val inside = labels.filter { isDescendant(it, panel) }
         val known = inside.map { policy.drawerLabel(it.text) }.filter { it in policy.protectedDrawer || it in policy.drawer.values }

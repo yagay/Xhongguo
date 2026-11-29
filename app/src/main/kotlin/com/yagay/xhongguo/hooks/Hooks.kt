@@ -1860,16 +1860,8 @@ object Hooks {
         result
     }
 
-    private fun findFieldValue(instance: Any, fieldName: String): Any? {
-        var clazz: Class<*>? = instance.javaClass
-        while (clazz != null) {
-            try {
-                return clazz.getDeclaredField(fieldName).apply { isAccessible = true }.get(instance)
-            } catch (_: Throwable) {}
-            clazz = clazz.superclass
-        }
-        return null
-    }
+    private fun findFieldValue(instance: Any, fieldName: String): Any? =
+        ContractResolver.legacyReadField(instance,fieldName)
 
     private fun registerRightViewAgency(agency: Any?) {
         if (agency == null) return
@@ -3135,32 +3127,11 @@ object Hooks {
         ctx.resources.displayMetrics.widthPixels
     } catch (_: Throwable) { 1080 }
 
-    private fun setFieldValue(instance: Any, fieldName: String, value: Any?): Boolean {
-        var clazz: Class<*>? = instance.javaClass
-        while (clazz != null) {
-            try {
-                clazz.getDeclaredField(fieldName).apply { isAccessible = true }.set(instance, value)
-                return true
-            } catch (_: Throwable) {}
-            clazz = clazz.superclass
-        }
-        return false
-    }
+    private fun setFieldValue(instance: Any, fieldName: String, value: Any?): Boolean =
+        ContractResolver.legacyWriteField(instance,fieldName,value)
 
-    private fun callNoArgMethod(instance: Any, methodName: String): Any? {
-        var clazz: Class<*>? = instance.javaClass
-        while (clazz != null) {
-            try {
-                val method = clazz.declaredMethods.firstOrNull { it.name == methodName && it.parameterCount == 0 }
-                if (method != null) {
-                    method.isAccessible = true
-                    return method.invoke(instance)
-                }
-            } catch (_: Throwable) {}
-            clazz = clazz.superclass
-        }
-        return null
-    }
+    private fun callNoArgMethod(instance: Any, methodName: String): Any? =
+        ContractResolver.legacyInvokeDeclared(instance,methodName)
 
     private data class NativeSettingsSpec(
         val listMethods: Set<String>,

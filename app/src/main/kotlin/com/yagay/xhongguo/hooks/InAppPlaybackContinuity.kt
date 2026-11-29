@@ -592,19 +592,19 @@ internal object InAppPlaybackContinuity {
     }
     fun canProtectCurrent(candidate:Any?):Boolean {
         if(!enabled || !onMain() || candidate==null || userLeaving ||
-            NativePlaybackSession.engine()!==candidate || !NativePlaybackSession.confirmedPlaying(candidate) ||
+            !NativePlaybackSession.confirmedPlaying(candidate) ||
             SystemClock.uptimeMillis()<playerNavigationUntil) return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
         return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }
     fun keepLifecyclePause(candidate: Any?, allowUnclassified:Boolean=false,
                            operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
-                           lifecycleEvidence:Boolean?=null): Boolean {
+                           lifecycleEvidence:Boolean?=null,stack:Array<StackTraceElement>?=null): Boolean {
         if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() || isHandoffPause(candidate) ||
             userLeaving || candidate == null || !NativePlaybackSession.confirmedPlaying(candidate) ||
-            AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
+            AudioFocusCoordinator.blocksPauseProtection(stack) || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             SystemMediaBridge.userTransportActive() || SystemClock.uptimeMillis() < playerNavigationUntil ||
-            (!allowUnclassified && !(lifecycleEvidence ?: lifecycleStack(candidate,operation)))) return false
+            (!allowUnclassified && !(lifecycleEvidence ?: lifecycleStack(candidate,operation,stack ?: Thread.currentThread().stackTrace)))) return false
         if(!canProtectCurrent(candidate))return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
         val owner = NativePlaybackSession.owner() ?: return false
@@ -629,12 +629,12 @@ internal object InAppPlaybackContinuity {
 
     /** Diagnostic only: an unclassified native pause must still be honored.
      * This captures obfuscated business frames without a repeated log flood. */
-    fun observeUnclassifiedPause(candidate: Any?) {
+    fun observeUnclassifiedPause(candidate: Any?,call:PauseCallEvidence?=null) {
         if (!enabled || candidate == null || candidate !== NativePlaybackSession.engine()) return
         val now = SystemClock.uptimeMillis()
         if (now - lastPauseTraceAt < 750L) return
         lastPauseTraceAt = now
-        val trace = Thread.currentThread().stackTrace.filter {
+        val trace = (call?.stack ?: Thread.currentThread().stackTrace).filter {
             !it.className.startsWith("java.") && !it.className.startsWith("android.os.") &&
                 !it.className.startsWith("com.yagay.")
         }.take(24).joinToString(" <- ") { it.className + "." + it.methodName }
