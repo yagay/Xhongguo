@@ -10,7 +10,7 @@ internal object FixedHostGeometry {
     fun viewport(source:Size?,baseWidth:Int,maxWidth:Int,maxHeight:Int,mode:Int):Size {
         val ratio=if(mode==0) aspect(source) else 9f/16f
         val w=minOf(baseWidth,maxWidth,(maxHeight*ratio).toInt()).coerceAtLeast(1)
-        return Size(w,(w/ratio).toInt().coerceIn(1,maxHeight.coerceAtLeast(1)))
+        return Size(w,kotlin.math.round(w/ratio).toInt().coerceIn(1,maxHeight.coerceAtLeast(1)))
     }
     fun size(width:Int,height:Int):Size? =
         if(width in 1..4096 && height in 1..4096 &&
