@@ -84,7 +84,7 @@ internal object EpisodeNavigator {
     private fun call(obj: Any?, methodName: String, vararg params: Any): Any? {
         if (obj == null) return null
         return try {
-            val method = obj.javaClass.methods.firstOrNull { method ->
+            val method = ClassMemberIndex.publicMethods(obj.javaClass).firstOrNull { method ->
                 method.name == methodName && method.parameterCount == params.size &&
                     method.parameterTypes.indices.all { i ->
                         val type = method.parameterTypes[i]
@@ -284,7 +284,7 @@ internal object EpisodeNavigator {
                 "pager" -> {
                     // Use the actual AndroidX pager's page-selected callback,
                     // not a synthetic touch event or direct engine call.
-                    val method = target.view.javaClass.methods.firstOrNull {
+                    val method = ClassMemberIndex.publicMethods(target.view.javaClass).firstOrNull {
                         it.name == "setCurrentItem" && it.parameterCount == 2 &&
                             it.parameterTypes[0] == Integer.TYPE &&
                             it.parameterTypes[1] == java.lang.Boolean.TYPE
@@ -297,7 +297,7 @@ internal object EpisodeNavigator {
                 "recycler" -> {
                     // This is only an exact, vertical, visible-position match
                     // against the SAME native episode list.
-                    val method = target.view.javaClass.methods.firstOrNull {
+                    val method = ClassMemberIndex.publicMethods(target.view.javaClass).firstOrNull {
                         it.name == "smoothScrollToPosition" && it.parameterCount == 1 &&
                             it.parameterTypes[0] == Integer.TYPE
                     }

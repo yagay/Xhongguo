@@ -49,9 +49,8 @@ open class MainActivity : Activity() {
     private val refreshTask = Runnable {
         if (!isFinishing && !isDestroyed && ::settings.isInitialized) {
             settings.refresh()
-            theme().window(window)
-            renderNavigation()
-            if (tab != FEATURES) showTab(tab)
+            if(tab!=FEATURES)showTab(tab)
+            else { theme().window(window);renderNavigation() }
         }
     }
     private val availabilityObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
@@ -133,7 +132,11 @@ open class MainActivity : Activity() {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         contentResolver.registerContentObserver(FeatureAvailabilityRegistry.URI, false, availabilityObserver)
         contentResolver.registerContentObserver(RuntimeStatus.URI, false, runtimeObserver)
-        if (::settings.isInitialized) { settings.refresh(); showTab(tab) }
+        if(::settings.isInitialized) {
+            settings.refresh()
+            if(tab!=FEATURES)showTab(tab)
+            else { theme().window(window);renderNavigation() }
+        }
     }
     override fun onPause() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)

@@ -45,7 +45,7 @@ internal object HomeFeedMediaInfo {
 
     private fun call(target: Any?, name: String, vararg args: Any?): Any? =
         try {
-            if(args.isEmpty())ContractResolver.legacyValue(target,name) else target?.javaClass?.methods?.firstOrNull {
+            if(args.isEmpty())ContractResolver.legacyValue(target,name) else target?.let { ClassMemberIndex.publicMethods(it.javaClass) }?.firstOrNull {
                 it.name == name && it.parameterCount == args.size &&
                     it.parameterTypes.indices.all { n ->
                         args[n] == null || it.parameterTypes[n].isInstance(args[n]) ||
@@ -59,29 +59,17 @@ internal object HomeFeedMediaInfo {
         return NativeMetadataAccess.video(input)
     }
 
-    private fun vid(model: Any?): String? {
-        if (model == null) return null
-        var type: Class<*>? = model.javaClass
-        while (type != null && type != Any::class.java) {
-            val current = type
-            val field = runCatching { current.getDeclaredField("vid") }.getOrNull()
-            if (field != null) return runCatching {
-                field.isAccessible = true
-                field.get(model)?.toString()?.trim()?.takeIf {
-                    it.isNotBlank() && it != "null" && it != "0"
-                }
-            }.getOrNull()
-            type = current.superclass
-        }
-        return null
-    }
+    private fun vid(model:Any?):String? = if(model==null)null else runCatching {
+        ContractResolver.namedField(model.javaClass,"vid")?.get(model)?.toString()?.trim()
+            ?.takeIf { it.isNotBlank() && it!="null" && it!="0" }
+    }.getOrNull()
 
     private fun nativeAdapter(adapter: Any?): Boolean {
         // Semantic native package rather than version-specific obfuscated
         // class. The returned model is still validated below.
         if (adapter == null) return false
         return adapter.javaClass.name.startsWith("com.dragon.read.component.shortvideo.") ||
-            runCatching { adapter.javaClass.methods.any {
+            runCatching { ClassMemberIndex.publicMethods(adapter.javaClass).any {
                 it.parameterCount == 1 && it.parameterTypes[0] == Integer.TYPE &&
                     it.returnType.name == MODEL
             } }.getOrDefault(false)
@@ -91,7 +79,7 @@ internal object HomeFeedMediaInfo {
         // The source APK exposes one int -> SaasVideoData model accessor.
         // Find its signature at runtime: its obfuscated name is irrelevant.
         if (position !in 0..5000) return null
-        val methods = adapter.javaClass.methods.filter {
+        val methods = ClassMemberIndex.publicMethods(adapter.javaClass).filter {
             it.parameterCount == 1 &&
                 it.parameterTypes[0] == Int::class.javaPrimitiveType &&
                 it.returnType.name == MODEL
@@ -116,7 +104,7 @@ internal object HomeFeedMediaInfo {
         val models = ArrayList<Any>(2)
         var type: Class<*>? = holder.javaClass
         while (type != null && type != Any::class.java) {
-            for (field in type.declaredFields) {
+            for(field in ClassMemberIndex.fields(type)) {
                 if (field.type.name != MODEL) continue
                 try {
                     field.isAccessible = true

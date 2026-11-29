@@ -12,15 +12,14 @@ internal object PlaybackDisplaySnapshot {
     private var cached:Cached?=null
     fun invalidate() { cached=null }
     fun read(owner:Activity?,engine:Any):Snapshot {
-        val native=MediaMetadataRepository.sharedNative(owner,engine)
         val now=android.os.SystemClock.uptimeMillis()
         val main=android.os.Looper.myLooper()==android.os.Looper.getMainLooper()
         // Controls retain independent interruption checks, timeline retains
         // its identity check. Never use cached transport authorization.
-        val metadata=native ?: MediaMetadataRepository.read(owner,engine,false,null,null,null)
+        val metadata=MediaMetadataRepository.read(owner,engine,false,null,null,null)
         val timeline=PlaybackTimelineProvider.readForDisplay(engine)
         val controls=EpisodeNavigator.controls(owner,engine)
-        if(main && native!=null && owner!=null && timeline!=null) {
+        if(main && metadata.source=="native-render-bound-model" && owner!=null && timeline!=null) {
             val generation=NativePlaybackSession.generation();val revision=MediaMetadataRepository.revision()
             cached?.takeIf { it.engine.get()===engine && it.owner.get()===owner && it.generation==generation &&
                 it.revision==revision && now-it.at in 0L..125L && it.snapshot.metadata===metadata &&

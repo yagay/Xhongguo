@@ -4,7 +4,7 @@ import android.os.Handler
 
 /** Coalesce by field; drain in stable metadata/state/notification order.
  * A new batch arriving during publication is posted after the current one. */
-internal class OrderedLatestWork<K:Enum<K>,V>(private val order:List<K>) {
+internal class OrderedLatestWork<K:Enum<K>,V:Any>(private val order:List<K>) {
     private val pending=HashMap<K,V>()
     fun put(key:K,value:V) { pending[key]=value }
     fun take():List<V> = order.mapNotNull { pending.remove(it) }

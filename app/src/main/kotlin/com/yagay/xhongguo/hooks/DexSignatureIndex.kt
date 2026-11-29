@@ -161,6 +161,39 @@ internal object DexSignatureIndex {
         }
         private fun classesFor(owners:Collection<Int>):List<Int> =
             owners.mapNotNull { classOffsets.getOrNull(it)?.takeIf { off->off>=0 } }.sorted()
+        private data class Declaration(val index:Int,val access:Int,val code:Int)
+        private data class Members(val instanceFields:List<Int>,val declarations:List<Declaration>)
+        private val memberCache=object:LinkedHashMap<Int,Members>(32,.75f,true) {
+            override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Int,Members>)=size>64
+        }
+        /** The same class_data_item may be used by several semantic queries.
+         * Keep only small, bounded decoded declarations for this DEX reader. */
+        private fun classMembers(data:Int):Members {
+            memberCache[data]?.let { return it }
+            val c=Cursor(data)
+            val counts=IntArray(4) { leb(c) }
+            require(counts.all { it in 0..65535 })
+            val instance=ArrayList<Int>(counts[1])
+            for(k in 0..1) {
+                var index=0
+                repeat(counts[k]) {
+                    index+=leb(c);leb(c);require(index in 0 until fields)
+                    if(k==1)instance.add(index)
+                }
+            }
+            val declared=ArrayList<Declaration>(counts[2]+counts[3])
+            for(k in 2..3) {
+                var index=0
+                repeat(counts[k]) {
+                    index+=leb(c);val access=leb(c);val code=leb(c)
+                    require(index in 0 until methods)
+                    declared.add(Declaration(index,access,code))
+                }
+            }
+            return Members(instance,declared).also {
+                if(instance.size+declared.size<=512)memberCache[data]=it
+            }
+        }
         private fun ascii(i:Int):String {
             val start=stringStart(i)
             var end=start
@@ -261,14 +294,9 @@ internal object DexSignatureIndex {
             val output=ArrayList<Popup>()
             for(off in classesFor(owners)) {
                 val data=u32(off+24);if(data==0)continue
-                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
-                require(counts.all { it in 0..65535 })
-                repeat(counts[0]+counts[1]) { leb(cursor);leb(cursor) }
+                val members=classMembers(data)
                 val shows=ArrayList<PopupHit>();val hovers=ArrayList<PopupHit>()
-                for(k in 2..3) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                for((index,access,code) in members.declarations) {
                         val role=candidates[index]
                         if(role!=null && code>0 && access and (8 or 0x400 or 0x1000 or 0x40)==0) {
                             val evidence=popupCode(code,tag,if(role==1)showMarker else hoverMarker)
@@ -277,7 +305,6 @@ internal object DexSignatureIndex {
                                 if(role==1)shows.add(hit) else hovers.add(hit)
                             }
                         }
-                    }
                 }
                 val show=shows.singleOrNull() ?: continue
                 val hover=hovers.singleOrNull() ?: continue
@@ -337,21 +364,15 @@ internal object DexSignatureIndex {
             val output=ArrayList<QualitySelector>()
             for(off in classesFor(owners)) {
                 val data=u32(off+24);if(data==0)continue
-                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
-                require(counts.all { it in 0..65535 })
-                repeat(counts[0]+counts[1]) { leb(cursor);leb(cursor) }
+                val members=classMembers(data)
                 val plays=ArrayList<Call>();val preloads=ArrayList<Call>()
-                for(k in 2..3) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                for((index,access,code) in members.declarations) {
                         if(index in candidates && code>0 && access and 8!=0 && access and (0x400 or 0x1000 or 0x40)==0) {
                             when(selectorMarkers(code,play,preload)) {
                                 1->plays.add(call(index))
                                 2->preloads.add(call(index))
                             }
                         }
-                    }
                 }
                 val a=plays.singleOrNull() ?: continue
                 val b=preloads.singleOrNull() ?: continue
@@ -422,24 +443,16 @@ internal object DexSignatureIndex {
                 val owner=u32(off)
                 if(u32(off+4) and (0x200 or 0x400)!=0)continue
                 val data=u32(off+24);if(data==0)continue
-                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
-                require(counts.all { it in 0..65535 })
+                val members=classMembers(data)
                 val engineFields=linkedSetOf<String>()
-                for(k in 0..1) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(cursor);leb(cursor);require(index in 0 until fields)
-                        val f=fieldOff+8*index
-                        if(k==1 && u16(f+2)==engineType)engineFields.add(ascii(u32(f+4)))
-                    }
+                for(index in members.instanceFields) {
+                    val f=fieldOff+8*index
+                    if(u16(f+2)==engineType)engineFields.add(ascii(u32(f+4)))
                 }
                 if(engineFields.isEmpty())continue
                 val candidates=ArrayList<Pair<Call,Evidence>>()
                 val prepares=ArrayList<Pair<Call,Evidence>>()
-                for(k in 2..3) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                for((index,access,code) in members.declarations) {
                         require(index in 0 until methods)
                         val role=roles[u16(methodOff+8*index+2)]
                         if(role!=null && code>0 && access and (8 or 0x400 or 0x1000 or 0x40)==0) {
@@ -452,7 +465,6 @@ internal object DexSignatureIndex {
                                 if(role==2)prepares.add(call(index) to ev)
                             }
                         }
-                    }
                 }
                 val (m,ev)=candidates.singleOrNull() ?: continue
                 val field=ev.engineFields.intersect(engineFields).singleOrNull() ?: continue
@@ -496,22 +508,16 @@ internal object DexSignatureIndex {
                 val ownerName=descriptor(owner)
                 if(!ownerName.startsWith("Lcom/dragon/read/component/shortvideo/impl/"))continue
                 val data=u32(off+24);if(data==0)continue
-                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
-                require(counts.all { it in 0..65535 })
-                repeat(counts[0]+counts[1]) { leb(cursor);leb(cursor) }
-                for(k in 2..3) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                val members=classMembers(data)
+                for((index,access,code) in members.declarations) {
                         if(index in targets && code>0 && access and (8 or 0x400 or 0x1000 or 0x40)==0) {
-                            val ev=controllerCode(code,-1,-1,emptySet()) ?: return@repeat
+                            val ev=controllerCode(code,-1,-1,emptySet()) ?: continue
                             val preload=ev.calls.indexOfFirst { it.owner==api && it.name=="getPreloadResolution" &&
                                 it.args==listOf(model,"["+res,"Ljava/lang/String;","I") && it.result==res }
                             val list=ev.calls.indexOfFirst { it.owner==model && it.name=="getVideoInfoList" && it.args.isEmpty() && it.result=="Ljava/util/List;" }
                             val resolution=ev.calls.indexOfFirst { it.owner==info && it.name=="getResolution" && it.args.isEmpty() && it.result==res }
                             if(preload>=0 && list>preload && resolution>list)out.add(javaName(ownerName))
                         }
-                    }
                 }
             }
             return out.distinct()
@@ -548,26 +554,10 @@ internal object DexSignatureIndex {
                 val owner=u32(off)
                 val data=u32(off+24)
                 if(data==0)continue
-                val c=Cursor(data)
-                val counts=IntArray(4) { leb(c) }
-                require(counts.all { it in 0..65535 })
-                val instanceFields=ArrayList<String>()
-                for(k in 0..1) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(c);leb(c)
-                        require(index in 0 until fields)
-                        if(k==1)instanceFields.add(javaName(descriptor(u16(fieldOff+8*index+2))))
-                    }
-                }
-                var concrete=false
-                for(k in 2..3) {
-                    var index=0
-                    repeat(counts[k]) {
-                        index+=leb(c);val access=leb(c);val code=leb(c)
-                        require(index in hits.indices)
-                        if(hits[index] && code>0 && access and (0x8 or 0x400 or 0x1000 or 0x40)==0)concrete=true
-                    }
+                val members=classMembers(data)
+                val instanceFields=members.instanceFields.map { javaName(descriptor(u16(fieldOff+8*it+2))) }
+                val concrete=members.declarations.any { (index,access,code)->
+                    hits[index] && code>0 && access and (0x8 or 0x400 or 0x1000 or 0x40)==0
                 }
                 if(concrete) {
                     val parent=u32(off+8)

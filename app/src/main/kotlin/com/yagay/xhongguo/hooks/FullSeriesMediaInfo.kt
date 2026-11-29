@@ -537,9 +537,7 @@ internal object FullSeriesMediaInfo {
             as? Array<*>) ?: return direct
         val prop = props.firstOrNull { p ->
             try {
-                val n = p?.javaClass?.methods?.firstOrNull {
-                    it.name == "getName" && it.parameterCount == 0
-                }?.invoke(p)?.toString()
+                val n=ContractResolver.legacyValue(p,"getName")?.toString()
                 n == "_" + name || n == name
             } catch (_: Throwable) { false }
         } ?: return direct

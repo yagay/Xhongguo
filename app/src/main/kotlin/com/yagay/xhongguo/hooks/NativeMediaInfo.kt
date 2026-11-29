@@ -56,8 +56,11 @@ internal object NativeMediaInfo {
         "会员", "同款", "开启弹幕", "查看评论"
     )
 
+    private val spaces=Regex("\\s+")
+    private val launchBadge=Regex("""^(?:红果首发|红果独播|红果原创)\s*[:：·|]?\s*""")
+    private val numericText=Regex("""[0-9.\s万+]+""")
     private fun clean(value: String?): String? {
-        val t = value?.replace('\n', ' ')?.trim()?.replace(Regex("\\s+"), " ")
+        val t = value?.replace('\n', ' ')?.trim()?.replace(spaces," ")
             ?.take(110) ?: return null
         return t.takeIf {
             it.isNotEmpty() && !it.contains("http://") && !it.contains("https://")
@@ -67,12 +70,12 @@ internal object NativeMediaInfo {
         // Some feed versions place the orange launch badge and series name in
         // one styled TextView rather than two separate views.
         val t = clean(value)?.replaceFirst(
-            Regex("""^(?:红果首发|红果独播|红果原创)\s*[:：·|]?\s*"""), ""
+            launchBadge,""
         )?.trim() ?: return null
         if (t.length !in 4..74 || forbidden.any {
                 t == it || t.startsWith(it) || (it == "观看完整" && t.contains(it))
             } || t.contains("用户协议") || t.contains("隐私政策")
-            || t.matches(Regex("""[0-9.\s万+]+"""))
+            || t.matches(numericText)
             || episodePattern.containsMatchIn(t)
             || t.contains("全集") || t.contains("第") && t.contains("集")
             || t.contains("·") && t.length < 24
@@ -84,10 +87,7 @@ internal object NativeMediaInfo {
         return episodePattern.find(t)?.groups?.get(1)?.value?.replace(" ", "")
     }
 
-    private fun id(view: View): String? = try {
-        if (view.id == View.NO_ID) null
-        else view.resources.getResourceEntryName(view.id).lowercase()
-    } catch (_: Throwable) { null }
+    private fun id(view:View):String?=ResourceNameIndex.entry(view).takeIf { it.isNotEmpty() }?.lowercase()
 
     private fun homeScore(c: Candidate): Int {
         val text = parseTitle(c.text) ?: return -100
@@ -187,12 +187,7 @@ internal object NativeMediaInfo {
                     if (total == null) total = totalPattern.find(v)?.value
                 }
             }
-            if (view is ViewGroup) {
-                for (i in 0 until view.childCount) {
-                    val child = view.getChildAt(i)
-                    if (child != null) queue.addLast(child)
-                }
-            }
+            for(child in UiTraversalEngine.childList(view))queue.addLast(child)
         }
         if (title == null) {
             val best = candidates.maxByOrNull {

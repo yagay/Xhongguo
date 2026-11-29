@@ -123,7 +123,7 @@ internal class SettingsSurface(
             nextTheme.accent != theme.accent || nextTheme.dark != theme.dark || nextTheme.paletteId != theme.paletteId || nextTheme.customRgb != theme.customRgb
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
         if (searching) {
-            if (styleChanged) renderSearch(query) else refreshBindings()
+            if (styleChanged || keys != boundKeys) renderSearch(query) else refreshBindings()
         } else if (styleChanged || keys != boundKeys) {
             render()
             scroll.post { scroll.scrollTo(0,pos) }

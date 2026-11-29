@@ -302,41 +302,40 @@ object Hooks {
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed
-        fun affected(vararg keys:String)=full || changed.any { key->keys.any { pattern->
-            if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern
-        } }
+        val configured=RuntimeSettingsDelta.configure(changed,full)
+        fun affected(feature:RuntimeSettingsDelta.Feature)=feature in configured
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
-        if(affected("player_controls_custom","player_control_*")) {
+        if(affected(RuntimeSettingsDelta.Feature.CONTROLS)) {
             val selection=com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
                 .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet()
             SameProductHotspots.configure(gMasterOn,selection)
             PlayerControlCleaner.configure(selection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())
         }
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
-        if(affected("danmaku_click_menu_*"))DanmakuMenuCleaner.configure(prefs,gMasterOn)
-        if(affected("hide_video_menu_items","video_menu_hide_*"))
+        if(affected(RuntimeSettingsDelta.Feature.DANMAKU_MENU))DanmakuMenuCleaner.configure(prefs,gMasterOn)
+        if(affected(RuntimeSettingsDelta.Feature.VIDEO_MENU))
             VideoMenuCleaner.configure(if(gMasterOn)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
         gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
         gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
-        if(affected("in_app_*","mini_*","continuity_*","system_media_playback"))
-            PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs))
-        if(affected("timeline_*","player_controls_custom","player_control_*","progress_off","restore_controls_pause"))
+        if(affected(RuntimeSettingsDelta.Feature.PRESENTATION))
+            PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs),force=full)
+        if(affected(RuntimeSettingsDelta.Feature.TIMELINE))
             PlayerTimelineOverlay.configure(prefs)
-        if(affected("series_current_episode_label"))SeriesEpisodeLabel.configure(prefs)
-        if(affected("audio_*","system_media_playback"))configureAudioFocus(ctx)
+        if(affected(RuntimeSettingsDelta.Feature.EPISODE_LABEL))SeriesEpisodeLabel.configure(prefs)
+        if(affected(RuntimeSettingsDelta.Feature.AUDIO))configureAudioFocus(ctx)
         gPlayerOn = prefs.getBoolean("player_bar", false)
         // Dedicated default-on cleanup for the requested build. Keep the old
         // ad_block provider key for compatibility, but use one new UI toggle.
         gAdOn = prefs.getBoolean(com.yagay.xhongguo.AdCleanupPolicy.MASTER, true)
         gVipOn = prefs.getBoolean("vip_unlock", false)
         gVipIconOn = prefs.getBoolean("vip_icon", false)
-        if(affected("hide_all_ads","ad_*"))
+        if(affected(RuntimeSettingsDelta.Feature.AD))
             AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key,default->prefs.getBoolean(key,default) })
         gMineShortcutsOff = prefs.getBoolean("hide_mine_shortcuts", true)
-        if(affected("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*")) {
+        if(affected(RuntimeSettingsDelta.Feature.MINE)) {
             val shortcutSelection = if (gMasterOn)
                 com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
                     val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) gAdOn else gMineShortcutsOff
@@ -353,9 +352,9 @@ object Hooks {
         gProgressOff = prefs.getBoolean("progress_off", false)
         gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
-        if(affected("max_quality","quality_*"))
+        if(affected(RuntimeSettingsDelta.Feature.QUALITY))
             NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
-        if(affected(NativeSwipePerformanceController.KEY))
+        if(affected(RuntimeSettingsDelta.Feature.SWIPE))
             NativeSwipePerformanceController.configure(gMasterOn,prefs.getBoolean(NativeSwipePerformanceController.KEY,false))
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
@@ -450,6 +449,7 @@ object Hooks {
             applyToCurrent()
         }
         if(RuntimeSettingsDelta.presentationModeChanged(delta))NativeSeriesMiniBridge.onModeChanged()
+        if(RuntimeSettingsDelta.Feature.PRESENTATION.affected(delta) && "mini_audio_bar_theme" in delta)InAppAudioBar.refresh()
         if(RuntimeSettingsDelta.Group.WINDOW in groups)gCurrentActivity?.let { activity ->
             if(gMasterOn && gStatusOn)applyCleanTop(activity) else showStatusBar(activity)
             if(gMasterOn && gNavBarOff)applyNavBar(activity) else showNavBar(activity)
@@ -995,28 +995,7 @@ object Hooks {
         return false
     }
 
-    private fun rememberBottomLayoutState(v: View) {
-        synchronized(gSavedBottomLayoutStates) {
-            if (gSavedBottomLayoutStates.containsKey(v)) return
-            val lp = v.layoutParams
-            val mlp = lp as? ViewGroup.MarginLayoutParams
-            gSavedBottomLayoutStates[v] = SavedBottomLayoutState(
-                width = lp?.width ?: ViewGroup.LayoutParams.WRAP_CONTENT,
-                height = lp?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT,
-                paddingLeft = v.paddingLeft,
-                paddingTop = v.paddingTop,
-                paddingRight = v.paddingRight,
-                paddingBottom = v.paddingBottom,
-                marginLeft = mlp?.leftMargin,
-                marginTop = mlp?.topMargin,
-                marginRight = mlp?.rightMargin,
-                marginBottom = mlp?.bottomMargin,
-                bottomToTop = reflectIntField(lp, "bottomToTop"),
-                bottomToBottom = reflectIntField(lp, "bottomToBottom"),
-                goneBottomMargin = reflectIntField(lp, "goneBottomMargin"),
-            )
-        }
-    }
+
 
     private fun restoreBottomLayoutReclaim() {
         val entries = synchronized(gSavedBottomLayoutStates) {
@@ -1048,8 +1027,7 @@ object Hooks {
         if (entries.isNotEmpty()) LogUtil.info("restore bottom layout reclaim: ${entries.size}")
     }
 
-    private fun isNear(value: Int, target: Int, tolerance: Int): Boolean =
-        kotlin.math.abs(value - target) <= tolerance
+
 
 
 
@@ -1887,7 +1865,7 @@ object Hooks {
         result
     }
 
-    private fun rightViewAgencyRoot(agency: Any): View? = findFieldValue(agency, "p") as? View
+
 
 
 
