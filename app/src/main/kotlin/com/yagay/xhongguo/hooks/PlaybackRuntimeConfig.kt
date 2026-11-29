@@ -9,6 +9,8 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
     val protectUnknownPause:Boolean=true,val protectUnknownStop:Boolean=false,val miniFallback:Boolean=true) {
     enum class Mode { OFF,AUDIO,AUDIO_BAR,MINI }
     companion object {
+        private var appliedMode:Mode?=null
+        private var appliedMaster:Boolean?=null
         fun read(prefs:SharedPreferences):PlaybackRuntimeConfig {
             fun b(key:String)=prefs.getBoolean(key,ModuleSettingsStore.defaultBoolean(key))
             val mode=when {
@@ -26,7 +28,12 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
             InAppMiniPlayer.configureRatio(c.miniRatio)
             InAppAudioBar.configure(c.master && c.mode==Mode.AUDIO_BAR,c.miniFallback)
             InAppPlaybackContinuity.configure(ctx,c.master && c.mode!=Mode.OFF)
-            InAppPlaybackContinuity.onDisplayModeChanged()
+            // Activity resume is not a configuration change; avoid repeatedly
+            // hiding/restoring an existing presentation for the same settings.
+            if(appliedMode!=c.mode || appliedMaster!=c.master) {
+                appliedMode=c.mode;appliedMaster=c.master
+                InAppPlaybackContinuity.onDisplayModeChanged()
+            }
             SystemMediaBridge.configure(ctx,c.master && c.systemMedia)
         }
     }

@@ -7,6 +7,7 @@ internal object LegacyUiRules {
     const val TOOLBAR=2
     const val PROGRESS=4
     const val REFRESH=8
+    const val TOOLBAR_GUARD=16
     private data class Pending<T>(val node:T,val mask:Int)
     fun <T:Any> walkIndexed(root:T,mask:Int,count:(T)->Int,child:(T,Int)->T?,limit:Int=Int.MAX_VALUE,apply:(T,Int)->Int):Boolean {
         if(mask==0)return true

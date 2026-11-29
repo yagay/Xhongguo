@@ -1440,13 +1440,8 @@ object Hooks {
         } catch (_: Throwable) {}
     }
 
-    private fun installSeriesToolbarGuardsInTree(v: View?) {
-        if (v == null || !gMasterOn || !gPlayerOn || gNames.seriesToolbarProfile == "none") return
-        installSeriesToolbarLayoutGuard(v)
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) installSeriesToolbarGuardsInTree(v.getChildAt(i))
-        }
-    }
+    private fun toolbarGuardMask():Int =
+        if(gMasterOn && gPlayerOn && gNames.seriesToolbarProfile!="none")LegacyUiRules.TOOLBAR_GUARD else 0
 
     private fun seriesToolbarKind(v: View?): Int {
         if (gNames.seriesToolbarProfile == "none" || v !is ViewGroup) return 0
@@ -1785,6 +1780,9 @@ object Hooks {
         return LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
             { node,index->(node as? ViewGroup)?.getChildAt(index) },limit) { node,active->
             var matched=0
+            // Unlike a hide rule, guard registration must descend even if a
+            // parent matched a separate cleanup rule.
+            if(active and LegacyUiRules.TOOLBAR_GUARD!=0)installSeriesToolbarLayoutGuard(node)
             if(active and LegacyUiRules.QUICK!=0 && applyQuickRule(node))matched=matched or LegacyUiRules.QUICK
             if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbarKind(node)!=0) {
                 hideSeriesToolbarView(node);matched=matched or LegacyUiRules.TOOLBAR
@@ -2372,71 +2370,38 @@ object Hooks {
         MineUiCleaner.scan(gCurrentActivity,roots ?: collectAllWindows())
     }
 
-    private val dirtyRoots=DirtyRootQueue<View>(48)
-    private val dirtyRootTask=Runnable { runDirtyRoots() }
-    private fun clearDirtyRoots() {
-        dirtyRoots.clear()
-        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.DIRTY_SUBTREE)
+    private val cleanupCoordinator by lazy {
+        UiCleanupCoordinator(
+            current={gCurrentActivity},
+            full={performFullScan()},
+            dirty={roots->scanDirtyRoots(roots)}
+        )
     }
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
-        if(activeLegacyMask()==0 && !PlayerTimelineOverlay.active()) { requestFullScan();return }
-        if(!dirtyRoots.offer(view)) { clearDirtyRoots();requestFullScan();return }
-        if(!RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.DIRTY_SUBTREE))
-            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_SUBTREE,80L,dirtyRootTask)
-    }
-    private fun runDirtyRoots() {
-        val activity=gCurrentActivity
-        if(!gMasterOn || activity==null || activity.isDestroyed || activity.isFinishing || !activity.hasWindowFocus()) {
-            dirtyRoots.clear();return
+        if(activeLegacyMask()==0 && toolbarGuardMask()==0 && !PlayerTimelineOverlay.active()) {
+            requestFullScan();return
         }
+        cleanupCoordinator.requestDirty(view)
+    }
+    private fun scanDirtyRoots(roots:List<View>):Boolean {
+        if(!gMasterOn)return false
         val started=android.os.SystemClock.uptimeMillis()
         var fallback=false
-        val mask=activeLegacyMask()
-        // Small batches. Full-window rules still run on layout/lifecycle events.
-        for(view in dirtyRoots.take(4)) {
+        val mask=activeLegacyMask() or toolbarGuardMask()
+        for(view in roots) {
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
             gNames.hideIdNames.forEach { resolveEntryId(it,view) }
             gNames.progressIdNames.forEach { resolveEntryId(it,view,gProgressIdSet,"进度条资源") }
-            if(gPlayerOn)fallback=true // whole-window toolbar guard discovery remains authoritative
             if(!scanLegacyRules(view,mask,128))fallback=true
             PlayerTimelineOverlay.onViewAdded(view)
         }
-        if(fallback || PlayerControlCleaner.active() || MineUiCleaner.active() ||
-            SeriesEpisodeLabel.active() || gDisableShoppingMall)requestFullScan()
-        if(!dirtyRoots.isEmpty())RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_SUBTREE,32L,dirtyRootTask)
         UiWorkBudget.record("dirty-subtrees",started)
+        return fallback || PlayerControlCleaner.active() || MineUiCleaner.active() ||
+            SeriesEpisodeLabel.active() || isShoppingMallDisabled()
     }
-    private var fullScanRunning=false
-    private var fullScanRequested=false
-    private var lastScanFinished=0L
-    private val deferredFullScan=Runnable { runPendingFullScan() }
-    private fun requestFullScan() {
-        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
-            mainHandler.post { requestFullScan() };return
-        }
-        if(fullScanRunning || fullScanRequested)return
-        fullScanRequested=true
-        scheduleFullScan()
-    }
-    private fun scheduleFullScan() {
-        val cooldown=(lastScanFinished+1000L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
-        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.FULL_UI_SCAN,maxOf(100L,cooldown),deferredFullScan)
-    }
-    private fun runPendingFullScan() {
-        if(!fullScanRequested)return
-        val a=gCurrentActivity
-        if(a==null || a.isDestroyed || a.isFinishing) { fullScanRequested=false;return }
-        if(!a.hasWindowFocus()) { fullScanRequested=false;return }
-        if(UiWorkBudget.optionalDelay()>0L || android.os.SystemClock.uptimeMillis()-lastScanFinished<1000L) {
-            scheduleFullScan();return
-        }
-        fullScanRequested=false
-        fullScanRunning=true
-        try { performFullScan() }
-        finally { lastScanFinished=android.os.SystemClock.uptimeMillis();fullScanRunning=false;UiWorkBudget.finishOptional() }
-    }
+    private fun requestFullScan()=cleanupCoordinator.requestFull()
     // Every caller, including pause, series-window and settings callbacks,
     // requests the same coalesced pass. There is no synchronous bypass.
     private fun scanAllWindows() { requestFullScan() }
@@ -2452,7 +2417,6 @@ object Hooks {
             gNames.hideIdNames.forEach { resolveEntryId(it, decor) }
             gNames.progressIdNames.forEach { resolveEntryId(it, decor, gProgressIdSet, "进度条资源") }
             resolvePauseRestoreIds(decor)
-            if(gMasterOn && gPlayerOn)installSeriesToolbarGuardsInTree(decor)
             if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
             if(pauseUiPending) {
                 pauseUiPending=false
@@ -2474,7 +2438,7 @@ object Hooks {
             // A single traversal carries independent subtree rule masks.
             val mask=activeLegacyMask()
             val common=mask and LegacyUiRules.TOOLBAR.inv()
-            val toolbar=mask and LegacyUiRules.TOOLBAR
+            val toolbar=(mask and LegacyUiRules.TOOLBAR) or toolbarGuardMask()
             val roots=allRoots.distinct()
             for(root in roots)scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
             if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
@@ -2509,7 +2473,12 @@ object Hooks {
         }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
-    private fun stopPeriodicScan() { uiScanScheduler.stop(); clearDirtyRoots(); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN); RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.FULL_UI_SCAN); fullScanRequested=false; mineScanPending = false }
+    private fun stopPeriodicScan() {
+        uiScanScheduler.stop()
+        cleanupCoordinator.cancel()
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN)
+        mineScanPending=false
+    }
     private fun applyToCurrent() {
         mainHandler.post {
             scanAllWindows()
@@ -5418,16 +5387,16 @@ object Hooks {
             ham(c, "inflate", "inf") { chain ->
                 val result = chain.proceed()
                 if (result is ViewGroup && gMasterOn) {
+                    if(activeLegacyMask()==0 && toolbarGuardMask()==0 && !gRestoreControlsOnPause)return@ham result
                     if(UiWorkBudget.fastInteractive()) {
                         UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return@ham result
                     }
                     LogUtil.incr("inflate")
                     if(UiWorkBudget.busy()) { requestDirtyRoot(result);return@ham result }
-                    installSeriesToolbarGuardsInTree(result)
                     gNames.hideIdNames.forEach { resolveEntryId(it, result) }
                     gNames.progressIdNames.forEach { resolveEntryId(it, result, gProgressIdSet, "进度条资源") }
                     resolvePauseRestoreIds(result)
-                    scanLegacyRules(result,activeLegacyMask())
+                    scanLegacyRules(result,activeLegacyMask() or toolbarGuardMask())
                 }
                 result
             }

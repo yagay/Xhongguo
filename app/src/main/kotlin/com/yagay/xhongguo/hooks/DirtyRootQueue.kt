@@ -6,9 +6,10 @@ import java.lang.ref.WeakReference
 internal class DirtyRootQueue<T:Any>(private val capacity:Int) {
     init { require(capacity>0) }
     private val roots=ArrayList<WeakReference<T>>()
-    fun offer(root:T):Boolean {
+    fun offer(root:T,covers:(T,T)->Boolean={a,b->a===b}):Boolean {
         roots.removeAll { it.get()==null }
-        if(roots.any { it.get()===root })return true
+        if(roots.any { it.get()?.let { existing->covers(existing,root) }==true })return true
+        roots.removeAll { it.get()?.let { existing->covers(root,existing) }==true }
         if(roots.size>=capacity)return false
         roots.add(WeakReference(root))
         return true

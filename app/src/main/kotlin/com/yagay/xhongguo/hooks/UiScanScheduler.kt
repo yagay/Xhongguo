@@ -57,8 +57,14 @@ internal class UiScanScheduler(private val handler: Handler,
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
             handler.post { request() };return
         }
-        if (!running || pending || !enabled()) return
-        pending = true
+        if(!running || !enabled())return
+        val a=activity.get() ?: return
+        if(a.isDestroyed || a.isFinishing)return
+        // Foreground layout is only a hint. Full/dirty cooldown is owned by
+        // UiCleanupCoordinator; do not queue a second delayed full-scan hint.
+        if(a.hasWindowFocus()) { scan();return }
+        if(pending)return
+        pending=true
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.DIRTY_LAYOUT,250L,task)
     }
     fun stop() {

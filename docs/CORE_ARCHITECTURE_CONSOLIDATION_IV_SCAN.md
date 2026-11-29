@@ -1,0 +1,3 @@
+# Consolidation IV — cleanup orchestration
+Not final acceptance. The same optional-work route now arbitrates full and dirty UI cleanup, deduplicates ancestor roots, lets imminent full passes cover queued dirty work and removes a second foreground layout hint cooldown. Toolbar listener registration is a non-pruning rule in the same legacy traversal, not a separate tree walk. Unknown/popup/feature-specific coverage retains full-scan fallback. Avoid repeated media teardown and presentation mode reconciliation on unchanged configuration.
+Tests cover deadline arbitration and ancestor deduplication. Real APK regression still required; independent UI classifiers still use separate bounded queries, and settings metadata still has compatibility adapters.

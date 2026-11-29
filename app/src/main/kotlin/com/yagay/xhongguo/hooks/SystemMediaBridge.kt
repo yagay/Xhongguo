@@ -664,9 +664,11 @@ internal object SystemMediaBridge {
         val mainProcess = try { Application.getProcessName() == ctx.packageName }
             catch (_: Throwable) { true }
         val next = requested && validTarget && mainProcess
-        if (!next) {
-            enabled = false
-            stop()
+        if(!next) {
+            if(enabled || session!=null || backgroundFlagApplied) {
+                enabled=false
+                stop()
+            }
             return
         }
         val firstActivation = !enabled
