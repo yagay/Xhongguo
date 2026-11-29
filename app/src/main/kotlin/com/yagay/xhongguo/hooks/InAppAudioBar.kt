@@ -156,7 +156,7 @@ internal object InAppAudioBar {
         if(!alive(owner) || a.taskId!=p.task || a.packageName!=owner.packageName ||
             NativePlaybackSession.currentFor(owner)!==e || PlaybackTransport.current()!==e ||
             dismissed.get()===e || NativeSeriesMiniBridge.ownsEngine(e)) return null
-        if(a===owner && p.reason.startsWith("activity:")) return null
+        if(PlayerVisibilityController.resolve(owner,a,e)!=PlayerVisibilityPolicy.State.HIDDEN)return null
         return e to false
     }
     private val tick=object:Runnable {

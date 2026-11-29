@@ -95,6 +95,14 @@ internal object NativeHostContractResolver {
             wrapper.takeIf { c.engine.get(it)===engine && c.host.get(it)===host }
         }.getOrNull()
     }
+    fun existingHost(value:Any?,engine:Any):FrameLayout? {
+        if(value==null || Looper.myLooper()!=Looper.getMainLooper())return null
+        val c=resolve(value.javaClass.classLoader ?: return null) ?: return null
+        if(!c.wrapper.isInstance(value))return null
+        return runCatching {
+            if(c.engine.get(value)!==engine)null else c.host.get(value) as? FrameLayout
+        }.getOrNull()
+    }
     fun existingEngine(value:Any):Any? {
         val loader=value.javaClass.classLoader ?: return null
         val c=resolve(loader) ?: return null

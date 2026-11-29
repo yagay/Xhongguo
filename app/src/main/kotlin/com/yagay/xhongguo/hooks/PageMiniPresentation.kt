@@ -91,11 +91,9 @@ internal object PageMiniPresentation {
             returningOwner.get() === owner || failedOwner.get()===owner
     private data class SeriesPages(val presenter: Field,val pager: Field,val adapter: Field,val key: Method)
     private var seriesPages: SeriesPages? = null
-    private var modernPage:Pair<Field,Field>?=null
-    private fun pageKey(owner: Activity): String? = runCatching {
-        modernPage?.let { (presenter,key) ->
-            return@runCatching key.get(presenter.get(owner)) as? String
-        }
+    // 74767 onBackPress reads actual outer pager + adapter.c(index).
+    // yy4.b1.j is a callback cache and can lag during a settled-page change.
+    fun selectedPage(owner: Activity): String? = runCatching {
         val p = seriesPages ?: return@runCatching null
         val presenter = p.presenter.get(owner) ?: return@runCatching null
         val pager = p.pager.get(presenter) ?: return@runCatching null
@@ -103,9 +101,12 @@ internal object PageMiniPresentation {
         val index = NativeMetadataAccess.call(pager,"getCurrentItem") as? Int ?: return@runCatching null
         p.key.invoke(adapter,index) as? String
     }.getOrNull()
-    private fun mayPresent(owner: Activity,target: Activity): Boolean =
-        target !== owner || NativeBusinessResolver.knownPage(owner.javaClass) != NativeBusinessResolver.Page.SERIES ||
-            pageKey(owner) == "page_series_detail"
+    fun originalHost(owner:Activity,engine:Any):FrameLayout? =
+        lease?.takeIf { it.owner===owner && it.engine===engine }?.original
+    fun hasLivePresentation(owner:Activity):Boolean =
+        lease?.owner===owner || pendingOwner.get()===owner
+    private fun mayPresent(owner:Activity,target:Activity,engine:Any):Boolean =
+        PlayerVisibilityController.resolve(owner,target,engine)==PlayerVisibilityPolicy.State.HIDDEN
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
     fun install(loader: ClassLoader,pkg: String,version: String?) {
         if(pkg!=TargetNames.CN_PACKAGE)return
@@ -117,8 +118,11 @@ internal object PageMiniPresentation {
                 val h=d.wrapper.getDeclaredMethod("z").apply { require(returnType==FrameLayout::class.java);isAccessible=true }
                 val presenter=Class.forName("yy4.b1",false,loader)
                 val f=Class.forName(NativeHookContract.SERIES,false,loader).getDeclaredField("a").apply { require(type==presenter);isAccessible=true }
-                val key=presenter.getDeclaredField("j").apply { require(type==String::class.java);isAccessible=true }
-                modernPage=f to key
+                val pager=presenter.getDeclaredField("h").apply { require(type==Class.forName("ge5.d",false,loader));isAccessible=true }
+                val adapterType=Class.forName("m75.c",false,loader)
+                val adapter=presenter.getDeclaredField("i").apply { require(type==adapterType);isAccessible=true }
+                val key=adapterType.getDeclaredMethod("c",Integer.TYPE).apply { require(returnType==String::class.java);isAccessible=true }
+                seriesPages=SeriesPages(f,pager,adapter,key)
                 contract=Contract(e,h,d.bind,d.holder)
                 log("74767 官方宿主及外层 page key 已绑定")
             }.onFailure { LogUtil.error("74767 页面小窗合同不可用",it) }
@@ -179,8 +183,9 @@ internal object PageMiniPresentation {
                 if (attempt < 3) schedule(owner,engine,wrapper,front,current,reason,attempt+1)
                 return@postDelayed
             }
-            if (!mayPresent(owner,target)) {
-                log("当前已在正常播放页，取消过期小窗请求")
+            if (!mayPresent(owner,target,engine)) {
+                cycle.normal()
+                log("可见性未确认离开播放器，取消过期小窗请求")
                 return@postDelayed
             }
             mount(owner,engine,wrapper,target,gen,reason,current)
@@ -189,7 +194,7 @@ internal object PageMiniPresentation {
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String,
                       current:()->Boolean) {
         val c = contract ?: return
-        if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target)) return
+        if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target,engine)) return
         try {
             val old = lease
             if (old != null && (old.engine !== engine || old.wrapper !== wrapper || old.owner !== owner ||
@@ -358,7 +363,7 @@ internal object PageMiniPresentation {
             when (NativeBusinessResolver.knownPage(l.owner.javaClass)) {
                 NativeBusinessResolver.Page.FEED -> InAppMiniPlayer.openHomeTab?.invoke(l.owner)
                 NativeBusinessResolver.Page.SERIES -> runCatching {
-                    if (pageKey(l.owner) == "page_series_detail") l.owner.onBackPressed()
+                    if (selectedPage(l.owner) == "page_series_detail") l.owner.onBackPressed()
                 }.onFailure { LogUtil.error("V3 小窗返回详情播放页失败",it) }
                 else -> Unit
             }

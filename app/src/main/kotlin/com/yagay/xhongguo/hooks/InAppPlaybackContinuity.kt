@@ -298,6 +298,7 @@ internal object InAppPlaybackContinuity {
         log("已开启原生无 Surface 播放 reason=" + h.reason + " previous=$old")
     }
     private fun clear(reason: String) {
+        if(reason!="native-pause" && reason!="audio-interruption")PlayerVisibilityController.cancel()
         if(reason!="native-pause" && reason!="audio-interruption")
             InAppAudioBar.clearPage(reason)
         val h = held ?: return
@@ -334,13 +335,12 @@ internal object InAppPlaybackContinuity {
         }
         val old = held
         if (old?.engine === e && old.owner === a) {
-            if(explicit) { PageMiniPresentation.navigationStarted(a); schedulePageMini(old) }
+            observePresentation(old)
             return
         }
         clear("replace-hold")
         FeatureFaultGuard.run("media-before-navigation") { MediaMetadataRepository.beforeNavigation(a,e) }
         val h = Hold(e,a,reason,SystemClock.uptimeMillis())
-        if(explicit) PageMiniPresentation.navigationStarted(a)
         held = h
         safely("initial-wrapper") {
             val observed=NativeHostContractResolver.observedWrapper(e)
@@ -348,9 +348,31 @@ internal object InAppPlaybackContinuity {
         }
         LogUtil.incr("inAppContinuityNavigation")
         log("已确认原生播放会话 reason=$reason")
-        schedulePageMini(h)
+        observePresentation(h)
     }
-    private fun schedulePageMini(h: Hold,attempt:Int=0) {
+    /** Pause arbitration may establish an audio/surface lease but never
+     * directly selects a presentation. Only verified visibility does. */
+    private fun observePresentation(h:Hold) {
+        if(!InAppMiniPlayer.displayEnabled && !InAppAudioBar.enabled)return
+        PlayerVisibilityController.watch(h.owner,h.engine,{ foreground.get() ?: h.owner },
+            { enabled && !userLeaving },
+            { state->
+                if(state==PlayerVisibilityPolicy.State.NORMAL) {
+                    // First restore the native page, then release the
+                    // scoped no-Surface lease. This also works after a user pause.
+                    PageMiniPresentation.returnedToPlayer(h.owner)
+                    InAppAudioBar.returnedToPlayer(h.owner)
+                    if(held===h)clear("visibility-normal")
+                } else if(state==PlayerVisibilityPolicy.State.HIDDEN && held===h &&
+                    NativePlaybackSession.confirmedPlaying(h.engine)) {
+                    PageMiniPresentation.navigationStarted(h.owner)
+                    presentHidden(h)
+                }
+            })
+    }
+    private fun presentHidden(h: Hold,attempt:Int=0) {
+        val target=foreground.get() ?: h.owner
+        if(PlayerVisibilityController.resolve(h.owner,target,h.engine)!=PlayerVisibilityPolicy.State.HIDDEN)return
         // Audio presentation needs only the confirmed engine, not a video
         // Surface transfer contract. Keep those two capabilities independent.
         if(InAppAudioBar.enabled) {
@@ -364,7 +386,7 @@ internal object InAppPlaybackContinuity {
             // Don't lock this navigation into audio-only on the first miss.
             if(attempt<4) main.postDelayed({
                 if(held===h && enabled && !userLeaving && NativePlaybackSession.engine()===h.engine)
-                    schedulePageMini(h,attempt+1)
+                    presentHidden(h,attempt+1)
             },180L)
             else InAppAudioBar.fallback(h.owner,h.engine,h.reason)
             return
@@ -377,11 +399,12 @@ internal object InAppPlaybackContinuity {
     }
     fun onDisplayModeChanged() {
         if (!InAppMiniPlayer.displayEnabled) PageMiniPresentation.hide("audio-mode")
-        held?.let { schedulePageMini(it) }
+        held?.let { observePresentation(it) }
     }
     fun beforeTab(a: Activity, tab: String) {
         if (!enabled) return
         if (tab == "首页") {
+            PlayerVisibilityController.feedSelected(a,true)
             PageMiniPresentation.hide("home-tab")
             InAppAudioBar.clearPage("home-tab")
             clearDrawer()
@@ -389,6 +412,9 @@ internal object InAppPlaybackContinuity {
             NativeSeriesMiniBridge.onExplicitHome(a)
         }
         else {
+            // Touch is only a hint: actual native feed invisibility or
+            // host visibility must confirm a change before mounting.
+            PlayerVisibilityController.feedNavigation(a)
             internalUntil = SystemClock.uptimeMillis() + 2500L
             begin(a,"tab:$tab")
         }
@@ -448,13 +474,15 @@ internal object InAppPlaybackContinuity {
             playerNavigationUntil=0L
         PageMiniPresentation.onResumed(a)
         InAppAudioBar.onPageResumed(a)
+        PlayerVisibilityController.wake()
         val h = held ?: return
         if (a === h.owner && h.reason.startsWith("activity:")) clear("owner-resumed")
         else if (a !== h.owner && playerPage(a)) clear("another-player-page")
-        else schedulePageMini(h)
+        else observePresentation(h)
     }
     fun onDestroyed(a: Activity?) {
         if (a != null) {
+            PlayerVisibilityController.destroyed(a)
             PageMiniPresentation.onDestroyed(a)
             InAppAudioBar.onPageDestroyed(a)
         }
@@ -467,6 +495,7 @@ internal object InAppPlaybackContinuity {
     /** Transfer internal navigation protection to the existing background
      * backend. Never resume here: it owns its single recovery budget. */
     fun onProcessBackground(backgroundEnabled: Boolean) {
+        PlayerVisibilityController.cancel()
         PageMiniPresentation.hide("background")
         InAppAudioBar.hideWindow()
         NativeSeriesMiniBridge.hideDisplay("background")
@@ -495,6 +524,7 @@ internal object InAppPlaybackContinuity {
     fun observeEngine(engine: Any?, action: String, activity: Activity?) {
         if (!enabled || engine == null) return
         PageMiniPresentation.onEngine(engine,action,activity)
+        PlayerVisibilityController.engineEvent(engine,action)
         if (action == "play" && activity != null && NativePlaybackSession.currentFor(activity) === engine) {
             playerNavigationUntil = 0L
             userLeaving = false
@@ -675,10 +705,7 @@ internal object InAppPlaybackContinuity {
                     try { chain.proceed() }finally {
                         if(selected && a!=null) {
                             clearDrawer()
-                            InAppAudioBar.returnedToPlayer(a)
-                            PageMiniPresentation.returnedToPlayer(a)
-                            if(held?.owner===a && held?.reason?.contains("drawer")==true)
-                                clear("main-drawer-closed")
+                            PlayerVisibilityController.wake()
                         }
                     }
                 })
@@ -733,7 +760,7 @@ internal object InAppPlaybackContinuity {
                         LogUtil.incr("continuityWrapperPause")
                         held?.takeIf { it.engine===engine }?.let {
                             safely("dynamic-wrapper-lease") { bindWrapper(it,obj) }
-                            schedulePageMini(it)
+                            observePresentation(it)
                         }
                         null
                     }else chain.proceed()
@@ -772,26 +799,43 @@ internal object InAppPlaybackContinuity {
                             }
                             val scoped=held?.owner===a
                             if(scoped)invisibleDepth++
-                            try { chain.proceed() } finally { if(scoped)invisibleDepth-- }
+                            try { chain.proceed() } finally {
+                                if(scoped)invisibleDepth--
+                                if(type===feed && !drawer)PlayerVisibilityController.feedSelected(a,false)
+                                PlayerVisibilityController.wake()
+                            }
                         }else {
                             val result=chain.proceed()
                             if(drawer)clearDrawer()
                             else if(type===series)clearDetail()
-                            InAppAudioBar.returnedToPlayer(a)
-                            PageMiniPresentation.returnedToPlayer(a)
-                            if(held?.owner===a && (if(drawer) held?.reason=="feed-drawer" else type===series && held?.reason?.startsWith("continuity-series")==true))
-                                clear("native-page-visible")
+                            if(type===feed && !drawer)PlayerVisibilityController.feedSelected(a,true)
+                            PlayerVisibilityController.wake()
                             result
                         }
                     })
             }
         }
         visibility(feed,"b1","continuity-feed-invisible-74767",true)
+        visibility(feed,"M1","continuity-feed-visible-74767",false)
         // gg writes true to the drawer state; S4 writes false.
         visibility(feed,"gg","continuity-feed-drawer-open-74767",true,true)
         visibility(feed,"S4","continuity-feed-drawer-close-74767",false,true)
         visibility(series,"onInvisible","continuity-series-invisible-74767",true)
         visibility(series,"onVisible","continuity-series-visible-74767",false)
+        // The actual outer pager selected callback updates the page key and
+        // is independent of the inner episode pager/fragment visibility.
+        runCatching {
+            val pager=Class.forName("yy4.c1",false,loader)
+            val method=pager.getDeclaredMethod("onPageSelected",Integer.TYPE).apply { require(returnType==Void.TYPE) }
+            audit.attempt("visibility-outer-series-selected",method.toGenericString()) {
+                module.hook(method).setId("xh_visibility_outer_series_selected")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        val result=chain.proceed()
+                        if(onMain())PlayerVisibilityController.wake()
+                        result
+                    })
+            }
+        }.onFailure { LogUtil.warn("全集外层页可见性观察不可用 "+it.javaClass.simpleName) }
     }
 
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
@@ -835,7 +879,7 @@ internal object InAppPlaybackContinuity {
                     if (decision == PlaybackCoordinator.PauseDecision.IN_APP)
                         held?.let {
                             safely("wrapper-pause-flag") { bindWrapper(it,obj) }
-                            schedulePageMini(it)
+                            observePresentation(it)
                         }
                     LogUtil.incr("continuityWrapperPause")
                     null
