@@ -425,7 +425,9 @@ object Hooks {
         val delta=if(before==null)setOf("master_on") else RuntimeSettingsDelta.changed(before,after)
         val groups=RuntimeSettingsDelta.groups(delta)
         if(RuntimeSettingsDelta.Group.CLEANUP in groups) {
-            PlayerControlCleaner.restore()
+            // Reconcile only stale claims on the next scan; do not flash every
+            // already hidden control when an unrelated option changes.
+            if(!gMasterOn || !PlayerControlCleaner.active())PlayerControlCleaner.restore()
             if(!previousRestore && gRestoreControlsOnPause)refreshVideoPauseState("module-settings",gVideoPaused)
             gNextMineUiScanAt=0L
             if(isShoppingMallDisabled()) {
@@ -2484,7 +2486,7 @@ object Hooks {
                 enforceNativeMainBottomHidden(gCurrentActivity)
                 enforceKnownFeedViewportBottomMargin()
             }
-        } catch (_: Exception) {} finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
+        } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) } finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
     }
 
     private val uiScanScheduler by lazy {

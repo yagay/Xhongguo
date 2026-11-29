@@ -217,33 +217,36 @@ internal object PlayerControlCleaner {
             if(name!=null && inside(name,author) && username.isNotBlank() && ownText(name) in setOf(username,"@$username"))add(name,Item.AUTHOR_NAME)
         }
         for (right in rights) {
-            val sub = children(right)
+            val snapshot=RightControlSnapshot(right,children(right),traversal)
+            val sub=snapshot.nodes
             if(Item.AUTHOR_CARD in chosen) {
-                for(target in AuthorControlGroup.resolve(right,sub,traversal))add(target,Item.AUTHOR_CARD)
+                for(target in AuthorControlGroup.resolve(snapshot,traversal))add(target,Item.AUTHOR_CARD)
             }
-            sub.filterIsInstance<TextView>().filter { ownText(it)=="分享" }.singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
+            if(Item.SHARE_LABEL in chosen)sub.asSequence().filterIsInstance<TextView>().filter { snapshot.text(it)=="分享" }.take(2).toList().singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
             for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
                 Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {
-                val native = sub.filter { type(it, cls) }
+                if(button !in chosen && count !in chosen)continue
+                val native=snapshot.typed(cls)
                 val fallback = when (button) {
                     Item.COLLECT -> setOf("收藏", "取消收藏")
                     Item.COMMENT -> setOf("评论", "打开评论")
                     else -> setOf("点赞", "取消点赞", "喜欢")
                 }
                 val slots = if (native.isNotEmpty()) native else
-                    listOfNotNull(uniqueLabel(right, fallback)?.let { clickableSlot(it, right) })
+                    listOfNotNull(snapshot.unique(fallback)?.let { clickableSlot(it, right) })
                 for (slot in slots) {
-                    add(RightControlPacking.slotFor(right,slot), button)
-                    // A standalone native numeric TextView can be hidden separately.
-                    children(slot).filter(::isCount).singleOrNull()?.let { add(it, count) }
+                    if(button in chosen)add(RightControlPacking.slotFor(right,slot),button)
+                    if(count in chosen)snapshot.subtree(slot).asSequence().filter(::isCount).take(2).toList().singleOrNull()?.let { add(it,count) }
                 }
             }
             // The adapter owns the actual share icon/count returned by createShareView.
-            val adapters=sub.filter { type(it,SHARE_ADAPTER) }
-            for (adapter in adapters) add(RightControlPacking.slotFor(right,adapter),Item.SHARE)
-            uniqueLabel(right,setOf("分享","分享按钮"))?.let { label ->
-                val share=clickableSlot(label,right)
-                if (adapters.none { inside(share,it) }) add(RightControlPacking.slotFor(right,share),Item.SHARE)
+            if(Item.SHARE in chosen) {
+                val adapters=snapshot.typed(SHARE_ADAPTER)
+                for(adapter in adapters)add(RightControlPacking.slotFor(right,adapter),Item.SHARE)
+                snapshot.unique(setOf("分享","分享按钮"))?.let { label->
+                    val share=clickableSlot(label,right)
+                    if(adapters.none { inside(share,it) })add(RightControlPacking.slotFor(right,share),Item.SHARE)
+                }
             }
         }
         val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
@@ -467,16 +470,16 @@ internal object PlayerControlCleaner {
             }
         }
         for(item in chosen) {
-            if(item !in targets.values && textTargets.isEmpty())FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
+            if(item !in targets.values && textTargets.isEmpty())FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         }
         for ((v,item) in targets) {
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD) {
-                saved.putIfAbsent(v,Saved(item))
+                saved[v]=Saved(item)
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
-                if(v.visibility!=View.VISIBLE)FeatureTrace.feature(featureId,Stage.APPLIED,shape)
+                if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
             }
             val key = scope.prefix + ":" + item.name

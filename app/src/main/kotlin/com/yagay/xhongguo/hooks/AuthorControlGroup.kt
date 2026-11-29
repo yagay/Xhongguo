@@ -15,6 +15,7 @@ internal object AuthorControlGroup {
     private const val AVATAR="com.dragon.read.compose.AvatarComposeComponent"
     private const val FOLLOW="com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcFollowButton"
     private val avatarLabels=setOf("头像","作者头像","用户头像","创作者头像","个人头像")
+    private val plusLabels=setOf("+","＋")
     private val followLabels=setOf("关注","关注作者","加关注","取消关注","已关注","关注按钮","关注加号","关注用户","关注创作者","+","＋")
     private val otherLabels=setOf("点赞","取消点赞","喜欢","收藏","取消收藏","评论","打开评论","分享","转发","更多","举报")
     private val otherTypes=setOf(
@@ -69,8 +70,11 @@ internal object AuthorControlGroup {
         return lp.gravity and android.view.Gravity.VERTICAL_GRAVITY_MASK==android.view.Gravity.BOTTOM &&
             lp.gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK==android.view.Gravity.CENTER_HORIZONTAL
     }
-    fun resolve(right:View,nodes:List<View>,index:UiTraversalEngine):List<View> {
-        val binding=NativeRightControls.authorBinding(right)
+    fun resolve(snapshot:RightControlSnapshot,index:UiTraversalEngine):List<View> {
+        val right=snapshot.root
+        val nodes=snapshot.nodes
+        val binding=snapshot.authorBinding
+        fun matches(v:View,labels:Set<String>)=snapshot.matches(v,labels)
         val anchors=(listOfNotNull(binding?.avatar)+nodes.filter {
             type(it,AVATAR) || (it is ImageView && matches(it,avatarLabels))
         }).distinct().filter { it!==right && inside(it,right) }
@@ -84,7 +88,7 @@ internal object AuthorControlGroup {
         fun safe(v:View)=v!==right && !RightControlPacking.isPackingGroup(right,v) &&
             index.children(v).none(::foreign)
         fun explicit(v:View)=type(v,FOLLOW) ||
-            (matches(v,followLabels) && !matches(v,setOf("+","＋")))
+            (matches(v,followLabels) && !matches(v,plusLabels))
         for(anchor in anchors) {
             targets.add(anchor)
             // Search only the immediate avatar ancestry, stopping at the
@@ -108,7 +112,7 @@ internal object AuthorControlGroup {
                     }
                     val geometry=compactBadge(anchor,sibling)
                     val nativeAnchor=binding?.avatar===anchor || type(anchor,AVATAR)
-                    val explicitPlus=contents.any { matches(it,setOf("+","＋")) }
+                    val explicitPlus=contents.any { matches(it,plusLabels) }
                     // A verified native avatar and a unique small overlapping
                     // sibling may share the action-chain parent; the actual
                     // overlap (not merely a '+' label) is required there.

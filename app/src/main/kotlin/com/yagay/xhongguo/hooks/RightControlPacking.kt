@@ -121,7 +121,7 @@ internal object RightControlPacking {
         while(queue.isNotEmpty() && seen++<512) {
             val v=queue.removeFirst() as? ViewGroup ?: continue
             if(NativeMetadataAccess.extendsType(v.javaClass,CONSTRAINT) && runCatching { chain(v)!=null }.getOrDefault(false))candidates.add(v)
-            for(i in 0 until v.childCount)queue.add(v.getChildAt(i))
+            for(child in UiTraversalEngine.childList(v))queue.add(child)
         }
         return candidates.filter { outer->candidates.none { inner->inner!==outer && belongs(inner,outer) } }
     }

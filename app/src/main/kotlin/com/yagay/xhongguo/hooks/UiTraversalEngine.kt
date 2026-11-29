@@ -12,7 +12,7 @@ internal class UiTraversalEngine {
     private val memoized=IdentityHashMap<View,MutableMap<String,Any>>()
     fun direct(root:View):List<View> {
         if(root !is ViewGroup)return emptyList()
-        edges[root]?.takeIf { it.size==root.childCount && it.all { child->child.parent===root } }?.let { return it }
+        edges[root]?.takeIf { it.size==root.childCount && it.indices.all { i->root.getChildAt(i)===it[i] } }?.let { return it }
         return (0 until root.childCount).mapNotNull { root.getChildAt(it) }.also {
             if(edges.size<6000)edges[root]=it
         }

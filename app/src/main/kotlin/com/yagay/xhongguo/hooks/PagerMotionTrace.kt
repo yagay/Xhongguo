@@ -3,7 +3,6 @@ package com.yagay.xhongguo.hooks
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Choreographer
 import android.view.View
 import java.lang.ref.WeakReference
 import kotlin.math.abs
@@ -27,8 +26,8 @@ internal object PagerMotionTrace {
     private val moves=IntArray(CAP)
     private val states=IntArray(CAP)
     private val finish=Runnable { finishTrace("idle") }
-    private val frame=object:Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos:Long) {
+    private val frame:(Long)->Unit=::sampleFrame
+    private fun sampleFrame(frameTimeNanos:Long) {
             if(!active)return
             if(view.get()?.isAttachedToWindow!=true || SystemClock.uptimeMillis()-started>6500L || count>=CAP) {
                 finishTrace("bounded");return
@@ -41,8 +40,6 @@ internal object PagerMotionTrace {
             }
             previousPixels=cumulative
             lastFrame=frameTimeNanos
-            Choreographer.getInstance().postFrameCallback(this)
-        }
     }
     fun state(v:View,next:Int) {
         if(next !in 0..2)return
@@ -57,7 +54,7 @@ internal object PagerMotionTrace {
         if(!active) {
             view=WeakReference(v);active=true;started=SystemClock.uptimeMillis()
             cumulative=0L;previousPixels=0L;lastFrame=0L;count=0
-            Choreographer.getInstance().postFrameCallback(frame)
+            SharedFrameClock.subscribe(frame)
         }
         state=next
     }
@@ -68,7 +65,7 @@ internal object PagerMotionTrace {
         if(!active)return
         active=false
         main.removeCallbacks(finish)
-        Choreographer.getInstance().removeFrameCallback(frame)
+        SharedFrameClock.unsubscribe(frame)
         val n=count
         val elapsed=SystemClock.uptimeMillis()-started
         val total=cumulative

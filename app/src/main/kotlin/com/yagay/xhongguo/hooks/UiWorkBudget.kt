@@ -6,7 +6,6 @@ import android.view.View
 import java.lang.ref.WeakReference
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Choreographer
 import com.yagay.xhongguo.LogUtil
 
 /** Main-thread navigation quiet window; never gate native playback or input. */
@@ -260,7 +259,7 @@ internal object UiWorkBudget {
     // transport/lifecycle policy. Never hold native animation or input.
     fun optionalDelay():Long=maxOf(delay(),(optionalUntil-SystemClock.uptimeMillis()).coerceAtLeast(0L))
     fun finishOptional() {
-        if(Looper.myLooper()==Looper.getMainLooper())optionalUntil=SystemClock.uptimeMillis()+24L
+        if(Looper.myLooper()==Looper.getMainLooper())optionalUntil=SystemClock.uptimeMillis()+((refreshPeriodNs*3/2)/1_000_000L).coerceIn(12L,24L)
     }
     fun navigation(reason:String) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
@@ -273,7 +272,7 @@ internal object UiWorkBudget {
             val hz=runCatching { NativePlaybackSession.owner()?.window?.decorView?.display?.refreshRate }.getOrNull()
             refreshPeriodNs=if(hz!=null && hz in 24f..240f)(1_000_000_000.0/hz).toLong() else 16_666_667L
             sampling=true;start=now;lastFrame=0;longest=0;gaps=0;missedFrameGaps=0;frames=0
-            Choreographer.getInstance().postFrameCallback(frame)
+            SharedFrameClock.subscribe(frame)
             LogUtil.info("性能切页开始 reason="+reason)
         }
     }
@@ -281,8 +280,8 @@ internal object UiWorkBudget {
         if(Looper.myLooper()==Looper.getMainLooper())
             until=maxOf(until,SystemClock.uptimeMillis()+150L)
     }
-    private val frame=object:Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos:Long) {
+    private val frame:(Long)->Unit=::sampleFrame
+    private fun sampleFrame(frameTimeNanos:Long) {
             if(lastFrame!=0L) {
                 val gap=(frameTimeNanos-lastFrame)/1_000_000L
                 longest=maxOf(longest,gap)
@@ -290,12 +289,11 @@ internal object UiWorkBudget {
                 if(frameTimeNanos-lastFrame>refreshPeriodNs*3/2)missedFrameGaps++
             }
             lastFrame=frameTimeNanos;frames++
-            if(SystemClock.uptimeMillis()-start<1100L)Choreographer.getInstance().postFrameCallback(this)
-            else {
+            if(SystemClock.uptimeMillis()-start>=1100L) {
+                SharedFrameClock.unsubscribe(frame)
                 sampling=false
                 LogUtil.info("性能切页采样 callbacks=$frames gap24ms=$gaps maxGapMs=$longest refreshPeriodNs=$refreshPeriodNs refreshGapCount=$missedFrameGaps (Choreographer interval, not video FPS)")
             }
-        }
     }
     fun record(label:String,started:Long) {
         val elapsed=SystemClock.uptimeMillis()-started

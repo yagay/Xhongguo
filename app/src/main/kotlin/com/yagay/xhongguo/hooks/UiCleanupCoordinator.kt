@@ -31,11 +31,13 @@ internal class UiCleanupCoordinator(
     }
     fun requestDirty(root:View) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestDirty(root) };return }
-        if(fullRunning)return
+        // Structural add/bind callbacks can occur synchronously during a pass.
+        // Preserve them for the next bounded pass rather than dropping them.
+        if(ViewMutationRegistry.isMutating())return
         if(!roots.offer(root,::covers)) {
             roots.clear()
             dirtyAt=null
-            requestFull()
+            if(fullRunning)fullAt=SystemClock.uptimeMillis()+1000L else requestFull()
             return
         }
         if(dirtyAt==null)dirtyAt=SystemClock.uptimeMillis()+80L
