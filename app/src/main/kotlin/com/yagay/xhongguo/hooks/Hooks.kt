@@ -2658,6 +2658,7 @@ object Hooks {
     }
 
     private fun scanAllWindows() {
+        FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
             if (gCurrentActivity == null) return
             scanShoppingTabIfNeeded(gCurrentActivity)
@@ -2694,9 +2695,10 @@ object Hooks {
     private val uiScanScheduler by lazy {
         UiScanScheduler(mainHandler, { gMasterOn && (gControlOn || gPlayerOn ||
             gProgressOff || gRefreshOff || gRestoreControlsOnPause || MineUiCleaner.active() ||
-            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
+            gAdOn || gDisableShoppingMall || PlayerControlCleaner.active() || PlayerTimelineOverlay.active()) }, ::scanVisibleUi, { scanMineUiIfNeeded() })
     }
     private fun scanVisibleUi() {
+        FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
             val roots by lazy { collectAllWindows() }
             scanShoppingTabIfNeeded(gCurrentActivity)

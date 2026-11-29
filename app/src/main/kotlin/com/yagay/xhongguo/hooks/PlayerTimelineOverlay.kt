@@ -12,6 +12,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.widget.ProgressBar
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -35,29 +37,54 @@ internal object PlayerTimelineOverlay {
     private var dragGeneration = -1L
     private var dragVideo: String? = null
     private var lastEvent: Triple<Long, Long, Int>? = null
+    private var lastReason = ""
+    private var lastReasonAt = 0L
+    private var nextDiscoveryAt = 0L
     private val ticker = Runnable { FeatureFaultGuard.run("timeline-render") { refresh() } }
+    fun active() = config.enabled
+    private fun report(reason:String) {
+        val now = SystemClock.uptimeMillis()
+        if (reason != lastReason || now-lastReasonAt >= 10000L) {
+            lastReason = reason; lastReasonAt = now
+            LogUtil.info("播放时间: " + reason)
+        }
+    }
 
     fun configure(prefs: SharedPreferences) {
+        val old = config
         config = Config(prefs.getBoolean("master_on", false) && prefs.getBoolean("timeline_enabled", true),
             prefs.getBoolean("timeline_home", true), prefs.getBoolean("timeline_series", true),
             prefs.getBoolean("timeline_preview", true), prefs.getInt("timeline_style", 0).coerceIn(0,3),
             prefs.getInt("timeline_visibility", 0).coerceIn(0,2), prefs.getInt("timeline_font", 12).coerceIn(9,18))
-        main.post { if (!config.enabled) clear() else refresh() }
+        if (old != config) main.post {
+            report("配置 enabled=${config.enabled} home=${config.home} series=${config.series} style=${config.style} visibility=${config.visibility}")
+            if (!config.enabled) clear() else refresh()
+        }
     }
     fun resume(a: Activity) {
-        if (activity.get() !== a) { clear(); activity = WeakReference(a) }
-        if (config.enabled) main.post(ticker)
+        if (NativeBusinessResolver.knownPage(a.javaClass) == NativeBusinessResolver.Page.UNKNOWN &&
+            NativePlaybackSession.currentFor(a) == null) return
+        if (activity.get() !== a) { clear(); activity = WeakReference(a); report("页面 " + a.javaClass.simpleName) }
+        if (config.enabled) { main.removeCallbacks(ticker); main.post(ticker) }
     }
     fun leave(a: Activity?) {
         if (a != null && activity.get() === a) { clear(); activity.clear() }
     }
-    fun onPlaybackEvent() {
-        if (config.enabled && activity.get() != null) { main.removeCallbacks(ticker); main.post(ticker) }
+    fun onPlaybackEvent(a: Activity?) {
+        if (!config.enabled) return
+        if (a != null && a.hasWindowFocus() && NativePlaybackSession.currentFor(a) != null && activity.get() !== a) resume(a)
+        if (activity.get() != null) { main.removeCallbacks(ticker); main.post(ticker) }
+    }
+    fun onUiScan(a:Activity?) {
+        if (!config.enabled || a == null || !a.hasWindowFocus() || a.isDestroyed || a.isFinishing) return
+        if (NativePlaybackSession.currentFor(a) == null) return
+        if (activity.get() !== a) resume(a)
+        else if (drawing == null && !main.hasCallbacks(ticker)) main.post(ticker)
     }
     private fun clear() {
         main.removeCallbacks(ticker)
         detach()
-        sample = null; drag = null; dragVideo = null; dragGeneration = -1L; lastEvent = null
+        sample = null; drag = null; dragVideo = null; dragGeneration = -1L; lastEvent = null; nextDiscoveryAt = 0L
     }
     private fun detach() {
         drawing?.let { host?.overlay?.remove(it) }
@@ -72,31 +99,55 @@ internal object PlayerTimelineOverlay {
             p = p.parent as? View
         }
         val local = Rect()
-        if (!v.getLocalVisibleRect(local) || local.width() < v.width * .8f) return null
+        if (!v.getLocalVisibleRect(local) || local.width() < v.width * .4f) return null
         val a = IntArray(2); val b = IntArray(2)
         v.getLocationOnScreen(a); root.getLocationOnScreen(b)
         local.offset(a[0]-b[0], a[1]-b[1])
         if (!local.intersect(0,0,root.width,root.height)) return null
         return local
     }
+    private fun resource(v:View):String = if(v.id == View.NO_ID) "" else
+        runCatching { v.resources.getResourceEntryName(v.id).lowercase(java.util.Locale.ROOT) }.getOrDefault("")
+    private data class Candidate(val view:View,val rect:Rect,val score:Int)
     private fun find(root: ViewGroup): View? {
-        val found = ArrayList<Pair<View,Rect>>()
+        val found = ArrayList<Candidate>()
+        val observed = LinkedHashSet<String>()
+        val density = root.resources.displayMetrics.density
         fun walk(v: View) {
             if (!v.isShown || v.alpha <= .05f || v.tag == "XHONGGUO_IN_APP_VIDEO_WINDOW") return
-            if (NativeUiContract.isVideoSeekBar(v)) {
+            val name = v.javaClass.name
+            val lower = name.lowercase(java.util.Locale.ROOT)
+            val native = NativeUiContract.isVideoSeekBar(v)
+            val standard = v is SeekBar
+            val videoNamespace = lower.contains("videoshop") || lower.contains("shortvideo") || lower.contains("ttvideo")
+            val semantic = videoNamespace && (lower.contains("seekbar") || lower.contains("progressbar") || lower.contains("progressview") || lower.contains("slider"))
+            val id = if (native || standard || semantic || (v.width >= root.width*.45f && v.height <= 64*density)) resource(v) else ""
+            val named = (id.contains("seek") || id.contains("video_progress") || id.contains("play_progress") ||
+                id.contains("playback_progress")) && !id.contains("loading")
+            if (native || standard || semantic || named || v is ProgressBar) {
                 val r = rect(v,root)
-                if (r != null && r.width() >= root.width * .55f && r.top >= root.height * .55f)
-                    found.add(v to r)
+                if (observed.size < 12) observed.add(name.substringAfterLast('.') + ":" + id + ":" +
+                    (r?.let { "${it.width()}x${it.height()}@${it.top}" } ?: "hidden"))
+                if (r != null && r.top >= root.height*.40f && r.width() >= root.width*(if(native) .25f else .48f) &&
+                    r.height() <= density*(if(native) 100f else 60f) && (native || standard || semantic || named)) {
+                    val score = (if(native) 10000 else if(standard) 6000 else if(semantic) 4000 else 2000) +
+                        (if(standard) 300 else 0) + (r.width()*300/root.width.coerceAtLeast(1)) +
+                        (r.bottom*100/root.height.coerceAtLeast(1))
+                    found.add(Candidate(v,r,score))
+                }
             }
             if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
         walk(root)
-        val ranked = found.sortedWith(compareByDescending<Pair<View,Rect>> { it.first is SeekBar }
-            .thenByDescending { it.second.width() }.thenByDescending { it.second.bottom })
-        val first = ranked.firstOrNull() ?: return null
-        // Nested SDK progress views are one control. Distinct visible controls are ambiguous.
-        if (ranked.drop(1).any { !Rect.intersects(first.second,it.second) }) return null
-        return first.first
+        val ranked = found.sortedByDescending { it.score }
+        val first = ranked.firstOrNull()
+        if (first == null) { report("未找到进度条 root=${root.width}x${root.height} candidates=" + observed.joinToString(",")); return null }
+        // Prefer the strongest native contract; overlapping children are part of the same bar.
+        if (ranked.drop(1).any { first.score-it.score < 150 && !Rect.intersects(first.rect,it.rect) &&
+                    kotlin.math.abs(first.rect.bottom-it.rect.bottom)>density*24 }) {
+            report("进度条候选冲突: " + observed.joinToString(",")); return null
+        }
+        return first.view
     }
     private fun refresh() {
         main.removeCallbacks(ticker)
@@ -111,17 +162,24 @@ internal object PlayerTimelineOverlay {
                 NativeBusinessResolver.Page.SERIES -> config.series
                 else -> false
             }
-            if (root == null || !a.hasWindowFocus() || !allowed || engine == null ||
+            if (root == null || !root.isShown || root.windowVisibility != View.VISIBLE || !allowed || engine == null ||
                 NativePlaybackSession.ownership() == NativePlaybackSession.Ownership.AUDIO_MANAGER) {
+                report("等待页面 page=$page allowed=$allowed engine=${engine!=null} root=${root!=null} focus=${a.hasWindowFocus()} owner=${NativePlaybackSession.ownership()}")
                 detach(); sample = null; drag = null; return
             }
+            if (!a.hasWindowFocus()) { report("等待窗口焦点 page=$page"); detach(); drag=null; return }
             val now = PlaybackTimelineProvider.read(engine)
-            if (now == null) { detach(); sample = null; drag = null; return }
+            if (now == null) { report("播放器时间不可用 generation=" + NativePlaybackSession.generation() + " id=" + (NativePlaybackSession.videoId(engine)!=null)); detach(); sample = null; drag = null; return }
             if (sample?.generation != now.generation || sample?.videoId != now.videoId) {
-                drag = null; anchor.clear()
+                drag = null; anchor.clear(); nextDiscoveryAt = 0L
             }
             sample = now
-            val bar = anchor.get()?.takeIf { host === root && rect(it,root) != null } ?: find(root)
+            val clock = SystemClock.uptimeMillis()
+            val cached = anchor.get()?.takeIf { host === root && rect(it,root) != null }
+            val bar = if (cached != null && clock < nextDiscoveryAt) cached else {
+                nextDiscoveryAt = clock + 2000L
+                find(root)
+            }
             val bounds = bar?.let { rect(it,root) }
             if (bar == null || bounds == null) { detach(); drag = null; return }
             anchor = WeakReference(bar)
@@ -131,12 +189,14 @@ internal object PlayerTimelineOverlay {
                 host = root
                 drawing = TimelineDrawable().also { root.overlay.add(it) }
                 LogUtil.incr("timelineOverlayAttached")
+                report("已绑定 page=$page view=${bar.javaClass.name} rect=$bounds durationMs=${now.duration} positionMs=${now.position}")
             }
             drawing?.apply {
                 setBounds(0,0,root.width,root.height)
                 val density = root.resources.displayMetrics.density
                 val scaled = root.resources.displayMetrics.scaledDensity
                 update(bounds, now, density, scaled, config, drag)
+                root.invalidate()
             }
         } finally {
             if (config.enabled && activity.get() === a)

@@ -4,14 +4,19 @@ import java.util.Locale
 
 /** Read-only sample of the confirmed engine, never a preloaded player. */
 internal object PlaybackTimelineProvider {
-    data class Sample(val generation: Long, val videoId: String, val position: Long, val duration: Long, val playing: Boolean)
+    data class Sample(val generation: Long, val videoId: String?, val position: Long, val duration: Long, val playing: Boolean)
     fun read(engine: Any): Sample? {
         if (NativePlaybackSession.engine() !== engine) return null
         val generation = NativePlaybackSession.generation()
-        val id = NativePlaybackSession.videoId(engine) ?: return null
-        val duration = (NativeMetadataAccess.call(engine, "getDuration") as? Number)?.toLong() ?: return null
-        val position = ((NativeMetadataAccess.call(engine, "getCurrentPlaybackTimeAsync")
-            ?: NativeMetadataAccess.call(engine, "getCurrentPlaybackTime")) as? Number)?.toLong() ?: return null
+        val id = NativePlaybackSession.videoId(engine)
+        // Use the same public no-argument reflection as the proven media bridge.
+        fun number(name: String): Long? = runCatching {
+            (engine.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }
+                ?.invoke(engine) as? Number)?.toLong()
+        }.getOrNull()
+        val duration = number("getDuration") ?: return null
+        val position = number("getCurrentPlaybackTimeAsync")?.takeIf { it in 0L..(duration.coerceAtLeast(0L) + 5000L) }
+            ?: number("getCurrentPlaybackTime") ?: return null
         if (generation != NativePlaybackSession.generation() || id != NativePlaybackSession.videoId(engine) ||
             NativePlaybackSession.engine() !== engine || duration !in 1000L..86_400_000L ||
             position !in 0L..(duration + 5000L)) return null

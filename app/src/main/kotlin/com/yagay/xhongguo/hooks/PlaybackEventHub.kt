@@ -13,7 +13,7 @@ internal object PlaybackEventHub {
             NativeSeriesMiniBridge.onConfirmedEngine(engine,action)
             InAppMiniPlayer.onEngineCommand(engine,action,activity)
         }
-        FeatureFaultGuard.run("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent() }
+        FeatureFaultGuard.run("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(activity) }
         FeatureFaultGuard.run("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
         FeatureFaultGuard.run("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
         FeatureFaultGuard.run("audio-coordinator") {
