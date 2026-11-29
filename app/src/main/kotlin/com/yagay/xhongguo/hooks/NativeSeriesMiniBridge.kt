@@ -288,14 +288,14 @@ internal object NativeSeriesMiniBridge {
             val series = load(SERIES)
             val fragment = load(NativeHookContract.FRAGMENT)
             val base = "com.dragon.read.component.shortvideo.impl.v2.view.adapter."
-            val adapter = load(base+"a")
-            val seriesAdapter = load(base+"f")
-            val handler = load(base+"PlayerHandlerExt")
+            val access=requireNotNull(NativeAdapterContract.resolve(loader))
+            val adapter=access.adapter
+            val seriesAdapter=load(base+"f")
             // New APK host shape is discovered independently of obfuscated class names.
             // The exit business path still requires bytecode evidence and exact signatures.
             val dynamic=NativeHostContractResolver.resolve(loader)
             val reference=if(modern)null else ReferenceHostContract.resolve(loader,true)
-            val wrapper=if(modern)requireNotNull(dynamic).wrapperInterface else requireNotNull(reference).wrapper
+            val wrapper=access.wrapper
             val bind=if(modern)requireNotNull(dynamic).interfaceBind else requireNotNull(reference).bind
             val readEngine=NativeHostContractResolver.engineRead(loader,reference?.engine)
             val readHost=NativeHostContractResolver.hostRead(loader,reference?.host)
@@ -312,7 +312,7 @@ internal object NativeSeriesMiniBridge {
                 readEngine,readHost,bind,
                 method(wrapper,if(modern)"setRadioMode" else "I1",void,bool),method(wrapper,if(modern)"Z" else "W",void,bool),
                 method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
-                method(fragment,if(modern)"Bi" else "Ah",seriesAdapter),method(adapter,if(modern)"E3" else "C3",handler),field(handler,"f",wrapper),
+                method(fragment,if(modern)"Bi" else "Ah",seriesAdapter),access.getHandler,access.activeWrapper,
                 field(video,"vid",String::class.java),field(video,"seriesId",String::class.java),
                 field(video,"episodesId",String::class.java),field(managerType,if(modern)"n" else "j",List::class.java))
             require(listOf(c.wrapper,c.model,c.queue).all { java.lang.reflect.Modifier.isStatic(it.modifiers) })

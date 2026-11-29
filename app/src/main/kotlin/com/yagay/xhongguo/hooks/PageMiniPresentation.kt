@@ -90,18 +90,7 @@ internal object PageMiniPresentation {
     fun hasPresentation(owner: Activity): Boolean =
         lease?.owner === owner || pendingOwner.get() === owner || dismissedOwner.get() === owner ||
             returningOwner.get() === owner || failedOwner.get()===owner
-    private data class SeriesPages(val presenter: Field,val pager: Field,val adapter: Field,val key: Method)
-    private var seriesPages: SeriesPages? = null
-    // 74767 onBackPress reads actual outer pager + adapter.c(index).
-    // yy4.b1.j is a callback cache and can lag during a settled-page change.
-    fun selectedPage(owner: Activity): String? = runCatching {
-        val p = seriesPages ?: return@runCatching null
-        val presenter = p.presenter.get(owner) ?: return@runCatching null
-        val pager = p.pager.get(presenter) ?: return@runCatching null
-        val adapter = p.adapter.get(presenter) ?: return@runCatching null
-        val index = NativeMetadataAccess.call(pager,"getCurrentItem") as? Int ?: return@runCatching null
-        p.key.invoke(adapter,index) as? String
-    }.getOrNull()
+    fun selectedPage(owner:Activity):String?=NativeSeriesPageContract.selected(owner)
     fun originalHost(owner:Activity,engine:Any):FrameLayout? =
         lease?.takeIf { it.owner===owner && it.engine===engine }?.original
     fun hasLivePresentation(owner:Activity):Boolean =
@@ -117,13 +106,7 @@ internal object PageMiniPresentation {
                 require(d.wrapper.name=="sc5.y")
                 val e=d.engineRead()
                 val h=d.hostRead()
-                val presenter=Class.forName("yy4.b1",false,loader)
-                val f=Class.forName(NativeHookContract.SERIES,false,loader).getDeclaredField("a").apply { require(type==presenter);isAccessible=true }
-                val pager=presenter.getDeclaredField("h").apply { require(type==Class.forName("ge5.d",false,loader));isAccessible=true }
-                val adapterType=Class.forName("m75.c",false,loader)
-                val adapter=presenter.getDeclaredField("i").apply { require(type==adapterType);isAccessible=true }
-                val key=adapterType.getDeclaredMethod("c",Integer.TYPE).apply { require(returnType==String::class.java);isAccessible=true }
-                seriesPages=SeriesPages(f,pager,adapter,key)
+                requireNotNull(NativeSeriesPageContract.resolve(loader))
                 contract=Contract(e,h,d.bind,d.holder)
                 log("74767 官方宿主及外层 page key 已绑定")
             }.onFailure { LogUtil.error("74767 页面小窗合同不可用",it) }
@@ -135,13 +118,7 @@ internal object PageMiniPresentation {
             val core=ReferenceHostContract.resolve(loader)
             contract=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
                 NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core))
-            val presenter = load("nt4.a1")
-            val adapter = load("s15.c")
-            seriesPages = SeriesPages(
-                load(NativeHookContract.SERIES).getDeclaredField("a").apply { require(type == presenter); isAccessible=true },
-                presenter.getDeclaredField("h").apply { require(type == load("y75.d")); isAccessible=true },
-                presenter.getDeclaredField("i").apply { require(type == adapter); isAccessible=true },
-                adapter.getDeclaredMethod("c",Int::class.javaPrimitiveType!!).apply { require(returnType == String::class.java); isAccessible=true })
+            requireNotNull(NativeSeriesPageContract.resolve(loader))
             log("官方视频宿主和外层分页签名已绑定")
         } catch (e: Throwable) { LogUtil.error("V3 页面小窗合同不可用",e) }
     }

@@ -88,14 +88,12 @@ internal object InAppPlaybackContinuity {
             fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
                 type.getDeclaredMethod(name,*args).apply { require(returnType == result); isAccessible = true }
             val base = "com.dragon.read.component.shortvideo.impl.v2.view.adapter."
-            val adapter = load(base+"a")
-            val feed = load(base+"e")
-            val handler = load(base+"PlayerHandlerExt")
-            val wrapper = load(if(modern)"sc5.f" else "l65.f")
-            val getHandler = method(adapter,if(modern)"E3" else "C3",handler)
-            val adapterContext = adapter.getDeclaredField("l").apply {
-                require(type == Context::class.java); isAccessible = true
-            }
+            val access=requireNotNull(NativeAdapterContract.resolve(loader))
+            val adapter=access.adapter
+            val feed=load(base+"e")
+            val wrapper=access.wrapper
+            val getHandler=access.getHandler
+            val adapterContext=access.context
             fun activityOf(obj: Any?): Activity? {
                 var ctx = runCatching { adapterContext.get(obj) as? Context }.getOrNull()
                 repeat(8) {
@@ -108,8 +106,9 @@ internal object InAppPlaybackContinuity {
                 }
                 return null
             }
-            val wrapperField = handler.getDeclaredField("f").apply { require(type == wrapper); isAccessible = true }
-            val getEngine = method(wrapper,if(modern)"F" else "I",load(NativeHookContract.ENGINE))
+            val wrapperField=access.activeWrapper
+            val getEngine=NativeHostContractResolver.engineRead(loader,
+                if(modern)null else ReferenceHostContract.resolve(loader,true).engine)
             val bool = Boolean::class.javaPrimitiveType!!
             val int = Int::class.javaPrimitiveType!!
             val entry = method(feed,if(modern)"I2" else "J2",Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
@@ -830,8 +829,8 @@ internal object InAppPlaybackContinuity {
         // is independent of the inner episode pager/fragment visibility.
         runCatching {
             val pager=Class.forName("yy4.c1",false,loader)
-            val controller=Class.forName("yy4.b1",false,loader)
-            val parent=pager.getDeclaredField("a").apply { require(type==controller);isAccessible=true }
+            val controller=requireNotNull(NativeSeriesPageContract.resolve(loader)).presenter.type
+            val parent=ContractResolver.typedField(pager,controller) ?: error("outer pager owner")
             val method=pager.getDeclaredMethod("onPageSelected",Integer.TYPE).apply { require(returnType==Void.TYPE) }
             audit.attempt("visibility-outer-series-selected",method.toGenericString()) {
                 module.hook(method).setId("xh_visibility_outer_series_selected")
@@ -1067,23 +1066,17 @@ internal object InAppPlaybackContinuity {
                 // native series view resumes so it never resumes into mini host.
                 try {
                     val outer = load("nt4.b1")
-                    val presenter = load("nt4.a1")
-                    val pages = load("s15.c")
-                    val context = load("g95.a")
-                    val pf = outer.getDeclaredField("a").apply { require(type == presenter); isAccessible = true }
-                    val af = presenter.getDeclaredField("i").apply { require(type == pages); isAccessible = true }
-                    val cf = presenter.getDeclaredField("s").apply { require(type == context); isAccessible = true }
-                    val pg = presenter.getDeclaredField("h").apply { require(type == load("y75.d")); isAccessible = true }
-                    val key = method(pages,"c",String::class.java,Int::class.javaPrimitiveType!!)
+                    val pages=requireNotNull(NativeSeriesPageContract.resolve(loader))
+                    val presenter=pages.presenter.type
+                    val context=load("g95.a")
+                    val pf=ContractResolver.typedField(outer,presenter) ?: error("outer pager owner")
+                    val cf=presenter.getDeclaredField("s").apply { require(type==context);isAccessible=true }
                     fun returnIfSeries(obj: Any?, index: Int?) {
                         if (!InAppMiniPlayer.displayEnabled || !onMain() || obj == null) return
                         safely("outer-pager-return") {
                             val pr = pf.get(obj) ?: return@safely
-                            val ad = af.get(pr) ?: return@safely
                             val a = NativeMetadataAccess.call(cf.get(pr),"getActivity") as? Activity ?: return@safely
-                            val pos = index ?: (NativeMetadataAccess.call(pg.get(pr),"getCurrentItem") as? Int)
-                                ?: return@safely
-                            if (key.invoke(ad,pos) != "page_series" ||
+                            if (NativeSeriesPageContract.selected(pages,pr,index) != "page_series" ||
                                 !(PageMiniPresentation.hasPresentation(a) || InAppAudioBar.hasPage(a))) return@safely
                             PageMiniPresentation.returnedToPlayer(a)
                         InAppAudioBar.returnedToPlayer(a)
