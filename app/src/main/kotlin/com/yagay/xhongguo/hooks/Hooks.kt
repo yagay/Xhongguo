@@ -4278,6 +4278,7 @@ object Hooks {
         if(pkg==TargetNames.CN_PACKAGE)NativeTimelineContract.install(module,classLoader,bindingAudit)
         if(pkg==TargetNames.CN_PACKAGE) {
             NativeRightControls.install(module,classLoader,bindingAudit)
+            MediaMetadataRepository.install(module,classLoader,detected.first,bindingAudit)
             // Read-only evidence for future host migration. Do not add a
             // second observer to the already verified 74232 transaction.
             if(detected.first!=NativeHookContract.APK_VERSION)NativeHostContractResolver.installObserver(module,classLoader,bindingAudit)
