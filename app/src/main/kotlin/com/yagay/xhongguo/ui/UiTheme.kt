@@ -113,6 +113,22 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
         },LinearLayout.LayoutParams(if(stacked)-1 else -2,-2))
         return button
     }
+    /** Low-emphasis management action; still a full accessible touch target. */
+    fun quietAction(value:String,icon:String,onClick:()->Unit):LinearLayout = row().apply {
+        gravity=Gravity.CENTER
+        minimumHeight=dp(48)
+        setPadding(dp(8),dp(4),dp(8),dp(4))
+        background=clickBackground(Color.TRANSPARENT,8)
+        isFocusable=true
+        contentDescription=value
+        addView(UiIcon(context,icon,secondary).apply {
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        },LinearLayout.LayoutParams(dp(18),dp(18)).apply { marginEnd=dp(4) })
+        addView(label(value,12,secondary,false).apply {
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        setOnClickListener { onClick() }
+    }
     fun sectionHint(value:String)=label(value,12,secondary,true).apply {
         setPadding(dp(2),dp(8),dp(2),dp(5))
     }

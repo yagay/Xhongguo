@@ -404,7 +404,9 @@ internal class SettingsSurface(
                 g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
             }
         }
-        entry(group(parent),"重置本分类","仅恢复此分类默认值","›") { confirmReset(SettingsSchema.items.filter { it.page == category },"重置本分类") }
+        parent.addView(theme.quietAction("重置本分类","refresh") {
+            confirmReset(SettingsSchema.items.filter { it.page == category },"重置本分类")
+        },LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(4) })
     }
     fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = "恢复默认设置") {
         AlertDialog.Builder(theme.dialogContext()).setTitle(heading)
