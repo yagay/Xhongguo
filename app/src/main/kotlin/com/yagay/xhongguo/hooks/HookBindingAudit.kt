@@ -7,6 +7,7 @@ import java.lang.reflect.Modifier
 import com.yagay.xhongguo.LogUtil
 
 internal class HookBindingAudit {
+    val observers=NativeHookDispatcher(this)
     private var installed = 0
     private var missing = 0
     private var failed = 0

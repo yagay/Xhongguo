@@ -86,9 +86,7 @@ internal object NativeVideoHostBridge {
                 field(config,"b",java.lang.Integer::class.java),field(config,"c",Float::class.javaPrimitiveType!!),
                 config.getDeclaredConstructor(i,java.lang.Integer::class.java,Float::class.javaPrimitiveType!!).apply { isAccessible=true },
                 method(holder,"setVideoSize",Void.TYPE,i,i))
-            val ok=audit.attempt("unified-native-host-observe",c.bind.toGenericString()) {
-                module.hook(c.bind).setId("unified-native-host-observe")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            val ok=audit.observers.observe(module,c.bind,"unified-native-host-observe") { chain ->
                         val w0=chain.thisObject
                         val target=chain.getArg(0) as? FrameLayout
                         val own=internal.get()==true
@@ -96,12 +94,12 @@ internal object NativeVideoHostBridge {
                         val b0=chain.getArg(3) as? Boolean
                         val d=chain.getArg(4) as? Boolean
                         val mode=chain.getArg(5) as? Int
-                        val result=chain.proceed()
+                        ({
                         if (!own && Looper.myLooper()==Looper.getMainLooper() && w0!=null &&
                             target!=null && a!=null && b0!=null && d!=null) runCatching {
                             if (c.host.invoke(w0)===target) observed[w0]=Args(WeakReference(target),a,b0,d,mode)
                         }
-                        result
+                        Unit
                     })
             }
             if (ok) {
@@ -153,16 +151,14 @@ internal object NativeVideoHostBridge {
                 field(cfg,"b",java.lang.Integer::class.java),field(cfg,"c",f),
                 cfg.getDeclaredConstructor(i,java.lang.Integer::class.java,f).apply { isAccessible=true },
                 holder.getMethod("setVideoSize",i,i),true)
-            val ok=audit.attempt("unified-native-host-modern",c.bind.toGenericString()) {
-                module.hook(c.bind).setId("xh_unified_native_host_modern")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            val ok=audit.observers.observe(module,c.bind,"unified-native-host-modern") { chain ->
                         val w=chain.thisObject
                         val target=chain.getArg(0) as? FrameLayout
                         val first=chain.getArg(2) as? Boolean
                         val second=chain.getArg(3) as? Boolean
                         val delayed=chain.getArg(4) as? Boolean
                         val mode=chain.getArg(5) as? Int
-                        val result=chain.proceed()
+                        ({
                         if(internal.get()!=true && Looper.myLooper()==Looper.getMainLooper() &&
                             w!=null && target!=null && first!=null && second!=null && delayed!=null)runCatching {
                             val live=c.engine.invoke(w)
@@ -173,7 +169,7 @@ internal object NativeVideoHostBridge {
                                 log("74767 原生共享宿主参数已采集 mode=$mode")
                             }
                         }
-                        result
+                        Unit
                     })
             }
             if(ok) {
@@ -272,11 +268,9 @@ internal object NativeVideoHostBridge {
                 // If the initial attach ran off main or before decoder
                 // creation, read its actual stored mode on the confirmed frame.
                 val render=d.wrapper.getDeclaredMethod("onRenderStart",d.engine.type)
-                val rendered=audit.attempt("unified-native-host-render-mode",render.toGenericString()) {
-                    module.hook(render).setId("xh_unified_native_host_render_mode")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                val rendered=audit.observers.observe(module,render,"unified-native-host-render-mode") { chain ->
                             val w=chain.thisObject;val e=chain.getArg(0)
-                            val result=chain.proceed()
+                            ({
                             if(w!=null && e!=null) {
                                 val work=Runnable {
                                     FeatureFaultGuard.run("native-render-host-capture") {
@@ -286,9 +280,9 @@ internal object NativeVideoHostBridge {
                                 }
                                 if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
                             }
-                            result
-                        })
-                }
+                        Unit
+                    })
+            }
                 log("74767 原生宿主合同 normalAttach=$attached render=$rendered shared=$ok")
             }
         }.onFailure { LogUtil.error("74767 视频宿主验证失败",it) }

@@ -136,34 +136,19 @@ internal object NativeHostContractResolver {
     }
     fun installObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         val c=resolve(loader) ?: return
-        audit.attempt("dynamic-native-host-observe",c.bind.toGenericString()) {
-            module.hook(c.bind).setId("xh_dynamic_native_host_observe").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain->
-                    val result=chain.proceed()
-                    if(Looper.myLooper()==Looper.getMainLooper())FeatureFaultGuard.run("dynamic-native-host-observe") {
-                        val wrapper=chain.thisObject ?: return@run
-                        val host=chain.getArg(0) as? FrameLayout ?: return@run
-                        if(c.host.get(wrapper)===host)remember(c,wrapper)
-                    }
-                    result
-                })
+        audit.observers.observe(module,c.bind,"dynamic-native-host-observe") { chain->
+            val wrapper=chain.thisObject
+            val host=chain.getArg(0) as? FrameLayout
+            if(wrapper==null || host==null)null else ({
+                if(Looper.myLooper()==Looper.getMainLooper() && c.host.get(wrapper)===host)remember(c,wrapper)
+            })
         }
-        // onRenderStart carries the actual decoder, unlike the shared-host
-        // callback which is not exercised by the ordinary feed attach path.
         runCatching {
             val render=c.wrapper.getDeclaredMethod("onRenderStart",c.engine.type)
             require(render.returnType==Void.TYPE && !Modifier.isStatic(render.modifiers))
-            if(audit.hasEquivalent(render.toGenericString(),setOf("media-native-render-model"))) {
-                audit.shared("dynamic-native-host-render",render.toGenericString(),"media-native-render-model")
-            } else audit.attempt("dynamic-native-host-render",render.toGenericString()) {
-                module.hook(render).setId("xh_dynamic_native_host_render")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
-                        val w=chain.thisObject
-                        val e=chain.getArg(0)
-                        val result=chain.proceed()
-                        if(w!=null && e!=null)observeRender(w,e)
-                        result
-                    })
+            audit.observers.observe(module,render,"dynamic-native-host-render") { chain->
+                val w=chain.thisObject;val engine=chain.getArg(0)
+                if(w==null || engine==null)null else ({ observeRender(w,engine) })
             }
         }.onFailure { LogUtil.warn("原生首帧宿主观察未绑定 "+it.javaClass.simpleName) }
         LogUtil.info("原生宿主动态签名: "+c.bind.toGenericString()+"；仅观察实际宿主绑定，未启用未验证的 Surface 迁移")

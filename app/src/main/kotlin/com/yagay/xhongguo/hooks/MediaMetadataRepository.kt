@@ -100,19 +100,14 @@ internal object MediaMetadataRepository {
                 require(returnType==Void.TYPE && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers))
                 isAccessible=true
             }
-            val installed=audit.attempt("media-native-render-model",render.toGenericString()) {
-                module.hook(render).setId("xh_media_native_render_model")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+            val installed=audit.observers.observe(module,render,"media-native-render-model") { chain ->
                         val w=chain.thisObject
                         val e=chain.getArg(0)
                         val m=runCatching { if(w!=null && ef.get(w)===e)mf.get(w) else null }.getOrNull()
                         val id=identity(m)
                         val sdk=NativePlaybackSession.videoId(e)
-                        val result=chain.proceed()
-                        if(w!=null && e!=null && !NativeRuntimeProfile.reference(loader))
-                            NativeHostContractResolver.observeRender(w,e)
-                        if(w!=null && e!=null && m!=null && id!=null) {
+                        if(w==null || e==null || m==null || id==null)null else ({
+                            if(w!=null && e!=null && m!=null && id!=null) {
                             val work=Runnable {
                                 FeatureFaultGuard.run("media-native-render-model") {
                                     if(ef.get(w)!==e || mf.get(w)!==m ||
@@ -138,8 +133,7 @@ internal object MediaMetadataRepository {
                             }
                             if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
                         }
-                        result
-                    })
+                        })
             }
             // 74767 J(SaasVideoData) is the DEX-verified bindVideoData setter.
             // Invalidate stale media before a reused decoder renders another VID.
