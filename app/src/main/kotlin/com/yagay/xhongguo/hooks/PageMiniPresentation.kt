@@ -18,7 +18,7 @@ internal object PageMiniPresentation {
         val original: FrameLayout,val generation: Long,val reason: String,
         val snapshot: NativeVideoHostBridge.Snapshot,
         var display: Activity? = null,var mini: FrameLayout? = null,var returning: Boolean = false,
-        var fixed:Boolean=false)
+        var fixed:Boolean=false,var returnAttempts:Int=0)
     private var contract: Contract? = null
     private var lease: Lease? = null
     private val cycle = VideoPresentationCoordinator.Cycle()
@@ -42,6 +42,26 @@ internal object PageMiniPresentation {
     }
     private fun finishReturn(l:Lease,ready:Boolean,reason:String) {
         if(lease!==l) return
+        if(!ready && alive(l.owner) && NativePlaybackSession.engine()===l.engine &&
+            NativePlaybackSession.generation()==l.generation &&
+            NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)) {
+            // Surface ownership is already back, but geometry is not. Keep
+            // the baseline and try a bounded second native measurement pass.
+            if(l.returnAttempts++<1) {
+                NativeVideoHostBridge.recover(l.wrapper,l.engine,l.snapshot)
+                verifyReturn(l,reason)
+                return
+            }
+            failedOwner=java.lang.ref.WeakReference(l.owner)
+            l.returning=false
+            l.mini=null
+            InAppMiniPlayer.unmountTransferred(l.engine)
+            returningOwner.clear()
+            cycle.fail()
+            deferred=null
+            log("正常视频尺寸未确认；保留原生恢复记录，下一次返回可重试 reason=$reason")
+            return
+        }
         if(!ready) failedOwner=java.lang.ref.WeakReference(l.owner)
         else if(failedOwner.get()===l.owner) failedOwner.clear()
         lease=null
@@ -55,6 +75,11 @@ internal object PageMiniPresentation {
             failedOwner.clear()
             main.post { request() }
         }
+    }
+    private fun verifyReturn(l:Lease,reason:String) {
+        VideoRenderController.verifyNormal(l.wrapper,l.engine,l.snapshot,
+            { lease===l && l.returning && NativePlaybackSession.generation()==l.generation },
+            { ready->finishReturn(l,ready,reason) })
     }
     private fun invalidatePending() {
         mountTicket.invalidate()
@@ -133,7 +158,11 @@ internal object PageMiniPresentation {
             log("恢复期间保留新小窗请求 reason=$reason")
             return
         }
-        if (!cycle.requestMini()) return
+        if(!cycle.requestMini()) {
+            if(failedOwner.get()===owner && !lease.let { it?.returning==true })
+                InAppAudioBar.fallback(owner,engine,reason)
+            return
+        }
         val ticket = mountTicket.next()
         pendingOwner = java.lang.ref.WeakReference(owner)
         val gen = NativePlaybackSession.generation()
@@ -158,7 +187,7 @@ internal object PageMiniPresentation {
         },if (attempt == 0) 240L else 300L)
     }
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String,
-                      current:()->Boolean,compatibility:Boolean=false) {
+                      current:()->Boolean) {
         val c = contract ?: return
         if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target)) return
         try {
@@ -184,7 +213,11 @@ internal object PageMiniPresentation {
                 return
             }
             if (active.display === target && active.mini?.isAttachedToWindow == true) return
-            val fixed=if(!compatibility && target===owner) NativeVideoHostBridge.fixedSize(active.snapshot) else null
+            val plan=VideoRenderController.plan(active.snapshot,engine,target)
+            if(plan.requiresFixed && plan.fixedSize==null) {
+                fail(owner);hide("mount-failed");InAppAudioBar.fallback(owner,engine,reason);return
+            }
+            val fixed=plan.fixedSize
             active.fixed=fixed!=null
             val actions = InAppMiniPlayer.DisplayActions(
                 { NativePlaybackSession.playing(engine) },
@@ -196,8 +229,7 @@ internal object PageMiniPresentation {
                     if(hide("user-close"))InAppAudioBar.fallback(owner,engine,reason,force=true) })
             val ok = InAppMiniPlayer.mountTransferred(target,engine,actions,fixedSize=fixed) { host ->
                 val previous = active.mini ?: active.original
-                val ok = NativeVideoHostBridge.mount(wrapper,engine,previous,host,
-                    fixedOriginal=active.snapshot.takeIf { fixed!=null })
+                val ok=VideoRenderController.mount(wrapper,engine,previous,host,active.snapshot,plan)
                 if (ok || NativeVideoHostBridge.bound(wrapper,engine,host)) {
                     active.mini = host
                     active.display = target
@@ -205,7 +237,6 @@ internal object PageMiniPresentation {
                 ok
             }
             if (!ok) {
-                if(active.fixed && fallback(active,target,current,"fixed-bind-failed")) return
                 fail(owner); if(hide("mount-failed"))InAppAudioBar.fallback(owner,engine,reason); return
             }
             InAppAudioBar.videoMounted(engine)
@@ -213,35 +244,19 @@ internal object PageMiniPresentation {
             val host = active.mini
             log("绑定同一播放器 engine=" + System.identityHashCode(engine) + " page=" + target.javaClass.simpleName +
                 " backend="+(if(active.fixed) "fixed-viewport" else "native-transfer"))
-            if (host != null) NativeVideoHostBridge.verify(wrapper,engine,host,"page-mini",
+            if (host != null) VideoRenderController.verifyMini(wrapper,engine,host,"page-mini",plan,active.snapshot,
                 { lease === active && !active.returning && active.mini === host && current() }, { ready ->
                     InAppMiniPlayer.describeTransferred(engine,"page-host-check")
                     if (!ready) {
-                        if(!active.fixed || !fallback(active,target,current,"fixed-verify-failed")) {
-                            fail(owner)
-                            if(hide("surface-unavailable"))InAppAudioBar.fallback(owner,engine,reason)
-                        }
+                        fail(owner)
+                        if(hide("surface-unavailable"))InAppAudioBar.fallback(owner,engine,reason)
                     }
-                },fixedOriginal=active.snapshot.takeIf { active.fixed })
+                })
         } catch (e: Throwable) {
             LogUtil.error("V3 页面小窗显示失败",e)
             fail(owner)
             if(hide("mount-exception"))InAppAudioBar.fallback(owner,engine,reason)
         }
-    }
-    /** One fallback only, after native ownership is restored. No retry may
-     * create a new overlay for a departed navigation or different engine. */
-    private fun fallback(l:Lease,target:Activity,current:()->Boolean,reason:String):Boolean {
-        if(lease!==l || l.returning || !current() || !alive(target) ||
-            !target.hasWindowFocus() || !mayPresent(l.owner,target) ||
-            NativePlaybackSession.generation()!=l.generation) return false
-        if(!hide(reason,l.engine) || lease!=null ||
-            !NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)) return false
-        cycle.leaveNormal()
-        if(!cycle.requestMini()) return false
-        log("固定宿主不可用，本次导航退回 V5 reason=$reason")
-        mount(l.owner,l.engine,l.wrapper,target,l.generation,l.reason,current,compatibility=true)
-        return true
     }
     fun hide(reason: String,expected: Any? = null): Boolean {
         val l = lease
@@ -252,7 +267,10 @@ internal object PageMiniPresentation {
         val c = contract ?: return false
         val restored = runCatching {
             if (valid(c,l) && l.mini != null && c.host.invoke(l.wrapper) === l.mini) {
-                NativeVideoHostBridge.restore(l.wrapper,l.engine,l.mini,l.snapshot)
+                VideoRenderController.restore(l.wrapper,l.engine,l.mini,l.snapshot)
+            } else if(valid(c,l) && NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)) {
+                NativeVideoHostBridge.recover(l.wrapper,l.engine,l.snapshot)
+                true
             } else true
         }.onFailure { LogUtil.error("V3 页面小窗恢复宿主失败",it) }.getOrDefault(false)
         if (!restored) {
@@ -268,8 +286,8 @@ internal object PageMiniPresentation {
             // Old overlay must not cover the restored native renderer while
             // the new holder lays out. Keep its bookkeeping until verified.
             InAppMiniPlayer.setTransferredVisible(l.engine,false)
-            NativeVideoHostBridge.verify(l.wrapper,l.engine,l.original,"normal-return",
-                { lease === l && l.returning }, { ready -> finishReturn(l,ready,reason) }, original=l.snapshot)
+            l.returnAttempts=0
+            verifyReturn(l,reason)
         } else {
             lease = null
             InAppMiniPlayer.unmountTransferred(l.engine)
@@ -295,11 +313,11 @@ internal object PageMiniPresentation {
             else { cycle.normal(); returningOwner.clear() }
         }
         if (dismissedOwner.get() === owner) dismissedOwner.clear()
-        if (failedOwner.get()===owner) failedOwner.clear()
+        if (failedOwner.get()===owner && lease?.owner!==owner) failedOwner.clear()
     }
     fun onResumed(a: Activity) {
         val l = lease ?: return
-        if (l.display !== a && a === l.owner) hide("original-owner-resumed")
+        if(a===l.owner && (l.display!==a || failedOwner.get()===a))hide("original-owner-resumed")
     }
     fun onDestroyed(a: Activity) {
         if (pendingOwner.get() === a) invalidatePending()

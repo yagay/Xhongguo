@@ -78,7 +78,7 @@ internal object NativeSeriesMiniBridge {
             else if (hidden != null && a.hiddenSnapshot != null) {
                 c.withoutSurface.invoke(a.wrapper,true)
                 c.audioMode.invoke(a.wrapper,true)
-                restored = NativeVideoHostBridge.restore(a.wrapper,a.engine,host,a.hiddenSnapshot!!)
+                restored = VideoRenderController.restore(a.wrapper,a.engine,host,a.hiddenSnapshot!!)
             }
         }
         if (restored) {
@@ -603,13 +603,20 @@ internal object NativeSeriesMiniBridge {
                     if(a.audioOnly)InAppAudioBar.fallback(null,actual,"manager-no-host-contract")
                     return@guarded
                 }
-                val mounted = InAppMiniPlayer.mountTransferred(activity,actual) { host ->
+                val snapshot=a.hiddenSnapshot ?: return@guarded
+                val plan=VideoRenderController.plan(snapshot,actual,activity)
+                if(plan.requiresFixed && plan.fixedSize==null) {
+                    a.presentation.fail()
+                    if(a.audioOnly)InAppAudioBar.fallback(null,actual,"manager-no-stable-size")
+                    return@guarded
+                }
+                val mounted = InAppMiniPlayer.mountTransferred(activity,actual,fixedSize=plan.fixedSize) { host ->
                     runCatching {
                         // Same official changePlayerHost signature as ph(), but attach to
                         // an Activity-owned visible host. Native code manages Surface lifetime.
                         c.withoutSurface.invoke(a.wrapper,true)
                         val previous = a.visibleHost ?: hidden
-                        val mounted = NativeVideoHostBridge.mount(a.wrapper,actual,previous,host)
+                        val mounted = VideoRenderController.mount(a.wrapper,actual,previous,host,snapshot,plan)
                         if (mounted || NativeVideoHostBridge.bound(a.wrapper,actual,host)) a.visibleHost = host
                         require(mounted)
                         c.audioMode.invoke(a.wrapper,false)
@@ -628,7 +635,7 @@ internal object NativeSeriesMiniBridge {
                     a.presentation.mounted()
                     val expected = actual
                     val targetHost = a.visibleHost
-                    if (targetHost != null) NativeVideoHostBridge.verify(a.wrapper,expected,targetHost,"manager-mini",
+                    if (targetHost != null) VideoRenderController.verifyMini(a.wrapper,expected,targetHost,"manager-mini",plan,snapshot,
                         { active === a && a.engine === expected && a.display.get() === activity &&
                             a.mountEpoch.valid(ticket) && a.visibleHost === targetHost && !a.returning },
                         { ready ->

@@ -41,13 +41,18 @@ internal object NativeVideoHostBridge {
     data class RendererSnapshot(val type:Class<*>,val hostWidth:Int,val hostHeight:Int,
         val width:Int,val height:Int,val layout:FrameLayout.LayoutParams?,val matrix:Matrix?,
         val scaleX:Float,val scaleY:Float,val translationX:Float,val translationY:Float,
-        val videoSize:Size?,val config:RenderConfig?,val videoId:String?)
+        val videoSize:Size?,val config:RenderConfig?,val videoId:String?,
+        val parentWidth:Int=0,val parentHeight:Int=0,val measureWidth:Int?=null,val measureHeight:Int?=null)
     data class Snapshot(val host: FrameLayout,val mode: Int?,val first: Boolean,
         val second: Boolean,val delayed: Boolean,val observedArgs: Boolean,
         val renderer:RendererSnapshot?)
     private class FrameWatch(var count:Int=0)
     private val frameWatches=WeakHashMap<View,FrameWatch>()
     private var frameHook=false
+    private data class Measure(val parent:WeakReference<View>,val width:Int,val height:Int)
+    private val measures=WeakHashMap<View,Measure>()
+    private data class NormalGeometry(val id:String?,val snapshot:RendererSnapshot)
+    private val normalGeometry=WeakHashMap<Any,NormalGeometry>()
     private fun log(s: String) = LogUtil.info("V3 统一视频宿主: $s")
     fun install(module: MainHook,loader: ClassLoader,pkg: String,version: String?,audit: HookBindingAudit) {
         if (pkg != TargetNames.CN_PACKAGE) return
@@ -128,9 +133,23 @@ internal object NativeVideoHostBridge {
             val host=d.wrapper.getDeclaredMethod("z").apply {
                 require(returnType==FrameLayout::class.java);isAccessible=true
             }
+            // 74767 q/t share xc5.w. Legacy helper v.j is the mode;
+            // modern helper y.j is immutable tc5.q(mode, extra, ratio).
+            fun load(name:String)=Class.forName(name,false,loader)
+            fun field(owner:Class<*>,name:String,type:Class<*>)=owner.getDeclaredField(name).apply {
+                require(this.type==type);isAccessible=true
+            }
+            val q=load("xc5.q");val t=load("xc5.t");val helper=load("xc5.w")
+            require(android.view.SurfaceView::class.java.isAssignableFrom(q) && TextureView::class.java.isAssignableFrom(t))
+            val oldHelper=load("xc5.v");val newHelper=load("xc5.y");val cfg=load("tc5.q")
+            val i=Integer.TYPE;val f=java.lang.Float.TYPE
+            val modeSetter=holder.getMethod("a",i).apply { require(returnType==Void.TYPE) }
             val c=Contract(engine,host,d.bind,d.holder,d.nativeView,holder.getMethod("isSurfaceAvailable"),
-                null,null,null,null,null,null,null,null,null,null,
-                holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE),true)
+                modeSetter,field(q,"a",helper),field(t,"a",helper),field(oldHelper,"j",i),
+                field(newHelper,"j",cfg),field(cfg,"a",i),null,
+                field(cfg,"b",java.lang.Integer::class.java),field(cfg,"c",f),
+                cfg.getDeclaredConstructor(i,java.lang.Integer::class.java,f).apply { isAccessible=true },
+                holder.getMethod("setVideoSize",i,i),true)
             val ok=audit.attempt("unified-native-host-modern",c.bind.toGenericString()) {
                 module.hook(c.bind).setId("xh_unified_native_host_modern")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
@@ -156,6 +175,40 @@ internal object NativeVideoHostBridge {
             }
             if(ok) {
                 contract=c
+                // Observe real onMeasure inputs, not a guessed full-screen
+                // rectangle. Save them only for the exact current parent.
+                for(type in listOf(q,t)) runCatching {
+                    val measure=type.getDeclaredMethod("onMeasure",i,i)
+                    audit.attempt("render-measure-"+type.simpleName,measure.toGenericString()) {
+                        module.hook(measure).setId("xh_render_measure_"+type.simpleName)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                                val view=chain.thisObject as? View
+                                val width=chain.getArg(0) as? Int;val height=chain.getArg(1) as? Int
+                                val result=chain.proceed()
+                                if(Looper.myLooper()==Looper.getMainLooper() && view!=null && width!=null && height!=null) {
+                                    val parent=view.parent as? View
+                                    if(parent!=null && View.MeasureSpec.getSize(width)>0 && View.MeasureSpec.getSize(height)>0)
+                                        measures[view]=Measure(WeakReference(parent),width,height)
+                                }
+                                result
+                            })
+                    }
+                }
+                runCatching {
+                    val listener=load("tc5.i")
+                    val render=field(listener,"b",t)
+                    val updated=listener.getDeclaredMethod("onSurfaceTextureUpdated",android.graphics.SurfaceTexture::class.java)
+                    frameHook=audit.attempt("modern-mini-frame-observe",updated.toGenericString()) {
+                        module.hook(updated).setId("xh_modern_mini_frame_observe")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                                val result=chain.proceed()
+                                if(Looper.myLooper()==Looper.getMainLooper() && frameWatches.isNotEmpty())runCatching {
+                                    (render.get(chain.thisObject) as? View)?.let { frameWatches[it]?.let { watch->watch.count++ } }
+                                }
+                                result
+                            })
+                    }
+                }.onFailure { LogUtil.warn("74767 首帧观察不可用 "+it.javaClass.simpleName) }
                 // DEX A(host,mode,model): iput A; a0(host); holder.a(mode);
                 // wc5.i.k(holder,mode). This is the normal attach/pre-attach
                 // entry, not the shared-host change e() used on exit.
@@ -245,41 +298,74 @@ internal object NativeVideoHostBridge {
         val view=renderer(c,w) ?: return null
         if(!within(view,host)) return null
         val lp=(view.layoutParams as? FrameLayout.LayoutParams)?.let { FrameLayout.LayoutParams(it) }
+        val parent=view.parent as? View
+        val measure=measures[view]?.takeIf { it.parent.get()===parent }
         return RendererSnapshot(view.javaClass,host.width,host.height,view.width,view.height,lp,
             (view as? TextureView)?.getTransform(Matrix()),view.scaleX,view.scaleY,view.translationX,view.translationY,
-            NativeMetadataAccess.call(view,"getVideoSize") as? Size,configuration(c,view),NativePlaybackSession.videoId(engine))
+            NativeMetadataAccess.call(view,"getVideoSize") as? Size,configuration(c,view),NativePlaybackSession.videoId(engine),
+            parent?.width ?: 0,parent?.height ?: 0,measure?.width,measure?.height)
     }
+    private fun sameVideo(r:RendererSnapshot,view:View,engine:Any)=
+        r.type==view.javaClass && r.videoId!=null && r.videoId==NativePlaybackSession.videoId(engine)
     private fun geometryCompatible(r:RendererSnapshot,host:FrameLayout,view:View,engine:Any):Boolean =
-        r.type==view.javaClass && r.hostWidth>0 && r.hostHeight>0 &&
-            kotlin.math.abs(host.width-r.hostWidth)<=4 && kotlin.math.abs(host.height-r.hostHeight)<=4 &&
-            r.videoId!=null && r.videoId==NativePlaybackSession.videoId(engine)
-    private fun restoreRenderer(c:Contract,w:Any,engine:Any,original:Snapshot):Boolean {
+        sameVideo(r,view,engine) && VideoRenderPolicy.sameHost(r.hostWidth,r.hostHeight,host.width,host.height)
+    private fun applyRenderer(c:Contract,w:Any,engine:Any,host:FrameLayout,r:RendererSnapshot?,
+                              nativeMode:Int?,recovery:Boolean):Boolean {
         val view=renderer(c,w) ?: return false
-        if(!within(view,original.host)) return false
-        val r=original.renderer
-        if(r!=null) {
-            val h=helper(c,view)
+        if(!within(view,host))return false
+        val holder=c.holder.get(w) ?: return false
+        val same=r!=null && geometryCompatible(r,host,view,engine)
+        if(nativeMode!=null)c.setMode?.invoke(holder,nativeMode)
+        if(r!=null && sameVideo(r,view,engine)) {
+            val helper=helper(c,view)
             val q=r.config
-            if(q!=null && h!=null && c.newModeConfig?.declaringClass?.isInstance(h)==true)
-                c.newModeConfig.set(h,c.configCtor?.newInstance(q.mode,q.extra,q.ratio) ?: return false)
-            if(geometryCompatible(r,original.host,view,engine)) {
+            // Reuse the original immutable display config only when the
+            // original host geometry still matches. Rotation uses native mode.
+            if(same && q!=null && helper!=null && c.newModeConfig?.declaringClass?.isInstance(helper)==true)
+                c.newModeConfig.set(helper,c.configCtor?.newInstance(q.mode,q.extra,q.ratio) ?: return false)
+            if(same) {
                 val lp=r.layout
-                if(lp!=null && view.parent===original.host && view.layoutParams is FrameLayout.LayoutParams)
+                if(lp!=null && view.parent===host && view.layoutParams is FrameLayout.LayoutParams)
                     view.layoutParams=FrameLayout.LayoutParams(lp)
-                view.scaleX=r.scaleX; view.scaleY=r.scaleY
-                view.translationX=r.translationX; view.translationY=r.translationY
-                if(view is TextureView && r.matrix!=null) view.setTransform(Matrix(r.matrix))
-                val sz=r.videoSize
-                if(sz!=null && sz.width>0 && sz.height>0)
-                    c.holder.get(w)?.let { c.setVideoSize.invoke(it,sz.width,sz.height) }
+                view.scaleX=r.scaleX;view.scaleY=r.scaleY
+                view.translationX=r.translationX;view.translationY=r.translationY
+                if(view is TextureView && r.matrix!=null)view.setTransform(Matrix(r.matrix))
+            } else if(recovery && view.parent===host && view.layoutParams is FrameLayout.LayoutParams) {
+                // Never restore portrait pixel dimensions into landscape.
+                // Reset only stale mini-size explicit dimensions on the
+                // actual renderer, not unrelated children or the page.
+                val lp=view.layoutParams as FrameLayout.LayoutParams
+                if(VideoRenderPolicy.staleSmall(lp.width,lp.height,host.width,host.height)) {
+                    view.layoutParams=FrameLayout.LayoutParams(lp).apply {
+                        width=ViewGroup.LayoutParams.MATCH_PARENT;height=ViewGroup.LayoutParams.MATCH_PARENT
+                    }
+                }
+            }
+            val sz=r.videoSize
+            if(sz!=null && sz.width>0 && sz.height>0)c.setVideoSize.invoke(holder,sz.width,sz.height)
+            // Force the native onMeasure implementation to recompute its
+            // helper state even when setVideoSize() sees the same video size.
+            if(recovery && same && view.parent===host && r.measureWidth!=null && r.measureHeight!=null) {
+                view.forceLayout()
+                view.measure(r.measureWidth,r.measureHeight)
+                log("原生渲染恢复测量 specs="+View.MeasureSpec.getSize(r.measureWidth)+"x"+View.MeasureSpec.getSize(r.measureHeight))
             }
         }
-        // Native q65.s/p.onMeasure delegates to q65.v.c/b. Invalidate only
-        // the verified renderer and its own host, not arbitrary page views.
-        view.forceLayout()
-        view.requestLayout()
-        original.host.requestLayout()
+        view.forceLayout();view.requestLayout()
+        (view.parent as? View)?.requestLayout()
+        host.requestLayout()
         return true
+    }
+    private fun restoreRenderer(c:Contract,w:Any,engine:Any,original:Snapshot):Boolean =
+        applyRenderer(c,w,engine,original.host,original.renderer,original.mode,true)
+    fun recover(w:Any,engine:Any,original:Snapshot):Boolean = runCatching {
+        val c=contract ?: return@runCatching false
+        if(!bound(w,engine,original.host))return@runCatching false
+        restoreRenderer(c,w,engine,original)
+    }.onFailure { LogUtil.error("恢复原生渲染测量失败",it) }.getOrDefault(false)
+    fun priorNormalSize(engine:Any):FixedHostGeometry.Size? {
+        val r=normalGeometry[engine]?.takeIf { it.id==NativePlaybackSession.videoId(engine) }?.snapshot ?: return null
+        return FixedHostGeometry.size(r.hostWidth,r.hostHeight)
     }
     fun snapshot(w:Any,engine:Any,expected:FrameLayout):Snapshot? {
         val c=contract ?: return null
@@ -292,13 +378,16 @@ internal object NativeVideoHostBridge {
             // mode calculation. false delayed avoids global old-Surface
             // bookkeeping; the native command binds the new holder.
             val args=shared ?: normal?.let { Args(it.host,false,false,false,it.mode) }
-            val actual=mode(c,w) ?: args?.mode
+            val actual=if(c.modern)args?.mode ?: mode(c,w) else mode(c,w) ?: args?.mode
             if((c.modern && args==null) || (actual==null && args==null)) {
                 log("原生显示参数尚未验证，跳过小窗 engine="+System.identityHashCode(engine))
                 return@runCatching null
             }
             log("保存原生宿主 mode=$actual observed="+(args!=null)+" host="+System.identityHashCode(expected))
             val render=capture(c,w,engine,expected)
+            if(render!=null && render.hostWidth>0 && render.hostHeight>0 &&
+                render.width>0 && render.height>0 && !InAppMiniPlayer.isMiniHost(expected))
+                normalGeometry[engine]=NormalGeometry(render.videoId,render)
             log("原生渲染快照 renderer="+render?.type?.simpleName+" size="+render?.width+"x"+render?.height+
                 " video="+render?.videoSize+" config="+render?.config)
             Snapshot(expected,actual,args?.first?:false,args?.second?:false,args?.delayed?:false,args!=null,render)
@@ -333,7 +422,6 @@ internal object NativeVideoHostBridge {
         return FixedHostGeometry.size(w,h)
     }
     fun fixedSize(original:Snapshot):FixedHostGeometry.Size? {
-        if(contract?.modern==true)return null
         val r=original.renderer ?: return null
         // TextureView participates in ordinary View transforms. Do not
         // assume identical clipping/compositing behavior for SurfaceView.
@@ -349,7 +437,13 @@ internal object NativeVideoHostBridge {
             val args=observed[w]?.takeIf { modernEngine[w]?.get()===engine }
                 ?: modernAttach[w]?.takeIf { it.engine.get()===engine }?.let { Args(it.host,false,false,false,it.mode) }
                 ?: return false
-            return transfer(w,engine,from,target,args.first,args.second,false,args.mode)
+            if(!transfer(w,engine,from,target,args.first,args.second,false,args.mode))return false
+            if(fixedOriginal!=null) {
+                val view=renderer(backend,w) ?: return false
+                if(view !is TextureView || !within(view,target))return false
+                return applyRenderer(backend,w,engine,target,fixedOriginal.renderer,args.mode,false)
+            }
+            return true
         }
         if(!transfer(w,engine,from,target,false,false,false,fixedOriginal?.mode ?: 0)) return false
         if(fixedOriginal==null) return true
@@ -393,7 +487,7 @@ internal object NativeVideoHostBridge {
      * native frame callback where available. No Surface recreation or listener replacement. */
     fun verify(w:Any,engine:Any,host:FrameLayout,label:String,stillCurrent:()->Boolean,
                done:(Boolean)->Unit,original:Snapshot?=null,
-               fixedOriginal:Snapshot?=null) {
+               fixedOriginal:Snapshot?=null,expectedFixed:FixedHostGeometry.Size?=null) {
         val watch=FrameWatch()
         var watched:View?=null
         fun stopWatch() {
@@ -423,14 +517,17 @@ internal object NativeVideoHostBridge {
                     val baseline=(original ?: fixedOriginal)?.renderer
                     val expectedW=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.width ?: 0
                     val expectedH=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.height ?: 0
-                    val fixed=fixedOriginal?.let { fixedSize(it) }
+                    val fixed=expectedFixed ?: fixedOriginal?.let { fixedSize(it) }
+                    val normalCoverage=original==null || baseline==null || baseline.width<=0 || baseline.height<=0 ||
+                        VideoRenderPolicy.coverage(view.width,view.height,host.width,host.height,
+                            baseline.width,baseline.height,baseline.hostWidth,baseline.hostHeight)
                     val stableSize=fixed==null || (view is TextureView &&
                         host.width==fixed.width && host.height==fixed.height)
                     val measured=NativeMetadataAccess.call(view,"getRenderViewSize") as? Size
                     val parentSize=NativeMetadataAccess.call(view,"getOriginalParentSize") as? Size
                     val matrix=(view as? TextureView)?.getTransform(Matrix())
                     val expectedMatrix=original?.renderer?.takeIf { geometryCompatible(it,host,view,engine) }?.matrix
-                    geometry=stableSize && view.isAttachedToWindow && visible && hostVisible &&
+                    geometry=stableSize && normalCoverage && view.isAttachedToWindow && visible && hostVisible &&
                         view.width>0 && view.height>0 && bounds.width()>0 && bounds.height()>0 &&
                         Rect.intersects(bounds,hostBounds) &&
                         RendererGeometry.matches(view.width,view.height,expectedW,expectedH) &&
@@ -442,7 +539,7 @@ internal object NativeVideoHostBridge {
                         " expected="+expectedW+"x"+expectedH+" measured="+measured+" parent="+parentSize+
                         " bounds="+bounds.toShortString()+" hostBounds="+hostBounds.toShortString()+
                         " matrix="+matrix+" config="+configuration(c,view)+" frames="+watch.count+
-                        " frameRequired="+needsFrame+" fixed="+fixed+" stableSize="+stableSize
+                        " frameRequired="+needsFrame+" fixed="+fixed+" stableSize="+stableSize+" normalCoverage="+normalCoverage
                     geometry && surface && frameReady
                 }.onFailure { detail+=" error="+it.javaClass.simpleName }.getOrDefault(false)
                 if(ready || attempt>=7) {
@@ -453,7 +550,7 @@ internal object NativeVideoHostBridge {
                 } else {
                     // Reapply the original full config only to the exact
                     // bound renderer when geometry is wrong, at most twice.
-                    if(original!=null && !geometry && attempt in setOf(1,3) && c!=null && bound(w,engine,host))
+                    if(original!=null && !geometry && attempt in setOf(1,3,5) && c!=null && bound(w,engine,host))
                         runCatching { restoreRenderer(c,w,engine,original) }
                     inspect(attempt+1)
                 }

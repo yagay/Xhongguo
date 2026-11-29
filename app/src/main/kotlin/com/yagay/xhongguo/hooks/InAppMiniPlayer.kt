@@ -72,6 +72,14 @@ internal object InAppMiniPlayer {
     /** Only module-owned containers are transformed. The official renderer
      * receives a stable, full-size FrameLayout rather than mini-size measure specs.
      * Never reparent an official View directly or change Surface Z-order. */
+    fun isMiniHost(host:View):Boolean {
+        var current:View?=host
+        while(current!=null) {
+            if(current.tag==FLOAT_TAG)return true
+            current=current.parent as? View
+        }
+        return false
+    }
     private class FixedViewport(a:Activity,val size:FixedHostGeometry.Size):FrameLayout(a) {
         val source=FrameLayout(a).apply {
             clipChildren=true
@@ -87,8 +95,15 @@ internal object InAppMiniPlayer {
                 View.MeasureSpec.makeMeasureSpec(size.height,View.MeasureSpec.EXACTLY))
             source.layout(0,0,size.width,size.height)
         }
+        override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
+            // Do not let the mini viewport constrain the native render host.
+            source.measure(View.MeasureSpec.makeMeasureSpec(size.width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(size.height,View.MeasureSpec.EXACTLY))
+            setMeasuredDimension(View.resolveSize(suggestedMinimumWidth,widthMeasureSpec),
+                View.resolveSize(suggestedMinimumHeight,heightMeasureSpec))
+        }
         override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
-            super.onLayout(changed,l,t,r,b)
+            source.layout(0,0,size.width,size.height)
             val fit=FixedHostGeometry.fit(size,width,height,ratioMode==2) ?: return
             source.pivotX=0f
             source.pivotY=0f

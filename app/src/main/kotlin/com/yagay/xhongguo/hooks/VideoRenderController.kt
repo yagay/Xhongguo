@@ -1,0 +1,40 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.view.View
+import android.view.TextureView
+import android.widget.FrameLayout
+import com.yagay.xhongguo.LogUtil
+
+/** One rendering policy for both page and official manager leases.
+ * Native playback owns decoding; this layer owns the presentation transaction.
+ * A stable TextureView host is never deliberately shrunk to mini dimensions.
+ * SurfaceView keeps the native attach path because its compositing differs. */
+internal object VideoRenderController {
+    data class Plan(val requiresFixed:Boolean,val fixedSize:FixedHostGeometry.Size?)
+    fun plan(snapshot:NativeVideoHostBridge.Snapshot,engine:Any,target:Activity):Plan {
+        val texture=snapshot.renderer?.type?.let { TextureView::class.java.isAssignableFrom(it) }==true
+        if(!texture)return Plan(false,null)
+        val content=target.findViewById<View>(android.R.id.content)
+        val size=NativeVideoHostBridge.fixedSize(snapshot)
+            ?: NativeVideoHostBridge.priorNormalSize(engine)
+            ?: content?.let { FixedHostGeometry.size(it.width,it.height) }
+        LogUtil.info("统一渲染控制: texture fixed="+size)
+        return Plan(true,size)
+    }
+    fun mount(wrapper:Any,engine:Any,from:FrameLayout?,host:FrameLayout,
+              snapshot:NativeVideoHostBridge.Snapshot,plan:Plan):Boolean {
+        if(plan.requiresFixed && plan.fixedSize==null)return false
+        return NativeVideoHostBridge.mount(wrapper,engine,from,host,
+            fixedOriginal=snapshot.takeIf { plan.requiresFixed })
+    }
+    fun restore(wrapper:Any,engine:Any,from:FrameLayout?,snapshot:NativeVideoHostBridge.Snapshot)=
+        NativeVideoHostBridge.restore(wrapper,engine,from,snapshot)
+    fun verifyNormal(wrapper:Any,engine:Any,snapshot:NativeVideoHostBridge.Snapshot,
+                     current:()->Boolean,done:(Boolean)->Unit) =
+        NativeVideoHostBridge.verify(wrapper,engine,snapshot.host,"normal-return",current,done,original=snapshot)
+    fun verifyMini(wrapper:Any,engine:Any,host:FrameLayout,label:String,plan:Plan,
+                   snapshot:NativeVideoHostBridge.Snapshot,current:()->Boolean,done:(Boolean)->Unit) =
+        NativeVideoHostBridge.verify(wrapper,engine,host,label,current,done,
+            fixedOriginal=snapshot.takeIf { plan.requiresFixed },expectedFixed=plan.fixedSize)
+}
