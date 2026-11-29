@@ -24,7 +24,7 @@ internal object PlayerControlPolicy {
         LIKE_COUNT("点赞数量", "右侧控件", true, true),
         SHARE("分享按钮", "右侧控件", true, true),
         SHARE_LABEL("分享文字", "右侧控件", true, true),
-        AUTHOR_CARD("作者头像及关注入口", "右侧控件", true, true),
+        AUTHOR_CARD("作者头像与关注加号", "右侧控件", true, true),
         AUTHOR_AVATAR("作者头像", "右侧控件", true, true),
         AUTHOR_FOLLOW("作者关注按钮", "右侧控件", true, true),
         PREMIERE("红果首发标识", "视频信息", true, true),
@@ -66,15 +66,21 @@ internal object PlayerControlPolicy {
     val keys = options.map { it.key }.toSet()
     fun isSetting(key: String) = key == MASTER || key in keys ||
         key in setOf("control_hide", "player_bar", "progress_off", "restore_controls_pause")
+    val authorGroups=Scope.entries.associate { scope ->
+        Option(scope,Item.AUTHOR_CARD).key to setOf(Option(scope,Item.AUTHOR_AVATAR).key,Option(scope,Item.AUTHOR_FOLLOW).key)
+    }
+    val authorAliases=authorGroups.values.flatten().toSet()
+    fun authorHidden(key:String,read:(String)->Boolean)=read(key) || authorGroups[key].orEmpty().any(read)
     fun selected(read: (String) -> Boolean): Set<Option> =
-        if (read(MASTER)) options.filter { read(it.key) }.toSet() else emptySet()
+        if (read(MASTER)) options.filter { it.key !in authorAliases &&
+            (if(it.item==Item.AUTHOR_CARD)authorHidden(it.key,read) else read(it.key)) }.toSet() else emptySet()
     fun description(item: Item): String = when (item) {
         Item.SERIES_BACK -> "仅隐藏返回图标，保留系统返回键和返回手势"
         Item.SERIES_EPISODE -> "仅隐藏标题栏集数，不影响实际集数和选集"
         Item.SERIES_MORE -> "仅隐藏三点菜单入口，保留长按菜单与其设置"
         Item.SPEED_ENTRY -> "仅隐藏顶部原生倍速入口，不改变播放倍速或长按菜单"
-        Item.AUTHOR_CARD -> "隐藏右侧原生作者头像组合入口（包括组合内关注按钮）"
-        Item.AUTHOR_AVATAR, Item.AUTHOR_FOLLOW -> "独立原生子控件可单独隐藏；Compose 合并绘制时保留，使用整组入口清理"
+        Item.AUTHOR_CARD -> "统一隐藏右侧作者头像、关注加号及已关注图标，不改变关注状态；自动收紧右侧控件"
+        Item.AUTHOR_AVATAR, Item.AUTHOR_FOLLOW -> "旧版设置键，统一迁移到作者头像与关注加号"
         Item.AUTHOR_NAME -> "仅隐藏原生作者信息，不影响剧名或作者账号"
         Item.ALBUM_ENTRY -> "仅隐藏合集入口，保留同层进度条及其他控件"
         Item.ALBUM_NAME, Item.ALBUM_COUNT -> "支持独立文字及可确认的合集组合文本，保留其他内容"

@@ -67,6 +67,7 @@ internal class SettingsSurface(
     }
     private fun rawEnabled(key:String)=prefs.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
     private fun enabled(key: String): Boolean = when(key) {
+        in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
         com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),

@@ -200,13 +200,9 @@ internal object PlayerControlCleaner {
             val target = if (wrapper != null && wrapper.childCount == 1 && wrapper.getChildAt(0) === speed) wrapper else speed
             add(target, Item.SPEED_ENTRY)
         }
-        // PUGC native author components are used by the info and right-side
-        // presentations. A Compose avatar may draw both face and follow badge.
-        // Never pretend individual drawing elements are separate native Views.
+        // The right-side author group is independent of the bottom author
+        // name and PUGC info panel. Do not hide their follow entry globally.
         for(author in pugc) {
-            val sub=children(author)
-            sub.filter { type(it,PUGC_FOLLOW) }.forEach { add(it,Item.AUTHOR_FOLLOW) }
-            sub.filter { type(it,AVATAR) }.forEach { add(it,Item.AUTHOR_CARD) }
             val username=runCatching {
                 val user=Class.forName(USER,false,author.javaClass.classLoader)
                 val value=ContractResolver.typedField(author.javaClass,user)?.get(author) ?: return@runCatching null
@@ -218,18 +214,40 @@ internal object PlayerControlCleaner {
         }
         for (right in rights) {
             val sub = children(right)
-            val avatars=sub.filter { type(it,AVATAR) }
-            for(avatar in avatars) {
-                add(RightControlPacking.slotFor(right,avatar),Item.AUTHOR_CARD)
-                // If the avatar is fused in Compose, independent options must
-                // not remove both. Explicit standalone native children only.
-                val avatarImage=uniqueLabel(avatar,setOf("头像","作者头像","用户头像"))
-                if(avatarImage is ImageView && avatarImage!==avatar)add(avatarImage,Item.AUTHOR_AVATAR)
-                uniqueLabel(avatar,setOf("关注","关注作者","加关注","取消关注","已关注"))?.takeIf { it!==avatar }?.let { add(it,Item.AUTHOR_FOLLOW) }
+            if(Item.AUTHOR_CARD in chosen) {
+                val avatarLabels=setOf("头像","作者头像","用户头像","创作者头像","个人头像")
+                val followLabels=setOf("关注","关注作者","加关注","取消关注","已关注","关注按钮","关注加号","关注用户","关注创作者")
+                val avatarViews=(sub.filter { type(it,AVATAR) || (it is ImageView && matches(it,*avatarLabels.toTypedArray())) }+
+                    listOfNotNull(NativeRightControls.avatarView(right))).distinct().filter { it!==right }
+                val followViews=sub.filter { it!==right &&
+                    (type(it,PUGC_FOLLOW) || matches(it,*followLabels.toTypedArray())) &&
+                    (type(it,PUGC_FOLLOW) || it.isClickable || it is TextView || it is ImageView) }
+                val members=(avatarViews+followViews).distinct().toMutableList()
+                // A standalone '+' is accepted only inside a verified author
+                // branch, never as a generic right-side button.
+                for(avatar in avatarViews) {
+                    val parent=avatar.parent as? ViewGroup ?: continue
+                    if(parent===right || RightControlPacking.nativeGroups(right).any { it===parent })continue
+                    val branch=children(parent)
+                    if(branch.any { type(it,COLLECT) || type(it,LIKE) || type(it,COMMENT) || type(it,SHARE_ADAPTER) ||
+                        matches(it,"点赞","收藏","评论","分享") })continue
+                    members+=branch.filter { it!==parent && (it is ImageView || it is TextView || it.isClickable) &&
+                        matches(it,"+","＋") }
+                }
+                val unique=members.distinct()
+                // Hide whole Compose components and dedicated native slots.
+                // Avoid a clickable ancestor that also owns another action.
+                fun safeSlot(v:View):View {
+                    val slot=RightControlPacking.slotFor(right,v)
+                    if(slot===right)return v
+                    if(children(slot).any { type(it,COLLECT) || type(it,LIKE) || type(it,COMMENT) ||
+                        type(it,SHARE_ADAPTER) || matches(it,"点赞","收藏","评论","分享") })return v
+                    return slot
+                }
+                val slots=unique.map(::safeSlot).distinct()
+                for(slot in slots.filter { candidate -> slots.none { other -> other!==candidate && inside(candidate,other) } })
+                    add(slot,Item.AUTHOR_CARD)
             }
-            sub.filter { type(it,PUGC_FOLLOW) }.forEach { add(it,Item.AUTHOR_FOLLOW) }
-            uniqueLabel(right,setOf("头像","作者头像","用户头像"))?.takeIf { it is ImageView }?.let { add(it,Item.AUTHOR_AVATAR) }
-            uniqueLabel(right,setOf("关注","关注作者","加关注","取消关注","已关注"))?.let { add(clickableSlot(it,right),Item.AUTHOR_FOLLOW) }
             sub.filterIsInstance<TextView>().filter { ownText(it)=="分享" }.singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
             for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
                 Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {

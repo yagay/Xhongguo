@@ -15,8 +15,9 @@ internal object SettingsConsolidation {
             PlayerControlPolicy.Option(scope,button).key to PlayerControlPolicy.Option(scope,count).key
         }
     }.toMap()
-    val aliases = pairs.values.toSet()+setOf(mallAlias,timerAlias,"default_speed_value","download_limit_values")
-    fun primary(key:String) = pairs.entries.firstOrNull { it.value==key }?.key ?: when(key) {
+    val aliases = pairs.values.toSet()+PlayerControlPolicy.authorAliases+setOf(mallAlias,timerAlias,"default_speed_value","download_limit_values")
+    fun primary(key:String) = pairs.entries.firstOrNull { it.value==key }?.key
+        ?: PlayerControlPolicy.authorGroups.entries.firstOrNull { key in it.value }?.key ?: when(key) {
         mallAlias -> MALL
         timerAlias -> timer
         "default_speed_value" -> "default_speed"
@@ -29,6 +30,7 @@ internal object SettingsConsolidation {
     fun booleanValues(key:String,value:Boolean):Map<String,Any> = when(key) {
         MALL -> mapOf(MALL to value,mallAlias to false)
         timer -> mapOf(timer to value,timerAlias to value)
+        in PlayerControlPolicy.authorGroups -> mapOf(key to value)+PlayerControlPolicy.authorGroups.getValue(key).associateWith { false }
         else -> mapOf(key to value)
     }
     fun progressKey(scope:PlayerControlPolicy.Scope)=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.PROGRESS).key

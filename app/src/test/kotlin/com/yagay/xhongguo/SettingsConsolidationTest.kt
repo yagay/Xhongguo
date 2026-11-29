@@ -16,6 +16,19 @@ class SettingsConsolidationTest {
             assertEquals(mapOf(button to true,count to false),SettingsConsolidation.modeValues(button,2))
         }
     }
+    @Test fun authorAvatarAndFollowAreOneReversibleOption() {
+        for(scope in PlayerControlPolicy.Scope.entries) {
+            val card=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.AUTHOR_CARD)
+            val old=PlayerControlPolicy.authorGroups.getValue(card.key)
+            assertEquals(1,SettingsSchema.visibleItems.count { it.key==card.key })
+            assertTrue(SettingsSchema.visibleItems.none { it.key in old })
+            for(alias in old) {
+                assertEquals(card.key,SettingsConsolidation.primary(alias))
+                assertEquals(setOf(card),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==alias })
+            }
+            assertEquals(mapOf(card.key to false)+old.associateWith { false },SettingsConsolidation.booleanValues(card.key,false))
+        }
+    }
     @Test fun mallAliasRemainsCompatibleUntilExplicitEdit() {
         assertTrue(SettingsConsolidation.mallDisabled { it==PlayerControlPolicy.MASTER || it==SettingsConsolidation.mallAlias })
         assertFalse(SettingsConsolidation.mallDisabled { it==SettingsConsolidation.mallAlias })

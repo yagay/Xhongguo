@@ -116,7 +116,9 @@ internal object SettingsSchema {
     val speedOptions = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
     val limitKeys = listOf("download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {
-        Kind.SWITCH -> mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
+        Kind.SWITCH -> if(item.key in PlayerControlPolicy.authorGroups)
+            com.yagay.xhongguo.SettingsConsolidation.booleanValues(item.key,false)
+            else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
         Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)
         Kind.SPEED_MODE -> mapOf("default_speed" to false,"default_speed_value" to 1f)
         Kind.DOWNLOAD_MODE -> limitKeys.associateWith { 99999 } + mapOf("download_limit_unlimit" to false)
