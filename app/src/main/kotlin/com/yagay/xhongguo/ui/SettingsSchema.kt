@@ -32,7 +32,7 @@ internal object SettingsSchema {
         Item("max_quality", "自动最高画质", "选择当前视频支持的最高画质", "播放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
-        Item("series_current_episode_label", "选集入口显示当前集数", "将全集底部的选集替换为第几集，保留完结状态、总集数和原点击功能", "播放时间"),
+        Item("series_current_episode_label", "选集入口显示当前集数", "将全集底部的选集替换为第几集，保留完结状态、总集数和原点击功能", "播放器界面", aliases = "全集播放 底部选集 当前集数"),
         Item("timeline_enabled", "播放时间显示", "左侧当前时间、中间进度条、右侧总时长；拖动时预览", "播放时间"),
         *TimelinePreferences.specs.map { Item(it.key,it.title,it.summary,"播放时间",Kind.TIMELINE_PARAMETER) }.toTypedArray(),
         Item("timeline_home", "首页刷剧", "在首页视频进度条显示时间", "播放时间"),

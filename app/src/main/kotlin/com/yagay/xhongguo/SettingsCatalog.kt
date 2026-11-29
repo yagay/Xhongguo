@@ -7,7 +7,7 @@ internal object SettingsCatalog {
         BACKGROUND("后台与小窗", "应用内持续播放、小窗"),
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点"),
         PLAYER("播放器与手势", "画质、倍速、双击与刷新手势"),
-        DISPLAY("界面精简", "状态栏、系统导航栏"),
+        DISPLAY("界面精简", "状态栏、系统导航栏、播放器界面"),
         CONTROLS("播放器控件清理", "首页刷剧、全集播放、独立控件开关"),
         CONTENT("内容管理", "商城、我的页面、播放器菜单"),
         ADS("广告清理", "广告总开关、视频广告、推广卡片与挂件"),
@@ -34,9 +34,9 @@ internal object SettingsCatalog {
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
         "max_quality", "default_speed", "default_speed_value", "double_tap_comment",
-        "pull_refresh", "top_zone", "series_current_episode_label", "timeline_enabled", "timeline_home", "timeline_series",
+        "pull_refresh", "top_zone", "timeline_enabled", "timeline_home", "timeline_series",
         in TimelinePreferences.keys -> Page.PLAYER
-        "status_bar", "nav_bar_off" -> Page.DISPLAY
+        "status_bar", "nav_bar_off", "series_current_episode_label" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block",
         "vip_unlock", "vip_icon" -> Page.CONTENT
         else -> Page.TOOLS
