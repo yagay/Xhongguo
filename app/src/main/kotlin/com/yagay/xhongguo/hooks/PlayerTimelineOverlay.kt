@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.content.SharedPreferences
 import android.graphics.Rect
@@ -45,6 +47,7 @@ internal object PlayerTimelineOverlay {
         if(reason!=lastReason || now-lastReasonAt>=10000L) {
             lastReason=reason; lastReasonAt=now
             LogUtil.info("播放时间: "+reason)
+            FeatureTrace.feature("timeline_enabled",if(reason.contains("已挂载"))Stage.APPLIED else if(reason.contains("配置"))Stage.CONFIG else Stage.BLOCKED,reason.take(320),"timeline-render")
         }
     }
     fun configure(prefs:SharedPreferences) {

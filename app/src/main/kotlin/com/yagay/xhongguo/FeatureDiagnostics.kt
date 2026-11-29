@@ -39,9 +39,9 @@ object FeatureDiagnostics {
             listOf("默认倍速 Hook", "默认倍速 |", "通用默认倍速 PlaybackParams"),
             listOf("defaultSpeedImmediate", "defaultSpeedFloatForce", "通用默认倍速:"),
             listOf("默认倍速 Hook 失败")),
-        Rule("double_tap_comment", "双击评论",
-            listOf("rightViewAgency"), listOf("双击评论事件已发送"),
-            listOf("双击打开评论区失败")),
+        Rule("double_tap_comment", "禁用视频双击",
+            listOf("视频双击 Hook"), listOf("videoDoubleTapConsumed"),
+            listOf("视频双击 Hook 注册失败")),
         Rule("control_hide", "隐藏界面控件",
             listOf("shortNativeClean"), listOf("toolbarBlock", "底部原生栏已折叠"),
             listOf("force short-video mask invisible failed")),
@@ -85,6 +85,7 @@ object FeatureDiagnostics {
         appendLine("旧版本回退：" +
             if (mode.contains("AUTO-")) "已禁止；仅通用模式" else "请核对是否使用精确旧版")
         appendLine("注意：开关已开≠Hook成功；Hook已安装≠功能运行成功。")
+        appendLine("完整功能 ID、配置、阶段证据见 FEATURES.txt；机器可读契约见 FEATURE_MANIFEST.json 和 features/。")
         appendLine()
         appendLine("版本隔离的功能可用性报告")
         for (pkg in FeatureAvailabilityRegistry.packages) {

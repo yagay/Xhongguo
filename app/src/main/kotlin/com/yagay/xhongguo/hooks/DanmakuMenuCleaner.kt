@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.content.SharedPreferences
 import com.yagay.xhongguo.DanmakuMenuPolicy
 import com.yagay.xhongguo.LogUtil
@@ -53,28 +55,41 @@ internal object DanmakuMenuCleaner {
             val primary=audit.attempt("danmaku-click-menu",show.toGenericString()) {
                 module.hook(show).setId("xh_danmaku_click_menu").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
                     val c=config
+                    FeatureTrace.route("danmaku-click-menu",Stage.TRIGGERED)
                     if(c.disable) {
+                        FeatureTrace.feature(DanmakuMenuPolicy.DISABLE,Stage.APPLIED,"native popup suppressed","danmaku-click-menu")
                         if(synchronized(logged){logged.add("disabled")})LogUtil.info("弹幕点击菜单: 已拦截原生动作菜单 "+show.name)
                         return@Hooker null
                     }
                     if(c.hidden.isEmpty())return@Hooker chain.proceed()
                     val original=chain.getArg(1) as? List<*> ?: return@Hooker chain.proceed()
+                    val removed=linkedSetOf<String>()
                     val filtered=FeatureFaultGuard.prepare("danmaku-menu-actions") { original.filter { item->
                         val id=actionId(item)
+                        if(id!=null && id in DanmakuMenuPolicy.actions)FeatureTrace.feature(DanmakuMenuPolicy.key(id),Stage.MATCHED,item?.javaClass?.name.orEmpty(),"danmaku-click-menu")
                         if(id!=null && id in c.hidden) {
+                            removed.add(id)
                             if(synchronized(logged){logged.add(id)})LogUtil.info("弹幕点击菜单: 隐藏动作 "+id)
                             false
                         } else true
                     } } ?: return@Hooker chain.proceed()
                     if(filtered.size==original.size)return@Hooker chain.proceed()
-                    if(filtered.isEmpty())return@Hooker null
+                    if(filtered.isEmpty()) {
+                        removed.forEach { FeatureTrace.feature(DanmakuMenuPolicy.key(it),Stage.APPLIED,"empty menu suppressed","danmaku-click-menu") }
+                        return@Hooker null
+                    }
                     val args=chain.args.toTypedArray();args[1]=filtered
-                    chain.proceed(args)
+                    val result=chain.proceed(args)
+                    removed.forEach { FeatureTrace.feature(DanmakuMenuPolicy.key(it),Stage.APPLIED,"native action list dispatched","danmaku-click-menu") }
+                    result
                 })
             }
             val secondary=audit.attempt("danmaku-click-menu-alternate",alternate.toGenericString()) {
                 module.hook(alternate).setId("xh_danmaku_click_menu_alternate").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
-                    if(config.disable) null else chain.proceed()
+                    FeatureTrace.route("danmaku-click-menu-alternate",Stage.TRIGGERED)
+                    if(config.disable) {
+                        FeatureTrace.feature(DanmakuMenuPolicy.DISABLE,Stage.APPLIED,"alternate popup suppressed","danmaku-click-menu-alternate");null
+                    } else chain.proceed()
                 })
             }
             bound=primary && secondary

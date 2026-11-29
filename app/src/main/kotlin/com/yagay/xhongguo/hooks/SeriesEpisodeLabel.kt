@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.content.SharedPreferences
 import android.os.Handler
@@ -32,7 +34,7 @@ internal object SeriesEpisodeLabel {
     private var lastReport=0L
     private fun report(reason:String) {
         val now=SystemClock.uptimeMillis()
-        if(reason!=lastReason || now-lastReport>=10000L) { lastReason=reason;lastReport=now;LogUtil.info("选集/合集入口: "+reason) }
+        if(reason!=lastReason || now-lastReport>=10000L) { lastReason=reason;lastReport=now;LogUtil.info("选集/合集入口: "+reason);FeatureTrace.feature("series_current_episode_label",Stage.BLOCKED,reason,"series-episode-label") }
     }
     private val task=Runnable { FeatureFaultGuard.run("series-episode-label") { scan(owner.get()) } }
     fun active()=enabled
@@ -179,6 +181,7 @@ internal object SeriesEpisodeLabel {
         if(view.text.toString()==replacement.toString())return
         edit=Edit(WeakReference(view),original,replacement.toString())
         view.text=replacement
+        FeatureTrace.feature("series_current_episode_label",Stage.APPLIED,view.javaClass.name+" page="+page+" album="+album,"series-episode-label")
         LogUtil.info("全集选集入口: 已显示第${number}集 generation=$generation")
     }
 }

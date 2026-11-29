@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.os.Looper
 import android.view.View
@@ -173,6 +175,7 @@ internal object PlayerControlCleaner {
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
             seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { restore(); return }
         val targets = LinkedHashMap<View, Item>()
+        for(item in chosen)FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
         val textTargets=linkedMapOf<TextView,List<IntRange>>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
         for (bar in seriesTitleBars) {
@@ -445,14 +448,22 @@ internal object PlayerControlCleaner {
         val stale = saved.keys.filter { it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
+            FeatureTrace.feature(PlayerControlPolicy.Option(scope,old.item).key,Stage.RESTORED,v.javaClass.name)
             ViewMutationRegistry.release(v,"player-control") { state ->
                 if (!legacyOwns(v)) setVisibility(v,state)
             }
         }
+        for(item in chosen) {
+            if(item !in targets.values && textTargets.isEmpty())FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
+        }
         for ((v,item) in targets) {
+            val featureId=PlayerControlPolicy.Option(scope,item).key
+            val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
+            FeatureTrace.feature(featureId,Stage.MATCHED,shape)
             if (v.visibility == View.VISIBLE) {
                 saved.putIfAbsent(v,Saved(v.visibility,item))
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
+                if(v.visibility!=View.VISIBLE)FeatureTrace.feature(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
             }
             val key = scope.prefix + ":" + item.name

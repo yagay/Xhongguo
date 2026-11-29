@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Application
 import android.content.Context
 import android.os.Handler
@@ -36,6 +38,8 @@ internal object DexGestureDiscovery {
             val methods=result.getOrNull()?.methods.orEmpty()
             val popup=result.getOrNull()?.popup
             val evidence=result.getOrNull()?.evidence ?: "DEX discovery failed: "+result.exceptionOrNull()?.javaClass?.simpleName
+            FeatureTrace.route("video-double-tap",if(methods.isEmpty())Stage.MISSING else Stage.MATCHED,"candidates="+methods.size)
+            FeatureTrace.route("danmaku-click-menu",if(popup==null)Stage.MISSING else Stage.MATCHED,popup?.encode().orEmpty())
             LogUtil.info("通用视频手势: "+evidence+" candidates="+methods.map { it.declaringClass.name })
             Handler(Looper.getMainLooper()).post { selected.complete(app,methods,popup,evidence) }
         },"xh-dex-gesture").apply { isDaemon=true;start() }
@@ -59,6 +63,7 @@ internal object DexGestureDiscovery {
         }
         require(entries.isNotEmpty())
         val id=fingerprint.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        FeatureTrace.fingerprint(id)
         val prefs=ctx.getSharedPreferences("xhongguo_dex_contract_cache",Context.MODE_PRIVATE)
         fun validate(names:Collection<String>)=names.sorted().mapNotNull { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
         if(prefs.getString("fingerprint",null)==id) {

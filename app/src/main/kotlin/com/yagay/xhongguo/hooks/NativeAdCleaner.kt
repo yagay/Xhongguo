@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.AdCleanupPolicy.Category
 import com.yagay.xhongguo.MainHook
@@ -15,6 +17,7 @@ internal object NativeAdCleaner {
                     module.hook(m).setId("xh_ad_" + id).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
                             if (!enabled(category)) chain.proceed() else {
+                                FeatureTrace.feature(category.key,Stage.APPLIED,m.declaringClass.name+"#"+m.name,id)
                                 AdRuntimeEvidence.record(id)
                                 block
                             }
@@ -27,7 +30,7 @@ internal object NativeAdCleaner {
                 val m=c.getDeclaredMethod(name,*params.map { Class.forName(it,false,loader) }.toTypedArray())
                 require(m.returnType==result)
                 bindMethod(m,id,block,category)
-            }catch(e:Throwable){LogUtil.warn("广告清理: 未绑定 $id "+e.javaClass.simpleName)}
+            }catch(e:Throwable){FeatureTrace.feature(category.key,Stage.MISSING,owner+"#"+name+" "+e.javaClass.simpleName,id);LogUtil.warn("广告清理: 未绑定 $id "+e.javaClass.simpleName)}
         }
         if(cn)FeedAdCleaner.install(module,loader,audit,verified74232){enabled(Category.FEED)}
         val pause = "com.dragon.read.ad.onestop.seriespause.impl.SeriesPauseAdImpl"

@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.VideoMenuPolicy
@@ -20,7 +22,7 @@ internal object VideoMenuCleaner {
         if(pkg!=TargetNames.CN_PACKAGE)return false
         return try {
             fun load(name:String)=Class.forName(name,false,loader)
-            val contract=MoreMenuContract.resolve(loader) ?: return false
+            val contract=MoreMenuContract.resolve(loader) ?: run { FeatureTrace.route("video-menu-cleaner",Stage.MISSING,"MorePanelScreenKt capture contract");return false }
             val model=contract.model
             val fields=contract.fields
             val ctor=contract.capture
@@ -38,6 +40,7 @@ internal object VideoMenuCleaner {
             var lastSignature = ""
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
                 val selection = selected
+                FeatureTrace.route("video-menu-cleaner",Stage.TRIGGERED,route)
                 val requested = settingsEnabled()
                 if (requested && item!=null && settings == null &&
                     android.os.SystemClock.uptimeMillis() - lastBindAttempt >= 1000L) {
@@ -49,6 +52,7 @@ internal object VideoMenuCleaner {
                     LogUtil.info("播放器原生菜单命中: route=$route settingsEnabled=$requested entryBound=" + (settings != null))
                 if ((selection.isEmpty() && !addSettings) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
                 var entryPrepared = false
+                var preparedRemoved=emptyList<String>()
                 val replacement = FeatureFaultGuard.prepare("video-menu-model") {
                     val original = chain.getArg(3)
                     if (original == null || original.javaClass != model) null else {
@@ -59,7 +63,7 @@ internal object VideoMenuCleaner {
                             val filtered = source.filter { entry ->
                                 if (entry == null) true else {
                                     val id = contract.id(entry)
-                                    if (id != null) observed.add(id)
+                                    if (id != null) { observed.add(id);if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry.javaClass.name,"video-menu-cleaner") }
                                     val drop = VideoMenuPolicy.hide(id, selection)
                                     if (drop && id != null) removed.add(id)
                                     !drop
@@ -79,6 +83,7 @@ internal object VideoMenuCleaner {
                             args[3] = filteredModel
                             if (settingsArgs != null) args[12] = settingsArgs.callback
                             entryPrepared = settingsArgs != null
+                            preparedRemoved=removed.toList()
                             val sig = route + ":" + observed.sorted().joinToString(",") + ":" +
                                 removed.sorted().joinToString(",") + ":" + entryPrepared + ":" + updated.map { it.size }
                             synchronized(this) {
@@ -93,7 +98,9 @@ internal object VideoMenuCleaner {
                 }
                 if (replacement == null) return chain.proceed()
                 val result = chain.proceed(replacement)
+                for(id in preparedRemoved)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.APPLIED,"native menu model dispatched","video-menu-cleaner")
                 if (entryPrepared) {
+                    FeatureTrace.feature("video_longpress_settings",Stage.APPLIED,"native menu model dispatched","video-menu-settings")
                     lastNativeEntryAt = android.os.SystemClock.uptimeMillis()
                     LogUtil.incr("nativeVideoMenuSettingsDispatched")
                 }
