@@ -13,7 +13,7 @@ import java.lang.reflect.Field
  * engine and queue; only the native video host changes. */
 internal object PageMiniPresentation {
     private val main = Handler(Looper.getMainLooper())
-    private data class Contract(val engine: Method,val host: Method,val bind: Method,val holder: Field)
+    private data class Contract(val engine: NativeHostRead,val host: NativeHostRead,val bind: Method,val holder: Field)
     private data class Lease(val owner: Activity,val engine: Any,val wrapper: Any,
         val original: FrameLayout,val generation: Long,val reason: String,
         val snapshot: NativeVideoHostBridge.Snapshot,
@@ -115,8 +115,8 @@ internal object PageMiniPresentation {
             runCatching {
                 val d=NativeHostContractResolver.resolve(loader) ?: error("host")
                 require(d.wrapper.name=="sc5.y")
-                val e=d.wrapper.getDeclaredMethod("F").apply { require(returnType==d.engine.type);isAccessible=true }
-                val h=d.wrapper.getDeclaredMethod("z").apply { require(returnType==FrameLayout::class.java);isAccessible=true }
+                val e=d.engineRead()
+                val h=d.hostRead()
                 val presenter=Class.forName("yy4.b1",false,loader)
                 val f=Class.forName(NativeHookContract.SERIES,false,loader).getDeclaredField("a").apply { require(type==presenter);isAccessible=true }
                 val pager=presenter.getDeclaredField("h").apply { require(type==Class.forName("ge5.d",false,loader));isAccessible=true }
@@ -133,7 +133,8 @@ internal object PageMiniPresentation {
         try {
             fun load(name: String) = Class.forName(name,false,loader)
             val core=ReferenceHostContract.resolve(loader)
-            contract=Contract(core.engine,core.host,core.bind,ReferenceHostContract.holderField(core))
+            contract=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
+                NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core))
             val presenter = load("nt4.a1")
             val adapter = load("s15.c")
             seriesPages = SeriesPages(

@@ -130,6 +130,7 @@ internal object NativeBusinessResolver {
             shape(candidate.javaClass).methods.any { it.name=="pause" && it.parameterCount==0 && it.returnType==Void.TYPE } &&
             shape(candidate.javaClass).methods.any { it.name in setOf("resume","play") && it.parameterCount==0 && it.returnType==Void.TYPE }
         if(hasGetter || hasWrapper) {
+            if(hasWrapper)NativeHostContractResolver.existingEngine(candidate)?.let { return it }
             val fields=fieldsOf(candidate,ENGINE)
             if(fields.size==1)return fields.single()
             // No lazy initialization, even when the direct field is empty.

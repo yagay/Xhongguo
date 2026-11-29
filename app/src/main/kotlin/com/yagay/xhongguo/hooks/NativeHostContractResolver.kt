@@ -18,7 +18,11 @@ import java.lang.reflect.Modifier
 internal object NativeHostContractResolver {
     private const val HANDLER="com.dragon.read.component.shortvideo.impl.v2.view.adapter.PlayerHandlerExt"
     data class Contract(val wrapper:Class<*>,val engine:Field,val host:Field,
-        val holder:Field,val bind:Method,val nativeView:Method)
+        val holder:Field,val bind:Method,val nativeView:Method,
+        val wrapperInterface:Class<*>,val interfaceBind:Method) {
+        fun engineRead(fallback:Method?=null)=NativeHostRead(engine,fallback)
+        fun hostRead(fallback:Method?=null)=NativeHostRead(host,fallback)
+    }
     // Small process-local cache avoids repeating discovery after GC. The
     // native hook registration already keeps these host classes alive.
     private val cache=object:LinkedHashMap<ClassLoader,Contract>(4,.75f,true) {
@@ -59,11 +63,15 @@ internal object NativeHostContractResolver {
             val view=holder.getMethod("getView").apply { require(returnType==View::class.java && parameterCount==0) }
             require(holder.getMethod("isSurfaceAvailable").returnType==bool &&
                 holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE).returnType==Void.TYPE)
-            Contract(impl,ef,hf,sf,bind,view)
+            Contract(impl,ef,hf,sf,bind,view,iface,signature.apply { isAccessible=true })
         }.getOrNull()
         if(contract!=null)cache[loader]=contract
         return contract
     }
+    fun engineRead(loader:ClassLoader,fallback:Method?=null)=
+        resolve(loader)?.engineRead(fallback) ?: NativeHostRead(null,fallback)
+    fun hostRead(loader:ClassLoader,fallback:Method?=null)=
+        resolve(loader)?.hostRead(fallback) ?: NativeHostRead(null,fallback)
     private data class Observed(val wrapper:WeakReference<Any>,val engine:WeakReference<Any>,
         val host:WeakReference<FrameLayout>,val videoId:String?)
     // Preloading can bind several wrappers before the actual video renders.

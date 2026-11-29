@@ -23,7 +23,7 @@ internal object InAppPlaybackContinuity {
     private val main = Handler(Looper.getMainLooper())
     @Volatile var enabled = false
         private set
-    private data class Contract(val engine: Method, val set: Method, val flag: Field)
+    private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field)
     private var contract: Contract? = null
     private var wrapperRef = WeakReference<Any>(null)
     private var foreground = WeakReference<Activity>(null)
@@ -741,7 +741,7 @@ internal object InAppPlaybackContinuity {
         // this flag after validating the known implementation and signatures.
         val surfaceContract=if(NativeRuntimeProfile.modern(loader) && c.wrapper.name=="sc5.y") runCatching {
             val bool=Boolean::class.javaPrimitiveType!!
-            val read=c.wrapper.getDeclaredMethod("F").apply { require(returnType==c.engine.type);isAccessible=true }
+            val read=c.engineRead()
             val set=c.wrapper.getDeclaredMethod("Z",bool).apply { require(returnType==Void.TYPE);isAccessible=true }
             val flag=c.wrapper.getDeclaredField("U").apply { require(type==bool && !java.lang.reflect.Modifier.isStatic(modifiers));isAccessible=true }
             Contract(read,set,flag)
@@ -867,7 +867,7 @@ internal object InAppPlaybackContinuity {
             val core=ReferenceHostContract.resolve(loader)
             val w=core.wrapper
             val bool=Boolean::class.javaPrimitiveType!!
-            val c=Contract(core.engine,method(w,"W",Void.TYPE,bool),
+            val c=Contract(NativeHostContractResolver.engineRead(loader,core.engine),method(w,"W",Void.TYPE,bool),
                 w.getDeclaredField("S").apply { require(type == bool); isAccessible = true })
             val feed = load("com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl")
             val series = load("j65.v1")
@@ -1120,7 +1120,7 @@ internal object InAppPlaybackContinuity {
             }
             // Observe original wrapper identity even when the current episode
             // begins before NativePlaybackSession confirms its first frame.
-            val i = hook(c.engine,"continuity-wrapper-identity") { chain ->
+            val i = hook(core.engine,"continuity-wrapper-identity") { chain ->
                 val result = chain.proceed()
                 if (contract != null && enabled && onMain() && result != null &&
                     result === NativePlaybackSession.engine() && chain.thisObject != null)

@@ -26,7 +26,7 @@ internal object NativeSeriesMiniBridge {
     private const val AUDIO = "key_exit_with_audio_player"
     private val main = Handler(Looper.getMainLooper())
     private data class Contract(val managerField: Field, val wrapper: Field, val model: Field,
-        val engine: Method, val host: Method, val bind: Method, val audioMode: Method,
+        val engine: NativeHostRead, val host: NativeHostRead, val bind: Method, val audioMode: Method,
         val withoutSurface: Method, val pause: Method, val resume: Method, val release: Method,
         val adapter: Method, val handler: Method, val handlerWrapper: Field,
         val vid: Field, val seriesId: Field, val episodesId: Field, val queue: Field) {
@@ -293,27 +293,23 @@ internal object NativeSeriesMiniBridge {
             val handler = load(base+"PlayerHandlerExt")
             // New APK host shape is discovered independently of obfuscated class names.
             // The exit business path still requires bytecode evidence and exact signatures.
-            val core=if(modern) {
-                val dynamic=NativeHostContractResolver.resolve(loader) ?: error("native host shape missing")
-                val wrapperType=field(handler,"f",load("sc5.f")).type
-                require(wrapperType.isAssignableFrom(dynamic.wrapper))
-                val holder=wrapperType.getMethod("getSurfaceHolder").returnType
-                require(holder==dynamic.holder.type)
-                val engineType=load(NativeHookContract.ENGINE)
-                val read=method(wrapperType,"F",engineType)
-                val host=method(wrapperType,"z",FrameLayout::class.java)
-                val bind=method(wrapperType,dynamic.bind.name,void,FrameLayout::class.java,holder,bool,bool,bool,java.lang.Integer::class.java)
-                ReferenceHostContract.Core(wrapperType,holder,read,host,bind)
-            }else ReferenceHostContract.resolve(loader,true)
-            val wrapper=core.wrapper
+            val dynamic=NativeHostContractResolver.resolve(loader)
+            val reference=if(modern)null else ReferenceHostContract.resolve(loader,true)
+            val wrapper=if(modern)requireNotNull(dynamic).wrapperInterface else requireNotNull(reference).wrapper
+            val bind=if(modern)requireNotNull(dynamic).interfaceBind else requireNotNull(reference).bind
+            val readEngine=NativeHostContractResolver.engineRead(loader,reference?.engine)
+            val readHost=NativeHostContractResolver.hostRead(loader,reference?.host)
+            // The renderer and audio exit mutations still require their
+            // audited business transaction; the identity readers do not.
             val managerType=load(if(modern)"uc5.e" else "n65.b")
             val video = load(NativeHookContract.VIDEO)
-            val managerField = field(managerType,"a",managerType).apply {
-                require(java.lang.reflect.Modifier.isStatic(modifiers))
-            }
+            fun uniqueStatic(type:Class<*>):Field=managerType.declaredFields.single {
+                it.type==type && java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isSynthetic
+            }.apply { isAccessible=true }
+            val managerField=uniqueStatic(managerType)
             // Never evaluate a static value during onPackageReady.
-            val c = Contract(managerField,field(managerType,"d",wrapper),field(managerType,if(modern)"j" else "f",video),
-                core.engine,core.host,core.bind,
+            val c = Contract(managerField,uniqueStatic(wrapper),uniqueStatic(video),
+                readEngine,readHost,bind,
                 method(wrapper,if(modern)"setRadioMode" else "I1",void,bool),method(wrapper,if(modern)"Z" else "W",void,bool),
                 method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
                 method(fragment,if(modern)"Bi" else "Ah",seriesAdapter),method(adapter,if(modern)"E3" else "C3",handler),field(handler,"f",wrapper),

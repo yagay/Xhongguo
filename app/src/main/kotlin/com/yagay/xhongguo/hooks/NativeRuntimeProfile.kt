@@ -5,10 +5,10 @@ import com.yagay.xhongguo.LogUtil
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
-/** Known native renderer families, detected from live class contracts rather
- * than versionName. A family is a candidate only: each feature must still
- * validate all its own method/field types and live ownership before mutation.
- * Unknown or ambiguous wrapper types use the generic read-only SDK path. */
+/** Exact compatibility profiles for audited native mutation transactions.
+ * General wrapper/engine/host discovery belongs to NativeHostContractResolver
+ * and does not depend on these names. Do not classify a renamed wrapper as a
+ * known transfer family merely because its read-only contract is compatible. */
 internal object NativeRuntimeProfile {
     enum class Family { REFERENCE, MODERN, UNKNOWN }
     private const val HANDLER="com.dragon.read.component.shortvideo.impl.v2.view.adapter.PlayerHandlerExt"
@@ -25,8 +25,8 @@ internal object NativeRuntimeProfile {
             val handler=load(HANDLER)
             d.wrapper.name=="sc5.y" && iface.isAssignableFrom(d.wrapper) &&
                 handler.getDeclaredField("f").let { it.type==iface && !Modifier.isStatic(it.modifiers) } &&
-                d.bind.name=="e" && d.wrapper.getDeclaredMethod("F").returnType==d.engine.type &&
-                d.wrapper.getDeclaredMethod("z").returnType==FrameLayout::class.java
+                d.wrapperInterface==iface && d.bind.name=="e" &&
+                d.host.type==FrameLayout::class.java
         }.getOrDefault(false)
         val reference=runCatching {
             val core=ReferenceHostContract.resolve(loader)

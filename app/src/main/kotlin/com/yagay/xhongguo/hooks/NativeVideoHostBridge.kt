@@ -23,7 +23,7 @@ import java.util.WeakHashMap
  * Never invent a decoder, reuse a stale Surface holder, or mutate page layout. */
 internal object NativeVideoHostBridge {
     private val main = Handler(Looper.getMainLooper())
-    private data class Contract(val engine: Method,val host: Method,val bind: Method,
+    private data class Contract(val engine: NativeHostRead,val host: NativeHostRead,val bind: Method,
         val holder: Field,val getView: Method,val available: Method,val setMode: Method?,
         val surfaceHelper: Field?,val textureHelper: Field?,val oldMode: Field?,
         val newModeConfig: Field?,val configMode: Field?,val customMode: Field?,
@@ -77,7 +77,8 @@ internal object NativeVideoHostBridge {
             val core=ReferenceHostContract.resolve(loader)
             val holder=core.holder;val b=Boolean::class.javaPrimitiveType!!
             val i=Int::class.javaPrimitiveType!!;val helper=load("q65.v");val config=load("m65.q")
-            val c=Contract(core.engine,core.host,core.bind,ReferenceHostContract.holderField(core),method(holder,"getView",View::class.java),
+            val c=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
+                NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core),method(holder,"getView",View::class.java),
                 method(holder,"isSurfaceAvailable",b),method(holder,"a",Void.TYPE,i),
                 field(load("q65.p"),"a",helper),field(load("q65.s"),"a",helper),
                 field(load("q65.u"),"j",i),field(load("q65.x"),"j",config),
@@ -133,12 +134,8 @@ internal object NativeVideoHostBridge {
             val d=NativeHostContractResolver.resolve(loader) ?: error("dynamic host")
             require(d.wrapper.name=="sc5.y")
             val holder=d.holder.type
-            val engine=d.wrapper.getDeclaredMethod("F").apply {
-                require(returnType==d.engine.type);isAccessible=true
-            }
-            val host=d.wrapper.getDeclaredMethod("z").apply {
-                require(returnType==FrameLayout::class.java);isAccessible=true
-            }
+            val engine=d.engineRead()
+            val host=d.hostRead()
             // 74767 q/t share xc5.w. Legacy helper v.j is the mode;
             // modern helper y.j is immutable tc5.q(mode, extra, ratio).
             fun load(name:String)=Class.forName(name,false,loader)
