@@ -102,7 +102,7 @@ internal class MediaArtworkBinding(
             } else {
                 artworkFailedUrl = null
                 artworkFailedAt = 0L
-                bitmap = bitmap
+                this.bitmap = bitmap
                 changed()
                 LogUtil.info("系统媒体: 媒体封面已写入 MediaSession source=$source" +
                     " size=" + bitmap.width + "x" + bitmap.height)
