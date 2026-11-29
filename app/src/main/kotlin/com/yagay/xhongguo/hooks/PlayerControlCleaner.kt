@@ -229,32 +229,40 @@ internal object PlayerControlCleaner {
             add(hot,Item.HOT_COMMENT)
             uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }
         }
-        // The APK catalog ComposeView is not automatically the bottom entry: require
-        // a dedicated native selector or an independently identifiable text slot.
-        if(scope==Scope.SERIES) {
-            for(v in nodes) {
-                if(v is TextView && SeriesEpisodeLabelPolicy.prefixRange(SeriesEpisodeLabel.nativeText(v))!=null &&
-                    SeriesEpisodeLabelPolicy.hasDetail(SeriesEpisodeLabel.nativeText(v))) {
-                    var p:View?=v
-                    var slot:View?=null
-                    repeat(5) {
-                        val candidate=p ?: return@repeat
-                        p=candidate.parent as? View
-                        val sub=children(candidate)
-                        if(candidate.width>=decor.width*.6f && candidate.height in 1..(72*decor.resources.displayMetrics.density).toInt() &&
-                            candidate.isClickable && sub.none { progress(it) || type(it,RIGHT) || type(it,HOT_COMMENT) || matches(it,"清屏","退出清屏","全屏观看") }) {
-                            slot=candidate;p=null
-                        }
-                    }
-                    slot?.let { entry ->
-                        add(entry,Item.SERIES_SELECTOR)
-                        uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow -> if(arrow!==entry && arrow!==v)add(arrow,Item.SERIES_SELECTOR_ARROW) }
+        // The selector is independently bounded; never hide the progress/clean-screen row.
+        // Retain identity for already hidden/recycled slots even when GONE removes their bounds.
+        if(scope==Scope.SERIES && (Item.SERIES_SELECTOR in chosen || Item.SERIES_SELECTOR_ARROW in chosen)) {
+            val selectorCandidates=linkedMapOf<View,TextView>()
+            val loc=IntArray(2)
+            decor.getLocationOnScreen(loc)
+            val rootTop=loc[1]
+            val density=decor.resources.displayMetrics.density
+            for(v in nodes.filterIsInstance<TextView>()) {
+                if(SeriesEpisodeLabelPolicy.prefixRange(SeriesEpisodeLabel.nativeText(v))==null)continue
+                var p:View?=v
+                repeat(6) {
+                    val candidate=p ?: return@repeat
+                    p=candidate.parent as? View
+                    val sub=children(candidate)
+                    val detail=sub.filterIsInstance<TextView>().joinToString(" ") { SeriesEpisodeLabel.nativeText(it) }
+                    if(!SeriesEpisodeLabelPolicy.hasDetail(detail))return@repeat
+                    if(sub.any { progress(it) || type(it,RIGHT) || type(it,HOT_COMMENT) || matches(it,"清屏","退出清屏","全屏观看") })return@repeat
+                    val previouslyHidden=saved[candidate]?.item==Item.SERIES_SELECTOR
+                    candidate.getLocationOnScreen(loc)
+                    val bounded=candidate.width>=decor.width*.60f &&
+                        candidate.height in (26*density).toInt()..(72*density).toInt() &&
+                        loc[1]-rootTop>=decor.height*.72f && loc[1]-rootTop+candidate.height<=decor.height
+                    if(previouslyHidden || bounded && (candidate.isClickable || candidate.hasOnClickListeners())) {
+                        selectorCandidates[candidate]=v;p=null
                     }
                 }
             }
-            // Some builds expose the catalog entry as a native Compose host. Only
-            // use exact semantic descriptions, never hide the episode list itself.
-            for(v in nodes.filter { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") })add(v,Item.SERIES_SELECTOR)
+            selectorCandidates.entries.singleOrNull()?.let { (entry,label) ->
+                add(entry,Item.SERIES_SELECTOR)
+                uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow -> if(arrow!==entry && arrow!==label)add(arrow,Item.SERIES_SELECTOR_ARROW) }
+            }
+            val compose=nodes.filter { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") }
+            if(selectorCandidates.isEmpty())add(compose.singleOrNull(),Item.SERIES_SELECTOR)
         }
         for (v in nodes) {
             if (type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
