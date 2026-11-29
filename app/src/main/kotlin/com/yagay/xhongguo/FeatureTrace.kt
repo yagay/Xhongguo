@@ -41,21 +41,32 @@ internal object FeatureTrace {
         }
     }
     fun fingerprint(value:String) { synchronized(lock) { if(value!=fingerprint) { fingerprint=clean(value,128);revision++;scheduleLocked() } } }
-    private data class CounterKey(val route:String,val stage:Stage,val detail:String)
+    private data class CounterKey(val route:String,val feature:String,val stage:Stage,val detail:String)
     private val counters=java.util.concurrent.ConcurrentHashMap<CounterKey,java.util.concurrent.atomic.AtomicLong>()
     private val drainStarted=java.util.concurrent.atomic.AtomicBoolean()
     /** Register once at binding; hot calls only increment a counter. The
      * ledger retains exact counts, aggregated off the UI thread. */
-    fun counter(route:String,stage:Stage,detail:String=""):java.util.concurrent.atomic.AtomicLong {
+    private fun startDrain() {
         if(drainStarted.compareAndSet(false,true))executor.scheduleWithFixedDelay({
             runCatching {
                 for((key,value) in counters) {
                     val n=value.getAndSet(0L)
-                    if(n>0L)record(key.route,"",key.stage,key.detail,n)
+                    if(n>0L)record(key.route,key.feature,key.stage,key.detail,n)
                 }
             }
         },1,1,TimeUnit.SECONDS)
-        return counters.computeIfAbsent(CounterKey(route,stage,detail)) { java.util.concurrent.atomic.AtomicLong() }
+    }
+    fun counter(route:String,stage:Stage,detail:String=""):java.util.concurrent.atomic.AtomicLong {
+        startDrain()
+        return counters.computeIfAbsent(CounterKey(route,"",stage,detail)) { java.util.concurrent.atomic.AtomicLong() }
+    }
+    fun featureBatched(id:String,stage:Stage,detail:String="",route:String=id) {
+        startDrain()
+        val key=CounterKey(route,id,stage,detail)
+        val existing=counters[key]
+        if(existing!=null)existing.incrementAndGet()
+        else if(counters.size<1200)counters.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
+        else record(route,id,stage,detail)
     }
     fun route(route:String,stage:Stage,detail:String="")=record(route,"",stage,detail)
     fun feature(id:String,stage:Stage,detail:String="",route:String=id)=record(route,id,stage,detail)

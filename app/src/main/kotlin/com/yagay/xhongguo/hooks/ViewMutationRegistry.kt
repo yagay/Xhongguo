@@ -39,7 +39,7 @@ internal object ViewMutationRegistry {
         if(e.owners.isEmpty())entries.remove(v)
         // Host may have changed a property outside the intercepted setter.
         // Do not replace an independently visible host with a stale restore.
-        if(v.visibility!=View.VISIBLE)write(v,effective(e),apply)
+        if(e.owners.isNotEmpty() || v.visibility!=View.VISIBLE)write(v,effective(e),apply)
         return true
     }
     fun hostVisibility(v:View,desired:Int):Int? {

@@ -66,10 +66,15 @@ internal data class TextReplacement(val range:IntRange,val text:String) {
         fun valid(change:TextReplacement,length:Int)=!change.range.isEmpty() &&
             change.range.first>=0 && change.range.last<length
         fun combine(length:Int,changes:List<TextReplacement>):List<TextReplacement> {
+            val valid=changes.filter { valid(it,length) }
             val accepted=ArrayList<TextReplacement>()
-            val ordered=changes.filter { valid(it,length) }.sortedWith(
-                compareBy<TextReplacement> { it.text.isNotEmpty() }.thenBy { it.range.first })
-            for(c in ordered) {
+            for(c in valid.filter { it.text.isEmpty() }.sortedBy { it.range.first }) {
+                val previous=accepted.lastOrNull()
+                if(previous!=null && c.range.first<=previous.range.last+1) {
+                    accepted[accepted.lastIndex]=TextReplacement(previous.range.first..maxOf(previous.range.last,c.range.last),"")
+                } else accepted.add(c)
+            }
+            for(c in valid.filter { it.text.isNotEmpty() }.sortedBy { it.range.first }) {
                 if(accepted.none { it.range.first<=c.range.last && c.range.first<=it.range.last })
                     accepted.add(c)
             }

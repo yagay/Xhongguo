@@ -65,16 +65,17 @@ internal object MineUiCleaner {
     private fun restore(states: MutableMap<View, Int>) {
         val snapshot = synchronized(states) { states.entries.map { it.key to it.value }.also { states.clear() } }
         for ((view, visibility) in snapshot) runCatching {
-            ViewMutationRegistry.release(view,"mine-ad") { view.visibility = it }
-            view.requestLayout()
+            val old=view.visibility
+            ViewMutationRegistry.release(view,"mine-ad") { view.visibility=it }
+            ViewLayoutMutation.ensureLayout(view,old!=view.visibility)
         }
     }
     private fun hide(view: View, states: MutableMap<View, Int>, reason: String) {
         if (view.visibility == View.GONE) return
         synchronized(states) { if (!states.containsKey(view)) states[view] = view.visibility }
-        ViewMutationRegistry.hide(view,"mine-ad") { view.visibility = it }
-        view.requestLayout()
-        (view.parent as? View)?.requestLayout()
+        val before=view.visibility
+        ViewMutationRegistry.hide(view,"mine-ad") { view.visibility=it }
+        ViewLayoutMutation.ensureLayout(view,before!=view.visibility)
         LogUtil.info("我的页面精简: 已隐藏 " + reason)
         LogUtil.incr("mineUiHidden")
     }
@@ -110,17 +111,13 @@ internal object MineUiCleaner {
             rows.remove(view)
             runCatching {
                 val lp = view.layoutParams
-                if (lp != null && lp === saved.params && saved.height != null && lp.height == 0) {
-                    lp.height = saved.height
-                    if (lp is ViewGroup.MarginLayoutParams && saved.margins != null) {
-                        val m = saved.margins
-                        lp.topMargin = m[0]; lp.bottomMargin = m[1]
-                    }
-                    view.layoutParams = lp
-                }
+                val before=view.visibility
+                val changed=if(lp!=null && lp===saved.params && saved.height!=null && lp.height==0)
+                    ViewLayoutMutation.heightMargins(view,lp,saved.height,saved.margins?.get(0),saved.margins?.get(1))
+                    else false
                 if(!ViewMutationRegistry.release(view,"mine-row") { view.visibility=it } &&
                     !ViewMutationRegistry.owns(view) && view.visibility==View.GONE)view.visibility=saved.visibility
-                view.requestLayout()
+                ViewLayoutMutation.ensureLayout(view,changed || before!=view.visibility)
             }
         }
     }
@@ -138,13 +135,10 @@ internal object MineUiCleaner {
             intArrayOf(lp.topMargin, lp.bottomMargin) else null
         rows[view] = Saved(view.visibility, label, drawer, if (collapse) lp?.height else null, margins,
             if (collapse) lp else null, WeakReference(view.parent as? View))
-        if (collapse && lp != null) {
-            lp.height = 0
-            if (lp is ViewGroup.MarginLayoutParams) { lp.topMargin = 0; lp.bottomMargin = 0 }
-            view.layoutParams = lp
-        }
+        val changed=collapse && lp!=null && ViewLayoutMutation.heightMargins(view,lp,0,0,0)
+        val before=view.visibility
         ViewMutationRegistry.hide(view,"mine-row") { view.visibility=it }
-        view.requestLayout()
+        ViewLayoutMutation.ensureLayout(view,changed || before!=view.visibility)
         LogUtil.info("我的页面精简: " + (if (drawer) "右侧菜单" else "快捷入口") +
             " 已隐藏 " + label + " class=" + view.javaClass.name + " recycler=" + collapse)
         if(view.visibility!=View.VISIBLE) {
@@ -374,13 +368,11 @@ internal object MineUiCleaner {
                 if (!view.isAttachedToWindow || view.parent !== saved.parentRef.get() || view.visibility != View.VISIBLE) continue
                 if (saved.label !in (if (saved.drawer) drawerSelection else shortcutSelection)) continue
                 val lp = view.layoutParams
-                if (saved.height != null && lp === saved.params && lp != null) {
-                    lp.height = 0
-                    if (lp is ViewGroup.MarginLayoutParams) { lp.topMargin = 0; lp.bottomMargin = 0 }
-                    view.layoutParams = lp
-                }
+                val changed=saved.height!=null && lp===saved.params && lp!=null &&
+                    ViewLayoutMutation.heightMargins(view,lp,0,0,0)
+                val before=view.visibility
                 ViewMutationRegistry.hide(view,"mine-row") { view.visibility=it }
-                view.requestLayout()
+                ViewLayoutMutation.ensureLayout(view,changed || before!=view.visibility)
             }
             val labels = collectVisibleText(decor)
             val now = SystemClock.uptimeMillis()

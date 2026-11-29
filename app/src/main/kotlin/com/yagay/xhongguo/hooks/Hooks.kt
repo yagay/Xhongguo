@@ -663,10 +663,9 @@ object Hooks {
         if (v == null || !gMasterOn || !gRefreshOff) return
         try {
             synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[v] = true }
-            if (v.visibility != View.GONE) {
+            if(v.visibility!=View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 rememberViewState(v)
-
-                setModuleVisibility(v, View.GONE)
+                setModuleVisibility(v,View.GONE)
                 v.requestLayout()
                 (v.parent as? View)?.requestLayout()
                 LogUtil.incr("refreshAccessoryHide")
@@ -1071,9 +1070,11 @@ object Hooks {
         return false
     }
 
-    private fun findMallBottomBarRoot(act: Activity): ViewGroup? {
-        if (act.javaClass.name != MAIN_TAB_ACTIVITY) return null
-
+    private fun findMallBottomBarRoot(act:Activity):ViewGroup? {
+        if(act.javaClass.name!=MAIN_TAB_ACTIVITY)return null
+        return NativeNavigationIndex.resolve(act) { discoverMallBottomBarRoot(act) }
+    }
+    private fun discoverMallBottomBarRoot(act:Activity):ViewGroup? {
         for (entry in listOf("bottom_bar_layout", "aot")) {
             try {
                 val id = act.resources.getIdentifier(entry, "id", gPkg)
@@ -1237,24 +1238,12 @@ object Hooks {
             rawX < origin[0] || rawX > origin[0] + bar.width ||
             rawY < origin[1] || rawY > origin[1] + bar.height) return null
 
-        val names = setOf("首页", "剧场", "商城", "赚钱", "我的")
-        val labeled = ArrayList<Pair<String, Float>>()
-        fun scan(view: View?, depth: Int) {
-            if (view == null || depth > 16 || !view.isShown) return
-            val text = (view as? TextView)?.text?.toString()?.trim()
-                ?: view.contentDescription?.toString()?.trim()
-            if (text != null && text in names) {
-                val loc = IntArray(2)
-                try {
-                    view.getLocationOnScreen(loc)
-                    labeled.add(text to (loc[0] + view.width / 2f))
-                } catch (_: Throwable) {}
-            }
-            if (view is ViewGroup) {
-                for (i in 0 until view.childCount) scan(view.getChildAt(i), depth + 1)
-            }
+        val labeled=ArrayList<Pair<String,Float>>()
+        val loc=IntArray(2)
+        for((view,label) in NativeNavigationIndex.visibleLabels(bar))runCatching {
+            view.getLocationOnScreen(loc)
+            labeled.add(label to (loc[0]+view.width/2f))
         }
-        scan(bar, 0)
         val closest = labeled.minByOrNull { kotlin.math.abs(it.second - rawX) } ?: return null
         val slotWidth = bar.width.toFloat() / labeled.size.coerceAtLeast(3)
         if (kotlin.math.abs(closest.second - rawX) > slotWidth * 0.8f) return null
@@ -1362,7 +1351,7 @@ object Hooks {
             (tab != "商城" || !isShoppingMallDisabled())) InAppPlaybackContinuity.beforeTab(act,tab)
     }
 
-    private val mainBottomNavLabels = setOf("首页", "剧场", "商城", "赚钱", "我的")
+    private val mainBottomNavLabels=NativeNavigationIndex.labels
 
     private fun isMainBottomNavContainer(v: View?): Boolean {
         if (keepNativeNavigation()) return false
@@ -1533,9 +1522,9 @@ object Hooks {
         if (kind == 0) return
         rememberSeriesToolbar(v, kind)
         try {
-            if (v.visibility == View.VISIBLE) {
+            if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 rememberViewState(v)
-                setModuleVisibility(v, View.INVISIBLE)
+                setModuleVisibility(v,View.INVISIBLE)
                 LogUtil.incr(if (kind == 1) "seriesTopHide" else "seriesBottomHide")
             }
         } catch (_: Throwable) {}
@@ -1582,9 +1571,9 @@ object Hooks {
         if (v == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
         try {
 
-            if (v.visibility != View.VISIBLE) return
+            if(v.visibility!=View.VISIBLE && ViewMutationRegistry.desired(v)!=View.VISIBLE)return
             rememberViewState(v)
-            val collapse = shouldCollapseControl(v)
+            val collapse=shouldCollapseControl(v)
             setModuleVisibility(v, if (collapse) View.GONE else View.INVISIBLE)
             if (collapse) {
                 v.requestLayout()
@@ -1598,6 +1587,7 @@ object Hooks {
     private fun restoreView(v: View?) {
         if (v == null) return
         val state = synchronized(gSavedViewStates) { gSavedViewStates.remove(v) } ?: return
+        val before=v.visibility
         try {
             internalViewMutation {
                 if(v.alpha!=state.alpha)v.alpha=state.alpha
@@ -1605,8 +1595,7 @@ object Hooks {
                     v.visibility=state.visibility
             }
         } catch (_: Exception) {}
-        try { v.requestLayout() } catch (_: Exception) {}
-        try { (v.parent as? View)?.requestLayout() } catch (_: Exception) {}
+        runCatching { ViewLayoutMutation.ensureLayout(v,before!=v.visibility) }
     }
 
     private fun restoreAllSavedViews() {
@@ -1789,7 +1778,7 @@ object Hooks {
                 hideSeriesToolbarView(node);matched=matched or LegacyUiRules.TOOLBAR
             }
             if(active and LegacyUiRules.PROGRESS!=0 && isProgressBar(node)) {
-                if(node.visibility==View.VISIBLE) {
+                if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
                     rememberViewState(node);setModuleVisibility(node,View.GONE);LogUtil.incr("progressHide")
                 }
                 matched=matched or LegacyUiRules.PROGRESS
@@ -2211,19 +2200,29 @@ object Hooks {
         }
         return null
     }
-    private fun refreshVideoPauseState(reason: String, fallback: Boolean? = null) {
-        mainHandler.postDelayed({
-            val shortVideoState = detectPausedFromShortVideoHolders()
-            val nativeState = if (TargetNames.isUniversal(gNames))
-                NativePlaybackSession.state(NativePlaybackSession.currentFor(gCurrentActivity)) else null
-            val nativePaused = when (nativeState) { 1 -> false; 2 -> true; else -> null }
-            val detected = nativePaused ?: shortVideoState ?: detectPausedFromVideoLayers() ?: fallback
-            if (detected != null) {
-                val source = if (nativePaused != null) "verified-engine" else if (shortVideoState != null) "short-holder" else "layer"
-                setVideoPaused(detected, "$reason/$source")
-            }
-            else LogUtil.warn("video state undetermined: $reason")
-        }, 60L)
+    private data class PauseProbe(val owner:java.lang.ref.WeakReference<Activity>,val generation:Long,
+        val reason:String,val fallback:Boolean?)
+    private var pendingPauseProbe:PauseProbe?=null
+    private val pauseProbeTask=Runnable {
+        val probe=pendingPauseProbe ?: return@Runnable
+        pendingPauseProbe=null
+        if(probe.owner.get()!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return@Runnable
+        val nativeState=if(TargetNames.isUniversal(gNames))
+            NativePlaybackSession.state(NativePlaybackSession.currentFor(gCurrentActivity)) else null
+        val nativePaused=when(nativeState) { 1->false;2->true;else->null }
+        val shortState=if(nativePaused==null)detectPausedFromShortVideoHolders() else null
+        val detected=nativePaused ?: shortState ?: detectPausedFromVideoLayers() ?: probe.fallback
+        if(detected!=null) {
+            val source=if(nativePaused!=null)"verified-engine" else if(shortState!=null)"short-holder" else "layer"
+            setVideoPaused(detected,probe.reason+"/"+source)
+        } else LogUtil.warn("video state undetermined: "+probe.reason)
+    }
+    private fun refreshVideoPauseState(reason:String,fallback:Boolean?=null) {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+            mainHandler.post { refreshVideoPauseState(reason,fallback) };return
+        }
+        pendingPauseProbe=PauseProbe(java.lang.ref.WeakReference(gCurrentActivity),NativePlaybackSession.generation(),reason,fallback)
+        if(!mainHandler.hasCallbacks(pauseProbeTask))mainHandler.postDelayed(pauseProbeTask,60L)
     }
 
     private fun publishNativeEngine(engine: Any, action: String, activity: Activity?) {
@@ -2244,7 +2243,11 @@ object Hooks {
 
     private var pauseUiOwner=java.lang.ref.WeakReference<Activity>(null)
     private var pauseUiPending=false
+    private val pauseRestoreToken=Any()
     private fun setVideoPaused(paused: Boolean, reason: String = "callback") {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+            mainHandler.post { setVideoPaused(paused,reason) };return
+        }
         val changed = gVideoPaused != paused
         gVideoPaused = paused
         gLastVideoStateAt = android.os.SystemClock.uptimeMillis()
@@ -2254,6 +2257,7 @@ object Hooks {
         val owner=gCurrentActivity
         val ownerChanged=pauseUiOwner.get()!==owner
         if(!changed && !ownerChanged)return
+        mainHandler.removeCallbacksAndMessages(pauseRestoreToken)
         pauseUiOwner=java.lang.ref.WeakReference(owner)
         if(UiWorkBudget.busy()) { pauseUiPending=true;requestFullScan(); return }
         pauseUiPending=false
@@ -2268,13 +2272,17 @@ object Hooks {
             } else {
                 longArrayOf(120L, 360L)
             }
-            for (delay in pauseRestoreDelays) mainHandler.postDelayed({
-                if (gMasterOn && gRestoreControlsOnPause && gVideoPaused) {
+            val epoch=NativePlaybackSession.generation()
+            val ref=java.lang.ref.WeakReference(owner)
+            val now=android.os.SystemClock.uptimeMillis()
+            for(delay in pauseRestoreDelays)mainHandler.postAtTime({
+                if(gMasterOn && gRestoreControlsOnPause && gVideoPaused &&
+                    ref.get()===gCurrentActivity && epoch==NativePlaybackSession.generation()) {
                     restoreAllControls()
                     setVideoToolbarsVisible(true)
                     forcePauseRestoreControls()
                 }
-            }, delay)
+            },pauseRestoreToken,now+delay)
             if (changed) LogUtil.info("video paused: restore controls, reason=$reason")
         } else {
             restorePauseForcedViews()
@@ -2303,21 +2311,22 @@ object Hooks {
         if (v is ViewGroup) for (i in 0 until v.childCount) scanTreeRestore(v.getChildAt(i))
     }
 
+    private val progressPages=setOf("com.dragon.read.pages.main.MainFragmentActivity",
+        "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity")
     private fun isProgressBar(v: View?): Boolean {
         if (v == null) return false
         try { val id = v.id; if (id > 0 && gProgressIdSet.contains(id)) return true } catch (_: Exception) {}
         try { if (v.javaClass.name == gNames.progressBar) return true } catch (_: Exception) {}
         if (!TargetNames.isUniversal(gNames)) return false
         val activity = gCurrentActivity ?: return false
-        if (activity.javaClass.name !in setOf(
-            "com.dragon.read.pages.main.MainFragmentActivity",
-            "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
-        )) return false
-        // APK-confirmed custom View-based VideoShop seek bars.
-        if (!isInsideCurrentActivityDecor(v)) return false
-        if (NativeUiContract.isVideoSeekBar(v)) return true
-        if (NativePlaybackSession.currentFor(activity) == null ||
-            v !is android.widget.SeekBar) return false
+        if(activity.javaClass.name !in progressPages)return false
+        // Only plausible progress candidates require a parent walk or live engine
+        // check. Timeline anchoring continues to require the exact native class.
+        val exact=NativeUiContract.isVideoSeekBar(v)
+        if(!exact && v !is android.widget.SeekBar)return false
+        if(!isInsideCurrentActivityDecor(v))return false
+        if(exact)return true
+        if(NativePlaybackSession.currentFor(activity)==null)return false
         val dm = activity.resources.displayMetrics
         val w = if (v.width > 0) v.width else v.measuredWidth
         val h = if (v.height > 0) v.height else v.measuredHeight
@@ -5731,7 +5740,8 @@ object Hooks {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
-                            PlaybackEventHub.destroyed(activity)
+                            NativeNavigationIndex.clear(activity)
+                        PlaybackEventHub.destroyed(activity)
                         }
                         chain.proceed()
                     })

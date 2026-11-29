@@ -180,7 +180,7 @@ internal object PlayerControlCleaner {
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
             seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { restore(); return }
         val targets = LinkedHashMap<View, Item>()
-        for(item in chosen)FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
+        for(item in chosen)FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
         val textTargets=linkedMapOf<TextView,List<IntRange>>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
         for (bar in seriesTitleBars) {
@@ -504,7 +504,7 @@ internal object PlayerControlCleaner {
         for ((v,item) in targets) {
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
-            FeatureTrace.feature(featureId,Stage.MATCHED,shape)
+            FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v)) {
                 saved.putIfAbsent(v,Saved(item))
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
