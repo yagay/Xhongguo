@@ -3,6 +3,8 @@ package com.yagay.xhongguo.hooks
 /** Shared state policy for the two native ownership adapters. The adapters
  * still own their exact native lease and never adopt an unverified engine. */
 internal object VideoPresentationCoordinator {
+    /** Identity-based lease, never equals() on a native wrapper or adapter. */
+    fun canReplace(current:Any?,requested:Any)=current==null || current===requested
     enum class State { NORMAL,ENTERING_MINI,MINI,RESTORING,AUDIO_ONLY,FAILED }
     class Cycle {
         var state=State.NORMAL

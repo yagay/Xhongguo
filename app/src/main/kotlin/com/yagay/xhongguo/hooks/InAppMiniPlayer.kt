@@ -26,7 +26,7 @@ import com.yagay.xhongguo.LogUtil
  * only as long as the native lifecycle allows; never suppress release.
  */
 internal object InAppMiniPlayer {
-    @Volatile var displayEnabled = false
+    val displayEnabled:Boolean get()=PlaybackRuntimeConfig.current().videoMini
     @Volatile private var ratioMode=0
     fun configureRatio(value:Int) {
         val mode=value.coerceIn(0,2)
@@ -41,6 +41,7 @@ internal object InAppMiniPlayer {
     private data class Session(
         val activity: Activity, val source: View,
         val overlay: FrameLayout, val engine: Any,
+        val leaseOwner:Any,
         val fixedSize:FixedHostGeometry.Size?=null,
         var display: Activity? = null,
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
@@ -65,7 +66,8 @@ internal object InAppMiniPlayer {
     }
     fun onActivityClosed(activity: Activity) {
         val shown = session ?: return
-        if (shown.display === activity) unmountTransferred(shown.engine)
+        if(shown.display===activity && !shown.overlay.isAttachedToWindow)
+            unmountTransferred(shown.engine,shown.leaseOwner)
     }
     private fun content(a: Activity): FrameLayout? =
         a.findViewById<View>(android.R.id.content) as? FrameLayout
@@ -117,12 +119,15 @@ internal object InAppMiniPlayer {
 
     /** Same controls and layout, but the native manager owns this renderer.
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
-    fun mountTransferred(activity: Activity, engine: Any, actions: DisplayActions? = null,
+    fun mountTransferred(activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?=null,
                          fixedSize:FixedHostGeometry.Size?=null,
                          rollback:((FrameLayout)->Boolean)?=null,
                          bind: (FrameLayout) -> Boolean): Boolean {
         if (!displayEnabled || !onMain() || !isAlive(activity)) return false
-        val old = session
+        val old=session
+        // The page and native manager cannot evict each other's Surface.
+        // Only the adapter that acquired the display lease may replace it.
+        if(!VideoPresentationCoordinator.canReplace(old?.leaseOwner,leaseOwner))return false
         if (old != null && old.display === activity && old.engine === engine &&
             old.fixedSize==fixedSize && old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) {
             val existing=old.source as? FrameLayout ?: return false
@@ -139,7 +144,7 @@ internal object InAppMiniPlayer {
             elevation = dp(activity, 22f).toFloat()
             isClickable = true
         }
-        val next = Session(activity, source, overlay, engine,fixedSize,
+        val next = Session(activity,source,overlay,engine,leaseOwner,fixedSize,
             display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false, actions = actions)
         fun rollbackCandidate():Boolean {
             val restored=runCatching { rollback?.invoke(source) ?: true }.getOrDefault(false)
@@ -148,7 +153,7 @@ internal object InAppMiniPlayer {
                 // A partially bound decoder must not lose its Surface before
                 // the owning adapter can restore the original native host.
                 session=next
-                if(old!=null)(old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
+                if(old!=null)detach(old)
                 overlay.bringToFront()
                 root.post { if(session===next)layout(next) }
                 LogUtil.warn("小窗回滚未确认，保留候选宿主直至原生恢复")
@@ -164,7 +169,7 @@ internal object InAppMiniPlayer {
                 rollbackCandidate()
             } else {
                 session = next
-                if (old != null) (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
+                if(old!=null)detach(old)
                 overlay.bringToFront()
                 root.post { if (session === next) layout(next) }
                 LogUtil.incr("seriesMiniHostAttached")
@@ -204,15 +209,19 @@ internal object InAppMiniPlayer {
                 " hostScale="+s.source.scaleX+"x"+s.source.scaleY+" renderers=" + renderers.joinToString(" | "))
         }.onFailure { LogUtil.warn("V3 小窗布局诊断失败 " + it.javaClass.simpleName) }
     }
-    fun setTransferredVisible(engine: Any,visible:Boolean) {
-        session?.takeIf { it.engine === engine }?.overlay?.visibility =
-            if (visible) View.VISIBLE else View.INVISIBLE
+    fun hasLease():Boolean=session!=null
+    fun setTransferredVisible(engine:Any,leaseOwner:Any,visible:Boolean) {
+        session?.takeIf { it.engine===engine && it.leaseOwner===leaseOwner }?.overlay?.visibility=
+            if(visible)View.VISIBLE else View.INVISIBLE
     }
-    fun unmountTransferred(engine: Any? = null) {
-        val old = session?.takeIf { (engine == null || it.engine === engine) } ?: return
-        session = null
+    private fun detach(old:Session) {
         cancelControlsWork(old)
         (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
+    }
+    fun unmountTransferred(engine:Any?,leaseOwner:Any) {
+        val old=session?.takeIf { it.leaseOwner===leaseOwner && (engine==null || it.engine===engine) } ?: return
+        session=null
+        detach(old)
     }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
     private fun bounds(s: Session, root: FrameLayout, w: Int, h: Int): Bounds {

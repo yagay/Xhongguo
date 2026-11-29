@@ -71,8 +71,8 @@ object Hooks {
     private var gVideoLongPressSettingsOn = true
     // Keep the app's other tabs and Android three-button navigation untouched.
     private var gDisableShoppingMall = true
-    private var gMiniPlayerOn = false
-    private var gSystemMediaOn = false
+    private val gMiniPlayerOn get()=PlaybackRuntimeConfig.current().videoMini
+    private val gSystemMediaOn get()=PlaybackRuntimeConfig.current().background
     private var gPlayerOn = false
     @Volatile private var gAdOn = false
     @Volatile private var gVipOn = false
@@ -299,8 +299,6 @@ object Hooks {
         if(affected(RuntimeSettingsDelta.Feature.VIDEO_MENU))
             VideoMenuCleaner.configure(if(gMasterOn)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
         gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
-        gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
-        gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
         if(affected(RuntimeSettingsDelta.Feature.PRESENTATION))
             PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs),force=full)
         if(affected(RuntimeSettingsDelta.Feature.TIMELINE))
@@ -471,9 +469,7 @@ object Hooks {
             if (!ModuleSettingsStore.pushFromTarget(it, key, value))
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
             if (key in setOf("master_on","system_media_playback","in_app_continuous_playback","in_app_audio_bar","in_app_mini_player","continuity_protect_unknown_pause","continuity_protect_unknown_stop","mini_fallback_bar")) {
-                gMiniPlayerOn = gPrefs?.getBoolean("in_app_mini_player", false) == true
                 gPrefs?.let { prefs -> PlaybackRuntimeConfig.apply(it,PlaybackRuntimeConfig.read(prefs)) }
-                NativeSeriesMiniBridge.onModeChanged()
             }
             if (key in setOf("master_on", "system_media_playback", "audio_focus_pause",
                     "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume",

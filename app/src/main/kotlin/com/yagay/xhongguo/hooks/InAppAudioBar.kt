@@ -153,7 +153,8 @@ internal object InAppAudioBar {
     private fun dp(a:Activity,n:Int)=(a.resources.displayMetrics.density*n+0.5f).toInt()
     private fun alive(a:Activity)=!a.isDestroyed && !a.isFinishing
     private fun eligible(a:Activity):Pair<Any,Boolean>? {
-        if(!enabled || PlaybackCoordinator.isAppBackground() || !alive(a) || !a.hasWindowFocus()) return null
+        if(!enabled || PlaybackCoordinator.isAppBackground() || !alive(a) || !a.hasWindowFocus() ||
+            InAppMiniPlayer.hasLease())return null
         NativeSeriesMiniBridge.audioBarEngine(a)?.let {
             if(dismissed.get()!==it && NativePlaybackSession.engine()===it)
                 return it to true

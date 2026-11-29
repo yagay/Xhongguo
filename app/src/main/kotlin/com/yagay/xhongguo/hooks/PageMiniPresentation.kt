@@ -56,7 +56,7 @@ internal object PageMiniPresentation {
             failedOwner=java.lang.ref.WeakReference(l.owner)
             l.returning=false
             l.mini=null
-            InAppMiniPlayer.unmountTransferred(l.engine)
+            InAppMiniPlayer.unmountTransferred(l.engine,l)
             returningOwner.clear()
             cycle.fail()
             deferred=null
@@ -66,7 +66,7 @@ internal object PageMiniPresentation {
         if(!ready) failedOwner=java.lang.ref.WeakReference(l.owner)
         else if(failedOwner.get()===l.owner) failedOwner.clear()
         lease=null
-        InAppMiniPlayer.unmountTransferred(l.engine)
+        InAppMiniPlayer.unmountTransferred(l.engine,l)
         if(returningOwner.get()===l.owner) returningOwner.clear()
         val again=cycle.finishRestore(ready)
         log("正常视频宿主归还 ready=$ready reason=$reason next="+cycle.state)
@@ -202,12 +202,12 @@ internal object PageMiniPresentation {
                     if(lease==null && current() && mayPresent(owner,target,engine))
                         mount(owner,engine,wrapper,target,gen,reason,current,false)
                 }
-                InAppMiniPlayer.unmountTransferred(engine)
+                InAppMiniPlayer.unmountTransferred(engine,active)
                 cycle.normal()
                 return
             }
             if (active.mini != null && c.host.invoke(wrapper) !== active.mini) {
-                InAppMiniPlayer.unmountTransferred(engine)
+                InAppMiniPlayer.unmountTransferred(engine,active)
                 lease = null
                 return
             }
@@ -250,13 +250,13 @@ internal object PageMiniPresentation {
                                 else mount(owner,engine,wrapper,target,gen,reason,current,false)
                             }
                         }
-                        InAppMiniPlayer.unmountTransferred(engine)
+                        InAppMiniPlayer.unmountTransferred(engine,active)
                         log("额外渲染降级 reason=$failure")
                     }
                 })
                 if(extra!=null) {
                     active.extra=extra
-                    val shown=InAppMiniPlayer.mountTransferred(target,engine,actions,
+                    val shown=InAppMiniPlayer.mountTransferred(target,engine,active,actions,
                         rollback={ extra.close(); true }) { host ->
                         active.mini=host;active.display=target
                         extra.mount(host)
@@ -275,7 +275,7 @@ internal object PageMiniPresentation {
             }
             val fixed=plan.fixedSize
             active.fixed=fixed!=null
-            val ok = InAppMiniPlayer.mountTransferred(target,engine,actions,fixedSize=fixed,
+            val ok = InAppMiniPlayer.mountTransferred(target,engine,active,actions,fixedSize=fixed,
                 rollback={ host ->
                     if(!NativeVideoHostBridge.bound(wrapper,engine,host))true
                     else {
@@ -319,7 +319,7 @@ internal object PageMiniPresentation {
             l.extra=null
             lease=null
             extra.close()
-            InAppMiniPlayer.unmountTransferred(l.engine)
+            InAppMiniPlayer.unmountTransferred(l.engine,l)
             if(returningOwner.get()===l.owner)returningOwner.clear()
             if(reason!="user-close")cycle.normal()
             log("额外 Surface 关闭，原生宿主无需恢复 reason=$reason")
@@ -345,12 +345,12 @@ internal object PageMiniPresentation {
             cycle.beginRestore()
             // Old overlay must not cover the restored native renderer while
             // the new holder lays out. Keep its bookkeeping until verified.
-            InAppMiniPlayer.setTransferredVisible(l.engine,false)
+            InAppMiniPlayer.setTransferredVisible(l.engine,l,false)
             l.returnAttempts=0
             verifyReturn(l,reason)
         } else {
             lease = null
-            InAppMiniPlayer.unmountTransferred(l.engine)
+            InAppMiniPlayer.unmountTransferred(l.engine,l)
             if(reason !in setOf("user-close","mount-failed","surface-unavailable","mount-exception")) cycle.normal()
             log("恢复原生宿主 reason=$reason")
         }

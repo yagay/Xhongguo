@@ -86,7 +86,7 @@ internal object NativeSeriesMiniBridge {
             a.display.clear()
             if(!a.returning && reason !in setOf("user-close","host-bind-failed","surface-unavailable"))
                 a.presentation.normal()
-            InAppMiniPlayer.unmountTransferred(a.engine)
+            InAppMiniPlayer.unmountTransferred(null,a)
             log("小窗退回原生音频宿主 reason=$reason")
         } else log("小窗宿主恢复未确认 reason=$reason")
         return restored
@@ -613,7 +613,7 @@ internal object NativeSeriesMiniBridge {
                     if(a.audioOnly)InAppAudioBar.fallback(null,actual,"manager-no-stable-size")
                     return@guarded
                 }
-                val mounted = InAppMiniPlayer.mountTransferred(activity,actual,fixedSize=plan.fixedSize,
+                val mounted = InAppMiniPlayer.mountTransferred(activity,actual,a,fixedSize=plan.fixedSize,
                     rollback={ host ->
                         if(!NativeVideoHostBridge.bound(a.wrapper,actual,host))true
                         else runCatching {
@@ -762,7 +762,7 @@ internal object NativeSeriesMiniBridge {
         active = null
         if(old!=null) {
             old.mountEpoch.invalidate()
-            InAppMiniPlayer.unmountTransferred(old.engine)
+            InAppMiniPlayer.unmountTransferred(null,old)
         }
         InAppAudioBar.refresh()
         log("会话结束 reason=$reason")
