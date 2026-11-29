@@ -80,7 +80,9 @@ internal object InAppPlaybackContinuity {
     /** Independent of optional visibility hooks. No static singleton reads. */
     fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                            publish: (Any,String,Activity?) -> Unit) {
-        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        if(pkg!=TargetNames.CN_PACKAGE)return
+        val modern=version=="7.4.7.67"
+        if(!modern && version!=NativeHookContract.APK_VERSION)return
         try {
             fun load(s: String) = Class.forName(s,false,loader)
             fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
@@ -89,8 +91,8 @@ internal object InAppPlaybackContinuity {
             val adapter = load(base+"a")
             val feed = load(base+"e")
             val handler = load(base+"PlayerHandlerExt")
-            val wrapper = load("l65.f")
-            val getHandler = method(adapter,"C3",handler)
+            val wrapper = load(if(modern)"sc5.f" else "l65.f")
+            val getHandler = method(adapter,if(modern)"E3" else "C3",handler)
             val adapterContext = adapter.getDeclaredField("l").apply {
                 require(type == Context::class.java); isAccessible = true
             }
@@ -107,13 +109,13 @@ internal object InAppPlaybackContinuity {
                 return null
             }
             val wrapperField = handler.getDeclaredField("f").apply { require(type == wrapper); isAccessible = true }
-            val getEngine = method(wrapper,"I",load(NativeHookContract.ENGINE))
+            val getEngine = method(wrapper,if(modern)"F" else "I",load(NativeHookContract.ENGINE))
             val bool = Boolean::class.javaPrimitiveType!!
             val int = Int::class.javaPrimitiveType!!
-            val entry = method(feed,"J2",Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
+            val entry = method(feed,if(modern)"I2" else "J2",Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
                 bool,java.lang.Integer::class.java,java.lang.Boolean::class.java,java.lang.Boolean::class.java)
-            val pause = method(adapter,"q",Void.TYPE)
-            val cache = method(adapter,"Z2",Void.TYPE,int,String::class.java,String::class.java,bool,bool)
+            val pause = method(adapter,if(modern)"n" else "q",Void.TYPE)
+            val cache = method(adapter,if(modern)"a3" else "Z2",Void.TYPE,int,String::class.java,String::class.java,bool,bool)
             val restore = method(adapter,"Y4",bool,bool)
             fun actual(obj: Any?): Any? = runCatching {
                 if (obj == null || !adapter.isInstance(obj)) null
@@ -196,7 +198,7 @@ internal object InAppPlaybackContinuity {
                 result
             }
             ready = e && q && z && y
-            log("官方刷剧进入全集交接合同 ready=$ready")
+            log("官方刷剧进入全集交接合同 version=$version ready=$ready")
         } catch (e: Throwable) { LogUtil.error("官方刷剧进入全集交接合同绑定失败",e) }
     }
 
