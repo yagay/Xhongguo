@@ -554,6 +554,84 @@ internal object InAppPlaybackContinuity {
             " hold=" + (held?.engine === candidate) + " stack=" + trace)
     }
 
+    /** 74767 classes17.dex: the main left drawer independently calls
+     * e04.f.r -> lv4.c.n to pause before the feed callbacks can arm a hold.
+     * Scope arbitration to its real opened callback, not every drawer globally.
+     * No dependency on the video host resolver or Surface lease. */
+    private fun installModernMainDrawer(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val type=Class.forName("e04.f",false,loader)
+        val owner=type.getDeclaredField("a").apply {
+            require(this.type==Activity::class.java && !java.lang.reflect.Modifier.isStatic(modifiers))
+            isAccessible=true
+        }
+        val resumeFlag=type.getDeclaredField("h").apply {
+            require(this.type==Boolean::class.javaPrimitiveType && !java.lang.reflect.Modifier.isStatic(modifiers))
+            isAccessible=true
+        }
+        fun callback(name:String)=type.getDeclaredMethod(name,android.view.View::class.java).apply {
+            require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
+        }
+        val opened=callback("onDrawerOpened")
+        val closed=callback("onDrawerClosed")
+        var ready=false
+        val openBound=audit.attempt("continuity-main-drawer-open-74767",opened.toGenericString()) {
+            module.hook(opened).setId("xh_continuity_main_drawer_open_74767")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    val obj=chain.thisObject
+                    val a=runCatching { owner.get(obj) as? Activity }.getOrNull()
+                    val e=currentEngine(a)
+                    val eligible=ready && enabled && onMain() && a!=null && e!=null &&
+                        NativeBusinessResolver.knownPage(a.javaClass)==NativeBusinessResolver.Page.FEED &&
+                        NativePlaybackSession.currentFor(a)===e && NativePlaybackSession.confirmedPlaying(e) &&
+                        !userLeaving && !AudioFocusCoordinator.blocksPauseProtection() &&
+                        PlaybackCoordinator.permitsAutomaticPlayback()
+                    if(!eligible || a==null || e==null || obj==null)chain.proceed()
+                    else {
+                        clearDrawer()
+                        drawerOwner=WeakReference(a)
+                        drawerEngine=WeakReference(e)
+                        drawerOpenedAt=SystemClock.uptimeMillis()
+                        internalUntil=drawerOpenedAt+2500L
+                        safely("modern-main-drawer-begin") { begin(a,"native-main-drawer") }
+                        val scoped=held?.engine===e && held?.owner===a
+                        if(scoped)invisibleDepth++
+                        try {
+                            val result=chain.proceed()
+                            if(scoped && NativePlaybackSession.currentFor(a)===e &&
+                                NativePlaybackSession.playing(e))safely("modern-main-drawer-resume-flag") {
+                                // No pause occurred: prevent the native close callback
+                                // from accidentally resuming a subsequent user pause.
+                                resumeFlag.setBoolean(obj,false)
+                                LogUtil.incr("continuityActualDrawerProtected")
+                                log("74767 主侧栏播放保护成功 engine="+System.identityHashCode(e))
+                            }
+                            result
+                        }finally { if(scoped)invisibleDepth-- }
+                    }
+                })
+        }
+        val closeBound=audit.attempt("continuity-main-drawer-close-74767",closed.toGenericString()) {
+            module.hook(closed).setId("xh_continuity_main_drawer_close_74767")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    val a=runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
+                    val selected=ready && onMain() && a!=null && drawerOwner.get()===a
+                    try { chain.proceed() }finally {
+                        if(selected && a!=null) {
+                            clearDrawer()
+                            InAppAudioBar.returnedToPlayer(a)
+                            PageMiniPresentation.returnedToPlayer(a)
+                            if(held?.owner===a && held?.reason?.contains("drawer")==true)
+                                clear("main-drawer-closed")
+                        }
+                    }
+                })
+        }
+        ready=openBound && closeBound
+        log("74767 官方主侧栏合同 open=$openBound close=$closeBound")
+    }
+
     /** Newer APKs: use the discovered concrete wrapper and its existing engine
      * field. No guessed boolean setter, lazy getter, or Surface reparenting. */
     private fun installDynamicPause(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
@@ -663,6 +741,9 @@ internal object InAppPlaybackContinuity {
                 front: () -> Activity?) {
         if (pkg != TargetNames.CN_PACKAGE) return
         if(version!=NativeHookContract.APK_VERSION) {
+            if(version=="7.4.7.67")safely("modern-main-drawer-install") {
+                installModernMainDrawer(module,loader,audit)
+            }
             safely("dynamic-continuity-install") { installDynamicPause(module,loader,audit,version) }
             return
         }
