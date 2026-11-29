@@ -64,50 +64,51 @@ object Hooks {
     @Volatile private var gGestureNavigationCache: Boolean? = null
 
 
-    private var gMasterOn = false
-    private var gStatusOn = false
-    private var gControlOn = false
+    @Volatile private var runtimeSettings=RuntimeFeatureSettings.read(emptyMap())
+    private val gMasterOn get()=runtimeSettings.master
+    private val gStatusOn get()=runtimeSettings.status
+    private val gControlOn get()=runtimeSettings.controls
     // Independent of the master switch, so a disabled module can still be opened.
-    private var gVideoLongPressSettingsOn = true
+    private val gVideoLongPressSettingsOn get()=runtimeSettings.longPress
     // Keep the app's other tabs and Android three-button navigation untouched.
-    private var gDisableShoppingMall = true
+    private val gDisableShoppingMall get()=runtimeSettings.shoppingMall
     private val gMiniPlayerOn get()=PlaybackRuntimeConfig.current().videoMini
     private val gSystemMediaOn get()=PlaybackRuntimeConfig.current().background
-    private var gPlayerOn = false
-    @Volatile private var gAdOn = false
-    @Volatile private var gVipOn = false
-    @Volatile private var gVipIconOn = false
+    private val gPlayerOn get()=runtimeSettings.player
+    private val gAdOn get()=runtimeSettings.ads
+    private val gVipOn get()=runtimeSettings.vip
+    private val gVipIconOn get()=runtimeSettings.vipIcon
     private fun adEnabled(category: com.yagay.xhongguo.AdCleanupPolicy.Category): Boolean =
         AdCleanupSettings.enabled(gMasterOn, gAdOn, category)
-    private var gMineShortcutsOff = true
+    private val gMineShortcutsOff get()=runtimeSettings.mineShortcuts
     private var gNextMineUiScanAt = 0L
-    private var gRefreshOff = false
-    private var gTopZoneOn = false
-    private var gNavBarOff = false
-    private var gProgressOff = false
-    private var gRestoreControlsOnPause = false
-    private var gMaxQualityOn = false
+    private val gRefreshOff get()=runtimeSettings.refresh
+    private val gTopZoneOn get()=runtimeSettings.topZone
+    private val gNavBarOff get()=runtimeSettings.navBar
+    private val gProgressOff get()=runtimeSettings.progress
+    private val gRestoreControlsOnPause get()=runtimeSettings.restorePause
+    private val gMaxQualityOn get()=runtimeSettings.maxQuality
 
-    private var gDefaultSpeedOn = false
-    private var gDefaultSpeed = 1.0f
+    private val gDefaultSpeedOn get()=runtimeSettings.defaultSpeedOn
+    private val gDefaultSpeed get()=runtimeSettings.speed
     private const val DEFAULT_SPEED_PREF = "default_speed"
     private const val DEFAULT_SPEED_VALUE_PREF = "default_speed_value"
-    private var gDisableDoubleTapOn = false
+    private val gDisableDoubleTapOn get()=runtimeSettings.doubleTap && doubleTapBindingReady
 
-    private var gOledProtectOn = false
+    private val gOledProtectOn get()=runtimeSettings.oled && oledBindingReady
 
-    private var gNotificationMenuOn = false
+    private val gNotificationMenuOn get()=runtimeSettings.notification
 
-    private var gDownloadLimitUnlimitOn = false
+    private val gDownloadLimitUnlimitOn get()=runtimeSettings.downloadUnlimited
     private const val DOWNLOAD_LIMIT_PREF = "download_limit_unlimit"
     private const val DOWNLOAD_LIMIT_EPISODE_PREF = "download_limit_one_day_episode"
     private const val DOWNLOAD_LIMIT_SERIES_PREF = "download_limit_one_day_series"
     private const val DOWNLOAD_LIMIT_TOTAL_PREF = "download_limit_total_series"
     private const val DOWNLOAD_LIMIT_AB_KEY = "video_download_limit_expansion_v711"
     private const val DOWNLOAD_LIMIT_DEFAULT_VALUE = 99999
-    private var gDownloadOneDayEpisode = DOWNLOAD_LIMIT_DEFAULT_VALUE
-    private var gDownloadOneDaySeries = DOWNLOAD_LIMIT_DEFAULT_VALUE
-    private var gDownloadTotalSeries = DOWNLOAD_LIMIT_DEFAULT_VALUE
+    private val gDownloadOneDayEpisode get()=runtimeSettings.dailyEpisode
+    private val gDownloadOneDaySeries get()=runtimeSettings.dailySeries
+    private val gDownloadTotalSeries get()=runtimeSettings.totalSeries
     @Volatile private var gVideoPaused = false
 
     private val gRightViewAgencies = mutableListOf<java.lang.ref.WeakReference<Any>>()
@@ -283,67 +284,9 @@ object Hooks {
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed
+        runtimeSettings=RuntimeFeatureSettings.read(snapshot.values)
         val configured=RuntimeSettingsDelta.configure(changed,full)
-        fun affected(feature:RuntimeSettingsDelta.Feature)=feature in configured
-        gMasterOn = prefs.getBoolean("master_on", false)
-        gStatusOn = prefs.getBoolean("status_bar", false)
-        gControlOn = prefs.getBoolean("control_hide", false)
-        if(affected(RuntimeSettingsDelta.Feature.CONTROLS)) {
-            val selection=com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
-                .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet()
-            SameProductHotspots.configure(gMasterOn,selection)
-            PlayerControlCleaner.configure(selection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())
-        }
-        gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
-        if(affected(RuntimeSettingsDelta.Feature.DANMAKU_MENU))DanmakuMenuCleaner.configure(prefs,gMasterOn)
-        if(affected(RuntimeSettingsDelta.Feature.VIDEO_MENU))
-            VideoMenuCleaner.configure(if(gMasterOn)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
-        gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
-        if(affected(RuntimeSettingsDelta.Feature.PRESENTATION))
-            PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs),force=full)
-        if(affected(RuntimeSettingsDelta.Feature.TIMELINE))
-            PlayerTimelineOverlay.configure(prefs)
-        if(affected(RuntimeSettingsDelta.Feature.EPISODE_LABEL))SeriesEpisodeLabel.configure(prefs)
-        if(affected(RuntimeSettingsDelta.Feature.AUDIO))configureAudioFocus(ctx)
-        gPlayerOn = prefs.getBoolean("player_bar", false)
-        // Dedicated default-on cleanup for the requested build. Keep the old
-        // ad_block provider key for compatibility, but use one new UI toggle.
-        gAdOn = prefs.getBoolean(com.yagay.xhongguo.AdCleanupPolicy.MASTER, true)
-        gVipOn = prefs.getBoolean("vip_unlock", false)
-        gVipIconOn = prefs.getBoolean("vip_icon", false)
-        if(affected(RuntimeSettingsDelta.Feature.AD))
-            AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key,default->prefs.getBoolean(key,default) })
-        gMineShortcutsOff = prefs.getBoolean("hide_mine_shortcuts", true)
-        if(affected(RuntimeSettingsDelta.Feature.MINE)) {
-            val shortcutSelection = if (gMasterOn)
-                com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
-                    val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) gAdOn else gMineShortcutsOff
-                    parentEnabled && prefs.getBoolean(key, ModuleSettingsStore.defaultBoolean(key))
-                }.values.toSet() else emptySet()
-            val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
-                com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
-            NativeMineMenu.configure(shortcutSelection, drawerSelection, ctx.applicationContext)
-            MineUiCleaner.configure(shortcutSelection, drawerSelection, adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
-        }
-        gRefreshOff = prefs.getBoolean("pull_refresh", false)
-        gTopZoneOn = prefs.getBoolean("top_zone", false)
-        gNavBarOff = prefs.getBoolean("nav_bar_off", false)
-        gProgressOff = prefs.getBoolean("progress_off", false)
-        gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
-        gMaxQualityOn = prefs.getBoolean("max_quality", false)
-        if(affected(RuntimeSettingsDelta.Feature.QUALITY))
-            NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
-        if(affected(RuntimeSettingsDelta.Feature.SWIPE))
-            NativeSwipePerformanceController.configure(gMasterOn,prefs.getBoolean(NativeSwipePerformanceController.KEY,false))
-        gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
-        gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
-        gDisableDoubleTapOn = doubleTapBindingReady && prefs.getBoolean("double_tap_comment", false) // Retain the legacy preference key for upgrades.
-        gOledProtectOn = oledBindingReady && prefs.getBoolean("oled_protect", false)
-        gNotificationMenuOn = prefs.getBoolean("notification_menu", false)
-        gDownloadLimitUnlimitOn = prefs.getBoolean(DOWNLOAD_LIMIT_PREF, false)
-        gDownloadOneDayEpisode = prefs.getInt(DOWNLOAD_LIMIT_EPISODE_PREF, DOWNLOAD_LIMIT_DEFAULT_VALUE)
-        gDownloadOneDaySeries = prefs.getInt(DOWNLOAD_LIMIT_SERIES_PREF, DOWNLOAD_LIMIT_DEFAULT_VALUE)
-        gDownloadTotalSeries = prefs.getInt(DOWNLOAD_LIMIT_TOTAL_PREF, DOWNLOAD_LIMIT_DEFAULT_VALUE)
+        RuntimeSettingsEngine.configure(ctx,prefs,runtimeSettings,configured,full)
 
         // The generic View/Window and Android navigation hooks have no
         // dependence on old obfuscated IDs. Only unsafe hardcoded navigation
@@ -442,38 +385,17 @@ object Hooks {
         LogUtil.info("模块 App 配置已同步到红果进程 groups="+groups.joinToString(","))
     }
 
-    private fun configureAudioFocus(ctx: Context) {
-        val p = gPrefs ?: return
-        AudioFocusCoordinator.configure(ctx, gMasterOn,
-            p.getBoolean("audio_focus_pause", ModuleSettingsStore.defaultBoolean("audio_focus_pause")),
-            p.getBoolean("audio_call_pause", ModuleSettingsStore.defaultBoolean("audio_call_pause")),
-            p.getBoolean("audio_focus_auto_resume", ModuleSettingsStore.defaultBoolean("audio_focus_auto_resume")),
-            p.getBoolean("audio_call_auto_resume", ModuleSettingsStore.defaultBoolean("audio_call_auto_resume")),
-            p.getBoolean("audio_focus_pause_duck", ModuleSettingsStore.defaultBoolean("audio_focus_pause_duck")),
-            p.getBoolean("audio_external_pause", ModuleSettingsStore.defaultBoolean("audio_external_pause")),
-            p.getBoolean("audio_external_auto_resume", ModuleSettingsStore.defaultBoolean("audio_external_auto_resume")),
-            ModuleSettingsStore.externalResumeDelay(p))
-    }
-
-    private fun savePref(key: String, value: Boolean) {
-        val editor = gPrefs?.edit() ?: return
-        ModuleSettingsStore.writeBoolean(editor, key, value)
-
-        if (key == DOWNLOAD_LIMIT_PREF || key == "master_on") editor.commit()
-        else editor.apply()
-        if (key == "master_on" || key.startsWith("timeline_") || key.startsWith("player_control_") || key=="progress_off" || key=="restore_controls_pause") gPrefs?.let { PlayerTimelineOverlay.configure(it) }
-        if (key == "master_on" || key == "series_current_episode_label") gPrefs?.let { SeriesEpisodeLabel.configure(it) }
-        appCtx?.let {
-            gPrefs?.let { prefs->FeatureTrace.initialize(it,prefs) }
-            if (!ModuleSettingsStore.pushFromTarget(it, key, value))
-                LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
-            if (key in setOf("master_on","system_media_playback","in_app_continuous_playback","in_app_audio_bar","in_app_mini_player","continuity_protect_unknown_pause","continuity_protect_unknown_stop","mini_fallback_bar")) {
-                gPrefs?.let { prefs -> PlaybackRuntimeConfig.apply(it,PlaybackRuntimeConfig.read(prefs)) }
-            }
-            if (key in setOf("master_on", "system_media_playback", "audio_focus_pause",
-                    "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume",
-                    "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume")) configureAudioFocus(it)
-        }
+    private fun savePref(key:String,value:Boolean,context:Context?=appCtx ?: gCurrentActivity?.applicationContext) {
+        val ctx=context ?: return
+        val editor=gPrefs?.edit() ?: return
+        ModuleSettingsStore.writeBoolean(editor,key,value)
+        if(key==DOWNLOAD_LIMIT_PREF || key=="master_on") {
+            if(!editor.commit()) { LogUtil.warn("设置保存失败 key="+key);return }
+        } else editor.apply()
+        if(!ModuleSettingsStore.pushFromTarget(ctx,key,value))
+            LogUtil.warn("设置同步: 模块 Provider 暂不可用 key="+key)
+        if(android.os.Looper.myLooper()==mainHandler.looper)applyMirroredSettings(ctx)
+        else mainHandler.post { applyMirroredSettings(ctx) }
     }
 
     private val speedController=PlayerSpeedController(
@@ -2820,15 +2742,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.error("receiver", e) }
     }
     private fun doToggle(ctx: Context) {
-        gMasterOn = !gMasterOn
-        savePref("master_on", gMasterOn)
-        if (!gMasterOn) {
-            restoreAllSavedViews()
-            restoreShortVideoNativeControls()
-            setVideoToolbarsVisible(true)
-        }
-        createNotification(ctx)
-        applyToCurrent()
+        savePref("master_on", !gMasterOn,ctx)
         LogUtil.info("总开关 → $gMasterOn")
     }
     private fun restartApp(ctx: Context) { try { val i = ctx.packageManager.getLaunchIntentForPackage(gPkg); if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK); ctx.startActivity(i) }; mainHandler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 1000) } catch (_: Exception) {} }
@@ -4007,7 +3921,7 @@ object Hooks {
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
-                gDisableDoubleTapOn=doubleTapBindingReady && (gPrefs?.getBoolean("double_tap_comment",false)==true)
+
                 com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,"double_tap_comment",
                     com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
                         if(doubleTapBindingReady)com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL
@@ -5690,16 +5604,7 @@ object Hooks {
                             if (host != null && boundSettingsTitle(host) == "模块设置") {
                                 val checked = try { chain.getArg(1) as? Boolean } catch (_: Throwable) { null }
                                 if (checked != null) {
-                                    gMasterOn = checked
                                     savePref("master_on", checked)
-                                    if (!checked) {
-                                        restoreAllSavedViews()
-                                        restoreShortVideoNativeControls()
-                                        setVideoToolbarsVisible(true)
-                                    }
-                                    val notificationCtx = appCtx ?: gCurrentActivity?.applicationContext
-                                    if (notificationCtx != null) createNotification(notificationCtx)
-                                    applyToCurrent()
                                     LogUtil.info("原生设置项同步模块总开关 -> $checked")
                                 }
                             }
