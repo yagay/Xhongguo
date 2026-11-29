@@ -11,7 +11,10 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import com.yagay.xhongguo.LogUtil
 
 /**
@@ -26,8 +29,8 @@ internal object MediaArtworkLoader {
     private const val CACHE_MAX_AGE_MS = 14L * 24 * 60 * 60 * 1000
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "Xhongguo-MediaArtwork").apply { isDaemon = true }
+    private val io = ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,LinkedBlockingQueue<Runnable>(16)) { runnable ->
+        Thread(runnable,"Xhongguo-MediaArtwork").apply { isDaemon=true }
     }
     private val memory = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
         override fun sizeOf(key:String,value:Bitmap):Int = value.allocationByteCount.coerceAtLeast(1)
@@ -35,10 +38,30 @@ internal object MediaArtworkLoader {
     class Subscription {
         @Volatile var cancelled = false
             private set
-        fun cancel() { cancelled = true }
+        private val onCancel=AtomicReference<(() -> Unit)?>(null)
+        internal fun bind(cancel:()->Unit) { onCancel.set(cancel);if(cancelled)onCancel.getAndSet(null)?.invoke() }
+        internal fun detach() { onCancel.set(null) }
+        fun cancel() { cancelled=true;onCancel.getAndSet(null)?.invoke() }
     }
     private data class Subscriber(val token: Subscription, val callback: (Bitmap?, String) -> Unit)
-    private val inflight = HashMap<String, MutableList<Subscriber>>()
+    private class Pending(val subscribers:MutableList<Subscriber>) {
+        var running=false
+        var work:Runnable?=null
+    }
+    private val inflight=HashMap<String,Pending>()
+    private fun subscribe(key:String,pending:Pending,subscriber:Subscriber) {
+        pending.subscribers.add(subscriber)
+        subscriber.token.bind {
+            synchronized(memory) {
+                if(inflight[key]!==pending)return@synchronized
+                pending.subscribers.removeAll { it.token.cancelled }
+                if(!pending.running && pending.subscribers.isEmpty()) {
+                    inflight.remove(key)
+                    pending.work?.let(io::remove)
+                }
+            }
+        }
+    }
     private val ipPattern=Regex("[0-9.]+")
     private val urlPattern = Regex("""https?://[^\s"'\\<>}\]]+""",
         RegexOption.IGNORE_CASE)
@@ -200,25 +223,25 @@ internal object MediaArtworkLoader {
                 deliver(it, "memory-cache")
                 return token
             }
-            val pending = inflight[key]
-            if (pending != null) {
-                pending.removeAll { it.token.cancelled }
-                if (pending.size < 16) pending.add(subscriber)
-                else deliver(null, "queue-limited")
+            val existing=inflight[key]
+            if(existing!=null) {
+                existing.subscribers.removeAll { it.token.cancelled }
+                if(existing.subscribers.size<16)subscribe(key,existing,subscriber)
+                else deliver(null,"queue-limited")
                 return token
             }
-            if (inflight.size >= 16) {
-                deliver(null, "queue-limited")
-                return token
-            }
-            inflight[key] = mutableListOf(subscriber)
-        }
-        io.execute {
+            if(inflight.size>=16) { deliver(null,"queue-limited");return token }
+            val pending=Pending(mutableListOf())
+            inflight[key]=pending
+            subscribe(key,pending,subscriber)
+            val work=Runnable {
             synchronized(memory) {
-                if (inflight[key].orEmpty().none { !it.token.cancelled }) {
+                if(inflight[key]!==pending)return@Runnable
+                if(pending.subscribers.none { !it.token.cancelled }) {
                     inflight.remove(key)
-                    return@execute
+                    return@Runnable
                 }
+                pending.running=true
             }
             var outcome = "disk-cache"
             val art = runCatching {
@@ -233,12 +256,20 @@ internal object MediaArtworkLoader {
             if (art == null) outcome = "unavailable"
             val subscribers = synchronized(memory) {
                 if (art != null) memory.put(key, art)
-                inflight.remove(key).orEmpty().toList()
+                if(inflight[key]===pending)inflight.remove(key)
+                pending.subscribers.toList().also { list->list.forEach { it.token.detach() } }
             }
             main.post {
                 subscribers.filterNot { it.token.cancelled }.forEach {
-                    runCatching { it.callback(art, outcome) }
+                    runCatching { it.callback(art,outcome) }
                 }
+            }
+            }
+            pending.work=work
+            try { io.execute(work) } catch(_:java.util.concurrent.RejectedExecutionException) {
+                inflight.remove(key)
+                token.detach()
+                deliver(null,"queue-limited")
             }
         }
         return token

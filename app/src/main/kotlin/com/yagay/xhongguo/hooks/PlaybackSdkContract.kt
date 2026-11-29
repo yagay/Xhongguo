@@ -28,17 +28,28 @@ internal object PlaybackSdkContract {
         val config=ContractResolver.method(type,"configResolution","void",RESOLUTION) ?: return null
         return Quality(model,current,supported,config)
     }
-    fun duration(engine:Any)= (ContractResolver.value(engine,"getDuration","int") as? Number)?.toLong()
-    fun position(engine:Any,duration:Long):Long? =
-        (ContractResolver.value(engine,"getCurrentPlaybackTimeAsync","int") as? Number)?.toLong()
+    private data class ReadMethods(val duration:Method?,val asyncPosition:Method?,val position:Method?,val state:Method?,val videoId:Method?)
+    private val readCache=object:LinkedHashMap<Class<*>,ReadMethods>(16,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,ReadMethods>)=size>32
+    }
+    @Synchronized private fun reads(type:Class<*>):ReadMethods=readCache.getOrPut(type) {
+        ReadMethods(ContractResolver.method(type,"getDuration","int"),
+            ContractResolver.method(type,"getCurrentPlaybackTimeAsync","int"),
+            ContractResolver.method(type,"getCurrentPlaybackTime","int"),
+            ContractResolver.method(type,"getPlaybackState","int"),
+            ContractResolver.method(type,"getVideoID","java.lang.String"))
+    }
+    private fun value(method:Method?,engine:Any)=runCatching { method?.invoke(engine) }.getOrNull()
+    fun duration(engine:Any)=(value(reads(engine.javaClass).duration,engine) as? Number)?.toLong()
+    fun position(engine:Any,duration:Long):Long? {
+        val methods=reads(engine.javaClass)
+        return (value(methods.asyncPosition,engine) as? Number)?.toLong()
             ?.takeIf { it in 0L..(duration.coerceAtLeast(0L)+5000L) }
-            ?: (ContractResolver.value(engine,"getCurrentPlaybackTime","int") as? Number)?.toLong()
-    fun hasTimeline(type:Class<*>?)=type!=null &&
-        ContractResolver.method(type,"getDuration","int")!=null &&
-        (ContractResolver.method(type,"getCurrentPlaybackTime","int")!=null ||
-            ContractResolver.method(type,"getCurrentPlaybackTimeAsync","int")!=null)
-    fun state(engine:Any?)=(ContractResolver.value(engine,"getPlaybackState","int") as? Number)?.toInt()
-    fun videoId(engine:Any?)=(ContractResolver.value(engine,"getVideoID","java.lang.String") as? String)
+            ?: (value(methods.position,engine) as? Number)?.toLong()
+    }
+    fun hasTimeline(type:Class<*>?)=type!=null && reads(type).let { it.duration!=null && (it.position!=null || it.asyncPosition!=null) }
+    fun state(engine:Any?)=engine?.let { (value(reads(it.javaClass).state,it) as? Number)?.toInt() }
+    fun videoId(engine:Any?)=(engine?.let { value(reads(it.javaClass).videoId,it) } as? String)
         ?.trim()?.takeIf { it.isNotBlank() && it!="null" && it!="0" }
     fun seek(type:Class<*>):Method?=ContractResolver.method(type,"seekTo","void","int",SEEK_CALLBACK)
         ?.takeIf { it.parameterTypes[1].isInterface } ?: ContractResolver.method(type,"seekTo","void","int")

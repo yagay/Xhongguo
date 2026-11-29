@@ -1,0 +1,119 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import com.yagay.xhongguo.LogUtil
+import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+
+/** Existing speed contracts only. Owns weak players, reflection cache and retry lifecycle. */
+internal class PlayerSpeedController(
+    private val enabled:()->Boolean,
+    private val speed:()->Float,
+    private val universal:()->Boolean,
+    private val activity:()->Activity?
+) {
+    private val main=Handler(Looper.getMainLooper())
+    private val percentPlayers=java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any,Boolean>())
+    private val floatPlayers=java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any,Boolean>())
+    private data class Key(val type:Class<*>,val percent:Boolean)
+    private val setters=object:LinkedHashMap<Key,Method?>(16,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Key,Method?>)=size>64
+    }
+    @Synchronized private fun setter(type:Class<*>,percent:Boolean):Method? {
+        val key=Key(type,percent)
+        if(setters.containsKey(key))return setters[key]
+        val name=if(percent)"setPlaySpeed" else "setSpeed"
+        val arg=if(percent)Integer.TYPE else java.lang.Float.TYPE
+        val method=runCatching { type.getMethod(name,arg) }.getOrNull()
+            ?: runCatching { type.getDeclaredMethod(name,arg).apply { isAccessible=true } }.getOrNull()
+        setters[key]=method
+        return method
+    }
+    fun register(player:Any?,percent:Boolean) {
+        if(player!=null)(if(percent)percentPlayers else floatPlayers)[player]=true
+    }
+    fun onCreated(player:Any?,percent:Boolean) {
+        register(player,percent)
+        if(player==null || !enabled())return
+        val ref=WeakReference(player)
+        main.postDelayed({ ref.get()?.let { apply(it,percent,"player-ctor") } },120L)
+    }
+    private fun apply(player:Any,percent:Boolean,reason:String):Boolean {
+        if(!enabled())return false
+        return try {
+            val method=setter(player.javaClass,percent) ?: return false
+            if(percent)method.invoke(player,percent(speed())) else method.invoke(player,speed())
+            LogUtil.incr(if(percent)"defaultSpeedImmediatePercent" else "defaultSpeedImmediateFloat")
+            true
+        } catch(e:Throwable) {
+            LogUtil.debug("默认倍速应用失败[$reason]: "+e.javaClass.simpleName)
+            false
+        }
+    }
+    /** The same stable VideoShop speed path for feed and full series.
+     * Does not depend on a percentage-player/controller's obfuscated name. */
+    private fun applyUniversalSpeed(reason: String): Boolean {
+        if (!universal() || !enabled()) return false
+        val activity = activity() ?: return false
+        val engine = NativePlaybackSession.currentFor(activity) ?: return false
+        if (!NativePlaybackSession.playing(engine)) return false
+        return try {
+            val loader = activity.classLoader
+            val klass = Class.forName(
+                "com.ss.android.videoshop.context.VideoContext", false, loader)
+            val context = runCatching {
+                klass.getMethod("getResumedVideoContext").invoke(null)
+            }.getOrNull() ?: return false
+            if (!NativePlaybackSession.matches(context, engine)) return false
+            val ptype = Class.forName("com.ss.ttm.player.PlaybackParams", false, loader)
+            // Preserve native pitch and fallback parameters; never change a
+            // different context's speed or fabricate unavailable parameters.
+            val params = klass.getMethod("getPlayBackParams").invoke(context) ?: return false
+            val old = (ptype.getMethod("getSpeed").invoke(params) as? Number)?.toFloat()
+            if (old != null && kotlin.math.abs(old - speed()) < 0.005f) return true
+            if (NativePlaybackSession.currentFor(activity) !== engine) return false
+            ptype.getMethod("setSpeed", java.lang.Float.TYPE).invoke(params, speed())
+            klass.getMethod("setPlayBackParams", ptype).invoke(context, params)
+            LogUtil.info("通用默认倍速: ${formatSpeed(speed())} source=$reason")
+            LogUtil.incr("defaultSpeedUniversalApply")
+            true
+        } catch (ex: Throwable) {
+            LogUtil.debug("通用默认倍速暂不可用: " + ex.javaClass.simpleName)
+            false
+        }
+    }
+
+
+    private fun applyNow(reason:String) {
+        if(!enabled())return
+        var applied=0
+        for((players,percent) in listOf(percentPlayers to true,floatPlayers to false)) {
+            val snapshot=synchronized(players) { players.keys.toList() }
+            snapshot.forEach { if(apply(it,percent,reason))applied++ }
+        }
+        if(applyUniversalSpeed(reason))applied++
+        LogUtil.info("默认倍速立即应用 | speed="+formatSpeed(speed())+" | players="+applied+" | reason="+reason)
+    }
+    private val retryToken=Any()
+    fun schedule(reason:String) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { schedule(reason) };return }
+        main.removeCallbacksAndMessages(retryToken)
+        if(!enabled())return
+        val epoch=NativePlaybackSession.generation()
+        val now=android.os.SystemClock.uptimeMillis()
+        for(delay in longArrayOf(0L,120L,420L))main.postAtTime({
+            if(!universal() || NativePlaybackSession.generation()==epoch)applyNow("$reason/$delay")
+        },retryToken,now+delay)
+    }
+    companion object {
+        private val options=floatArrayOf(.75f,1f,1.25f,1.5f,1.75f,2f,3f)
+        fun normalize(value:Float):Float=if(value.isFinite()) options.minByOrNull { kotlin.math.abs(it-value) } ?: 1f else 1f
+        fun percent(value:Float):Int=(normalize(value)*100f+.5f).toInt()
+        fun formatSpeed(value:Float):String {
+            val v=normalize(value)
+            return if(v==v.toInt().toFloat()) "${v.toInt()}.0x" else ("%.2fx".format(java.util.Locale.US,v)).replace("0x","x")
+        }
+    }
+}

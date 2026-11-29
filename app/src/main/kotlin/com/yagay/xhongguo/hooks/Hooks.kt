@@ -88,7 +88,6 @@ object Hooks {
     private var gDefaultSpeed = 1.0f
     private const val DEFAULT_SPEED_PREF = "default_speed"
     private const val DEFAULT_SPEED_VALUE_PREF = "default_speed_value"
-    private val DEFAULT_SPEED_OPTIONS = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f)
     private var gDisableDoubleTapOn = false
 
     private var gOledProtectOn = false
@@ -113,13 +112,6 @@ object Hooks {
 
     private val gControllerMaxResolution = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<Any, Any>()
-    )
-
-    private val gKnownPercentSpeedPlayers = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Any, Boolean>()
-    )
-    private val gKnownFloatSpeedPlayers = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Any, Boolean>()
     )
 
     private val gRightViewAgencies = mutableListOf<java.lang.ref.WeakReference<Any>>()
@@ -448,129 +440,13 @@ object Hooks {
         }
     }
 
-    private fun normalizeDefaultSpeed(value: Float): Float {
-        if (!value.isFinite()) return 1.0f
-        return DEFAULT_SPEED_OPTIONS.minByOrNull { kotlin.math.abs(it - value) } ?: 1.0f
-    }
-
-    private fun defaultSpeedPercent(): Int = (normalizeDefaultSpeed(gDefaultSpeed) * 100f + 0.5f).toInt()
-
-    private fun formatSpeed(value: Float): String {
-        val v = normalizeDefaultSpeed(value)
-        return if (kotlin.math.abs(v - v.toInt().toFloat()) < 0.001f) "${v.toInt()}.0x"
-        else ("%.2fx".format(java.util.Locale.US, v)).replace("0x", "x")
-    }
-
-    private fun defaultSpeedSummary(): String = "当前 ${formatSpeed(gDefaultSpeed)}"
-
-    private fun saveDefaultSpeedValue(value: Float) {
-        gDefaultSpeed = normalizeDefaultSpeed(value)
-        gPrefs?.edit()?.putFloat(DEFAULT_SPEED_VALUE_PREF, gDefaultSpeed)?.apply()
-        appCtx?.let { ModuleSettingsStore.pushFromTarget(it, DEFAULT_SPEED_VALUE_PREF, gDefaultSpeed) }
-    }
-
-    private fun defaultSpeedEnabledNow(): Boolean = gMasterOn && gDefaultSpeedOn
-
-    private fun weakPlayerSnapshot(map: MutableMap<Any, Boolean>): List<Any> {
-        return try { synchronized(map) { map.keys.toList() } } catch (_: Throwable) { emptyList() }
-    }
-
-    private fun applySpeedToPercentPlayer(player: Any, reason: String): Boolean {
-        if (!defaultSpeedEnabledNow()) return false
-        return try {
-            val method = player.javaClass.getMethod("setPlaySpeed", Integer.TYPE)
-            method.invoke(player, defaultSpeedPercent())
-            LogUtil.incr("defaultSpeedImmediatePercent")
-            true
-        } catch (_: Throwable) {
-            try {
-                val method = player.javaClass.getDeclaredMethod("setPlaySpeed", Integer.TYPE).apply { isAccessible = true }
-                method.invoke(player, defaultSpeedPercent())
-                LogUtil.incr("defaultSpeedImmediatePercent")
-                true
-            } catch (e: Throwable) {
-                LogUtil.debug("默认倍速 percent 应用失败[$reason]: ${e.javaClass.simpleName}: ${e.message}")
-                false
-            }
-        }
-    }
-
-    private fun applySpeedToFloatPlayer(player: Any, reason: String): Boolean {
-        if (!defaultSpeedEnabledNow()) return false
-        return try {
-            val method = player.javaClass.getMethod("setSpeed", java.lang.Float.TYPE)
-            method.invoke(player, gDefaultSpeed)
-            LogUtil.incr("defaultSpeedImmediateFloat")
-            true
-        } catch (_: Throwable) {
-            try {
-                val method = player.javaClass.getDeclaredMethod("setSpeed", java.lang.Float.TYPE).apply { isAccessible = true }
-                method.invoke(player, gDefaultSpeed)
-                LogUtil.incr("defaultSpeedImmediateFloat")
-                true
-            } catch (e: Throwable) {
-                LogUtil.debug("默认倍速 float 应用失败[$reason]: ${e.javaClass.simpleName}: ${e.message}")
-                false
-            }
-        }
-    }
-
-    /** The same stable VideoShop speed path for feed and full series.
-     * Does not depend on a percentage-player/controller's obfuscated name. */
-    private fun applyUniversalSpeed(reason: String): Boolean {
-        if (!TargetNames.isUniversal(gNames) || !defaultSpeedEnabledNow()) return false
-        val activity = gCurrentActivity ?: return false
-        val engine = NativePlaybackSession.currentFor(activity) ?: return false
-        if (!NativePlaybackSession.playing(engine)) return false
-        return try {
-            val loader = activity.classLoader
-            val klass = Class.forName(
-                "com.ss.android.videoshop.context.VideoContext", false, loader)
-            val context = runCatching {
-                klass.getMethod("getResumedVideoContext").invoke(null)
-            }.getOrNull() ?: return false
-            if (!NativePlaybackSession.matches(context, engine)) return false
-            val ptype = Class.forName("com.ss.ttm.player.PlaybackParams", false, loader)
-            // Preserve native pitch and fallback parameters; never change a
-            // different context's speed or fabricate unavailable parameters.
-            val params = klass.getMethod("getPlayBackParams").invoke(context) ?: return false
-            val old = (ptype.getMethod("getSpeed").invoke(params) as? Number)?.toFloat()
-            if (old != null && kotlin.math.abs(old - gDefaultSpeed) < 0.005f) return true
-            if (NativePlaybackSession.currentFor(activity) !== engine) return false
-            ptype.getMethod("setSpeed", java.lang.Float.TYPE).invoke(params, gDefaultSpeed)
-            klass.getMethod("setPlayBackParams", ptype).invoke(context, params)
-            LogUtil.info("通用默认倍速: ${formatSpeed(gDefaultSpeed)} source=$reason")
-            LogUtil.incr("defaultSpeedUniversalApply")
-            true
-        } catch (ex: Throwable) {
-            LogUtil.debug("通用默认倍速暂不可用: " + ex.javaClass.simpleName)
-            false
-        }
-    }
-
-    private fun applyDefaultSpeedNow(reason: String) {
-        if (!defaultSpeedEnabledNow()) return
-        val run = Runnable {
-            var applied = 0
-            weakPlayerSnapshot(gKnownPercentSpeedPlayers).forEach { if (applySpeedToPercentPlayer(it, reason)) applied++ }
-            weakPlayerSnapshot(gKnownFloatSpeedPlayers).forEach { if (applySpeedToFloatPlayer(it, reason)) applied++ }
-            if (applyUniversalSpeed(reason)) applied++
-            LogUtil.info("默认倍速立即应用 | speed=${formatSpeed(gDefaultSpeed)} | players=$applied | reason=$reason")
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) run.run() else mainHandler.post(run)
-    }
-
-    private var speedScheduleGeneration = 0L
-    private fun scheduleDefaultSpeedApply(reason: String) {
-        if (!defaultSpeedEnabledNow()) return
-        val ticket = ++speedScheduleGeneration
-        val epoch = NativePlaybackSession.generation()
-        for (delay in longArrayOf(0L, 120L, 420L)) mainHandler.postDelayed({
-            if (ticket == speedScheduleGeneration &&
-                (!TargetNames.isUniversal(gNames) || NativePlaybackSession.generation() == epoch))
-                applyDefaultSpeedNow("$reason/$delay")
-        }, delay)
-    }
+    private val speedController=PlayerSpeedController(
+        { defaultSpeedEnabledNow() },{ gDefaultSpeed },{ TargetNames.isUniversal(gNames) },{ gCurrentActivity }
+    )
+    private fun normalizeDefaultSpeed(value:Float)=PlayerSpeedController.normalize(value)
+    private fun defaultSpeedPercent()=PlayerSpeedController.percent(gDefaultSpeed)
+    private fun defaultSpeedEnabledNow()=gMasterOn && gDefaultSpeedOn
+    private fun scheduleDefaultSpeedApply(reason:String)=speedController.schedule(reason)
 
     private fun saveDownloadLimitValues(episode: Int, series: Int, total: Int) {
         gDownloadOneDayEpisode = episode
@@ -2097,10 +1973,10 @@ object Hooks {
             (if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0) or
             (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0)
     }
-    private fun scanLegacyRules(root:View?,mask:Int) {
-        if(root==null || mask==0)return
-        LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
-            { node,index->(node as? ViewGroup)?.getChildAt(index) }) { node,active->
+    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE):Boolean {
+        if(root==null || mask==0)return true
+        return LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
+            { node,index->(node as? ViewGroup)?.getChildAt(index) },limit) { node,active->
             var matched=0
             if(active and LegacyUiRules.QUICK!=0 && applyQuickRule(node))matched=matched or LegacyUiRules.QUICK
             if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbarKind(node)!=0) {
@@ -2735,8 +2611,10 @@ object Hooks {
         // Small batches. Full-window rules still run on layout/lifecycle events.
         for(view in dirtyRoots.take(4)) {
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
-            if(gPlayerOn)installSeriesToolbarGuardsInTree(view)
-            scanLegacyRules(view,mask)
+            gNames.hideIdNames.forEach { resolveEntryId(it,view) }
+            gNames.progressIdNames.forEach { resolveEntryId(it,view,gProgressIdSet,"进度条资源") }
+            if(gPlayerOn)fallback=true // whole-window toolbar guard discovery remains authoritative
+            if(!scanLegacyRules(view,mask,128))fallback=true
             PlayerTimelineOverlay.onViewAdded(view)
         }
         if(fallback || PlayerControlCleaner.active() || MineUiCleaner.active() ||
@@ -4990,11 +4868,7 @@ object Hooks {
             hac(playerClass, "defaultSpeedPlayerCtor") { chain ->
                 val result = chain.proceed()
                 try {
-                    gKnownPercentSpeedPlayers[chain.thisObject] = true
-                    if (defaultSpeedEnabledNow()) {
-                        val player = chain.thisObject
-                        mainHandler.postDelayed({ applySpeedToPercentPlayer(player, "player-ctor") }, 120L)
-                    }
+                    speedController.onCreated(chain.thisObject,true)
                 } catch (_: Throwable) {}
                 result
             }
@@ -5002,7 +4876,7 @@ object Hooks {
             module.hook(setPlaySpeed).setId("defaultSpeedPercentPlayer")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(Hooker { chain ->
-                    try { gKnownPercentSpeedPlayers[chain.thisObject] = true } catch (_: Throwable) {}
+                    try { speedController.register(chain.thisObject,true) } catch (_: Throwable) {}
                     if (!defaultSpeedEnabledNow()) return@Hooker chain.proceed()
                     val wanted = defaultSpeedPercent()
                     val requested = try { chain.getArg(0) as? Int } catch (_: Throwable) { null }
@@ -5046,11 +4920,7 @@ object Hooks {
             hac(autoplayClass, "defaultSpeedAutoplayCtor") { chain ->
                 val result = chain.proceed()
                 try {
-                    gKnownFloatSpeedPlayers[chain.thisObject] = true
-                    if (defaultSpeedEnabledNow()) {
-                        val player = chain.thisObject
-                        mainHandler.postDelayed({ applySpeedToFloatPlayer(player, "autoplay-ctor") }, 120L)
-                    }
+                    speedController.onCreated(chain.thisObject,false)
                 } catch (_: Throwable) {}
                 result
             }
@@ -5058,7 +4928,7 @@ object Hooks {
             module.hook(autoSetSpeed).setId("defaultSpeedFloatPlayer")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(Hooker { chain ->
-                    try { gKnownFloatSpeedPlayers[chain.thisObject] = true } catch (_: Throwable) {}
+                    try { speedController.register(chain.thisObject,false) } catch (_: Throwable) {}
                     if (!defaultSpeedEnabledNow()) return@Hooker chain.proceed()
                     val requested = try { chain.getArg(0) as? Float } catch (_: Throwable) { null }
                     if (requested != null && kotlin.math.abs(requested - gDefaultSpeed) < 0.001f) return@Hooker chain.proceed()

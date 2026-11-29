@@ -58,19 +58,9 @@ internal object SystemMediaBridge {
         thread.start()
         Handler(thread.looper)
     }
-    private class LatestTask:Runnable {
-        private val pending=java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
-        fun offer(worker:Handler,work:()->Unit) {
-            pending.set(work)
-            worker.removeCallbacks(this)
-            worker.post(this)
-        }
-        fun clear(worker:Handler) { pending.set(null);worker.removeCallbacks(this) }
-        override fun run() { pending.getAndSet(null)?.invoke() }
-    }
-    private val metadataTask=LatestTask()
-    private val stateTask=LatestTask()
-    private val notificationTask=LatestTask()
+    private val metadataTask=LatestMediaPublication()
+    private val stateTask=LatestMediaPublication()
+    private val notificationTask=LatestMediaPublication()
     private var notificationRequested=false
     private var metadataRequest=0L
     private var lastMetadataQueuedEpoch=-1L
