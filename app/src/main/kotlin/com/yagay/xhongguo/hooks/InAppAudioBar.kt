@@ -48,6 +48,8 @@ internal object InAppAudioBar {
         val elapsed:TextView,val duration:TextView) {
         var vid:String?=null
         var generation:Long=-1L
+        var mediaRevision:Long=-1L
+        var businessId:String?=null
         var episode:String?=null
         var controlsAt=0L
         var art:String?=null
@@ -172,11 +174,13 @@ internal object InAppAudioBar {
         val now=android.os.SystemClock.uptimeMillis()
         val generation=NativePlaybackSession.generation()
         val owner=page?.owner?.get()
-        val changed=id!=b.vid || generation!=b.generation
-        if(changed || now-b.metadataAt>=2500L) {
-            b.vid=id; b.generation=generation; b.metadataAt=now
+        val businessId=MediaMetadataRepository.businessIdentity(engine)
+        val changed=id!=b.vid || generation!=b.generation || businessId!=b.businessId
+        if(changed || b.mediaRevision!=MediaMetadataRepository.revision() || now-b.metadataAt>=2500L) {
+            b.vid=id; b.generation=generation; b.businessId=businessId; b.metadataAt=now
             if(changed) { b.title.text="正在播放的短剧"; b.episode=null; b.artRequest?.cancel(); b.art=null; b.cover.setImageDrawable(null) }
             val meta=runCatching { MediaMetadataRepository.read(owner,engine,false,null,null,null) }.getOrNull()
+            b.mediaRevision=MediaMetadataRepository.revision()
             if(meta!=null) {
                 b.title.text=meta.title ?: "正在播放的短剧"
                 b.episode=meta.episode
@@ -186,7 +190,8 @@ internal object InAppAudioBar {
                     b.art=url; b.cover.setImageDrawable(null)
                     val record=b
                     if(url!=null) b.artRequest=MediaArtworkLoader.load(a.applicationContext,url) { bitmap,_ ->
-                        if(shown===record && record.vid==id && record.generation==generation && record.art==url && bitmap!=null)
+                        if(shown===record && record.vid==id && record.generation==generation && record.businessId==businessId &&
+                            MediaMetadataRepository.businessIdentity(engine)==businessId && record.art==url && bitmap!=null)
                             record.cover.setImageBitmap(bitmap)
                     }
                 }
