@@ -132,6 +132,7 @@ internal object MineUiCleaner {
         }
     }
     /** Restore a recycled cell BEFORE the host binds its new data. */
+    fun hasOwnedRows():Boolean=rows.isNotEmpty()
     fun beforeBind(item: View?) {
         if (item == null || rows.isEmpty()) return
         restoreRows { view, _ -> view === item || item is ViewGroup && isDescendant(view, item) }

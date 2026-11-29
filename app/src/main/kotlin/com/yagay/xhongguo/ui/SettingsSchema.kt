@@ -34,6 +34,7 @@ internal object SettingsSchema {
         Item("audio_focus_auto_resume", "恢复焦点后播放", "仅临时焦点中断", "音频焦点"),
         Item("audio_focus_pause_duck", "降低音量请求时暂停", "普通提示音默认不暂停", "音频焦点"),
         Item("max_quality", "播放画质策略", "官方默认、全链路最高画质、流畅优先或复用原生预准备画质", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
+        Item("native_swipe_delayed_release", "原生延迟释放播放器", "仅在前台滑动中启用官方待释放机制，降低切集主线程压力；可能短时增加资源占用", "播放", aliases = "滑动 卡顿 预解码 延迟释放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
         Item("series_current_episode_label", "选集入口显示当前集数", "将全集底部的选集替换为第几集，保留完结状态、总集数和原点击功能", "播放器界面", aliases = "全集播放 底部选集 当前集数"),

@@ -341,6 +341,7 @@ object Hooks {
         gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
         NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
+        NativeSwipePerformanceController.configure(gMasterOn,prefs.getBoolean(NativeSwipePerformanceController.KEY,false))
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
         gDisableDoubleTapOn = doubleTapBindingReady && prefs.getBoolean("double_tap_comment", false) // Retain the legacy preference key for upgrades.
@@ -2694,7 +2695,7 @@ object Hooks {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
             mainHandler.post { requestFullScan() };return
         }
-        if(fullScanRunning)return
+        if(fullScanRunning || fullScanRequested)return
         fullScanRequested=true
         scheduleFullScan()
     }
@@ -5820,6 +5821,9 @@ object Hooks {
             ham(c, "inflate", "inf") { chain ->
                 val result = chain.proceed()
                 if (result is ViewGroup) {
+                    if(gMasterOn && UiWorkBudget.fastInteractive()) {
+                        UiWorkBudget.deferHotPath(2);requestFullScan();return@ham result
+                    }
                     LogUtil.incr("inflate")
                     if(UiWorkBudget.busy()) { requestFullScan();return@ham result }
                     installSeriesToolbarGuardsInTree(result)
@@ -5851,11 +5855,9 @@ object Hooks {
                     }
                 }
 
-                if (view != null && targetVisibility != null) {
-                    synchronized(gSavedViewStates) {
-                        gSavedViewStates[view]?.visibility = targetVisibility
-                    }
-                }
+                val managedLegacy = if(view!=null && targetVisibility!=null) synchronized(gSavedViewStates) {
+                    gSavedViewStates[view]?.let { it.visibility=targetVisibility;true } ?: false
+                } else false
 
                 if (view != null && isKnownShoppingTabView(view) &&
                     targetVisibility != null && isShoppingMallDisabled()) {
@@ -5869,6 +5871,22 @@ object Hooks {
                     }
                 }
                 if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham chain.proceed()
+                if(UiWorkBudget.fastInteractive()) {
+                    // Existing registry/shopping ownership was honored above.
+                    // Only preserve a previously managed hidden legacy view;
+                    // never discover/classify or mutate new views mid-gesture.
+                    if(targetVisibility==View.VISIBLE && view!=null) {
+                        UiWorkBudget.deferHotPath(0)
+                        requestFullScan()
+                        if(managedLegacy && view.visibility!=View.VISIBLE &&
+                            (gControlOn || gPlayerOn || gProgressOff || gRefreshOff)) {
+                            val args=chain.args.toTypedArray()
+                            args[0]=view.visibility
+                            return@ham chain.proceed(args)
+                        }
+                    }
+                    return@ham chain.proceed()
+                }
                 try {
                     LogUtil.incr("setVis")
                     if (targetVisibility == View.VISIBLE && view != null) {
@@ -5942,6 +5960,9 @@ object Hooks {
                 val result = chain.proceed()
                 try {
                     if(v!=null) {
+                        if(gMasterOn && UiWorkBudget.fastInteractive()) {
+                            UiWorkBudget.deferHotPath(1);requestFullScan();return@ham result
+                        }
                         PlayerTimelineOverlay.onViewAdded(v)
                         if(UiWorkBudget.busy()) { requestFullScan();return@ham result }
                         if(gMasterOn && gPlayerOn)installSeriesToolbarLayoutGuard(v)
@@ -5974,12 +5995,17 @@ object Hooks {
                     module.hook(method).setId("xhRecyclerBind_$index")
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
-                            val mineItem = runCatching {
-                                chain.thisObject?.javaClass?.getField("itemView")?.get(chain.thisObject) as? View
-                            }.getOrNull()
-                            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
+                                MineUiCleaner.hasOwnedRows()) {
+                                val mineItem=runCatching {
+                                    chain.thisObject?.javaClass?.getField("itemView")?.get(chain.thisObject) as? View
+                                }.getOrNull()
                                 MineUiCleaner.beforeBind(mineItem)
+                            }
                             val result = chain.proceed()
+                            if(gMasterOn && UiWorkBudget.fastInteractive()) {
+                                UiWorkBudget.deferHotPath(3);requestFullScan();return@Hooker result
+                            }
                             requestMineWindowScan()
                             if(UiWorkBudget.busy()) {
                                 requestFullScan()
@@ -6011,6 +6037,9 @@ object Hooks {
         // Never subclass a host class from the module's own ClassLoader.
         NativePagerScrollObserver.install(module,classLoader,bindingAudit,
             { if(gMasterOn)gCurrentActivity else null })
+        if(pkg==TargetNames.CN_PACKAGE)
+            NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
+                { if(gMasterOn)gCurrentActivity else null })
         try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); module.hook(c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java)).setId("sw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gRefreshOff) false else chain.proceed() }); swipeBindingReady = true; LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
 
         if (gNames.topZoneTouch.isNotBlank()) try { val c = Class.forName(gNames.topZoneTouch, false, classLoader); module.hook(c.getDeclaredMethod("onTouchEvent", android.view.MotionEvent::class.java)).setId("tz1").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (gMasterOn && gTopZoneOn && handleTopZoneEvent(chain.getArg(0) as? android.view.MotionEvent)) true else chain.proceed() }); LogUtil.info("  ✓ ${gNames.topZoneTouch}") } catch (e: Exception) { LogUtil.warn("  ${gNames.topZoneTouch} 未找到") }

@@ -91,6 +91,7 @@ internal object UiWorkBudget {
                 scrollView.clear();scrollOwner.clear();scrollUntil=0L
                 until=maxOf(until,now+160L)
                 LogUtil.info("滑动保护结束 state=idle")
+                reportHotPaths()
             }
             return
         }
@@ -107,6 +108,7 @@ internal object UiWorkBudget {
         val owner=scrollOwner.get()
         if(now>=scrollUntil || !view.isAttachedToWindow || owner==null || owner.isDestroyed || !owner.hasWindowFocus()) {
             scrollView.clear();scrollOwner.clear();scrollUntil=0L
+            reportHotPaths()
             return 0L
         }
         return minOf(scrollUntil,now+150L)
@@ -229,6 +231,23 @@ internal object UiWorkBudget {
         return (maxOf(until,deadline,episodeDelay(now),scrollDelay(now),touchDelay(now))-now).coerceAtLeast(0L)
     }
     fun busy()=delay()>0L
+    // Cheap check for framework hot paths. Deadlines are updated only on main,
+    // and the normal budget path validates focus/attachment and clears stale owners.
+    fun fastInteractive():Boolean =
+        Looper.myLooper()==Looper.getMainLooper() &&
+            maxOf(scrollUntil,touchUntil)>SystemClock.uptimeMillis()
+    private var skippedVisibility=0
+    private var skippedAdds=0
+    private var skippedInflates=0
+    private var skippedBinds=0
+    fun deferHotPath(kind:Int) {
+        when(kind) { 0->skippedVisibility++;1->skippedAdds++;2->skippedInflates++;3->skippedBinds++ }
+    }
+    private fun reportHotPaths() {
+        if(skippedVisibility+skippedAdds+skippedInflates+skippedBinds==0)return
+        LogUtil.info("滑动热路径合并 visibility=$skippedVisibility add=$skippedAdds inflate=$skippedInflates bind=$skippedBinds")
+        skippedVisibility=0;skippedAdds=0;skippedInflates=0;skippedBinds=0
+    }
     fun interactive():Boolean {
         if(Looper.myLooper()!=Looper.getMainLooper())return false
         val now=SystemClock.uptimeMillis()
