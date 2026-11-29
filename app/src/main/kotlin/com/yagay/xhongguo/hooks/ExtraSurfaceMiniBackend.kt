@@ -27,6 +27,7 @@ internal object ExtraSurfaceMiniBackend {
         val handler:Method,val primary:Method)
     @Volatile private var contract:Contract?=null
     private var active:Lease?=null
+    private var retiring:Lease?=null
 
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         runCatching {
@@ -74,6 +75,7 @@ internal object ExtraSurfaceMiniBackend {
         synchronized(lock) {
             foreign[surface]=busy
             val l=active?.takeIf { it.renderer===surface } ?: return
+            if(l.displaced)return
             l.displaced=true
             if(l.started)runCatching { own { l.disable() } }
             main.post { l.fail("native-handoff") }
@@ -88,7 +90,7 @@ internal object ExtraSurfaceMiniBackend {
             if(!s.isValid || (c.primary.invoke(s) as? Surface)?.isValid!=true)return@runCatching null
             val handler=c.handler.invoke(s) as? Handler ?: return@runCatching null
             synchronized(lock) {
-                if(active!=null || foreign[s]==true)return@runCatching null
+                if(active!=null || retiring!=null || foreign[s]==true)return@runCatching null
                 Lease(c,engine,s,handler,current,ready,failed).also { active=it }
             }
         }.onFailure { LogUtil.warn("额外渲染准备失败 "+it.javaClass.simpleName) }.getOrNull()
@@ -132,7 +134,7 @@ internal object ExtraSurfaceMiniBackend {
             return true
         }
         override fun onSurfaceTextureAvailable(texture:SurfaceTexture,width:Int,height:Int) {
-            if(closed || displaced || !current()) { fail("extra-stale");return }
+            if(closed || displaced || !current()) { main.post { fail("extra-stale") };return }
             val target=Surface(texture)
             surface=target
             val ok=runCatching {
@@ -145,7 +147,7 @@ internal object ExtraSurfaceMiniBackend {
                     }
                 }
             }.isSuccess
-            if(!ok)fail("extra-bind-failed")
+            if(!ok)main.post { fail("extra-bind-failed") }
         }
         override fun onSurfaceTextureSizeChanged(texture:SurfaceTexture,width:Int,height:Int)=Unit
         override fun onSurfaceTextureUpdated(texture:SurfaceTexture) {
@@ -160,7 +162,7 @@ internal object ExtraSurfaceMiniBackend {
         override fun onSurfaceTextureDestroyed(texture:SurfaceTexture):Boolean {
             if(finished)return true
             retained=texture
-            if(!closed)fail("extra-view-destroyed")
+            if(!closed)main.post { fail("extra-view-destroyed") }
             return false
         }
         fun fail(reason:String) {
@@ -179,11 +181,13 @@ internal object ExtraSurfaceMiniBackend {
                     if(started && !displaced)runCatching { own { disable() } }
                         .onFailure { LogUtil.warn("额外渲染关闭失败 "+it.javaClass.simpleName) }
                     active=null
+                    retiring=this
                 }
             }
             val finish=Runnable {
                 if(!finished) {
                     finished=true
+                    synchronized(lock) { if(retiring===this)retiring=null }
                     surface?.release();surface=null
                     retained?.release();retained=null
                     LogUtil.info("额外渲染已关闭 displaced=$displaced")

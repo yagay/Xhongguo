@@ -216,8 +216,15 @@ internal object PageMiniPresentation {
             if (!valid(c,active)) { hide("owner-invalid"); return }
             if(active.extra!=null) {
                 if(active.display===target && active.mini?.isAttachedToWindow==true) return
-                hide("extra-display-change")
-                if(lease==null && current())mount(owner,engine,wrapper,target,gen,reason,current,false)
+                val extra=active.extra ?: return
+                active.extra=null
+                lease=null
+                extra.close {
+                    if(lease==null && current() && mayPresent(owner,target,engine))
+                        mount(owner,engine,wrapper,target,gen,reason,current,false)
+                }
+                InAppMiniPlayer.unmountTransferred(engine)
+                cycle.normal()
                 return
             }
             if (active.mini != null && c.host.invoke(wrapper) !== active.mini) {
@@ -255,14 +262,14 @@ internal object PageMiniPresentation {
                         active.extra=null
                         active.mini=null
                         lease=null
-                        InAppMiniPlayer.unmountTransferred(engine)
                         cycle.normal()
                         previous?.close {
-                            if(retry && lease==null && current() && mayPresent(owner,target,engine)) {
+                            if(retry && lease==null && current() && NativePlaybackSession.generation()==gen && mayPresent(owner,target,engine)) {
                                 if(failure=="native-handoff")InAppAudioBar.fallback(owner,engine,failure)
                                 else mount(owner,engine,wrapper,target,gen,reason,current,false)
                             }
                         }
+                        InAppMiniPlayer.unmountTransferred(engine)
                         log("额外渲染降级 reason=$failure")
                     }
                 })
