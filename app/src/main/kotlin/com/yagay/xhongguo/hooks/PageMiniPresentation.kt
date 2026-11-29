@@ -189,8 +189,9 @@ internal object PageMiniPresentation {
                 log("可见性未确认离开播放器，取消过期小窗请求")
                 return@postDelayed
             }
+            if(UiWorkBudget.busy()) { schedule(owner,engine,wrapper,front,current,reason,attempt);return@postDelayed }
             mount(owner,engine,wrapper,target,gen,reason,current)
-        },if (attempt == 0) 240L else 300L)
+        },maxOf(if (attempt == 0) 240L else 300L,UiWorkBudget.delay()))
     }
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String,
                       current:()->Boolean,allowExtra:Boolean=true) {
@@ -244,6 +245,8 @@ internal object PageMiniPresentation {
             // Same-Activity only: primary host remains native-owned. If the
             // renderer cannot sustain extra frames, retire this lease before
             // attempting the existing one-decoder transfer backend.
+            if(allowExtra && active.mini==null && (target!==owner || active.snapshot.renderer?.type?.let { android.view.TextureView::class.java.isAssignableFrom(it) }!=true))
+                log("额外渲染跳过 reason="+(if(target!==owner)"cross-activity" else "non-texture-renderer"))
             if(allowExtra && target===owner && active.mini==null &&
                 active.snapshot.renderer?.type?.let { android.view.TextureView::class.java.isAssignableFrom(it) }==true) {
                 fun stillCurrent()=lease===active && !active.returning && current() &&

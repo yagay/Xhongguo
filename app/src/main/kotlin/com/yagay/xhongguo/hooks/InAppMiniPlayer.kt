@@ -32,7 +32,7 @@ internal object InAppMiniPlayer {
         val mode=value.coerceIn(0,2)
         if(ratioMode==mode) return
         ratioMode=mode
-        main.post { session?.let { layout(it) } }
+        main.post { session?.let { layout(it);(it.source.parent as? FixedViewport)?.requestLayout() } }
     }
     data class DisplayActions(val playing: () -> Boolean, val toggle: () -> Unit,
                               val expand: () -> Unit, val close: () -> Unit,val minimize:(()->Unit)?=null)
@@ -176,6 +176,8 @@ internal object InAppMiniPlayer {
             rollbackCandidate()
         }
     }
+    fun isShowingHost(activity:Activity,engine:Any,host:FrameLayout):Boolean =
+        session?.let { it.display===activity && it.engine===engine && it.source===host && it.overlay.isShown }==true
     fun describeTransferred(engine: Any, reason: String) {
         val s = session?.takeIf { it.engine === engine } ?: return
         fun bounds(v: View): String {
@@ -245,7 +247,7 @@ internal object InAppMiniPlayer {
             }
         }
         // Mode may change without changing the viewport dimensions.
-        (s.source.parent as? FixedViewport)?.requestLayout()
+        if(old==null || old.width!=w || old.height!=h) (s.source.parent as? FixedViewport)?.requestLayout()
     }
     private enum class MiniGlyph { EXPAND, CLOSE, PLAY, PAUSE, MINIMIZE, PREVIOUS, NEXT }
 

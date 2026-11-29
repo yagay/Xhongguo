@@ -25,12 +25,14 @@ internal object PlayerVisibilityController {
     private fun alive(a:Activity)=!a.isFinishing && !a.isDestroyed
     fun feedSelected(a:Activity,selected:Boolean) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
+        if(feed[a]!=selected)UiWorkBudget.navigation("feed-selected")
         feed[a]=selected
         wake()
     }
     fun feedNavigation(a:Activity) {
         // Don't assert a hidden page on touch; the native b1 callback and
         // original host geometry are the authoritative confirmation.
+        UiWorkBudget.navigation("feed-tab")
         feed.remove(a)
         wake()
     }

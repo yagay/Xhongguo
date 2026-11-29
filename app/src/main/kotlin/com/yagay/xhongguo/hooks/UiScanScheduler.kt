@@ -14,12 +14,18 @@ internal class UiScanScheduler(private val handler: Handler,
     private var observer: ViewTreeObserver? = null
     private var pending = false
     private var running = false
-    private val task = Runnable {
+    private var lastScan=0L
+    private val task=Runnable { runScan() }
+    private fun runScan() {
         pending = false
         val a = activity.get()
         if (!running || a == null || a.isDestroyed || a.isFinishing ||
-            !enabled()) return@Runnable
-        if (a.hasWindowFocus()) scan() else scanFocusedPopup()
+            !enabled()) return
+        val wait=maxOf(UiWorkBudget.delay(),(lastScan+850L-android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        if(wait>0L) { pending=true;handler.postDelayed(task,wait);return }
+        lastScan=android.os.SystemClock.uptimeMillis()
+        try { if (a.hasWindowFocus()) scan() else scanFocusedPopup() }
+        finally { UiWorkBudget.record("ui-scan",lastScan) }
     }
     private val fallback = object : Runnable {
         override fun run() {
@@ -33,6 +39,7 @@ internal class UiScanScheduler(private val handler: Handler,
         stop()
         if (a == null || a.isDestroyed || a.isFinishing) return
         running = true
+        lastScan=0L
         activity = WeakReference(a)
         observer = a.window.decorView.viewTreeObserver
         observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
@@ -42,7 +49,7 @@ internal class UiScanScheduler(private val handler: Handler,
     fun request() {
         if (!running || pending || !enabled()) return
         pending = true
-        handler.postDelayed(task, 250L)
+        handler.postDelayed(task, maxOf(250L,UiWorkBudget.delay()))
     }
     fun stop() {
         running = false

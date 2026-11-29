@@ -83,14 +83,14 @@ internal object ExtraSurfaceMiniBackend {
     }
 
     fun prepare(engine:Any,current:()->Boolean,ready:()->Unit,failed:(String)->Unit):Lease? {
-        val c=contract ?: return null
+        val c=contract ?: run { LogUtil.info("额外渲染跳过 reason=contract-unavailable");return null }
         if(Looper.myLooper()!=Looper.getMainLooper())return null
         return runCatching {
-            val s=c.texture.invoke(engine) as? Surface ?: return@runCatching null
-            if(!s.isValid || (c.primary.invoke(s) as? Surface)?.isValid!=true)return@runCatching null
-            val handler=c.handler.invoke(s) as? Handler ?: return@runCatching null
+            val s=c.texture.invoke(engine) as? Surface ?: run { LogUtil.info("额外渲染跳过 reason=no-texture-surface");return@runCatching null }
+            if(!s.isValid || (c.primary.invoke(s) as? Surface)?.isValid!=true) { LogUtil.info("额外渲染跳过 reason=primary-invalid");return@runCatching null }
+            val handler=c.handler.invoke(s) as? Handler ?: run { LogUtil.info("额外渲染跳过 reason=no-render-handler");return@runCatching null }
             synchronized(lock) {
-                if(active!=null || retiring!=null || foreign[s]==true)return@runCatching null
+                if(active!=null || retiring!=null || foreign[s]==true) { LogUtil.info("额外渲染跳过 reason=occupied-or-retiring");return@runCatching null }
                 Lease(c,engine,s,handler,current,ready,failed).also { active=it }
             }
         }.onFailure { LogUtil.warn("额外渲染准备失败 "+it.javaClass.simpleName) }.getOrNull()

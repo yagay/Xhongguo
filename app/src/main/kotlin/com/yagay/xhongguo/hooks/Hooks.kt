@@ -744,10 +744,16 @@ object Hooks {
         return false
     }
 
+    private val resourceEntryCache=java.util.WeakHashMap<android.content.res.Resources,MutableMap<Int,String>>()
     private fun viewEntryName(v: View?): String {
-        if (v == null) return ""
+        if(v==null || v.id<=0)return ""
         return try {
-            if (v.id > 0) v.resources.getResourceEntryName(v.id) else ""
+            val res=v.resources;val id=v.id
+            synchronized(resourceEntryCache) {
+                val cache=resourceEntryCache.getOrPut(res){ HashMap() }
+                if(cache.size>=4096)cache.clear()
+                cache[id] ?: res.getResourceEntryName(id).also { cache[id]=it }
+            }
         } catch (_: Throwable) { "" }
     }
 
@@ -1743,7 +1749,7 @@ object Hooks {
     }
 
     private fun installSeriesToolbarGuardsInTree(v: View?) {
-        if (v == null || gNames.seriesToolbarProfile == "none") return
+        if (v == null || !gMasterOn || !gPlayerOn || gNames.seriesToolbarProfile == "none") return
         installSeriesToolbarLayoutGuard(v)
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) installSeriesToolbarGuardsInTree(v.getChildAt(i))
@@ -2649,13 +2655,14 @@ object Hooks {
     private var mineScanPending = false
     private val mineCoalescedScan = Runnable {
         mineScanPending = false
-        scanMineUiIfNeeded(force = true)
+        if(UiWorkBudget.busy()) { requestMineWindowScan();return@Runnable }
+        scanMineUiIfNeeded()
     }
     private fun requestMineWindowScan() {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return
         if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity) || mineScanPending) return
         mineScanPending = true
-        mainHandler.postDelayed(mineCoalescedScan, 180L)
+        mainHandler.postDelayed(mineCoalescedScan, maxOf(180L,UiWorkBudget.delay()))
     }
     private fun scanMineUiIfNeeded(force: Boolean = false) {
         if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity)) return
@@ -2665,7 +2672,13 @@ object Hooks {
         MineUiCleaner.scan(gCurrentActivity, collectAllWindows())
     }
 
+    private val deferredFullScan=Runnable { gCurrentActivity?.takeIf { !it.isDestroyed && !it.isFinishing && it.hasWindowFocus() }?.let { scanAllWindows() } }
+    private fun requestFullScan() {
+        if(!mainHandler.hasCallbacks(deferredFullScan))mainHandler.postDelayed(deferredFullScan,maxOf(100L,UiWorkBudget.delay()))
+    }
     private fun scanAllWindows() {
+        if(UiWorkBudget.busy()) { requestFullScan();return }
+        val scanStarted=android.os.SystemClock.uptimeMillis()
         FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
             if (gCurrentActivity == null) return
@@ -2676,6 +2689,7 @@ object Hooks {
             gNames.progressIdNames.forEach { resolveEntryId(it, decor, gProgressIdSet, "进度条资源") }
             resolvePauseRestoreIds(decor)
             val allRoots = collectAllWindows()
+            if(gMasterOn && gPlayerOn)installSeriesToolbarGuardsInTree(decor)
             if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
             for (root in allRoots) {
                 if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) scanTreeQuick(root)
@@ -2698,7 +2712,7 @@ object Hooks {
                 enforceNativeMainBottomHidden(gCurrentActivity)
                 enforceKnownFeedViewportBottomMargin()
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {} finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
     }
 
     private val uiScanScheduler by lazy {
@@ -2751,7 +2765,7 @@ object Hooks {
         }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
-    private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mineScanPending = false }
+    private fun stopPeriodicScan() { uiScanScheduler.stop(); mainHandler.removeCallbacks(mineCoalescedScan); mainHandler.removeCallbacks(deferredFullScan); mineScanPending = false }
     private fun applyToCurrent() {
         mainHandler.post {
             scanAllWindows()
@@ -5778,6 +5792,7 @@ object Hooks {
                 val result = chain.proceed()
                 if (result is ViewGroup) {
                     LogUtil.incr("inflate")
+                    if(UiWorkBudget.busy()) { requestFullScan();return@ham result }
                     installSeriesToolbarGuardsInTree(result)
                     gNames.hideIdNames.forEach { resolveEntryId(it, result) }
                     gNames.progressIdNames.forEach { resolveEntryId(it, result, gProgressIdSet, "进度条资源") }
@@ -5897,7 +5912,12 @@ object Hooks {
 
                 val result = chain.proceed()
                 try {
-                    if (v != null) { PlayerTimelineOverlay.onViewAdded(v); installSeriesToolbarGuardsInTree(v); requestMineWindowScan() }
+                    if(v!=null) {
+                        PlayerTimelineOverlay.onViewAdded(v)
+                        if(UiWorkBudget.busy()) { requestFullScan();return@ham result }
+                        if(gMasterOn && gPlayerOn)installSeriesToolbarLayoutGuard(v)
+                        requestMineWindowScan()
+                    }
                     if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham result
                     LogUtil.incr("addView")
                     if (v != null) {
@@ -6062,6 +6082,7 @@ object Hooks {
                 LogUtil.incr("onResume")
                 val a = chain.thisObject as? Activity
                 gCurrentActivity = a
+                if(a!=null)UiWorkBudget.navigation("activity-resume")
 
                 scheduleSettingsEntryInjection(a)
 
@@ -6100,12 +6121,12 @@ object Hooks {
                 mainHandler.postDelayed({
                     if (a == null || gCurrentActivity !== a || a.isDestroyed ||
                         a.isFinishing || !a.hasWindowFocus()) return@postDelayed
-                    scanAllWindows()
+                    requestFullScan()
                     if (gMasterOn && gStatusOn) applyCleanTop(a) else showStatusBar(a)
                     if (gMasterOn && gNavBarOff) applyNavBar(a) else showNavBar(a)
                 }, 400)
                 startPeriodicScan()
-                LogUtil.diagDump(true)
+                mainHandler.postDelayed({ LogUtil.diagDump(false) },1200L)
                 result
             })
             resumeBindingReady = true

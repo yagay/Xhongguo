@@ -45,7 +45,8 @@ internal object TimelineController {
     private var previousData:Pair<Long,Boolean>?=null
     private var lastReport=""
     private var lastReportAt=0L
-    private val reconcileTask=Runnable { guarded("timeline.lifecycle"){ reconcile() } }
+    private var lastReconcile=0L
+    private val reconcileTask=Runnable { guarded("timeline.lifecycle"){ val started=SystemClock.uptimeMillis();lastReconcile=started;try { reconcile() } finally { UiWorkBudget.record("timeline",started) } } }
     private val dataTask=Runnable { dataTick() }
     private val global=ViewTreeObserver.OnGlobalLayoutListener { request() }
     private val attach=object:View.OnAttachStateChangeListener {
@@ -95,7 +96,7 @@ internal object TimelineController {
     }
     private fun request(delay:Long=40L) {
         if(config.enabled && activity.get()!=null && !main.hasCallbacks(reconcileTask))
-            main.postDelayed(reconcileTask,delay)
+            main.postDelayed(reconcileTask,maxOf(delay,UiWorkBudget.delay(),(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)))
     }
     private fun startData() {
         if(config.enabled && activity.get()!=null && !main.hasCallbacks(dataTask))main.post(dataTask)
@@ -161,9 +162,11 @@ internal object TimelineController {
         if(!config.enabled || Looper.myLooper()!=Looper.getMainLooper())return
         if(NativeUiContract.isVideoSeekBar(v))guarded("timeline.anchor") { register(v,"native addView") }
     }
+    private fun hidden(a:Activity,e:Any):Boolean =
+        PlayerVisibilityController.resolve(a,a,e)==PlayerVisibilityPolicy.State.HIDDEN
     private fun discover(r:View) {
         val now=SystemClock.uptimeMillis()
-        if(lastDiscovery!=0L && now-lastDiscovery<1000L)return
+        if(lastDiscovery!=0L && now-lastDiscovery<2500L)return
         lastDiscovery=now
         val q=java.util.ArrayDeque<View>();q.add(r)
         var seen=0;var matched=0
@@ -178,6 +181,7 @@ internal object TimelineController {
     fun onMeasured(v:View) {
         // onMeasure may run before the view is attached. Record actual native
         // instances without reading or writing host geometry here.
+        if(!config.enabled)return
         guarded("timeline.measure") {
             register(v)
             val s=session
@@ -185,6 +189,7 @@ internal object TimelineController {
         }
     }
     fun onNativeDraw(v:View) {
+        if(!config.enabled)return
         if(!nativeViews.containsKey(v))guarded("timeline.anchor") { register(v,"native draw callback") }
     }
     /** Render above the native seek child, in its immediate parent overlay.
@@ -347,6 +352,8 @@ internal object TimelineController {
             guarded("timeline.data") {
                 val a=activity.get() ?: return@guarded
                 val e=NativePlaybackSession.currentFor(a)
+                if(UiWorkBudget.busy())return@guarded
+                if(e!=null && hidden(a,e)) { if(session!=null)release("player page hidden");previousData=null;return@guarded }
                 val sample=e?.let { PlaybackTimelineProvider.read(it) }
                 val data=sample?.takeIf { a.hasWindowFocus() }?.let { it.generation to it.playing }
                 val s=session
@@ -369,8 +376,8 @@ internal object TimelineController {
                         if(textChanged)s.text=text
                         // Also refresh a verified/active overlay after transient native
                         // layout or display-list changes, even within the same second.
-                        if(s.state==TimelineSession.State.VERIFIED ||
-                            s.state==TimelineSession.State.ACTIVE)invalidateRenderer(s)
+                        if(textChanged && (s.state==TimelineSession.State.VERIFIED ||
+                            s.state==TimelineSession.State.ACTIVE))invalidateRenderer(s)
                         if(s.state==TimelineSession.State.VERIFIED &&
                             SystemClock.uptimeMillis()-s.requestedAt>=renderTimeoutMs)request()
                         if(s.state==TimelineSession.State.PREPARING &&
@@ -387,6 +394,8 @@ internal object TimelineController {
         val r=root.get() ?: run { release("no root");return }
         if(!config.enabled || a.isDestroyed || a.isFinishing || !a.hasWindowFocus()) { release("not foreground");return }
         val engine=NativePlaybackSession.currentFor(a) ?: run { release("no playback owner");report("timeline.session",Stage.BLOCKED,"no confirmed owner");return }
+        if(UiWorkBudget.busy()) { request(UiWorkBudget.delay());return }
+        if(hidden(a,engine)) { if(session!=null)release("player page hidden");return }
         val sample=PlaybackTimelineProvider.read(engine) ?: run { release("sample unavailable");report("timeline.data",Stage.BLOCKED,"duration/position unavailable");return }
         val p=page(a,engine)
         if(!eligible(p,sample)) { release("page or timing disabled");return }

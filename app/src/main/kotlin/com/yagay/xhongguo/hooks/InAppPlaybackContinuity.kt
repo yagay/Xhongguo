@@ -423,6 +423,7 @@ internal object InAppPlaybackContinuity {
         if (!enabled || a == null || intent == null) return
         val target = intent.component ?: runCatching { intent.resolveActivity(a.packageManager) }.getOrNull() ?: return
         if (target.packageName != a.packageName || intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0) return
+        UiWorkBudget.navigation("activity-launch")
         val type = runCatching { Class.forName(target.className,false,a.classLoader) }.getOrNull()
         if (NativeBusinessResolver.knownPage(type) != NativeBusinessResolver.Page.UNKNOWN ||
             target.className in setOf(NativeHookContract.MAIN,NativeHookContract.SERIES)) {
@@ -786,6 +787,7 @@ internal object InAppPlaybackContinuity {
                             NativePlaybackSession.currentFor(a)!=null
                         if(!can || a==null)chain.proceed()
                         else if(opening) {
+                            UiWorkBudget.navigation(route)
                             safely(route) {
                                 if(drawer) {
                                     clearDrawer()
@@ -833,6 +835,7 @@ internal object InAppPlaybackContinuity {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                         val result=chain.proceed()
                         if(onMain())safely("outer-page-selected") {
+                            UiWorkBudget.navigation("series-outer-page")
                             val actual=NativeMetadataAccess.call(parent.get(chain.thisObject),"getActivity") as? Activity
                             if(actual!=null && PageMiniPresentation.selectedPage(actual)=="page_series_detail")
                                 begin(actual,"continuity-series-selected")

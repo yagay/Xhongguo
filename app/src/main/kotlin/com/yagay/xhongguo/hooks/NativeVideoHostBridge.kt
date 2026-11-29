@@ -408,7 +408,12 @@ internal object NativeVideoHostBridge {
             try {
                 // APK z() resolves a fresh native holder from target itself.
                 // Its holder argument is NOT a reusable original Surface.
-                if(current!==target) c.bind.invoke(w,target,null,first,second,delayed,mode)
+                if(current!==target) {
+                    val started=android.os.SystemClock.uptimeMillis()
+                    UiWorkBudget.renderWork()
+                    try { c.bind.invoke(w,target,null,first,second,delayed,mode) }
+                    finally { UiWorkBudget.record("native-host-bind",started) }
+                }
                 if(c.host.invoke(w)!==target) return@runCatching false
                 // Modern e() already applies the mode to the new holder.
                 if(mode!=null && !c.modern)c.holder.get(w)?.let { c.setMode?.invoke(it,mode) }

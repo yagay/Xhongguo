@@ -570,6 +570,11 @@ internal object NativeSeriesMiniBridge {
 
     private fun scheduleMount(a: Active, attempt: Int) {
         if(InAppAudioBar.isFallback(a.engine))return
+        val existing=a.visibleHost
+        val display=a.display.get()
+        // Keep the in-flight frame verification for the exact current host.
+        if(existing!=null && display!=null && existing.isAttachedToWindow &&
+            InAppMiniPlayer.isShowingHost(display,a.engine,existing) && NativeVideoHostBridge.bound(a.wrapper,a.engine,existing))return
         if(!a.presentation.requestMini()) return
         val ticket = a.mountEpoch.next()
         main.postDelayed({
@@ -580,6 +585,7 @@ internal object NativeSeriesMiniBridge {
             val activity = a.display.get() ?: foreground.get()
             if (activity == null || !alive(activity) || activity.javaClass.name == SERIES ||
                 activity.taskId != a.task || activity.packageName != a.packageName) return@postDelayed
+            if(UiWorkBudget.busy()) { scheduleMount(a,attempt);return@postDelayed }
             guarded("mount") {
                 if (!owns(c,a)) { forget("manager-owner-changed"); return@guarded }
                 val actual = engine(c,a.wrapper)
@@ -655,7 +661,7 @@ internal object NativeSeriesMiniBridge {
 
                 }
             }
-        },if (attempt == 0) 0L else 250L * attempt)
+        },maxOf(if (attempt == 0) 120L else 250L * attempt,UiWorkBudget.delay()))
     }
 
     fun onDestroyed(activity: Activity) {
