@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.os.SystemClock
 import android.view.View
@@ -151,6 +153,10 @@ internal object MineUiCleaner {
         (view.parent as? View)?.requestLayout()
         LogUtil.info("我的页面精简: " + (if (drawer) "右侧菜单" else "快捷入口") +
             " 已隐藏 " + label + " class=" + view.javaClass.name + " recycler=" + collapse)
+        if(view.visibility!=View.VISIBLE) {
+            val keys=if(drawer)MineMenuPolicy.drawer else MineMenuPolicy.shortcuts
+            keys.filterValues { it==label }.keys.forEach { FeatureTrace.feature(it,Stage.APPLIED,view.javaClass.name,"mine-ui-row") }
+        }
         LogUtil.incr(if (drawer) "mineDrawerHidden" else "mineShortcutHidden")
     }
     private fun ancestors(view: View): List<ViewGroup> {

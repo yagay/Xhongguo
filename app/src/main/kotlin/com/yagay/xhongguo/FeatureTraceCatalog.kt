@@ -33,6 +33,27 @@ internal object FeatureTraceCatalog {
         }
     }
     fun routeFeatures(route:String):Set<String> = when {
+        route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
+        route.startsWith("maxQuality") || route=="maxResolutionForce"->setOf("max_quality")
+        route.startsWith("defaultSpeed")->setOf("default_speed","default_speed_value")
+        route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame")->setOf("in_app_mini_player")
+        route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
+        route.startsWith("audioExternalResume")->setOf("audio_external_auto_resume")
+        route=="audioFocusInterruption"->setOf("audio_focus_pause")
+        route.startsWith("audio")->setOf("audio_external_pause","audio_call_pause","audio_focus_pause")
+        route.startsWith("shopping")->setOf("disable_shopping_mall")
+        route=="progressHide"->setOf("progress_off")
+        route=="refreshAccessoryHide"->setOf("pull_refresh")
+        route=="oledBrightBlock"->setOf("oled_protect")
+        route=="topBlock"->setOf("top_zone")
+        route=="toolbarBlock"->setOf("player_bar")
+        route.startsWith("shortNativeClean") || route.startsWith("homeNativeClean") || route.startsWith("shortMaskDirect")->setOf("control_hide")
+        route.startsWith("downloadLimit")->setOf("download_limit_unlimit")
+        route.startsWith("videoLongPress") || route.startsWith("nativeVideoMenuSettings")->setOf("video_longpress_settings")
+        route.startsWith("liveRaw") || route.startsWith("liveFeed")->setOf("ad_hide_live_feed")
+        route.startsWith("mineAd")->setOf("ad_hide_mine")
+        route=="mineNativeDrawerFiltered"->setOf("hide_mine_drawer")
+        route.startsWith("mineShortcut") || route=="mineNativeShortcutFiltered"->setOf("hide_mine_shortcuts")
         route=="video-menu-cleaner" || route=="video-menu-model"->VideoMenuPolicy.keys+VideoMenuPolicy.MASTER
         route.startsWith("video-menu-settings")->setOf("video_longpress_settings")
         route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
@@ -53,6 +74,18 @@ internal object FeatureTraceCatalog {
         route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")
         route.startsWith("right-control-manager") || route=="player-control-scan"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
         else->if(route in ModuleSettingsStore.BOOLEANS || route in ModuleSettingsStore.INTS || route in ModuleSettingsStore.FLOATS)setOf(route) else emptySet()
+    }
+    val appliedCounters=setOf("maxQualityVerified","videoDoubleTapConsumed","shoppingTabHide",
+        "shoppingActivityBlocked","shoppingActivityIntentBlocked","progressHide","oledBrightBlock",
+        "systemMediaNotificationPosted","systemMediaArtworkApplied","systemMediaEpisodeConfirmed",
+        "audioExternalResumeConfirmed","seriesMiniHostAttached","seriesMiniNativeTransfer")
+    val failedCounters=setOf("systemMediaTimelineReadFailed","systemMediaSeekFailed","systemMediaNotificationFailed",
+        "systemMediaEpisodeDispatchFailed","systemMediaEpisodeUnconfirmed","systemMediaControlUnavailable",
+        "systemMediaEpisodeNavigatorUnavailable","systemMediaContextMissing")
+    fun counterStage(id:String)=when {
+        id in appliedCounters->FeatureTrace.Stage.APPLIED
+        id in failedCounters->FeatureTrace.Stage.BLOCKED
+        else->FeatureTrace.Stage.OBSERVED
     }
     fun anchors(contract:String):List<String> = when(contract) {
         "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","native view type / ancestor / semantic role")

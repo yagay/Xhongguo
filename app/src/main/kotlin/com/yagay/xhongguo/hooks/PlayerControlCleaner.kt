@@ -444,7 +444,14 @@ internal object PlayerControlCleaner {
         targets.keys.filter(legacyOwns).toList().forEach { targets.remove(it) }
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
         PlaybackTextCleanup.retain(textTargets.keys)
-        for((view,ranges) in textTargets)PlaybackTextCleanup.apply(view,ranges)
+        for((view,ranges) in textTargets) {
+            val before=PlaybackTextCleanup.original(view).toString()
+            PlaybackTextCleanup.apply(view,ranges)
+            if(view.text.toString()!=before) {
+                val roles=if(AlbumControlText.hasCombined(before))setOf(Item.ALBUM_NAME,Item.ALBUM_COUNT) else setOf(Item.DESCRIPTION,Item.EPISODE)
+                for(item in roles.intersect(chosen))FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.APPLIED,view.javaClass.name+" compound text")
+            }
+        }
         val stale = saved.keys.filter { it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue

@@ -94,7 +94,15 @@ internal object FeatureTrace {
         appendLine("全功能诊断 v1 — 注册、触发、执行分离；未观测不等于失败")
         val prefs=ModuleSettingsStore.prefs(ctx);val values=prefs.all
         val parsed=snapshots.mapNotNull { (name,json)->runCatching { name to JSONObject(json) }.getOrNull() }
-        val latest=parsed.groupBy { it.second.optString("package") }.values.mapNotNull { g->g.maxByOrNull { it.second.optLong("generated") } }
+        val latest=parsed.filter { (_,doc)->
+            runCatching {
+                val pkg=doc.optString("package")
+                val pi=ctx.packageManager.getPackageInfo(pkg,0)
+                val expected=pkg+":"+pi.versionName+":"+pi.longVersionCode+":"+pi.lastUpdateTime+":"+BuildConfig.BUILD_REVISION
+                doc.optString("identity")==expected
+            }.getOrDefault(false)
+        }.groupBy { it.second.optString("package") }.values.mapNotNull { g->g.maxByOrNull { it.second.optLong("generated") } }
+        if(parsed.size!=latest.size)appendLine("其余进程或历史版本快照保留于 ZIP，不合并为当前功能效果。")
         for((name,doc) in latest)appendLine("会话 "+name+" "+doc.optString("identity")+" DEX="+doc.optString("dexInventoryFingerprint")+" dropped="+doc.optLong("dropped"))
         if(latest.isEmpty())appendLine("没有可读的结构化目标进程快照；检查作用域、Root 和复现步骤。")
         for(f in FeatureTraceCatalog.features()) {
@@ -109,7 +117,7 @@ internal object FeatureTrace {
                     if(e.optString("feature")==f.id || e.optString("feature").isBlank() && f.id in FeatureTraceCatalog.routeFeatures(e.optString("route")))matched.add(e)
                 }
                 val stages=matched.groupBy { it.optString("stage") }.mapValues { it.value.sumOf { e->e.optLong("count") } }
-                appendLine("  "+doc.optString("package")+" "+if(stages.isEmpty())"尚无专属证据" else stages.toString())
+                appendLine("  "+doc.optString("package")+" "+(if(stages.isEmpty())"尚无专属证据" else stages.toString()))
                 val targetSettings=doc.optJSONObject("settings")
                 if(targetSettings!=null)appendLine("    target="+f.defaults.keys.joinToString { k->k+"="+targetSettings.opt(k) })
                 matched.takeLast(5).forEach { e->appendLine("    "+e.optString("route")+" "+e.optString("stage")+" "+e.optString("detail")) }

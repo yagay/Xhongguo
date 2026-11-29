@@ -88,6 +88,7 @@ object LogUtil {
     @Synchronized
     fun incr(key: String) {
         counters[key] = (counters[key] ?: 0) + 1
+        if(FeatureTraceCatalog.routeFeatures(key).isNotEmpty())FeatureTrace.route(key,FeatureTraceCatalog.counterStage(key),"legacy runtime counter")
     }
 
     @Synchronized

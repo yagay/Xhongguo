@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.MineMenuPolicy
@@ -71,7 +73,11 @@ internal object NativeMineMenu {
         }
         val kind = if (drawerMode) "右侧菜单" else "快捷入口"
         LogUtil.info("我的页面精简: 原生" + kind + "列表 size=$original removed=${removed.size}")
-        removed.forEach { LogUtil.info("我的页面精简: $kind 已隐藏 $it source=native-list") }
+        removed.forEach { label->
+            val keys=if(drawerMode)MineMenuPolicy.drawer else MineMenuPolicy.shortcuts
+            keys.filterValues { it==label }.keys.forEach { FeatureTrace.feature(it,Stage.APPLIED,"native list filtered",if(drawerMode)"mine-native-drawer" else "mine-native-shortcuts") }
+            LogUtil.info("我的页面精简: $kind 已隐藏 $label source=native-list")
+        }
         if (removed.isNotEmpty()) LogUtil.incr(if (drawerMode) "mineNativeDrawerFiltered" else "mineNativeShortcutFiltered")
     }
     private fun field(type: Class<*>, name: String, valueType: Class<*>): java.lang.reflect.Field =

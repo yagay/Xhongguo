@@ -76,7 +76,7 @@ object ModuleDiagnostics {
         }
     }
 
-    private fun asRoot(ctx: Context, shell: String, timeout: Long = 7): String? {
+    private fun asRoot(ctx: Context, shell: String, timeout: Long = 7, cap:Int=300000): String? {
         val output = File.createTempFile("xh-log-", ".txt", ctx.cacheDir)
         return try {
             val p = ProcessBuilder("su", "-c", shell)
@@ -84,7 +84,7 @@ object ModuleDiagnostics {
             if (!p.waitFor(timeout, TimeUnit.SECONDS)) {
                 p.destroyForcibly()
                 null
-            } else if (p.exitValue() == 0) fileTail(output, 300000) else null
+            } else if (p.exitValue() == 0) fileTail(output, cap) else null
         } catch (_: Throwable) {
             null
         } finally { output.delete() }
@@ -128,7 +128,7 @@ object ModuleDiagnostics {
             val featureNames=asRoot(ctx,"ls -1t '"+dir+"'").orEmpty().lines().map { it.trim() }
                 .filter { it.matches(Regex("[A-Za-z0-9._-]+\\.xhfeatures")) && it.take(8) in recentDates }.take(3)
             for(name in featureNames) {
-                val raw=asRoot(ctx,"tail -c 300000 '"+dir+"/"+name+"'")
+                val raw=asRoot(ctx,"cat '"+dir+"/"+name+"'",cap=1_500_000)
                 if(!raw.isNullOrBlank())files["features/"+pkg+"/"+name+".json"]=raw
             }
             val pids = asRoot(ctx, "pidof '" + pkg + "'").orEmpty().trim()

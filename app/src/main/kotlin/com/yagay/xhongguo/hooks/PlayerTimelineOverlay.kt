@@ -96,6 +96,7 @@ internal object PlayerTimelineOverlay {
         val old=binding
         binding=null
         old?.dispose()
+        if(old!=null)FeatureTrace.feature("timeline_enabled",Stage.RESTORED,"native progress restored","timeline-render")
         lastScan=0L
     }
     private fun resource(v:View):String=if(v.id==View.NO_ID) "" else
