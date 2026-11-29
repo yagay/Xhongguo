@@ -13,7 +13,12 @@ internal object PlaybackTransport {
     fun authoritative()=confirmedAuthority
     fun current():Any? {
         val confirmed=NativePlaybackSession.engine()
-        if(confirmed!=null)return confirmed
+        if(confirmed!=null) {
+            // During native manager handoff do not send a command to a retired decoder.
+            if(NativePlaybackSession.ownership()==NativePlaybackSession.Ownership.AUDIO_MANAGER &&
+                NativeSeriesMiniBridge.managerEngine()!==confirmed)return null
+            return confirmed
+        }
         if(confirmedAuthority)return null
         // Legacy playback callbacks are not a second authority for modern APKs.
         return NativeSeriesMiniBridge.managerEngine()

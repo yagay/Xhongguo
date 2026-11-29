@@ -64,7 +64,7 @@ object Hooks {
     @Volatile private var gGestureNavigationCache: Boolean? = null
 
 
-    @Volatile private var runtimeSettings=RuntimeFeatureSettings.read(emptyMap())
+    @Volatile private var runtimeSettings=RuntimeFeatureSettings.read(emptyMap<String,Any>())
     private val gMasterOn get()=runtimeSettings.master
     private val gStatusOn get()=runtimeSettings.status
     private val gControlOn get()=runtimeSettings.controls
