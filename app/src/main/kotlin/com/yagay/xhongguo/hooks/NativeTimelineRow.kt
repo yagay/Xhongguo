@@ -14,7 +14,7 @@ import com.yagay.xhongguo.TimelinePreferences
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
-/** A single 24dp row, shared by feed and series. No native-view scaling,
+/** A single height-adaptive row, shared by feed and series. No native-view scaling,
  * second player, or alternate floating label. Only the middle track seeks. */
 internal class NativeTimelineRow(context:Context,private val appearance:TimelinePreferences.Appearance,
     private val onSeek:(Float)->Boolean):View(context) {
@@ -51,35 +51,42 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
         contentDescription="播放进度 "+PlaybackTimelineProvider.format(s.position)+" / "+PlaybackTimelineProvider.format(s.duration)
         invalidate()
     }
-    override fun onDraw(canvas:Canvas) {
-        super.onDraw(canvas)
-        val s=sample ?: return
+    private fun measureTrack(w:Int,h:Int,duration:Long):TimelineBandGeometry.InlineLayout? {
+        if(w<=0 || h<=0 || duration<=0L)return null
         paint.typeface=when(appearance.weight) {
             0 -> Typeface.create("sans-serif-light",Typeface.NORMAL)
             2 -> Typeface.create("sans-serif",Typeface.BOLD)
             else -> Typeface.create("sans-serif",Typeface.NORMAL)
         }
         paint.textSize=appearance.font*scaled
-        val h=paint.descent()-paint.ascent()
-        if(h>height-4*density)paint.textSize*=((height-4*density).coerceAtLeast(1f)/h)
+        val fontHeight=paint.descent()-paint.ascent()
+        val usable=(h-2*density).coerceAtLeast(1f)
+        if(fontHeight>usable)paint.textSize*=usable/fontHeight
+        val minSize=6*scaled
+        if(paint.textSize<minSize)return null
+        val margin=appearance.margin*density
+        val gap=maxOf(appearance.gap.toFloat(),appearance.thumb/2f,appearance.thickness/2f)
+        val pattern=PlaybackTimelineProvider.format(duration).map { if(it.isDigit())'8' else it }.joinToString("")
+        fun layout()=TimelineBandGeometry.inlineLayout(margin.toInt(),(w-margin).toInt(),
+            paint.measureText(pattern),density,gap)
+        var result=layout()
+        while(result==null && paint.textSize>minSize) {
+            paint.textSize=(paint.textSize-scaled).coerceAtLeast(minSize)
+            result=layout()
+        }
+        return result
+    }
+    fun fits(w:Int,h:Int,duration:Long)=measureTrack(w,h,duration)!=null
+    override fun onDraw(canvas:Canvas) {
+        super.onDraw(canvas)
+        val s=sample ?: return
         val total=PlaybackTimelineProvider.format(s.duration)
         val f=drag ?: awaiting ?: (s.position.toDouble()/s.duration).toFloat().coerceIn(0f,1f)
         val current=PlaybackTimelineProvider.format(PlaybackTimelineProvider.target(s.duration,f))
+        val layout=measureTrack(width,height,s.duration)
+            ?: run { trackLeft=0f;trackRight=0f;touchPadding=0f;return }
         val margin=appearance.margin*density
-        // Reserve the maximum digit width to prevent the track shifting as time changes.
-        fun labelWidth():Float {
-            val pattern=if(s.duration>=3600000L) "88:88:88" else "88:88"
-            return maxOf(paint.measureText(pattern),paint.measureText(current),paint.measureText(total))
-        }
-        var reserve=labelWidth()
         val effectiveGap=maxOf(appearance.gap.toFloat(),appearance.thumb/2f,appearance.thickness/2f)
-        var layout=TimelineBandGeometry.inlineLayout(margin.toInt(),(width-margin).toInt(),reserve,density,effectiveGap)
-        while(layout==null && paint.textSize>6*scaled) {
-            paint.textSize=(paint.textSize-scaled).coerceAtLeast(6*scaled)
-            reserve=labelWidth()
-            layout=TimelineBandGeometry.inlineLayout(margin.toInt(),(width-margin).toInt(),reserve,density,effectiveGap)
-        }
-        if(layout==null) { trackLeft=0f;trackRight=0f;touchPadding=0f;return }
         trackLeft=layout.lineLeft.toFloat();trackRight=layout.lineRight.toFloat()
         touchPadding=minOf(appearance.touch*density, (effectiveGap*density-2*density).coerceAtLeast(0f))
         val cy=height/2f
@@ -100,7 +107,7 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
         paint.textAlign=Paint.Align.RIGHT
         canvas.drawText(total,width-margin,baseline,paint)
         paint.clearShadowLayer()
-        paint.strokeWidth=appearance.thickness*density
+        paint.strokeWidth=minOf(appearance.thickness*density,height.toFloat())
         paint.color=0x66ffffff
         canvas.drawLine(trackLeft,cy,trackRight,cy,paint)
         val x=trackLeft+(trackRight-trackLeft)*f

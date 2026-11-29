@@ -18,7 +18,7 @@ internal object TimelinePreferences {
         Spec("timeline_background","文字背景","时间文字背后的黑色底；0% 为透明",0..80,0,"%"),
         Spec("timeline_thickness","进度条粗细","已播放和未播放轨道的线宽",1..5,2,"dp"),
         Spec("timeline_thumb","滑块大小","圆形滑块直径",3..14,6,"dp"),
-        Spec("timeline_height","整行高度","独立进度行；空间不足时保留官方布局",18..36,24,"dp"),
+        Spec("timeline_height","最大行高（自动适配）","仅限制原生进度区内的高度；不会移动其他控件",18..36,24,"dp"),
         Spec("timeline_margin","左右边距","进度行两侧留白",4..24,14,"dp"),
         Spec("timeline_gap","文字与进度条间距","文字和轨道之间最小距离",2..16,8,"dp"),
         Spec("timeline_touch","拖动触摸范围","横向扩展，限制在进度行内且不覆盖时间",0..12,4,"dp"),

@@ -10,7 +10,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.ImageView
 import java.lang.ref.WeakReference
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.PlayerControlPolicy
@@ -129,78 +130,96 @@ internal object PlayerTimelineOverlay {
         action(v)
         if(v is ViewGroup) for(i in 0 until v.childCount)descendants(v.getChildAt(i),depth+1,action)
     }
-    private data class Host(val frame:View,val viewport:View,val native:View,
-        val title:View?,val info:View?,val controls:View?,val toolbar:View?)
-    private data class Move(val view:View,val delta:Float)
-    private data class Plan(val host:Host,val row:Rect,val moves:List<Move>)
+    private data class Host(val frame:View,val viewport:View,val band:View,val native:View)
+    private data class Plan(val host:Host,val row:Rect)
+    /** Only read geometry. A title container can include empty bottom padding:
+     * test its visible content rather than treating its entire background as text. */
+    private fun contentBounds(v:View,root:View):Rect? {
+        val r=rect(v,root) ?: return null
+        if(v is TextView) {
+            if(v.text.isNullOrBlank())return null
+            val layout=v.layout ?: return r
+            val height=layout.height.coerceAtMost((v.height-v.totalPaddingTop-v.totalPaddingBottom).coerceAtLeast(0))
+            if(height<=0)return null
+            val loc=IntArray(2);val origin=IntArray(2)
+            v.getLocationOnScreen(loc);root.getLocationOnScreen(origin)
+            val top=loc[1]-origin[1]+v.totalPaddingTop
+            val text=Rect(r.left,top,r.right,top+height)
+            return text.takeIf { it.intersect(r) }
+        }
+        return r
+    }
+    private fun safeRow(root:FrameLayout,host:Host,page:NativeBusinessResolver.Page,
+                        ignoreNativeAlpha:Boolean=false):Rect? {
+        val d=root.resources.displayMetrics.density
+        val vp=rect(host.viewport,root) ?: return null
+        val ignore=if(ignoreNativeAlpha)host.native else null
+        val nr=rect(host.native,root,ignore) ?: return null
+        val br=rect(host.band,root,ignore) ?: return null
+        if(nr.height()>d*60 || nr.width()<vp.width()*.65f ||
+            vp.width()<root.width*.65f || vp.height()<root.height*.5f)return null
+        val nativeBand=TimelineBandGeometry.inlineBand(vp.left,vp.right,vp.bottom,
+            br.left,br.top,br.right,br.bottom,d) ?: return null
+        // Use the full native host width. The row itself applies configured horizontal margins.
+        val left=maxOf(vp.left,br.left)
+        val right=minOf(vp.right,br.right)
+        var top=maxOf(nativeBand.top,nr.top)
+        var bottom=minOf(nativeBand.bottom,nr.bottom)
+        val nodes=ArrayList<View>()
+        descendants(host.frame) { nodes.add(it) }
+        fun overlaps(r:Rect)=r.left<right && r.right>left
+        // Whole info, right controls and episode toolbar are exclusion zones.
+        for(v in nodes) {
+            if(within(v,host.native) || within(host.native,v))continue
+            val id=resource(v)
+            if(id in setOf("acl","hg2","hh")) {
+                val r=rect(v,root) ?: continue
+                if(!overlaps(r))continue
+                if(id=="hh" && page==NativeBusinessResolver.Page.SERIES)bottom=minOf(bottom,r.top)
+                else if(r.top<bottom && r.bottom>top)top=maxOf(top,r.bottom)
+            }
+        }
+        // The feed episode entry extends to the video edge; only its actual
+        // text and icons are obstacles, not the surrounding empty background.
+        if(page==NativeBusinessResolver.Page.FEED) {
+            for(title in nodes.filter { resource(it)=="bottom_relate_series_container" }) {
+                descendants(title) { v->
+                    if(!within(v,host.native) && !within(host.native,v) &&
+                        (v is TextView || v is ImageView ||
+                            (v !is ViewGroup && !v.contentDescription.isNullOrBlank()))) {
+                        val r=contentBounds(v,root)
+                        if(r!=null && overlaps(r) && r.top<bottom && r.bottom>top)
+                            top=maxOf(top,r.bottom)
+                    }
+                }
+            }
+        }
+        val safe=TimelineBandGeometry.fitNativeRow(left,top,right,bottom,
+            config.appearance.height,d) ?: return null
+        return Rect(safe.left,safe.top,safe.right,safe.bottom)
+    }
     private fun resolve(root:FrameLayout,page:NativeBusinessResolver.Page):Plan? {
         val frames=ArrayList<View>()
         descendants(root) { if(isDragFrame(it) && rect(it,root)!=null)frames.add(it) }
         val plans=ArrayList<Plan>()
-        val d=root.resources.displayMetrics.density
         for(frame in frames) {
             val nodes=ArrayList<View>()
             descendants(frame) { nodes.add(it) }
             fun unique(id:String,predicate:(View)->Boolean={true})=
                 nodes.filter { resource(it)==id && predicate(it) }.singleOrNull()
             val viewport=unique("i5d") { it.javaClass.simpleName=="RoundFrameLayout" } ?: continue
-            val vp=rect(viewport,root) ?: continue
-            if(vp.width()<root.width*.65f || vp.height()<root.height*.5f)continue
             val band=unique("hvk") { it is FrameLayout && (it.parent as? View)?.let { p->resource(p)=="i3i" }==true } ?: continue
             val native=band.parent as? View ?: continue
-            val nr=rect(native,root) ?: continue
-            val br=rect(band,root) ?: continue
-            if(nr.height()>d*60 || nr.width()<vp.width()*.65f ||
-                TimelineBandGeometry.inlineBand(vp.left,vp.right,vp.bottom,br.left,br.top,br.right,br.bottom,d)==null)continue
-            val title=unique("bottom_relate_series_container")
-            val info=unique("acl")
-            val controls=unique("hg2")
-            val toolbar=unique("hh")
-            val rowHeight=(config.appearance.height*d).toInt().coerceAtLeast(1)
-            val bottom=vp.bottom
-            val row=Rect(vp.left,bottom-rowHeight,vp.right,bottom)
-            if(row.top<=vp.top || (page==NativeBusinessResolver.Page.SERIES &&
-                toolbar?.let { rect(it,root)?.top?.let { y->y<row.bottom } }==true))continue
-            val host=Host(frame,viewport,native,title,info,controls,toolbar)
-            val moves=ArrayList<Move>()
-            fun move(v:View?,delta:Float):Boolean {
-                if(v==null || delta>=-.5f)return true
-                if(within(native,v) || within(viewport,v) || within(frame,v))return false
-                val r=rect(v,root) ?: return false
-                if(r.top+delta<vp.top || -delta>48*d)return false
-                if(moves.any { within(v,it.view) || within(it.view,v) })return false
-                moves.add(Move(v,delta)); return true
-            }
-            if(page==NativeBusinessResolver.Page.FEED && title!=null) {
-                // The native title shares the old bottom band. Move the
-                // title by just the extra reserved height, not its full height.
-                val shift=(row.top-br.top).coerceAtMost(0).toFloat()
-                if(!move(title,shift))continue
-                val tr=rect(title,root)
-                val ir=info?.let { rect(it,root) }
-                if(tr!=null && ir!=null && ir.bottom>tr.top+shift-2*d &&
-                    Rect.intersects(Rect(tr.left,tr.top,tr.right,tr.bottom),Rect(ir.left,tr.top,ir.right,tr.bottom))) {
-                    if(!move(info,(tr.top+shift-2*d-ir.bottom).coerceAtMost(0f)))continue
-                }
-            } else {
-                val ir=info?.let { rect(it,root) }
-                if(ir!=null && !move(info,(row.top-2*d-ir.bottom).coerceAtMost(0f)))continue
-            }
-            val cr=controls?.let { rect(it,root) }
-            if(cr!=null && !move(controls,(row.top-2*d-cr.bottom).coerceAtMost(0f)))continue
-            plans.add(Plan(host,row,moves))
+            val host=Host(frame,viewport,band,native)
+            val row=safeRow(root,host,page) ?: continue
+            plans.add(Plan(host,row))
         }
-        // Do not use an unverified position or another visible pager item.
         return plans.singleOrNull()
     }
-    private class Shift(val view:View,val original:Float,val applied:Float) {
-        fun restore() { if(view.translationY==applied)view.translationY=original }
-    }
     private class Binding(val root:FrameLayout,val plan:Plan,val row:NativeTimelineRow,
-        val engine:Any,val generation:Long,val videoId:String?,val shifts:List<Shift>,val oldAlpha:Float) {
+        val engine:Any,val generation:Long,val videoId:String?,val oldAlpha:Float) {
         fun dispose() {
             runCatching { (row.parent as? ViewGroup)?.removeView(row) }
-            shifts.asReversed().forEach { runCatching { it.restore() } }
             runCatching { if(plan.host.native.alpha==0f)plan.host.native.alpha=oldAlpha }
         }
         fun same(engine:Any,s:PlaybackTimelineProvider.Sample)=this.engine===engine &&
@@ -216,21 +235,22 @@ internal object PlayerTimelineOverlay {
     private fun mount(a:Activity,root:FrameLayout,p:Plan,engine:Any,s:PlaybackTimelineProvider.Sample) {
         if(!NativeTimelineRow.canSeek(engine)) { report("原生 seekTo 不可用，保留官方进度条");return }
         val original=p.host.native.alpha
-        val shifts=p.moves.map { Shift(it.view,it.view.translationY,it.view.translationY+it.delta) }
         val row=NativeTimelineRow(a,config.appearance) { f->seek(engine,s,f) }
+        if(!row.fits(p.row.width(),p.row.height(),s.duration)) {
+            report("原生进度区域不足以容纳时间 row=${p.row}");return
+        }
         row.update(s)
-        val created=Binding(root,p,row,engine,s.generation,s.videoId,shifts,original)
+        val created=Binding(root,p,row,engine,s.generation,s.videoId,original)
         try {
             root.addView(row,FrameLayout.LayoutParams(p.row.width(),p.row.height(),
                 android.view.Gravity.TOP or android.view.Gravity.LEFT).apply {
                 leftMargin=p.row.left;topMargin=p.row.top
             })
             binding=created
-            shifts.forEach { it.view.translationY=it.applied }
             p.host.native.alpha=0f
             row.bringToFront()
             LogUtil.incr("timelineInlineAttached")
-            report("统一时间行已挂载 page=${NativeBusinessResolver.page(a,engine)} row=${p.row} native=${p.host.native.javaClass.name} shifts=${shifts.map { resource(it.view) }}")
+            report("统一时间行已挂载 page=${NativeBusinessResolver.page(a,engine)} row=${p.row} native=${p.host.native.javaClass.name} nativeHeightDp=${p.row.height()/root.resources.displayMetrics.density} movedViews=0")
         } catch(t:Throwable) { binding=null;created.dispose();throw t }
     }
     private fun refresh() {
@@ -250,11 +270,10 @@ internal object PlayerTimelineOverlay {
         if(hidden && !(config.restoreOnPause && !s.playing)) { detach();return }
         val old=binding
         if(old!=null) {
-            val vp=rect(old.plan.host.viewport,root)
-            val nr=rect(old.plan.host.native,root,old.plan.host.native)
-            if(old.root===root && old.same(engine,s) && old.row.isAttachedToWindow && vp!=null && nr!=null &&
-                vp.bottom==old.plan.row.bottom && vp.left==old.plan.row.left && vp.right==old.plan.row.right &&
-                old.plan.host.native.alpha==0f && old.shifts.all { it.view.translationY==it.applied }) {
+            val currentRow=if(old.root===root) safeRow(root,old.plan.host,page,true) else null
+            if(old.root===root && old.same(engine,s) && old.row.isAttachedToWindow &&
+                currentRow==old.plan.row && old.plan.host.native.alpha==0f &&
+                old.row.fits(old.plan.row.width(),old.plan.row.height(),s.duration)) {
                 old.row.update(s)
                 return
             }
