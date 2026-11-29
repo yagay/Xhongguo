@@ -147,31 +147,41 @@ internal object MediaMetadataRepository {
                 val bind=wrapper.getDeclaredMethod("J",model).apply {
                     require(returnType==Void.TYPE && !Modifier.isStatic(modifiers));isAccessible=true
                 }
-                audit.attempt("media-native-model-change",bind.toGenericString()) {
-                    module.hook(bind).setId("xh_media_native_model_change")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val w=chain.thisObject
-                            val before=runCatching { if(w!=null)ef.get(w) else null }.getOrNull()
-                            val old=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
-                            val result=chain.proceed()
-                            val next=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
-                            if(before!=null && old!=next) {
-                                val work=Runnable {
-                                    val record=bindings.firstOrNull { it.engine.get()===before }
-                                    if(record==null || record.businessId!=next) {
-                                        forget(before)
-                                        if(old!=null && NativePlaybackSession.engine()===before)awaitingRender=WeakReference(before)
-                                    }
-                                }
-                                if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
-                            }
-                            result
-                        })
-                }
+                installModelChange(module,audit,ef,mf,bind)
             }
             LogUtil.info("媒体会话: 原生首帧合同 wrapper="+wrapper.name+" bound=$installed")
         }catch(e:Throwable){LogUtil.error("媒体会话: 首帧合同验证失败",e)}
+    }
+    fun installDiscoveredModelChange(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        if(audit.count("media-native-render-model")==0)return
+        val binding=NativeModelBinding.current(loader) ?: return
+        installModelChange(module,audit,binding.engine,binding.model,binding.method)
+    }
+    private fun installModelChange(module:MainHook,audit:HookBindingAudit,ef:java.lang.reflect.Field,
+                                   mf:java.lang.reflect.Field,bind:java.lang.reflect.Method) {
+        if(audit.hasEquivalent(bind.toGenericString(),setOf("media-native-model-change")))return
+        audit.attempt("media-native-model-change",bind.toGenericString()) {
+            module.hook(bind).setId("xh_media_native_model_change")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    val w=chain.thisObject
+                    val before=runCatching { if(w!=null)ef.get(w) else null }.getOrNull()
+                    val old=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+                    val result=chain.proceed()
+                    val next=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+                    if(before!=null && old!=next) {
+                        val work=Runnable {
+                            val record=bindings.firstOrNull { it.engine.get()===before }
+                            if(record==null || record.businessId!=next) {
+                                forget(before)
+                                if(old!=null && NativePlaybackSession.engine()===before)awaitingRender=WeakReference(before)
+                            }
+                        }
+                        if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                    }
+                    result
+                })
+        }
     }
     private fun nativeInfo(engine:Any):Pair<String,FullSeriesMediaInfo.Info>? {
         val b=bindings.firstOrNull { it.engine.get()===engine } ?: return null

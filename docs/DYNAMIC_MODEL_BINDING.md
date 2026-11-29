@@ -1,0 +1,3 @@
+# Dynamic native media model observation
+
+Both audited wrappers retain the bindVideoData log marker, a single SaasVideoData field and the direct argument-to-field write (74232 L/q, 74767 J/s). The shared DEX worker resolves this transaction on the structurally discovered wrapper, validates the exact loaded field and method, and installs a read-only stale-metadata invalidation observer only when the native render-model route is already installed. The known modern immediate hook remains and audit prevents double registration. Added synthetic renamed-menu DEX parser regression fixtures (constructor field permutation, duplicate write, branching rejection). Actual media transition timing and UI behavior require device verification.

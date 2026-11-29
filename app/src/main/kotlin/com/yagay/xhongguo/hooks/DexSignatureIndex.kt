@@ -516,6 +516,51 @@ internal object DexSignatureIndex {
         /** Resolve serialized field roles from stable descriptor names and
          * exact per-element encode arguments. The obfuscated serializer and
          * model owner names are outputs. Unsupported bytecode is rejected. */
+        fun nativeModelBindings(ownerName:String):List<NativeModelBinding.Match> {
+            val owner=findType("L"+ownerName.replace('.','/')+";") ?: return emptyList()
+            val marker=findString("bindVideoData: ") ?: return emptyList()
+            val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
+            val data=u32(off+24);if(data==0)return emptyList()
+            val members=classMembers(data)
+            val model="L"+NativeHookContract.VIDEO.replace('.','/')+";"
+            val field=members.instanceFields.singleOrNull { descriptor(u16(fieldOff+8*it+2))==model }
+                ?: return emptyList()
+            val output=ArrayList<NativeModelBinding.Match>()
+            for(d in members.declarations) {
+                val c=call(d.index)
+                if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0 ||
+                    c.result!="V" || c.args!=listOf(model))continue
+                val code=d.code;range(code,1,16)
+                val registers=u16(code);val incoming=u16(code+2);val size=u32(code+12)
+                if(incoming!=2 || registers !in 2..16 || size !in 1..2048)continue
+                val self=registers-incoming
+                range(code+16,size,2);val end=code+16+size*2
+                var at=code+16
+                var exactWrites=0;var otherWrite=false;var hasMarker=false;var hasLog=false
+                var valid=true
+                while(at<end) {
+                    val word=u16(at);val op=word and 255
+                    val width=instructionWidth(word,at,size,end)
+                    if(width==null) { valid=false;break }
+                    if(op==0x5b && u16(at+2)==field) {
+                        val src=(word ushr 8) and 15;val dst=(word ushr 12) and 15
+                        if(src==self+1 && dst==self)exactWrites++ else otherWrite=true
+                    }
+                    if(op==0x1a || op==0x1b) {
+                        val id=if(op==0x1a)u16(at+2) else u32(at+2)
+                        if(id==marker)hasMarker=true
+                    }
+                    if(op in 0x6e..0x72 || op in 0x74..0x78) {
+                        val target=call(u16(at+2))
+                        if(target.owner=="Lcom/dragon/read/base/util/LogHelper;")hasLog=true
+                    }
+                    at+=width*2
+                }
+                if(valid && hasMarker && hasLog && exactWrites==1 && !otherWrite)
+                    output.add(NativeModelBinding.Match(ownerName,c.name,ascii(u32(fieldOff+8*field+4))))
+            }
+            return output
+        }
         fun sidebarModels():List<SidebarModelContract.Match> {
             val expected=listOf(SidebarModelContract.SERIAL_NAME)+SidebarModelContract.elements
             val markerIds=expected.map { findString(it) ?: return emptyList() }
@@ -583,7 +628,9 @@ internal object DexSignatureIndex {
                         0x72->{
                             val c=call(u16(at+2))
                             if(c.owner=="Lkotlinx/serialization/encoding/CompositeEncoder;" &&
-                                c.name=="encodeNullableSerializableElement") {
+                                c.name=="encodeNullableSerializableElement" && c.result=="V" &&
+                                c.args==listOf("Lkotlinx/serialization/descriptors/SerialDescriptor;","I",
+                                    "Lkotlinx/serialization/SerializationStrategy;","Ljava/lang/Object;")) {
                                 val registers=u16(at+4)
                                 val indexRegister=(registers ushr 8) and 15
                                 val valueRegister=(word ushr 8) and 15
@@ -727,8 +774,10 @@ internal object DexSignatureIndex {
     data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
         val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
         val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList(),
-        val sidebarModels:List<SidebarModelContract.Match> = emptyList())
-    fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles):Inventory {
+        val sidebarModels:List<SidebarModelContract.Match> = emptyList(),
+        val modelBindings:List<NativeModelBinding.Match> = emptyList())
+    fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
+                  hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
         val failed=linkedSetOf<String>()
         fun <T> query(id:String,block:()->List<T>):List<T> {
@@ -741,7 +790,8 @@ internal object DexSignatureIndex {
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
-            query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() })
+            query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() },
+            if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v11"
+    private const val CACHE_SCHEMA="native-contract-roles-v12"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -84,6 +84,7 @@ internal object DexContractDiscovery {
         FeatureTrace.fingerprint(id)
         val prefs=ctx.getSharedPreferences("xhongguo_dex_contract_cache",Context.MODE_PRIVATE)
         val menuOwner=MoreMenuContract.resolve(loader)?.model?.name
+        val hostOwner=NativeHostContractResolver.resolve(loader)?.wrapper?.name
         val same=prefs.getString("fingerprint",null)==id
         val completed=if(same)prefs.getStringSet("complete_roles",emptySet()).orEmpty() else emptySet()
         val invalid=linkedSetOf<String>()
@@ -117,10 +118,16 @@ internal object DexContractDiscovery {
         var sidebar=sidebarCached?.let(SidebarModelContract.Match::decode)
             ?.takeIf { SidebarModelContract.accept(loader,it) }
         if(sidebarCached!=null && sidebar==null)invalid.add("sidebar")
+        val bindingCached=encoded("model_binding","model-binding")
+        var binding=bindingCached?.let(NativeModelBinding.Match::decode)
+            ?.takeIf { NativeModelBinding.accept(loader,it) }
+        if("model-binding" in completed && (hostOwner==null ||
+            prefs.getString("binding_owner",null)!=hostOwner || (bindingCached!=null && binding==null)))
+            invalid.add("model-binding")
         val reused=DexRoleCache.reusable(completed,invalid)
-        val requested=DexRoleCache.requested(reused,menuOwner!=null)
+        val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live,
-            "DEX role cache hit; revalidated="+reused.size,menuOwner==null)
+            "DEX role cache hit; revalidated="+reused.size,menuOwner==null || hostOwner==null)
         val done=reused.toMutableSet()
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
         val owners=linkedSetOf<String>()
@@ -131,6 +138,7 @@ internal object DexContractDiscovery {
         val menuLayouts=linkedSetOf<List<String>>()
         val liveRoutes=linkedSetOf<LiveFeedRoutes.Match>()
         val sidebarModels=linkedSetOf<SidebarModelContract.Match>()
+        val modelBindings=linkedSetOf<NativeModelBinding.Match>()
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -146,7 +154,7 @@ internal object DexContractDiscovery {
                         while(n<bytes.size) { val read=stream.read(bytes,n,bytes.size-n);require(read>0);n+=read }
                         require(stream.read()==-1);bytes
                     }
-                    val inventory=runCatching { DexSignatureIndex.inventory(data,menuOwner,active) }.getOrNull()
+                    val inventory=runCatching { DexSignatureIndex.inventory(data,menuOwner,active,hostOwner) }.getOrNull()
                     if(inventory==null) { failed.addAll(active);continue }
                     failed.addAll(inventory.failed)
                     for(shape in inventory.gestures)if(NativeDoubleTapContract.matchesShape(shape,base))owners.add(shape.name)
@@ -155,6 +163,8 @@ internal object DexContractDiscovery {
                     if(inventory.menuFields.isNotEmpty())menuLayouts.add(inventory.menuFields)
                     liveRoutes.addAll(inventory.liveRoutes)
                     sidebarModels.addAll(inventory.sidebarModels)
+                    modelBindings.addAll(inventory.modelBindings)
+                    if(modelBindings.size>8) { failed.add("model-binding");modelBindings.clear() }
                     if(sidebarModels.size>8) { failed.add("sidebar");sidebarModels.clear() }
                     if(owners.size>24) { failed.add("gesture");owners.clear() }
                     if(popups.size>8) { failed.add("popup");popups.clear() }
@@ -204,6 +214,11 @@ internal object DexContractDiscovery {
             complete("sidebar",sidebarModels.size!=1 || sidebar!=null)
             FeatureTrace.route("mine-native-drawer",if(sidebar!=null)Stage.MATCHED else Stage.MISSING,"serializer field roles DEX")
         }
+        if("model-binding" in requested) {
+            binding=modelBindings.singleOrNull()?.takeIf { "model-binding" !in failed && NativeModelBinding.accept(loader,it) }
+            complete("model-binding",modelBindings.size!=1 || binding!=null)
+            FeatureTrace.route("media-native-model-change",if(binding!=null)Stage.MATCHED else Stage.MISSING,"bindVideoData DEX")
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
@@ -212,12 +227,13 @@ internal object DexContractDiscovery {
             .putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet())
             .putString("menu_owner",menuOwner).putString("menu_fields",menu?.joinToString("|"))
             .putStringSet("live_routes",live.map { it.encode() }.toSet())
-            .putString("sidebar_model",sidebar?.encode()).apply()
+            .putString("sidebar_model",sidebar?.encode())
+            .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode()).apply()
         val unresolved=requested-done
         if(unresolved.isNotEmpty())LogUtil.warn("动态合同待验证: "+unresolved.joinToString())
         return Result(verified,popup,quality,controller,prepared,live,
             "DEX fingerprint="+id.take(12)+" reused="+reused.size+" requested="+requested.size+
                 " complete="+done.size+" inspected="+entries.size+" ms="+(SystemClock.uptimeMillis()-scanStarted),
-            unresolved.isNotEmpty() || menuOwner==null)
+            unresolved.isNotEmpty() || menuOwner==null || hostOwner==null)
     }
 }
