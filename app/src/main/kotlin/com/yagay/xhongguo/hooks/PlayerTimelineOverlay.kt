@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.ImageView
+import android.widget.SeekBar
 import java.lang.ref.WeakReference
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.PlayerControlPolicy
@@ -47,7 +48,7 @@ internal object PlayerTimelineOverlay {
         if(reason!=lastReason || now-lastReasonAt>=10000L) {
             lastReason=reason; lastReasonAt=now
             LogUtil.info("播放时间: "+reason)
-            FeatureTrace.feature("timeline_enabled",if(reason.contains("已挂载"))Stage.APPLIED else if(reason.contains("配置"))Stage.CONFIG else Stage.BLOCKED,reason.take(320),"timeline-render")
+            FeatureTrace.feature("timeline_enabled",if(reason.contains("已挂载"))Stage.MATCHED else if(reason.contains("配置"))Stage.CONFIG else Stage.BLOCKED,reason.take(320),"timeline-render")
         }
     }
     fun configure(prefs:SharedPreferences) {
@@ -156,7 +157,7 @@ internal object PlayerTimelineOverlay {
     private fun safeRow(root:FrameLayout,host:Host,page:NativeBusinessResolver.Page,
                         ignoreNativeAlpha:Boolean=false):Rect? {
         val d=root.resources.displayMetrics.density
-        if(host.direct)return directRow(root,host,ignoreNativeAlpha)
+        if(host.direct)return directRow(root,host,ignoreNativeAlpha,binding?.takeIf { it.plan.host.native===host.native }?.plan?.row)
         val vp=rect(host.viewport,root) ?: return null
         val ignore=if(ignoreNativeAlpha)host.native else null
         val nr=rect(host.native,root,ignore) ?: return null
@@ -219,24 +220,42 @@ internal object PlayerTimelineOverlay {
      * the video renderer's viewport (notably horizontal videos and album pages).
      * Find the nearest collision-free inline band around its actual rectangle.
      * Do not resize/move the native view or its neighbors. */
-    private fun directRow(root:FrameLayout,host:Host,ignoreNativeAlpha:Boolean=false):Rect? {
+    private var directFailure=""
+    private fun directRow(root:FrameLayout,host:Host,ignoreNativeAlpha:Boolean=false,previous:Rect?=null):Rect? {
         val d=root.resources.displayMetrics.density
-        val r=rect(host.native,root,if(ignoreNativeAlpha)host.native else null) ?: return null
-        if(r.width()<root.width*.6f || r.top<root.height*.55f || r.height()>d*60)return null
+        val r=rect(host.native,root,if(ignoreNativeAlpha)host.native else null) ?: run { directFailure="native bounds unavailable";return null }
+        if(r.width()<root.width*.6f || r.top<root.height*.55f || r.height()>d*60) {
+            directFailure="native bounds outside playback band";return null
+        }
         val h=kotlin.math.ceil(TimelineBandGeometry.COMMON_SAFE_HEIGHT_DP*d).toInt()
-        val rowBottom=r.bottom
-        val row=Rect(r.left,rowBottom-h,r.right,rowBottom)
-        if(row.top<0 || row.bottom>root.height)return null
-        // Inspect actual text/icon content throughout the window, not the full
-        // bounding boxes of empty information containers.
-        var blocked=false
+        val native=host.native
+        // Android SeekBar's track is centered in the padded content area.
+        // Use the live native center instead of the bottom of its touch band.
+        val center=if(native is SeekBar) {
+            val loc=IntArray(2);val origin=IntArray(2)
+            native.getLocationOnScreen(loc);root.getLocationOnScreen(origin)
+            loc[1]-origin[1]+(native.height+native.paddingTop-native.paddingBottom)/2
+        } else r.centerY()
+        val obstacles=ArrayList<TimelineBandGeometry.Band>()
+        val evidence=ArrayList<String>()
         descendants(root) { v->
-            if(v===host.native || within(v,host.native) || within(host.native,v))return@descendants
+            if(v===native || within(v,native) || within(native,v))return@descendants
             if(v !is TextView && v !is ImageView && (v is ViewGroup || v.contentDescription.isNullOrBlank()))return@descendants
             val other=contentBounds(v,root) ?: return@descendants
-            if(Rect.intersects(row,other))blocked=true
+            if(!Rect.intersects(r,other))return@descendants
+            // A large noninteractive artwork/video/background ImageView is a
+            // visual underlay, not a foreground control. Small icons remain obstacles.
+            if(v is ImageView && !v.isClickable && !v.hasOnClickListeners() &&
+                v.contentDescription.isNullOrBlank() && other.width()>=root.width*.65f &&
+                other.height()>=root.height*.35f)return@descendants
+            if(v is ImageView && v.drawable==null && v.contentDescription.isNullOrBlank())return@descendants
+            obstacles.add(TimelineBandGeometry.Band(other.left,other.top,other.right,other.bottom))
+            if(evidence.size<8)evidence.add(v.javaClass.name+"#"+resource(v)+":"+other)
         }
-        return row.takeUnless { blocked }
+        fun band(x:Rect)=TimelineBandGeometry.Band(x.left,x.top,x.right,x.bottom)
+        val result=TimelineBandGeometry.directBand(band(r),h,center,obstacles,previous?.let(::band))
+        directFailure=if(result==null)"requiredPx=$h native=$r center=$center obstacles="+evidence.joinToString(";") else ""
+        return result?.let { Rect(it.left,it.top,it.right,it.bottom) }
     }
     private fun directPlan(root:FrameLayout):Plan? {
         val candidates=ArrayList<View>()
@@ -252,7 +271,7 @@ internal object PlayerTimelineOverlay {
         }
         val host=Host(root,root,seek,seek,true)
         val row=directRow(root,host) ?: run {
-            report("原生进度定位: 已识别 "+seek.javaClass.name+" bounds="+rect(seek,root)+"；安全行空间不足")
+            report("原生进度定位: 已识别 "+seek.javaClass.name+" bounds="+rect(seek,root)+"；安全行空间不足 "+directFailure)
             return null
         }
         return Plan(host,row)
@@ -290,7 +309,7 @@ internal object PlayerTimelineOverlay {
         }
         return plans.singleOrNull() ?: if(plans.isEmpty())directPlan(root) else null
     }
-    private class Binding(val root:FrameLayout,val plan:Plan,val row:NativeTimelineRow,
+    private class Binding(val root:FrameLayout,var plan:Plan,val row:NativeTimelineRow,
         val engine:Any,val generation:Long,val videoId:String?,val oldAlpha:Float) {
         fun dispose() {
             runCatching { (row.parent as? ViewGroup)?.removeView(row) }
@@ -314,6 +333,9 @@ internal object PlayerTimelineOverlay {
             report("原生进度区域不足以容纳统一尺寸 row=${p.row} "+row.visualSummary());return
         }
         row.update(s)
+        row.onFirstDraw={
+            FeatureTrace.feature("timeline_enabled",Stage.APPLIED,"canvas drawn page="+NativeBusinessResolver.page(a,engine)+" native="+p.host.native.javaClass.name,"timeline-render")
+        }
         val created=Binding(root,p,row,engine,s.generation,s.videoId,original)
         try {
             root.addView(row,FrameLayout.LayoutParams(p.row.width(),p.row.height(),
@@ -346,11 +368,30 @@ internal object PlayerTimelineOverlay {
         if(old!=null) {
             val currentRow=if(old.root===root) safeRow(root,old.plan.host,page,true) else null
             if(old.root===root && old.same(engine,s) && old.row.isAttachedToWindow &&
-                currentRow==old.plan.row && old.plan.host.native.alpha==0f &&
-                old.row.fits(old.plan.row.width(),old.plan.row.height(),s.duration)) {
+                currentRow!=null && old.row.fits(currentRow.width(),currentRow.height(),s.duration)) {
+                // Layout animations and SDK alpha writes are not session changes.
+                // Relayout the owned row in place rather than remove/recreate.
+                if(currentRow!=old.plan.row) {
+                    old.plan=Plan(old.plan.host,currentRow)
+                    old.row.layoutParams=FrameLayout.LayoutParams(currentRow.width(),currentRow.height(),
+                        android.view.Gravity.TOP or android.view.Gravity.LEFT).apply {
+                        leftMargin=currentRow.left;topMargin=currentRow.top
+                    }
+                    FeatureTrace.feature("timeline_enabled",Stage.OBSERVED,"native band repositioned "+currentRow,"timeline-render")
+                }
+                if(old.plan.host.native.alpha>0.05f)old.plan.host.native.alpha=0f
+                old.row.bringToFront()
                 old.row.update(s)
                 return
             }
+            val reason=when {
+                old.root!==root->"root changed"
+                !old.same(engine,s)->"playback identity changed"
+                !old.row.isAttachedToWindow->"row detached"
+                currentRow==null->"native band invalid "+directFailure
+                else->"row no longer fits"
+            }
+            FeatureTrace.feature("timeline_enabled",Stage.BLOCKED,reason,"timeline-render")
             detach()
         }
         val now=SystemClock.uptimeMillis()

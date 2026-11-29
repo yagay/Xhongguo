@@ -30,6 +30,23 @@ internal object TimelineBandGeometry {
         if(h<density*COMMON_SAFE_HEIGHT_DP)return null
         return Band(left,bottom-h,right,bottom)
     }
+    /** Select a full-height free interval within the verified SDK seek view.
+     * The touch band can be taller than the drawn track; its bottom is not
+     * necessarily the track. Keep the previous interval if still valid. */
+    fun directBand(native:Band,height:Int,preferredCenter:Int,blocked:List<Band>,previous:Band?=null):Band? {
+        if(height<=0 || native.bottom-native.top<height || native.right<=native.left)return null
+        val obstacles=blocked.filter { it.left<native.right && it.right>native.left &&
+            it.top<native.bottom && it.bottom>native.top }
+        fun free(top:Int)=top>=native.top && top+height<=native.bottom &&
+            obstacles.none { it.top<top+height && it.bottom>top }
+        if(previous!=null && previous.left==native.left && previous.right==native.right &&
+            previous.bottom-previous.top==height && free(previous.top))return previous
+        val centerTop=(preferredCenter-height/2).coerceIn(native.top,native.bottom-height)
+        val candidates=(listOf(centerTop,native.top,native.bottom-height)+
+            obstacles.flatMap { listOf(it.bottom,it.top-height) }).distinct()
+        val top=candidates.filter(::free).minByOrNull { kotlin.math.abs(it-centerTop) } ?: return null
+        return Band(native.left,top,native.right,top+height)
+    }
     fun inlineLayout(left:Int,right:Int,labelWidth:Float,density:Float,gapDp:Float=8f):InlineLayout? {
         if(!labelWidth.isFinite() || labelWidth<0 || !density.isFinite() || density<=0f || !gapDp.isFinite() || gapDp<0f) return null
         val reserve=kotlin.math.ceil(labelWidth+gapDp*density).toInt()

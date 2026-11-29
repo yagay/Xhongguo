@@ -49,6 +49,7 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
     }
     private val effectiveGap=maxOf(appearance.gap.toFloat(),visual.thumbPx/(2*density),visual.strokePx/(2*density))
     fun visualSummary()="fontPx=${visual.fontPx} fontSp=${visual.fontPx/scaled} strokePx=${visual.strokePx} thumbPx=${visual.thumbPx}"
+    var onFirstDraw:(()->Unit)?=null
     private var sample:PlaybackTimelineProvider.Sample?=null
     private var drag:Float?=null
     private var awaiting:Float?=null
@@ -129,6 +130,7 @@ internal class NativeTimelineRow(context:Context,private val appearance:Timeline
         paint.color=Color.WHITE
         if(x>trackLeft)canvas.drawLine(trackLeft,cy,x,cy,paint)
         canvas.drawCircle(x,cy,visual.thumbPx/2f,paint)
+        onFirstDraw?.let { callback->onFirstDraw=null;callback() }
     }
     private fun hit(x:Float,y:Float)=trackRight>trackLeft &&
         x>=trackLeft-touchPadding && x<=trackRight+touchPadding && y>=0 && y<=height
