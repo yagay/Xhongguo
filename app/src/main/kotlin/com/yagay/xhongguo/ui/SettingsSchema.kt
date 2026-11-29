@@ -59,6 +59,7 @@ internal object SettingsSchema {
         Item("mine_hide_wallet", "隐藏我的钱包", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_membership", "隐藏会员中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_game_center", "隐藏游戏中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
+        *com.yagay.xhongguo.DanmakuMenuPolicy.options.map { (key,title) -> Item(key,title,"仅控制点击弹幕后出现的操作菜单，不隐藏弹幕","播放器 · 弹幕菜单",note="7.4.2.32 原生合同，效果待验证") }.toTypedArray(),
         Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
         Item("vip_unlock", "解锁 VIP", "main 原有功能，默认关闭；最新版客户端效果待验证", "账号与会员", note = "历史兼容功能"),
         Item("vip_icon", "显示 VIP 图标", "保留 main 原有配置；原版未实现独立图标 Hook", "账号与会员", note = "仅保存设置，暂无独立显示效果"),

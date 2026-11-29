@@ -28,10 +28,16 @@ internal object PlayerControlPolicy {
         ACTORS("演员信息", "视频信息", true, true),
         EPISODE("集数信息", "视频信息", true, true),
         DESCRIPTION("剧情介绍", "视频信息", true, true),
+        HOT_COMMENT("热评信息", "视频信息", true, true),
+        HOT_COMMENT_EXPAND("热评展开按钮", "视频信息", true, true),
         EXPAND("展开按钮", "视频信息", true, true),
         DANMAKU("发弹幕按钮", "播放控件", true, true),
         PAUSE_ICON("暂停播放图标", "播放控件", true, true),
         FULL_SERIES("全集入口", "播放控件", true, false),
+        WATCH_FULLSCREEN("全屏观看按钮", "播放控件", true, true),
+        SERIES_SELECTOR("底部选集入口", "播放控件", false, true),
+        SERIES_SELECTOR_ARROW("选集展开箭头", "播放控件", false, true),
+        CLEAR_SCREEN_ENTRY("清屏按钮", "播放控件", true, true),
         PROGRESS("视频进度条", "播放控件", true, true),
         TOP_MASK("顶部渐变遮罩", "播放控件", true, true),
         BOTTOM_MASK("底部渐变遮罩", "播放控件", true, true),
@@ -55,6 +61,12 @@ internal object PlayerControlPolicy {
         Item.SERIES_EPISODE -> "仅隐藏标题栏集数，不影响实际集数和选集"
         Item.SERIES_MORE -> "仅隐藏三点菜单入口，保留长按菜单与其设置"
         Item.SPEED_ENTRY -> "仅隐藏顶部原生倍速入口，不改变播放倍速或长按菜单"
+        Item.HOT_COMMENT -> "仅隐藏热评容器，不影响评论列表或弹幕"
+        Item.HOT_COMMENT_EXPAND -> "仅匹配热评内独立展开文字，合并渲染时保留"
+        Item.WATCH_FULLSCREEN -> "仅匹配明确的全屏观看入口，不改变视频尺寸"
+        Item.SERIES_SELECTOR -> "仅隐藏全集底部选集入口，保留进度条及其他入口"
+        Item.SERIES_SELECTOR_ARROW -> "仅隐藏独立且有明确语义的选集箭头，合并渲染时保留"
+        Item.CLEAR_SCREEN_ENTRY -> "仅匹配明确标记为清屏的原生按钮，待真机确认"
         Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
         Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "仅隐藏独立原生数字控件；Compose 合并渲染时不强拆"
         Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "仅在原生信息区匹配明确文字或模型字段；同一文本合并时保留"

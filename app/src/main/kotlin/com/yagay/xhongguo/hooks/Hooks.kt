@@ -302,6 +302,7 @@ object Hooks {
         gControlOn = prefs.getBoolean("control_hide", false)
         PlayerControlCleaner.configure(com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) }.filterNot { it.item == com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet())
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
+        DanmakuMenuCleaner.configure(prefs,gMasterOn)
         VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
         gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
@@ -4272,6 +4273,7 @@ object Hooks {
         PageMiniPresentation.install(classLoader,pkg,detected.first)
         NativeSeriesMiniBridge.install(module, classLoader, pkg, detected.first, bindingAudit, ::publishNativeEngine)
         NativeMineMenu.install(module, classLoader, pkg, detected.first, detected.second.toLong(), bindingAudit)
+        DanmakuMenuCleaner.install(module,classLoader,pkg,detected.first,bindingAudit)
         if (VideoMenuCleaner.install(module, classLoader, pkg, detected.first, bindingAudit,
                 { gVideoLongPressSettingsOn }, {
                     val activity = gCurrentActivity

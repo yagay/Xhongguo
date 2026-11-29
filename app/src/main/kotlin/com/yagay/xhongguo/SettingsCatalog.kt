@@ -22,7 +22,7 @@ internal object SettingsCatalog {
     fun page(key: String): Page = when (key) {
         PlayerControlPolicy.MASTER, in PlayerControlPolicy.keys, "control_hide", "player_bar", "progress_off", "restore_controls_pause" -> Page.CONTROLS
         AdCleanupPolicy.MASTER, in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> Page.ADS
-        VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys -> Page.CONTENT
+        VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys, in DanmakuMenuPolicy.keys -> Page.CONTENT
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
         "system_media_playback" -> Page.BACKGROUND

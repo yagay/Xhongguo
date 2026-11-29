@@ -28,7 +28,7 @@ object ModuleSettingsStore {
         "auto_hide_unsupported", "show_unsupported", "show_experimental",
         "timeline_enabled", "timeline_home", "timeline_series", "series_current_episode_label"
     )
-    val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys + VideoMenuPolicy.keys + VideoMenuPolicy.MASTER + AdCleanupPolicy.keys + PlayerControlPolicy.keys + PlayerControlPolicy.MASTER
+    val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys + VideoMenuPolicy.keys + VideoMenuPolicy.MASTER + DanmakuMenuPolicy.keys + AdCleanupPolicy.keys + PlayerControlPolicy.keys + PlayerControlPolicy.MASTER
     // Same default for module UI, target Hook and diagnostic export.
     fun defaultBoolean(key: String): Boolean = SettingsCatalog.definition(key).defaultEnabled
 

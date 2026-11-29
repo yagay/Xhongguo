@@ -30,6 +30,8 @@ internal object PlayerControlCleaner {
     private const val SERIES_SPEED_LAYOUT = "com.dragon.read.component.seriessdk.ui.titlebar.VideoSpeedLayout"
     private const val SPEED_ENTRY = "com.dragon.read.component.shortvideo.impl.catalogview.SpeedEntryTextView"
     private const val PUBLISH_DANMAKU = "com.dragon.read.component.shortvideo.danmaku.PublishDanmakuEntranceView"
+    private const val HOT_COMMENT = "com.dragon.read.component.shortvideo.impl.infopanel.hotcomment.SeriesHotCommentView"
+    private const val CATALOG = "com.dragon.read.component.shortvideo.impl.catalogview.KmpShortSeriesCatalogView"
     private const val INFO_PANEL = "com.dragon.read.component.shortvideo.impl.infopanel.ShortSeriesInfoPanelV2"
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
@@ -213,7 +215,7 @@ internal object PlayerControlCleaner {
                 if (text in titles || desc(v) == "短剧标题") add(v, Item.TITLE)
                 if (text in descriptions || desc(v) == "剧情介绍") add(v, Item.DESCRIPTION)
                 if (Regex("^第[0-9]+集$").matches(text) || desc(v) == "集数") add(v, Item.EPISODE)
-                if (matches(v,"展开","收起")) add(v, Item.EXPAND)
+                if (matches(v,"展开","收起") && exactAncestor(v,HOT_COMMENT)==null) add(v, Item.EXPAND)
                 if (text.startsWith("演员·") || text.startsWith("演员：") || text.startsWith("演员:")) add(v, Item.ACTORS)
                 if (type(v,"com.dragon.read.component.shortvideo.api.scale.specialview.ShortSeriesScaleTagLayout") ||
                     type(v,"com.dragon.read.component.shortvideo.impl.seriesdetail.SeriesWithAppScaleTagLayout")) {
@@ -223,10 +225,43 @@ internal object PlayerControlCleaner {
                 }
             }
         }
+        for(hot in nodes.filter { type(it,HOT_COMMENT) }) {
+            add(hot,Item.HOT_COMMENT)
+            uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }
+        }
+        // The APK catalog ComposeView is not automatically the bottom entry: require
+        // a dedicated native selector or an independently identifiable text slot.
+        if(scope==Scope.SERIES) {
+            for(v in nodes) {
+                if(v is TextView && SeriesEpisodeLabelPolicy.prefixRange(SeriesEpisodeLabel.nativeText(v))!=null &&
+                    SeriesEpisodeLabelPolicy.hasDetail(SeriesEpisodeLabel.nativeText(v))) {
+                    var p:View?=v
+                    var slot:View?=null
+                    repeat(5) {
+                        val candidate=p ?: return@repeat
+                        p=candidate.parent as? View
+                        val sub=children(candidate)
+                        if(candidate.width>=decor.width*.6f && candidate.height in 1..(72*decor.resources.displayMetrics.density).toInt() &&
+                            candidate.isClickable && sub.none { progress(it) || type(it,RIGHT) || type(it,HOT_COMMENT) || matches(it,"清屏","退出清屏","全屏观看") }) {
+                            slot=candidate;p=null
+                        }
+                    }
+                    slot?.let { entry ->
+                        add(entry,Item.SERIES_SELECTOR)
+                        uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow -> if(arrow!==entry && arrow!==v)add(arrow,Item.SERIES_SELECTOR_ARROW) }
+                    }
+                }
+            }
+            // Some builds expose the catalog entry as a native Compose host. Only
+            // use exact semantic descriptions, never hide the episode list itself.
+            for(v in nodes.filter { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") })add(v,Item.SERIES_SELECTOR)
+        }
         for (v in nodes) {
             if (type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
             if (fullSeries(v)) add(v, Item.FULL_SERIES)
             if (progress(v)) add(v, Item.PROGRESS)
+            if(matches(v,"全屏观看","横屏观看") && (v is TextView || v.isClickable)) add(v,Item.WATCH_FULLSCREEN)
+            if(desc(v) in setOf("清屏","进入清屏","退出清屏","清屏按钮") && v.isClickable) add(v,Item.CLEAR_SCREEN_ENTRY)
             if (bottomMask(v)) add(v, Item.BOTTOM_MASK)
             // Strict semantic markers only. No generic ImageView/gradient matching.
             // Native publish entry is an image-based custom View; it has no reliable label.
