@@ -320,8 +320,9 @@ internal object SystemMediaBridge {
 
     private fun scheduleTimelinePoll(delay: Long) {
         if (progressPolling || !enabled) return
-        progressPolling = true
-        handler.postDelayed(timelineTicker, delay)
+        progressPolling=true
+        if(canDeferForeground())RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.MEDIA_TICK,delay,timelineTicker)
+        else handler.postDelayed(timelineTicker,delay)
     }
 
     private fun reflectNumber(target:Any,name:String):Number?=ContractResolver.legacyValue(target,name) as? Number
@@ -893,6 +894,13 @@ internal object SystemMediaBridge {
 
     /** Consume the coordinator's single, epoch-checked process observation. */
     fun onConfirmedBackground(activity:Activity,importance:Int) {
+        // Background card publication must not wait for a foreground gesture budget.
+        if(RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.MEDIA_TICK)) {
+            RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_TICK)
+            handler.removeCallbacks(timelineTicker)
+            progressPolling=false
+            if(knownPlaying)scheduleTimelinePoll(100L)
+        }
         val evidence=pendingBackground ?: return
         if(evidence.owner.get()!==activity)return
         pendingBackground=null
@@ -1592,6 +1600,7 @@ internal object SystemMediaBridge {
         }
         receiver = null
         handler.removeCallbacks(timelineTicker)
+        if(Looper.myLooper()==Looper.getMainLooper())RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_TICK)
         handler.removeCallbacks(delayedMetadataSync)
         progressPolling = false
         lastSharedMediaRevision=-1L

@@ -554,9 +554,9 @@ internal class SettingsSurface(
     }
     private fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled("max_quality"),
         prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
-    private fun mode() = if (enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"))
-        if(rawEnabled("in_app_audio_bar")) 2 else 1
-        else if (enabled("in_app_mini_player") && allowed("in_app_mini_player")) 3 else 0
+    private fun mode()=com.yagay.xhongguo.AppPlaybackModePolicy.read(
+        enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"),
+        rawEnabled("in_app_audio_bar"),enabled("in_app_mini_player") && allowed("in_app_mini_player"))
     private fun choices(title: String, labels: Array<String>, checked: Int, apply: (Int) -> Unit) {
         AlertDialog.Builder(theme.dialogContext()).setTitle(title)
             .setSingleChoiceItems(labels, checked) { dialog, i -> dialog.dismiss(); apply(i) }
@@ -578,8 +578,8 @@ internal class SettingsSurface(
                 }
             }
             SettingsSchema.Kind.DOWNLOAD_MODE -> editLimits(true)
-            SettingsSchema.Kind.MODE -> choices(item.title, arrayOf("关闭", "持续播放（无显示）", "持续播放（迷你播放条）", "视频小窗播放"), mode()) { i ->
-                set(mapOf("in_app_continuous_playback" to (i == 1 || i == 2), "in_app_audio_bar" to (i == 2), "in_app_mini_player" to (i == 3)))
+            SettingsSchema.Kind.MODE -> choices(item.title,com.yagay.xhongguo.AppPlaybackModePolicy.labels.toTypedArray(),mode()) { i ->
+                set(com.yagay.xhongguo.AppPlaybackModePolicy.values(i))
             }
             SettingsSchema.Kind.SPEED -> {
                 val options = SettingsSchema.speedOptions

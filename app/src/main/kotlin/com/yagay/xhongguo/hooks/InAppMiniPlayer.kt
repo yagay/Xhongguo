@@ -362,7 +362,7 @@ internal object InAppMiniPlayer {
     }
     private fun cancelControlsWork(s:Session) {
         ++s.controlsGeneration
-        s.controlsRefresh?.let { main.removeCallbacks(it) }
+        if(s.controlsRefresh!=null)RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINI_DISPLAY)
         s.controlsHide?.let { main.removeCallbacks(it) }
         s.controlsRefresh=null;s.controlsHide=null
     }
@@ -377,7 +377,7 @@ internal object InAppMiniPlayer {
             override fun run() {
                 if(session!==s || generation!=s.controlsGeneration)return
                 FeatureFaultGuard.run("mini-shared-media") { updateMedia(s) }
-                if(session===s && generation==s.controlsGeneration)main.postDelayed(this,750L)
+                if(session===s && generation==s.controlsGeneration)RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.MINI_DISPLAY,750L,this)
             }
         }
         val hide=Runnable { if(session===s && generation==s.controlsGeneration)showControls(s,false) }

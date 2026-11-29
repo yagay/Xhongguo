@@ -110,14 +110,6 @@ object Hooks {
     private var gDownloadTotalSeries = DOWNLOAD_LIMIT_DEFAULT_VALUE
     @Volatile private var gVideoPaused = false
 
-    private val gEngineMaxResolution = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Any, Any>()
-    )
-
-    private val gControllerMaxResolution = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Any, Any>()
-    )
-
     private val gRightViewAgencies = mutableListOf<java.lang.ref.WeakReference<Any>>()
     private val gForcedShortMaskVisibility = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Int>()
@@ -428,7 +420,7 @@ object Hooks {
                 if (gMasterOn && gNavBarOff) applyNavBar(activity) else showNavBar(activity)
             }
             createNotification(context)
-            if (gMasterOn && gMaxQualityOn) applyHighestToKnownEngines()
+            if (gMasterOn && gMaxQualityOn) legacyQuality.applyHighestToKnownEngines()
             scheduleDefaultSpeedApply("module-settings")
             LogUtil.info("模块 App 配置已同步到红果进程")
     }
@@ -2876,100 +2868,7 @@ object Hooks {
         }
     }
 
-    private fun resolutionRank(resolution:Any?)=ResolutionPolicy.rankLegacy(resolution)
-
-    private fun findHighestResolution(model: Any?): Any? {
-        if (model == null) return null
-        return try {
-            val getter=ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") ?: return null
-            val array = getter.invoke(model) ?: return null
-            val count = java.lang.reflect.Array.getLength(array)
-            var best: Any? = null
-            var bestRank = Int.MIN_VALUE
-            for (i in 0 until count) {
-                val r = java.lang.reflect.Array.get(array, i) ?: continue
-                val rank = resolutionRank(r)
-                if (rank > bestRank) {
-                    bestRank = rank
-                    best = r
-                }
-            }
-            best
-        } catch (e: Throwable) {
-            LogUtil.warn("最高画质：读取支持清晰度失败: $e")
-            null
-        }
-    }
-
-    private fun rememberAndApplyHighestResolution(engine: Any?, model: Any?) {
-        if (engine == null || model == null) return
-        val highest = findHighestResolution(model) ?: return
-        try {
-            gEngineMaxResolution[engine] = highest
-            LogUtil.info("最高画质：检测到 ${highest} rank=${resolutionRank(highest)}")
-        } catch (_: Throwable) {}
-        if (!gMasterOn || !gMaxQualityOn) return
-        try {
-            val method = engine.javaClass.methods.firstOrNull {
-                it.name == "configResolution" && it.parameterCount == 1 &&
-                    it.parameterTypes[0].isInstance(highest)
-            } ?: return
-            method.invoke(engine, highest)
-            LogUtil.incr("maxQualityApply")
-        } catch (e: Throwable) {
-            LogUtil.warn("最高画质：应用失败: $e")
-        }
-    }
-
-    private fun applyHighestViaController(controller: Any?, highest: Any?): Boolean {
-        if (controller == null || highest == null || gNames.resolutionApplyMethod.isBlank()) return false
-        return try {
-            var clazz: Class<*>? = controller.javaClass
-            var target: java.lang.reflect.Method? = null
-            while (clazz != null && target == null) {
-                target = clazz.declaredMethods.firstOrNull {
-                    it.name == gNames.resolutionApplyMethod && it.parameterCount == 1 &&
-                        it.parameterTypes[0].isInstance(highest)
-                }?.apply { isAccessible = true }
-                clazz = clazz.superclass
-            }
-            if (target == null) return false
-            target.invoke(controller, highest)
-            LogUtil.info("最高画质：原生控制器 ${gNames.resolutionApplyMethod}($highest)")
-            LogUtil.incr("maxQualityNativeApply")
-            true
-        } catch (e: Throwable) {
-            LogUtil.warn("最高画质：原生控制器应用失败: $e")
-            false
-        }
-    }
-
-    private fun applyHighestToKnownEngines() {
-        if (!gMasterOn || !gMaxQualityOn) return
-        if (TargetNames.isUniversal(gNames) || NativePlaybackQuality.installed()) {
-            NativePlaybackQuality.apply()
-            return
-        }
-
-        val controllers = try {
-            synchronized(gControllerMaxResolution) { gControllerMaxResolution.entries.map { it.key to it.value } }
-        } catch (_: Throwable) { emptyList() }
-        for ((controller, highest) in controllers) applyHighestViaController(controller, highest)
-
-        val engines = try {
-            synchronized(gEngineMaxResolution) { gEngineMaxResolution.entries.map { it.key to it.value } }
-        } catch (_: Throwable) { emptyList() }
-        for ((engine, highest) in engines) {
-            try {
-                val method = engine.javaClass.methods.firstOrNull {
-                    it.name == "configResolution" && it.parameterCount == 1 &&
-                        it.parameterTypes[0].isInstance(highest)
-                } ?: continue
-                method.invoke(engine, highest)
-                LogUtil.incr("maxQualityApply")
-            } catch (_: Throwable) {}
-        }
-    }
+    private val legacyQuality by lazy { LegacyQualityController({gNames},{gMasterOn && gMaxQualityOn}) }
 
     private fun createNotification(ctx: Context) {
         try {
@@ -4249,28 +4148,28 @@ object Hooks {
                     ham(controllerClass, methodName, "maxQualityModel_${methodIndex}") { chain ->
                         val controller = chain.thisObject
                         val model = try { chain.getArg(0) } catch (_: Throwable) { null }
-                        val highest = findHighestResolution(model)
+                        val highest = legacyQuality.findHighestResolution(model)
 
                         if (gNames.resolutionApplyMethod.isBlank()) {
 
                             try {
                                 val engineBefore = if (controller != null) engineField.get(controller) else null
-                                if (engineBefore != null && highest != null) gEngineMaxResolution[engineBefore] = highest
+                                if (engineBefore != null && highest != null) legacyQuality.engineResolutions[engineBefore] = highest
                             } catch (_: Throwable) {}
                         } else if (controller != null && highest != null) {
-                            gControllerMaxResolution[controller] = highest
+                            legacyQuality.controllerResolutions[controller] = highest
                         }
 
                         val result = chain.proceed()
                         try {
                             if (highest != null) {
-                                LogUtil.info("最高画质：检测到 $highest rank=${resolutionRank(highest)}")
+                                LogUtil.info("最高画质：检测到 $highest rank=${legacyQuality.resolutionRank(highest)}")
                                 if (gNames.resolutionApplyMethod.isNotBlank()) {
 
-                                    if (gMasterOn && gMaxQualityOn) applyHighestViaController(controller, highest)
+                                    if (gMasterOn && gMaxQualityOn) legacyQuality.applyHighestViaController(controller, highest)
                                 } else {
                                     val engine = if (controller != null) engineField.get(controller) else null
-                                    rememberAndApplyHighestResolution(engine, model)
+                                    legacyQuality.rememberAndApplyHighestResolution(engine, model)
                                 }
                             }
                         } catch (e: Throwable) {
@@ -4285,7 +4184,7 @@ object Hooks {
                     ham(engineClass, "configResolution", "maxQualityConfig") { chain ->
                         if (!gMasterOn || !gMaxQualityOn) return@ham chain.proceed()
                         val engine = chain.thisObject
-                        val highest = try { gEngineMaxResolution[engine] } catch (_: Throwable) { null }
+                        val highest = try { legacyQuality.engineResolutions[engine] } catch (_: Throwable) { null }
                         if (highest == null) return@ham chain.proceed()
                         try {
                             val requested = chain.getArg(0)

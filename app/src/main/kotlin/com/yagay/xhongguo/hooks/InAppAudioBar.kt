@@ -174,11 +174,11 @@ internal object InAppAudioBar {
     }
     fun refresh() {
         if(!enabled) return
-        main.removeCallbacks(tick)
-        main.postDelayed(tick,100L)
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY)
+        RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,100L,tick)
     }
     fun hideWindow() {
-        main.removeCallbacks(tick)
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY)
         val old=shown ?: return
         shown=null
         old.artRequest?.cancel()
@@ -194,7 +194,7 @@ internal object InAppAudioBar {
             // is transitioning. Never poll once app has no retained session.
             if(enabled && a!=null && alive(a) && !PlaybackCoordinator.isAppBackground() &&
                 (page!=null || NativeSeriesMiniBridge.audioBarEngine(a)!=null))
-                main.postDelayed(tick,750L)
+                RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
             return
         }
         val (engine,manager)=target
@@ -250,8 +250,8 @@ internal object InAppAudioBar {
         if(b.progress.progress!=progress)b.progress.progress=progress
         if(b.elapsed.text.toString()!=elapsed)b.elapsed.text=elapsed
         if(b.duration.text.toString()!=duration)b.duration.text=duration
-        main.removeCallbacks(tick)
-        main.postDelayed(tick,750L)
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY)
+        RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
     }
     private fun valid(b:Bar)=shown===b && eligible(b.activity)?.first===b.engine
     private fun returnToPage(b:Bar) {

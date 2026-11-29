@@ -80,7 +80,18 @@ internal object SettingsSchema {
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
-    val items: List<Item> get() = baseItems.flatMap { item ->
+    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val items:List<Item>,val visible:List<Item>)
+    @Volatile private var snapshot:Snapshot?=null
+    @Synchronized private fun snapshot():Snapshot {
+        val shortcuts=MineMenuPolicy.shortcuts
+        val drawer=MineMenuPolicy.drawer
+        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer }?.let { return it }
+        val all=buildItems()
+        return Snapshot(shortcuts,drawer,all,buildVisible(all)).also { snapshot=it }
+    }
+    val items:List<Item> get()=snapshot().items
+    val visibleItems:List<Item> get()=snapshot().visible
+    private fun buildItems():List<Item> = baseItems.flatMap { item ->
         if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
             Item(option.key, "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
         } else if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
@@ -98,7 +109,7 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
     }.distinctBy { it.key }
-    val visibleItems: List<Item> get() = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases }
+    private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases }
         .map { item ->
             when {
                 item.key in com.yagay.xhongguo.SettingsConsolidation.pairs -> item.copy(
@@ -116,8 +127,8 @@ internal object SettingsSchema {
                 else -> item
             }
         }
-    val speedOptions = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
-    val limitKeys = listOf("download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")
+    val speedOptions=com.yagay.xhongguo.SettingsRegistry.speedOptions.toFloatArray()
+    val limitKeys=com.yagay.xhongguo.SettingsRegistry.downloadKeys
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {
         Kind.SWITCH -> if(item.key in PlayerControlPolicy.authorGroups)
             com.yagay.xhongguo.SettingsConsolidation.booleanValues(item.key,false)
@@ -126,14 +137,12 @@ internal object SettingsSchema {
         Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
         Kind.SPEED_MODE -> mapOf("default_speed" to false,"default_speed_value" to 1f)
         Kind.DOWNLOAD_MODE -> limitKeys.associateWith { 99999 } + mapOf("download_limit_unlimit" to false)
-        Kind.MODE -> mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false, "in_app_audio_bar" to false)
+        Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.values(0)
         Kind.SPEED -> mapOf(item.key to 1f)
-        Kind.DELAY -> mapOf(item.key to 1000)
-        Kind.TIMELINE_PARAMETER -> mapOf(item.key to TimelinePreferences.spec(item.key).default)
-        Kind.COLOR -> mapOf(item.key to UiPalette.DEFAULT)
-        Kind.CUSTOM_COLOR -> mapOf(item.key to UiPalette.DEFAULT_RGB)
-        Kind.LIMITS -> limitKeys.associateWith { 99999 }
-        else -> mapOf(item.key to 0)
+        Kind.DELAY,Kind.TIMELINE_PARAMETER,Kind.COLOR,Kind.CUSTOM_COLOR ->
+            mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key))
+        Kind.LIMITS -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt)
+        else -> mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key))
     }
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }

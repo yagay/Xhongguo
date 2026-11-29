@@ -49,7 +49,21 @@ internal object SettingsCatalog {
     private val defaultOn = setOf("video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "continuity_protect_unknown_pause", "mini_fallback_bar")
-    fun definition(key: String): Definition {
+    private var definitions=mutableMapOf<String,Definition>()
+    private var knownDrawer:Map<String,String>?=null
+    private var knownShortcuts:Map<String,String>?=null
+    @Synchronized fun definition(key:String):Definition {
+        val drawer=MineMenuPolicy.drawer
+        val shortcuts=MineMenuPolicy.shortcuts
+        if(knownDrawer!==drawer || knownShortcuts!==shortcuts) {
+            definitions.clear();knownDrawer=drawer;knownShortcuts=shortcuts
+        }
+        definitions[key]?.let { return it }
+        val result=buildDefinition(key)
+        if(definitions.size<1024)definitions[key]=result
+        return result
+    }
+    private fun buildDefinition(key: String): Definition {
         val parents = when (key) {
             in PlayerControlPolicy.keys -> listOf(PlayerControlPolicy.MASTER)
             in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> listOf(AdCleanupPolicy.MASTER)

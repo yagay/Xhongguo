@@ -15,50 +15,23 @@ object ModuleSettingsStore {
     // Pure settings metadata is also used by JVM regression tests. Resolve
     // Android framework objects only when the provider is actually accessed.
     val URI: Uri by lazy { Uri.parse("content://com.yagay.xhongguo.settings/config") }
-    private val baseBooleans = setOf(
-        "master_on", "status_bar", "control_hide", "player_bar", "ad_block",
-        "pull_refresh", "top_zone", "nav_bar_off", "progress_off",
-        "restore_controls_pause", "vip_unlock", "vip_icon", "max_quality",
-        "default_speed", "double_tap_comment", "oled_protect", "quality_smooth", "quality_balanced", "native_swipe_delayed_release",
-        "notification_menu", "download_limit_unlimit", "video_longpress_settings",
-        "disable_shopping_mall", "in_app_mini_player", "system_media_playback",
-        "in_app_continuous_playback", "in_app_audio_bar", "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
-        "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "official_playback_probe",
-        "mine_hide_benefits", "mine_hide_orders", "mine_hide_messages", "mine_hide_games", "mine_hide_following", "mine_hide_creator", "mine_hide_wallet", "mine_hide_membership", "mine_hide_game_center",
-        "auto_hide_unsupported", "show_unsupported", "show_experimental",
-        "timeline_enabled", "timeline_home", "timeline_series", "series_current_episode_label"
-    )
-    val BOOLEANS: Set<String> get() = baseBooleans + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys + VideoMenuPolicy.keys + VideoMenuPolicy.MASTER + DanmakuMenuPolicy.keys + AdCleanupPolicy.keys + PlayerControlPolicy.keys + PlayerControlPolicy.MASTER
+    val BOOLEANS:Set<String> get()=SettingsRegistry.booleanKeys
     // Same default for module UI, target Hook and diagnostic export.
-    fun defaultBoolean(key: String): Boolean = SettingsCatalog.definition(key).defaultEnabled
+    fun defaultBoolean(key: String): Boolean = SettingsRegistry.defaultBoolean(key)
 
     internal fun writeBoolean(editor: SharedPreferences.Editor, key: String, value: Boolean) {
         editor.putBoolean(key, value)
         if (value) SettingsCatalog.otherMode(key)?.let { editor.putBoolean(it, false) }
     }
 
-    const val EXTERNAL_RESUME_DELAY = "audio_external_resume_delay_ms"
-    val EXTERNAL_RESUME_DELAYS = intArrayOf(1000, 2000, 3000, 5000, 10000)
-    fun externalResumeDelay(prefs: SharedPreferences?): Int =
-        (prefs?.getInt(EXTERNAL_RESUME_DELAY, 1000) ?: 1000).coerceIn(1000, 10000)
-
-    internal fun validInt(key: String, value: Int): Boolean =
-        when (key) {
-            EXTERNAL_RESUME_DELAY -> value in 1000..10000
-            "ui_theme" -> value in 0..3
-            "mini_window_ratio", "mini_audio_bar_theme" -> value in 0..2
-            in TimelinePreferences.keys -> TimelinePreferences.valid(key,value)
-            "ui_density" -> value in 0..1
-            "ui_color" -> value in 0..7
-            "ui_custom_rgb" -> value in 0..0xFFFFFF
-            else -> value in 1..999_999_999
-        }
-
-    val FLOATS = setOf("default_speed_value")
-    val INTS = setOf(
-        "download_limit_one_day_episode", "download_limit_one_day_series",
-        "download_limit_total_series", EXTERNAL_RESUME_DELAY, "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "mini_window_ratio", "mini_audio_bar_theme"
-    ) + TimelinePreferences.keys
+    const val EXTERNAL_RESUME_DELAY=SettingsRegistry.EXTERNAL_RESUME_DELAY
+    val EXTERNAL_RESUME_DELAYS=SettingsRegistry.resumeDelays.toIntArray()
+    fun externalResumeDelay(prefs:SharedPreferences?):Int=
+        (prefs?.getInt(EXTERNAL_RESUME_DELAY,SettingsRegistry.defaultInt(EXTERNAL_RESUME_DELAY))
+            ?: SettingsRegistry.defaultInt(EXTERNAL_RESUME_DELAY)).coerceIn(1000,10000)
+    internal fun validInt(key:String,value:Int)=SettingsRegistry.validInt(key,value)
+    val FLOATS=SettingsRegistry.floatKeys
+    val INTS=SettingsRegistry.intKeys
 
     fun prefs(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
@@ -70,7 +43,7 @@ object ModuleSettingsStore {
         when {
             key in booleanKeys && value is Boolean -> writeBoolean(editor,key,value)
             key in INTS && value is Int && validInt(key,value)->editor.putInt(key,value)
-            key in FLOATS && value is Float && value.isFinite() && (!strictSpeed || value in .75f..3f)->editor.putFloat(key,value)
+            key in FLOATS && value is Float && SettingsRegistry.validSpeed(value,strictSpeed)->editor.putFloat(key,value)
             else->return false
         }
         return true

@@ -23,10 +23,8 @@ internal object SettingsBackup {
     fun export(activity: Activity, uri: Uri) {
         val prefs = ModuleSettingsStore.prefs(activity)
         val values = JSONObject()
-        for ((key, value) in prefs.all) {
-            if (key in ModuleSettingsStore.BOOLEANS || key in ModuleSettingsStore.INTS ||
-                key in ModuleSettingsStore.FLOATS) values.put(key, value)
-        }
+        val allowed=SettingsRegistry.allKeys
+        for((key,value) in prefs.all)if(key in allowed)values.put(key,value)
         val data = JSONObject().put("schema", 1).put("settings", values).toString(2)
         activity.contentResolver.openOutputStream(uri, "w")?.use {
             it.write(data.toByteArray(Charsets.UTF_8))
@@ -78,14 +76,14 @@ internal object SettingsBackup {
     fun diff(activity: Activity, values: Map<String, Any>): List<String> {
         val current = ModuleSettingsStore.prefs(activity).all
         val names = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title }
-        val keys = ModuleSettingsStore.BOOLEANS + ModuleSettingsStore.INTS + ModuleSettingsStore.FLOATS
+        val keys=SettingsRegistry.allKeys
         return keys.filter { current[it] != values[it] }.map {
             "${names[it] ?: it}: ${current[it] ?: "默认"} → ${values[it] ?: "默认"}"
         }
     }
     fun apply(activity: Activity, values: Map<String, Any>) {
         val editor = ModuleSettingsStore.prefs(activity).edit()
-        (ModuleSettingsStore.BOOLEANS + ModuleSettingsStore.INTS + ModuleSettingsStore.FLOATS).forEach { editor.remove(it) }
+        SettingsRegistry.allKeys.forEach { editor.remove(it) }
         for ((key, value) in values) when (value) {
             is Boolean -> editor.putBoolean(key, value)
             is Int -> editor.putInt(key, value)

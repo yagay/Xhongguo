@@ -108,7 +108,7 @@ internal class PlayerSpeedController(
         },retryToken,now+delay)
     }
     companion object {
-        private val options=floatArrayOf(.75f,1f,1.25f,1.5f,1.75f,2f,3f)
+        private val options=com.yagay.xhongguo.SettingsRegistry.speedOptions
         fun normalize(value:Float):Float=if(value.isFinite()) options.minByOrNull { kotlin.math.abs(it-value) } ?: 1f else 1f
         fun percent(value:Float):Int=(normalize(value)*100f+.5f).toInt()
         fun formatSpeed(value:Float):String {

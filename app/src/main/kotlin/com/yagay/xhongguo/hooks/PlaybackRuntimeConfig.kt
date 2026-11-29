@@ -13,11 +13,8 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
         private var appliedMaster:Boolean?=null
         fun read(prefs:SharedPreferences):PlaybackRuntimeConfig {
             fun b(key:String)=prefs.getBoolean(key,ModuleSettingsStore.defaultBoolean(key))
-            val mode=when {
-                b("in_app_continuous_playback")->if(b("in_app_audio_bar")) Mode.AUDIO_BAR else Mode.AUDIO
-                b("in_app_mini_player")->Mode.MINI
-                else->Mode.OFF
-            }
+            val mode=Mode.entries[com.yagay.xhongguo.AppPlaybackModePolicy.read(
+                b("in_app_continuous_playback"),b("in_app_audio_bar"),b("in_app_mini_player"))]
             return PlaybackRuntimeConfig(b("master_on"),mode,b("system_media_playback"),prefs.getInt("mini_window_ratio",0).coerceIn(0,2),
                 b("continuity_protect_unknown_pause"),b("continuity_protect_unknown_stop"),b("mini_fallback_bar"))
         }

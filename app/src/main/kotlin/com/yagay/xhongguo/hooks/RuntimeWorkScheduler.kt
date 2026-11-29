@@ -24,9 +24,18 @@ internal class CoalescedWorkQueue<K,V> {
     }
 }
 
+internal object DisplayCadence {
+    fun delay(now:Long,requested:Long):Long {
+        if(requested<400L)return requested.coerceAtLeast(0L)
+        val due=now+requested
+        val remainder=due%125L
+        return requested+if(remainder==0L)0L else 125L-remainder
+    }
+}
+
 /** Optional work only; never gates native input, transport or audio arbitration. */
 internal object RuntimeWorkScheduler {
-    enum class Route { UI_CLEANUP,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,TIMELINE_RECONCILE,TIMELINE_DATA,EPISODE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
+    enum class Route { UI_CLEANUP,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,TIMELINE_RECONCILE,TIMELINE_DATA,MINI_DISPLAY,AUDIO_BAR_DISPLAY,MEDIA_TICK,EPISODE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
     private val main=Handler(Looper.getMainLooper())
     private val queue=CoalescedWorkQueue<Route,Runnable>()
     private var wakeAt:Long?=null
@@ -36,6 +45,13 @@ internal object RuntimeWorkScheduler {
         check(Looper.myLooper()==Looper.getMainLooper())
         queue.put(route,SystemClock.uptimeMillis()+delay.coerceAtLeast(0L),task)
         arm()
+    }
+    /** Align recurring presentation work within one bounded 125ms window.
+     * The 160ms shared timeline cache can then serve several display consumers.
+     * User input/transport and background service publication do not use this. */
+    fun display(route:Route,delay:Long,task:Runnable) {
+        val now=SystemClock.uptimeMillis()
+        submit(route,DisplayCadence.delay(now,delay),task)
     }
     fun pending(route:Route):Boolean=queue.contains(route)
     fun cancel(route:Route) {

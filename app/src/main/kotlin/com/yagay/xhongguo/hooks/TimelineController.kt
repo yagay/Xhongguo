@@ -403,7 +403,7 @@ internal object TimelineController {
             val a=activity.get()
             if(config.enabled && a!=null && !a.isDestroyed && !a.isFinishing) {
                 val delay=if(a.hasWindowFocus() && session!=null)500L else 1200L
-                RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_DATA,delay,dataTask)
+                RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.TIMELINE_DATA,delay,dataTask)
             }
         }
     }
