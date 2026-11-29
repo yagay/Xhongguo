@@ -503,10 +503,35 @@ internal object InAppPlaybackContinuity {
             clear("native-$action")
     }
 
-    private fun lifecycleStack(): Boolean {
+    /** The outer detail pager settles asynchronously after onInvisible.
+     * Require the already armed series hold and both business/outer-pager
+     * frames; the inner episode ViewPager2 must remain free to pause/release. */
+    private fun seriesDetailPagerPause(candidate:Any?,stack:Array<StackTraceElement>):Boolean {
+        val h=held ?: return false
+        if(candidate==null || h.engine!==candidate ||
+            NativePlaybackSession.currentFor(h.owner)!==candidate ||
+            NativeBusinessResolver.knownPage(h.owner.javaClass)!=NativeBusinessResolver.Page.SERIES ||
+            !h.reason.startsWith("continuity-series")) return false
+        val fragment=stack.indexOfFirst {
+            it.className==NativeHookContract.FRAGMENT && it.methodName=="a1"
+        }
+        val outer=stack.indexOfFirst {
+            it.className=="yy4.c1" && it.methodName=="onPageScrollStateChanged"
+        }
+        return fragment>=0 && outer>fragment && stack.drop(outer+1).any {
+            it.className=="androidx.viewpager.widget.ViewPager" &&
+                it.methodName=="dispatchOnScrollStateChanged"
+        }
+    }
+    private fun lifecycleStack(candidate:Any?): Boolean {
         val stack = Thread.currentThread().stackTrace
         if (stack.any { it.methodName in setOf("onAudioFocusChange","onCompletion","onError","release","stop","playNext") ||
             (it.className == NativeHookContract.SERIES && it.methodName in setOf("finish","onCreate","onResume")) }) return false
+        if(seriesDetailPagerPause(candidate,stack)) {
+            LogUtil.incr("continuitySeriesDetailPager")
+            log("全集详情外层 ViewPager 延迟暂停纳入统一保护")
+            return true
+        }
         return invisibleDepth > 0 || stack.any {
             it.className == "nt4.b1" && it.methodName == "onPageScrollStateChanged" ||
                 it.className == "sw3.f" && it.methodName == "onDrawerOpened"
@@ -525,7 +550,7 @@ internal object InAppPlaybackContinuity {
             userLeaving || candidate == null || !NativePlaybackSession.confirmedPlaying(candidate) ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             SystemMediaBridge.userTransportActive() || SystemClock.uptimeMillis() < playerNavigationUntil ||
-            !lifecycleStack()) return false
+            !lifecycleStack(candidate)) return false
         val owner = NativePlaybackSession.owner() ?: return false
         if (!valid(owner) || NativeSeriesMiniBridge.ownsEngine(candidate)) return false
         // No page-specific arm is required: verified current session plus
@@ -720,12 +745,14 @@ internal object InAppPlaybackContinuity {
                             if(scoped)invisibleDepth++
                             try { chain.proceed() } finally { if(scoped)invisibleDepth-- }
                         }else {
+                            val result=chain.proceed()
                             if(drawer)clearDrawer()
+                            else if(type===series)clearDetail()
                             InAppAudioBar.returnedToPlayer(a)
                             PageMiniPresentation.returnedToPlayer(a)
-                            if(held?.owner===a && (if(drawer) held?.reason=="feed-drawer" else held?.reason== "continuity-series-invisible-74767"))
+                            if(held?.owner===a && (if(drawer) held?.reason=="feed-drawer" else type===series && held?.reason?.startsWith("continuity-series")==true))
                                 clear("native-page-visible")
-                            chain.proceed()
+                            result
                         }
                     })
             }
