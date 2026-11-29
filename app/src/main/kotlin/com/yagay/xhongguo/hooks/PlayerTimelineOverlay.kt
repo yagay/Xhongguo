@@ -93,6 +93,7 @@ internal object PlayerTimelineOverlay {
     private fun detach() {
         drawing?.let { host?.overlay?.remove(it) }
         drawing = null; host = null; anchor.clear()
+        mappedFrame.clear(); mappedVideo.clear(); mappedBand.clear()
     }
     private fun rect(v: View, root: View): Rect? {
         if (!v.isAttachedToWindow || !v.isShown || v.width <= 0 || v.height <= 0 ||
@@ -112,8 +113,8 @@ internal object PlayerTimelineOverlay {
     }
     private fun resource(v:View):String = if(v.id == View.NO_ID) "" else
         runCatching { v.resources.getResourceEntryName(v.id).lowercase(java.util.Locale.ROOT) }.getOrDefault("")
-    // 7.4.2.32 exposes a full-player drag frame, not a narrow SeekBar.
-    // Its bottom edge is only a display anchor, never the seek touch area.
+    // The observed 7.4.2.32 drag frame also contains episode controls.
+    // Bind to its own progress host and video viewport, not the outer frame.
     private fun isDragFrame(v:View):Boolean {
         var c:Class<*>? = v.javaClass
         while(c != null) {
@@ -122,15 +123,48 @@ internal object PlayerTimelineOverlay {
         }
         return false
     }
+    private data class ProgressHost(val video:View,val band:View)
+    private var mappedFrame=WeakReference<View>(null)
+    private var mappedVideo=WeakReference<View>(null)
+    private var mappedBand=WeakReference<View>(null)
+    private fun progressHost(frame:View):ProgressHost? {
+        if(mappedFrame.get() === frame) {
+            val video=mappedVideo.get()
+            val band=mappedBand.get()
+            if(video!=null && band!=null && video.isAttachedToWindow && band.isAttachedToWindow)
+                return ProgressHost(video,band)
+        }
+        val videos=ArrayList<View>()
+        val bands=ArrayList<View>()
+        fun walk(v:View,depth:Int) {
+            if(depth>6 || !v.isShown) return
+            val id=resource(v)
+            if(id=="i5d" && v.javaClass.simpleName=="RoundFrameLayout") videos.add(v)
+            if(id=="hvk" && v is android.widget.FrameLayout &&
+                (v.parent as? View)?.let { resource(it)=="i3i" }==true) bands.add(v)
+            if(v is ViewGroup) for(i in 0 until v.childCount) walk(v.getChildAt(i),depth+1)
+        }
+        walk(frame,0)
+        // IDs are observed in both pages of the diagnostic, with hierarchy and
+        // geometry validation. Unknown layouts must not fall back to toolbars.
+        val video=videos.singleOrNull() ?: return null
+        val band=bands.singleOrNull() ?: return null
+        mappedFrame=WeakReference(frame)
+        mappedVideo=WeakReference(video)
+        mappedBand=WeakReference(band)
+        return ProgressHost(video,band)
+    }
     private fun displayBounds(v:View,root:View):Rect? {
         val r=rect(v,root) ?: return null
         if(!isDragFrame(v)) return r
         val d=root.resources.displayMetrics.density
         if(r.height()<root.height*.55f || r.width()<root.width*.60f) return null
-        val inset=(12*d).toInt()
-        val bottom=r.bottom-(5*d).toInt()
-        if(r.width()<=inset*2 || bottom<=r.top) return null
-        return Rect(r.left+inset,bottom-(2*d).toInt().coerceAtLeast(1),r.right-inset,bottom)
+        val parts=progressHost(v) ?: return null
+        val video=rect(parts.video,root) ?: return null
+        val band=rect(parts.band,root) ?: return null
+        val geometry=TimelineBandGeometry.resolve(video.left,video.right,video.bottom,
+            band.left,band.top,band.right,band.bottom,d) ?: return null
+        return Rect(geometry.left,geometry.top,geometry.right,geometry.bottom)
     }
     private data class Candidate(val view:View,val rect:Rect,val score:Int)
     private fun find(root: ViewGroup): View? {
@@ -183,7 +217,7 @@ internal object PlayerTimelineOverlay {
                         if(v is ViewGroup) for(i in 0 until v.childCount) inspect(v.getChildAt(i),depth+1)
                     }
                     inspect(frame.view,0)
-                    report("原生拖动容器底边备用锚点 class="+frame.view.javaClass.name+" rect="+frame.rect+" children="+details.joinToString(","))
+                    report("原生进度区域锚点 class="+frame.view.javaClass.name+" rect="+frame.rect+" children="+details.joinToString(","))
                 }
                 return frame.view
             }
@@ -306,10 +340,30 @@ internal object PlayerTimelineOverlay {
             val combined = "$now / $total"
             val gap = 4f*density
             val y = bar.top - gap - paint.descent() - if(estimated) 3f*density else 0f
-            if (y + paint.ascent() < 0) return
             fun text(t:String,x:Float,baseline:Float,align:Paint.Align) {
                 paint.textAlign = align; canvas.drawText(t,x,baseline,paint)
             }
+            if (estimated) {
+                // Entire label must fit in the observed progress band above
+                // the native line; never draw over the title or episode bar.
+                val savedSize=paint.textSize
+                val usable=bar.height().toFloat()
+                val fontHeight=paint.descent()-paint.ascent()
+                if(fontHeight>usable && usable>0f) paint.textSize=savedSize*usable/fontHeight
+                val baseline=bar.bottom-paint.descent()
+                if(paint.textSize>=6f*density && baseline+paint.ascent()>=bar.top-1f) {
+                    val save=canvas.save()
+                    canvas.clipRect(bar.left,bar.top,bar.right,bar.bottom)
+                    if(cfg.style==1 || cfg.style==2) {
+                        text(now,bar.left.toFloat(),baseline,Paint.Align.LEFT)
+                        text(total,bar.right.toFloat(),baseline,Paint.Align.RIGHT)
+                    } else text(combined,bar.right.toFloat(),baseline,Paint.Align.RIGHT)
+                    canvas.restoreToCount(save)
+                }
+                paint.textSize=savedSize
+                return
+            }
+            if (y + paint.ascent() < 0) return
             if (preview && f != null) {
                 val half = paint.measureText(combined)/2 + gap
                 if (bar.width() < half*2) return

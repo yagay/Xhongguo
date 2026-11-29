@@ -1,0 +1,25 @@
+package com.yagay.xhongguo.hooks
+
+/** Coordinates are from the live video viewport and native progress host. */
+internal object TimelineBandGeometry {
+    data class Band(val left:Int,val top:Int,val right:Int,val bottom:Int)
+    fun resolve(videoLeft:Int,videoRight:Int,videoBottom:Int,
+                hostLeft:Int,hostTop:Int,hostRight:Int,hostBottom:Int,density:Float):Band? {
+        if(!density.isFinite() || density<=0f || videoRight<=videoLeft || hostRight<=hostLeft) return null
+        val width=videoRight-videoLeft
+        if(hostRight-hostLeft<width*.65f) return null
+        // Native host straddles the viewport edge on series, and ends at it
+        // on feed. Reject unrelated narrow rows and bottom navigation.
+        if(kotlin.math.abs(hostBottom-videoBottom)>density*24f ||
+           hostTop>=videoBottom || videoBottom-hostTop>density*60f) return null
+        val horizontal=(11*density).toInt()
+        val left=maxOf(videoLeft,hostLeft)+horizontal
+        val right=minOf(videoRight,hostRight)-horizontal
+        // The visible progress line sits just above the viewport edge.
+        // Keep the text in the host portion above that line.
+        val bottom=minOf(videoBottom,hostBottom)-(4*density).toInt()
+        val top=maxOf(hostTop,videoBottom-(24*density).toInt())
+        if(right-left<width*.5f || bottom-top<density*6f) return null
+        return Band(left,top,right,bottom)
+    }
+}
