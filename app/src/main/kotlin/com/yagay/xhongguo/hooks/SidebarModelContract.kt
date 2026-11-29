@@ -34,7 +34,7 @@ internal object SidebarModelContract {
         val instance=model.declaredFields.filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }
         require(instance.size==6)
         val fields=match.fields.mapIndexed { index,name->
-            instance.single { it.name==name && LiveFeedRoutes.descriptor(it.type)==types[index] }
+            instance.single { it.name==name && DexTypeDescriptor.of(it.type)==types[index] }
                 .apply { isAccessible=true }
         }
         Binding(model,fields[0],fields[1])

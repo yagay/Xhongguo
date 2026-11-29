@@ -11,12 +11,7 @@ internal object LiveFeedRoutes {
         Role("liveRefreshData","onRefreshDataLoaded: follow feed has no new content, reqType=",
             listOf("Ljava/util/List;","Lcom/dragon/read/component/shortvideo/data/saas/rpcmodel/SaasClientReqType;","I","Lkotlin/jvm/functions/Function0;"),0,null)
     )
-    fun descriptor(type:Class<*>):String=if(type.isPrimitive)when(type) {
-        Integer.TYPE->"I"
-        Void.TYPE->"V"
-        java.lang.Boolean.TYPE->"Z"
-        else->type.name
-    }else if(type.isArray)type.name.replace('.','/') else "L"+type.name.replace('.','/')+";"
+    fun descriptor(type:Class<*>)=DexTypeDescriptor.of(type)
     data class Match(val role:String,val method:String) {
         fun encode()=role+"|"+method
         companion object {

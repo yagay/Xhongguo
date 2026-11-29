@@ -256,34 +256,50 @@ internal object DexSignatureIndex {
             require(width>0 && at.toLong()+width*2L<=end)
             return width
         }
+        /** All semantic collectors share one bounded code-item walker.
+         * The visitor may reject a candidate; malformed instructions never
+         * become positive evidence. No instruction objects are allocated. */
+        private inline fun walkCode(code:Int,maxUnits:Int=65536,visit:(Int,Int,Int)->Unit):Boolean {
+            range(code,1,16)
+            val size=u32(code+12);require(size in 1..maxUnits)
+            range(code+16,size,2)
+            val end=code+16+size*2
+            var at=code+16
+            while(at<end) {
+                val word=u16(at)
+                val width=instructionWidth(word,at,size,end) ?: return false
+                visit(at,word,word and 255)
+                at+=width*2
+            }
+            return at==end
+        }
+        private fun stringOperand(at:Int,op:Int):Int?=when(op) {
+            0x1a->u16(at+2)
+            0x1b->u32(at+2)
+            else->null
+        }
+        private fun invokeOperand(at:Int,op:Int):Call? =
+            if(op in 0x6e..0x72 || op in 0x74..0x78)call(u16(at+2)) else null
         private data class PopupHit(val method:Call,val states:Set<String>,val providers:Set<String>)
         // DEX instruction boundaries matter: payload words are not opcodes.
         private fun popupCode(code:Int,tag:Int,marker:Int):Pair<Set<String>,Set<String>>? {
-            range(code,1,16);val size=u32(code+12);require(size in 1..65536)
-            range(code+16,size,2)
-            val end=code+16+size*2;var at=code+16
             var hasTag=false;var hasMarker=false
             val states=linkedSetOf<String>();val providers=linkedSetOf<String>()
             val core="Lcom/dragon/community/kmp_video_danmaku/core/"
             val interaction="Lcom/dragon/community/kmp_video_danmaku/engine/interaction/"
-            while(at<end) {
-                val word=u16(at);val op=word and 255
-                val width=instructionWidth(word,at,size,end) ?: return null
-                if(op==0x1a || op==0x1b) {
-                    val index=if(op==0x1a)u16(at+2) else u32(at+2)
+            if(!walkCode(code) { at,_,op->
+                stringOperand(at,op)?.let { index->
                     if(index==tag)hasTag=true
                     if(index==marker)hasMarker=true
                 }
-                if(op in 0x6e..0x72 || op in 0x74..0x78) {
-                    val c=call(u16(at+2))
+                invokeOperand(at,op)?.let { c->
                     if(c.owner.startsWith(interaction) && c.name=="<init>" && c.result=="V" &&
                         c.args.size==4 && c.args[0].startsWith(core) &&
                         c.args.drop(1)==listOf("Ljava/util/List;","I","Z"))states.add(c.owner)
                     if(op in setOf(0x72,0x78) && c.owner.startsWith(core) && c.result=="Z" &&
                         c.args.size==1 && c.args[0].startsWith(core))providers.add(c.owner)
                 }
-                at+=width*2
-            }
+            })return null
             return if(hasTag && hasMarker && states.size==1) states to providers else null
         }
         fun popup():List<Popup> {
@@ -333,20 +349,13 @@ internal object DexSignatureIndex {
         // Same typed signature plus distinct original method log markers.
         // Inspect only code belonging to matching method declarations.
         private fun selectorMarkers(code:Int,play:Set<Int>,preload:Set<Int>):Int {
-            range(code,1,16)
-            val size=u32(code+12);require(size in 1..65536)
-            range(code+16,size,2)
-            val end=code+16+size*2;var at=code+16;var result=0
-            while(at<end) {
-                val word=u16(at);val op=word and 255
-                val width=instructionWidth(word,at,size,end) ?: return 0
-                if(op==0x1a || op==0x1b) {
-                    val index=if(op==0x1a)u16(at+2) else u32(at+2)
+            var result=0
+            if(!walkCode(code) { at,_,op->
+                stringOperand(at,op)?.let { index->
                     if(index in play)result=result or 1
                     if(index in preload)result=result or 2
                 }
-                at+=width*2
-            }
+            })return 0
             return result
         }
         fun qualitySelectors():List<QualitySelector> {
@@ -384,25 +393,16 @@ internal object DexSignatureIndex {
         }
         private data class Evidence(val calls:List<Call>,val engineFields:Set<String>,val logs:Set<Int>)
         private fun controllerCode(code:Int,owner:Int,engineType:Int,markers:Set<Int>):Evidence? {
-            range(code,1,16);val size=u32(code+12);require(size in 1..65536)
-            range(code+16,size,2)
-            val end=code+16+size*2;var at=code+16
             val calls=ArrayList<Call>();val engineFields=linkedSetOf<String>();val logs=linkedSetOf<Int>()
-            while(at<end) {
-                val word=u16(at);val op=word and 255
-                val width=instructionWidth(word,at,size,end) ?: return null
-                if(op in 0x6e..0x72 || op in 0x74..0x78)calls.add(call(u16(at+2)))
+            if(!walkCode(code) { at,_,op->
+                invokeOperand(at,op)?.let(calls::add)
                 if(op==0x54) {
                     val f=u16(at+2);require(f in 0 until fields)
                     val off=fieldOff+f*8
                     if(u16(off)==owner && u16(off+2)==engineType)engineFields.add(ascii(u32(off+4)))
                 }
-                if(op==0x1a || op==0x1b) {
-                    val index=if(op==0x1a)u16(at+2) else u32(at+2)
-                    if(index in markers)logs.add(index)
-                }
-                at+=width*2
-            }
+                stringOperand(at,op)?.takeIf { it in markers }?.let(logs::add)
+            })return null
             return Evidence(calls,engineFields,logs)
         }
         /** Upstream-style field and invoke evidence, narrowed to an actual

@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v12"
+    private const val CACHE_SCHEMA="native-contract-roles-v13"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -54,10 +54,12 @@ internal object DexContractDiscovery {
                 try {
                     selected.complete(app,result.methods,result.popup,result.quality,result.controller,result.prepared,result.live,result.evidence)
                 } finally {
-                    synchronized(this) {
+                    val retry=synchronized(this) {
                         running=false;finished=!result.retry || attempts>=3
                         nextAttempt=SystemClock.uptimeMillis()+15000L
+                        !finished
                     }
+                    if(retry)Handler(Looper.getMainLooper()).postDelayed({ attach(app) },15100L)
                 }
             }
         },"xh-dex-contract").apply { isDaemon=true;start() }
@@ -176,18 +178,23 @@ internal object DexContractDiscovery {
                 }
             }
         }.onFailure { failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
-        fun complete(role:String,valid:Boolean) { if(role !in failed && valid)done.add(role) }
+        val outcomes=linkedMapOf<String,DexRoleCache.Outcome>()
+        fun complete(role:String,valid:Boolean,candidates:Int=1,matched:Boolean=valid) {
+            val outcome=DexRoleCache.outcome(role in failed,valid,candidates,matched)
+            outcomes[role]=outcome
+            if(outcome.terminal)done.add(role)
+        }
         if("gesture" in requested) {
             verified=if("gesture" in failed)emptyList() else validate(owners)
             complete("gesture",base!=null && verified.size==owners.size)
         }
         if("popup" in requested) {
             popup=popups.singleOrNull()?.takeIf { "popup" !in failed && DanmakuMenuCleaner.validate(loader,it) }
-            complete("popup",popups.size!=1 || popup!=null)
+            complete("popup",popups.size!=1 || popup!=null,popups.size,popup!=null)
         }
         if("selector" in requested) {
             quality=qualities.singleOrNull()?.takeIf { "selector" !in failed && NativePlaybackQuality.validate(loader,it) }
-            complete("selector",qualities.size!=1 || quality!=null)
+            complete("selector",qualities.size!=1 || quality!=null,qualities.size,quality!=null)
         }
         if("controller" in requested) {
             controller=controllers.singleOrNull()?.takeIf { c->
@@ -201,7 +208,7 @@ internal object DexContractDiscovery {
         }
         if("menu-layout" in requested) {
             menu=menuLayouts.singleOrNull()?.takeIf { "menu-layout" !in failed && MoreMenuContract.acceptOrder(loader,it) }
-            complete("menu-layout",menuLayouts.size!=1 || menu!=null)
+            complete("menu-layout",menuLayouts.size!=1 || menu!=null,menuLayouts.size,menu!=null)
             FeatureTrace.route("video-menu-cleaner",if(menu!=null)Stage.MATCHED else Stage.MISSING,"constructor field order DEX")
         }
         if("live-feed" in requested) {
@@ -211,12 +218,12 @@ internal object DexContractDiscovery {
         }
         if("sidebar" in requested) {
             sidebar=sidebarModels.singleOrNull()?.takeIf { "sidebar" !in failed && SidebarModelContract.accept(loader,it) }
-            complete("sidebar",sidebarModels.size!=1 || sidebar!=null)
+            complete("sidebar",sidebarModels.size!=1 || sidebar!=null,sidebarModels.size,sidebar!=null)
             FeatureTrace.route("mine-native-drawer",if(sidebar!=null)Stage.MATCHED else Stage.MISSING,"serializer field roles DEX")
         }
         if("model-binding" in requested) {
             binding=modelBindings.singleOrNull()?.takeIf { "model-binding" !in failed && NativeModelBinding.accept(loader,it) }
-            complete("model-binding",modelBindings.size!=1 || binding!=null)
+            complete("model-binding",modelBindings.size!=1 || binding!=null,modelBindings.size,binding!=null)
             FeatureTrace.route("media-native-model-change",if(binding!=null)Stage.MATCHED else Stage.MISSING,"bindVideoData DEX")
         }
         val editor=prefs.edit()
@@ -229,6 +236,8 @@ internal object DexContractDiscovery {
             .putStringSet("live_routes",live.map { it.encode() }.toSet())
             .putString("sidebar_model",sidebar?.encode())
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode()).apply()
+        for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
+            if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done
         if(unresolved.isNotEmpty())LogUtil.warn("动态合同待验证: "+unresolved.joinToString())
         return Result(verified,popup,quality,controller,prepared,live,
