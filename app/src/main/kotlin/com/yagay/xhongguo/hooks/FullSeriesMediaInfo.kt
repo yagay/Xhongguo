@@ -69,20 +69,36 @@ internal object FullSeriesMediaInfo {
 
     /** Observe a completed native data-model *at its consumption boundary*.
      * The empty default constructor is not useful with RPC/Gson adapters. */
+    // 74767 SaasVideoData.videoDetailData is the SDK VideoDetailInfo DTO.
+    // The nested detail belongs to this episode, not a global last-read item.
+    private fun sdkDetail(model:Any?):Any? {
+        val d=field(model,"videoDetailData") ?: return null
+        if(!NativeMetadataAccess.extendsType(d.javaClass,"seriessdk.com.dragon.read.saas.rpc.model.VideoDetailInfo"))return null
+        val modelId=seriesId(field(model,"seriesId")) ?: seriesId(field(model,"episodesId"))
+        val detailId=seriesId(field(d,"seriesIdStr")) ?: seriesId(field(d,"seriesId"))
+        if(modelId!=null && detailId!=null && modelId!=detailId)return null
+        return d
+    }
+    private fun modelTitle(model:Any?,detail:Any?)=str(field(detail,"seriesTitle"))
+        ?: str(field(model,"seriesName")) ?: str(field(model,"title"))
+    private fun modelPoster(model:Any?,detail:Any?)=
+        MediaArtworkLoader.normalize(field(detail,"seriesCover") as? String)
+            ?: MediaArtworkLoader.normalize(field(detail,"smallSeriesCover") as? String)
+            ?: (field(model,"cover") as? String)?.takeIf { it!=field(model,"episodeCover") }?.let(MediaArtworkLoader::normalize)
+    private fun modelSeries(model:Any?,detail:Any?)=seriesId(field(model,"episodesId"))
+        ?: seriesId(field(model,"seriesId")) ?: seriesId(field(detail,"seriesIdStr")) ?: seriesId(field(detail,"seriesId"))
+    private fun modelTotal(model:Any?,detail:Any?)=
+        number(field(detail,"episodeTotalCnt"))?.takeIf { it in 1L..5000L }
+            ?: number(field(model,"episodesCount"))?.takeIf { it in 1L..5000L }
     fun observeVideoData(model: Any?) = observeVideoData(model, true)
 
     private fun observeVideoData(model: Any?, notify: Boolean) {
-        if (model?.javaClass?.name != DATA) return
+        if (!NativeMetadataAccess.extendsType(model?.javaClass,DATA)) return
         val videoId = seriesId(field(model, "vid")) ?: return
-        val id = seriesId(field(model, "episodesId")) ?:
-            seriesId(field(model, "seriesId"))
-        val title = str(field(model, "seriesName"))
-        val posterValue = field(model, "cover") as? String
-        val episodeCover = field(model, "episodeCover") as? String
-        // A still/thumbnail is not the official series poster.
-        val poster = posterValue?.takeIf {
-            it.isNotBlank() && it != episodeCover
-        }?.let { MediaArtworkLoader.normalize(it) }
+        val nested=sdkDetail(model)
+        val id=modelSeries(model,nested)
+        val title=modelTitle(model,nested)
+        val poster=modelPoster(model,nested)
         if (title == null && poster == null && id == null) return
         val now = SystemClock.uptimeMillis()
         var newMetadata = false
@@ -126,7 +142,7 @@ internal object FullSeriesMediaInfo {
      * but ONLY if its real series ID matches this current model.
      */
     fun infoForVideoData(model: Any?): Info {
-        if (model?.javaClass?.name != DATA) return Info()
+        if (!NativeMetadataAccess.extendsType(model?.javaClass,DATA)) return Info()
         val videoId = seriesId(field(model, "vid")) ?: return Info()
         observeVideoData(model, false)
         val cached = synchronized(detailLock) {
@@ -134,20 +150,17 @@ internal object FullSeriesMediaInfo {
                 SystemClock.uptimeMillis() - it.observedAt in 0L..VIDEO_TTL_MS
             }
         }
-        val modelSeriesId = seriesId(field(model, "episodesId")) ?:
-            seriesId(field(model, "seriesId")) ?: cached?.seriesId
-        val detail = detailForSeries(modelSeriesId)
-        val modelCover = (field(model, "cover") as? String)
-            ?.takeIf { it.isNotBlank() &&
-                it != (field(model, "episodeCover") as? String) }
-            ?.let(MediaArtworkLoader::normalize)
+        val nested=sdkDetail(model)
+        val modelSeriesId=modelSeries(model,nested) ?: cached?.seriesId
+        val detail=detailForSeries(modelSeriesId)
+        val modelCover=modelPoster(model,nested)
         return Info(
-            title = detail?.title ?: str(field(model, "seriesName")) ?:
-                cached?.title,
-            episode = episodeFromIndex(model, detail?.total),
-            source = "home-native-current-item",
-            artworkUrl = detail?.artworkUrl ?: modelCover ?: cached?.poster,
-            seriesId = modelSeriesId
+            title=detail?.title ?: str(field(nested,"seriesTitle")) ?: str(field(model,"seriesName")) ?: cached?.title ?: modelTitle(model,nested),
+            episode=episodeFromIndex(model,detail?.total ?: modelTotal(model,nested)),
+            source="home-native-current-item",
+            artworkUrl=detail?.artworkUrl ?: modelCover ?: cached?.poster
+                ?: MediaArtworkLoader.normalize(field(model,"episodeCover") as? String),
+            seriesId=modelSeriesId
         )
     }
 
@@ -585,7 +598,7 @@ internal object FullSeriesMediaInfo {
     }
 
     private fun episodeFromIndex(model: Any?, total: Long?): String? {
-        if (model == null || model.javaClass.name != DATA) return null
+        if (!NativeMetadataAccess.extendsType(model?.javaClass,DATA)) return null
         val index = number(field(model, "indexInList"))
         val vidIndex = number(field(model, "vidIndex"))
 
