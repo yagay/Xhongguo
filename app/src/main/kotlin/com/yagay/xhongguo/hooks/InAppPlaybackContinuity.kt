@@ -339,7 +339,10 @@ internal object InAppPlaybackContinuity {
         val h = Hold(e,a,reason,SystemClock.uptimeMillis())
         if(explicit) PageMiniPresentation.navigationStarted(a)
         held = h
-        safely("initial-wrapper") { bindWrapper(h,wrapperRef.get()) }
+        safely("initial-wrapper") {
+            val observed=NativeHostContractResolver.observedWrapper(e)
+            bindWrapper(h,observed ?: wrapperRef.get())
+        }
         LogUtil.incr("inAppContinuityNavigation")
         log("已确认原生播放会话 reason=$reason")
         schedulePageMini(h)
@@ -568,6 +571,16 @@ internal object InAppPlaybackContinuity {
             log("新版持续播放: 未验证 pause()，保留通用引擎生命周期保护")
             return
         }
+        // The 74767 APK directly writes wrapper.U and holder.i in Z(boolean);
+        // F() is a field read, unlike the lazy getTTVideoEngine(). Only lease
+        // this flag after validating the known implementation and signatures.
+        val surfaceContract=if(version=="7.4.7.67" && c.wrapper.name=="sc5.y") runCatching {
+            val bool=Boolean::class.javaPrimitiveType!!
+            val read=c.wrapper.getDeclaredMethod("F").apply { require(returnType==c.engine.type);isAccessible=true }
+            val set=c.wrapper.getDeclaredMethod("Z",bool).apply { require(returnType==Void.TYPE);isAccessible=true }
+            val flag=c.wrapper.getDeclaredField("U").apply { require(type==bool && !java.lang.reflect.Modifier.isStatic(modifiers));isAccessible=true }
+            Contract(read,set,flag)
+        }.getOrNull() else null
         val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
             module.hook(pause).setId("xh_continuity_dynamic_wrapper_pause")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -575,18 +588,73 @@ internal object InAppPlaybackContinuity {
                     val obj=chain.thisObject
                     val engine=if(enabled && onMain() && obj!=null && c.wrapper.isInstance(obj))
                         runCatching { c.engine.get(obj) }.getOrNull() else null
+                    if(engine!=null && NativePlaybackSession.engine()===engine && obj!=null)
+                        wrapperRef=WeakReference(obj)
                     val protect=engine!=null && NativePlaybackSession.engine()===engine &&
                         FeatureFaultGuard.test("continuity-dynamic-wrapper-pause") {
                             PlaybackCoordinator.protectPause(obj,PlaybackCoordinator.PauseLayer.WRAPPER,engine)
                         }
                     if(protect) {
                         LogUtil.incr("continuityWrapperPause")
-                        held?.takeIf { it.engine===engine }?.let { schedulePageMini(it) }
+                        held?.takeIf { it.engine===engine }?.let {
+                            safely("dynamic-wrapper-lease") { bindWrapper(it,obj) }
+                            schedulePageMini(it)
+                        }
                         null
                     }else chain.proceed()
                 })
         }
-        log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound; 未修改未验证的 Surface 标志")
+        if(bound && surfaceContract!=null)contract=surfaceContract
+        log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound surfaceLease="+(contract!=null))
+        // The named fragment is stable across versions. Obfuscated callbacks
+        // below are used only for the APK whose actual DEX calls were audited.
+        if(version!="7.4.7.67")return
+        val feed=Class.forName("com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl",false,loader)
+        val series=Class.forName(NativeHookContract.FRAGMENT,false,loader)
+        fun visibility(type:Class<*>,name:String,route:String,opening:Boolean,drawer:Boolean=false) {
+            val m=runCatching {
+                type.getDeclaredMethod(name).apply {
+                    require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
+                }
+            }.getOrNull() ?: return
+            audit.attempt(route,m.toGenericString()) {
+                module.hook(m).setId(route).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        val a=NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
+                        val can=enabled && onMain() && a!=null && !userLeaving &&
+                            NativePlaybackSession.currentFor(a)!=null
+                        if(!can || a==null)chain.proceed()
+                        else if(opening) {
+                            safely(route) {
+                                if(drawer) {
+                                    clearDrawer()
+                                    drawerOwner=WeakReference(a)
+                                    drawerEngine=WeakReference(currentEngine(a))
+                                    drawerOpenedAt=SystemClock.uptimeMillis()
+                                    internalUntil=drawerOpenedAt+2500L
+                                }
+                                begin(a,if(drawer)"feed-drawer" else route)
+                            }
+                            val scoped=held?.owner===a
+                            if(scoped)invisibleDepth++
+                            try { chain.proceed() } finally { if(scoped)invisibleDepth-- }
+                        }else {
+                            if(drawer)clearDrawer()
+                            InAppAudioBar.returnedToPlayer(a)
+                            PageMiniPresentation.returnedToPlayer(a)
+                            if(held?.owner===a && (if(drawer) held?.reason=="feed-drawer" else held?.reason== "continuity-series-invisible-74767"))
+                                clear("native-page-visible")
+                            chain.proceed()
+                        }
+                    })
+            }
+        }
+        visibility(feed,"b1","continuity-feed-invisible-74767",true)
+        // gg writes true to the drawer state; S4 writes false.
+        visibility(feed,"gg","continuity-feed-drawer-open-74767",true,true)
+        visibility(feed,"S4","continuity-feed-drawer-close-74767",false,true)
+        visibility(series,"onInvisible","continuity-series-invisible-74767",true)
+        visibility(series,"onVisible","continuity-series-visible-74767",false)
     }
 
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
