@@ -26,7 +26,6 @@ internal object VideoMenuCleaner {
             fun load(name:String)=Class.forName(name,false,loader)
             val contract=MoreMenuContract.resolve(loader) ?: run { FeatureTrace.route("video-menu-cleaner",Stage.MISSING,"MorePanelScreenKt capture contract");return false }
             val model=contract.model
-            val fields=contract.fields
             val ctor=contract.capture
             val f0=contract.f0
             val f1=contract.f1
@@ -61,6 +60,7 @@ internal object VideoMenuCleaner {
                 val replacement = FeatureFaultGuard.prepare("video-menu-model") {
                     val original = chain.getArg(3)
                     if (original == null || original.javaClass != model) null else {
+                        val fields=contract.orderedFields() ?: return@prepare null
                         val removed = mutableListOf<String>()
                         val observed = mutableSetOf<String>()
                         val lists = fields.map { field ->
@@ -82,7 +82,7 @@ internal object VideoMenuCleaner {
                         else null
                         if (settingsArgs != null) updated[3] = settingsArgs.items
                         if (removed.isEmpty() && settingsArgs == null) null else {
-                            val filteredModel=contract.replacement(original,updated) ?: error("菜单模型字段顺序未验证")
+                            val filteredModel=contract.replacement(original,updated,fields) ?: error("菜单模型字段顺序未验证")
                             require(chain.args.size == count)
                             val args = chain.args.toTypedArray()
                             args[3] = filteredModel

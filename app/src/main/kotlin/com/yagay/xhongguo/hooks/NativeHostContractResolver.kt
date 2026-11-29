@@ -33,7 +33,11 @@ internal object NativeHostContractResolver {
                 if(!t.isInterface)return false
                 fun method(name:String,result:Class<*>)=t.methods.any { it.name==name &&
                     it.returnType==result && it.parameterCount==0 && !Modifier.isStatic(it.modifiers) }
-                return method("pause",Void.TYPE) && method("resume",Void.TYPE) && method("getTTVideoEngine",engine) &&
+                return method("pause",Void.TYPE) && method("resume",Void.TYPE) &&
+                    method("isPlaying",Boolean::class.javaPrimitiveType!!) &&
+                    method("getDuration",Integer.TYPE) &&
+                    t.methods.any { it.returnType==engine && it.parameterCount==0 &&
+                        !Modifier.isStatic(it.modifiers) } &&
                     t.methods.any { it.name=="getSurfaceHolder" && it.parameterCount==0 && it.returnType.isInterface }
             }
             val iface=handler.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
@@ -42,7 +46,6 @@ internal object NativeHostContractResolver {
             val impl=handler.declaredMethods.filter { m->m.parameterCount==0 && m.returnType!=iface &&
                 iface.isAssignableFrom(m.returnType) && !m.returnType.isInterface &&
                 !Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic }.map { it.returnType }.distinct().single()
-            val fields=impl.declaredFields
             val ef=ContractResolver.typedField(impl,engine) ?: error("engine field ambiguous")
             val hf=ContractResolver.typedField(impl,FrameLayout::class.java) ?: error("host field ambiguous")
             val sf=ContractResolver.typedField(impl,holder) ?: error("holder field ambiguous")

@@ -9,12 +9,24 @@ import java.lang.reflect.Modifier
  * optional trailing MutableState; retain it unchanged. Never bind by version alone. */
 internal class MoreMenuContract private constructor(
     val capture:Constructor<*>,val model:Class<*>,val keyType:Class<*>,
-    val fields:List<Field>,val metadata:Field,val copy:Constructor<*>,
+    private val candidates:List<Field>,val metadata:Field,val copy:Constructor<*>,
     val f0:Class<*>,val f1:Class<*>
 ) {
     fun id(item:Any?)=ContractResolver.enumName(item,keyType)
-    fun replacement(original:Any,lists:List<List<*>>):Any? {
-        if(original.javaClass!=model || lists.size!=5)return null
+    fun orderedFields():List<Field>? {
+        val names=synchronized(orders) { orders[model] }
+        if(names!=null)return names.dropLast(1).map { name->
+            candidates.singleOrNull { it.name==name } ?: return null
+        }
+        // Preserve the audited immediate fast path until the worker supplies
+        // bytecode evidence. Unknown renamed models wait for discovery.
+        if(model.name !in setOf("ha5.l","uh5.l"))return null
+        return listOf("a","b","c","d","e").map { name->
+            candidates.singleOrNull { it.name==name } ?: return null
+        }
+    }
+    fun replacement(original:Any,lists:List<List<*>>,fields:List<Field>):Any? {
+        if(original.javaClass!=model || lists.size!=5 || fields!=orderedFields())return null
         val meta=metadata.get(original)
         val result=copy.newInstance(lists[0],lists[1],lists[2],lists[3],lists[4],meta)
         // A structurally similar model can reorder roles. Never pass it to
@@ -23,6 +35,14 @@ internal class MoreMenuContract private constructor(
             metadata.get(value)===meta }
     }
     companion object {
+        private val orders=java.util.WeakHashMap<Class<*>,List<String>>()
+        fun acceptOrder(loader:ClassLoader,names:List<String>):Boolean {
+            val c=resolve(loader) ?: return false
+            if(names.size!=6 || names.distinct().size!=6 || names.last()!=c.metadata.name ||
+                names.dropLast(1).toSet()!=c.candidates.map { it.name }.toSet())return false
+            synchronized(orders) { orders[c.model]=names.toList() }
+            return true
+        }
         private const val PREFIX="com.dragon.read.component.shortvideo.ssbiz.panel.more."
         fun resolve(loader:ClassLoader):MoreMenuContract?=runCatching {
             fun load(n:String)=Class.forName(n,false,loader)
@@ -46,9 +66,8 @@ internal class MoreMenuContract private constructor(
             require(instance.size==6)
             // Both actual DEX models expose these five ordered fields and one
             // metadata field. The replacement round-trip verifies actual ordering.
-            val fields=listOf("a","b","c","d","e").map { n->
-                instance.single { it.name==n && it.type==List::class.java }.apply { isAccessible=true }
-            }
+            val fields=instance.filter { it.type==List::class.java }.onEach { it.isAccessible=true }
+            require(fields.size==5)
             val meta=instance.single { it !in fields && !it.type.isPrimitive }.apply { isAccessible=true }
             val copy=model.getDeclaredConstructor(List::class.java,List::class.java,List::class.java,
                 List::class.java,List::class.java,meta.type).apply { isAccessible=true }

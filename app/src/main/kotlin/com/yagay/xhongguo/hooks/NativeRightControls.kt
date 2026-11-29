@@ -18,7 +18,7 @@ internal object NativeRightControls {
     private val roots=WeakHashMap<View,Boolean>()
     private val managers=WeakHashMap<View,WeakReference<Any>>()
     private const val AVATAR="com.dragon.read.compose.AvatarComposeComponent"
-    private data class AvatarContract(val assembly:Field,val delegate:Field,val avatar:Field)
+    private data class AvatarContract(val path:List<Field>)
     private var avatarContract:AvatarContract?=null
     /** Actual avatar registered by the native right-view manager. DEX 74767:
      * ShortSeriesRightView.I -> rightview.b.n -> t95.n.j. Resolve by typed
@@ -29,9 +29,8 @@ internal object NativeRightControls {
         val manager=managers[root]?.get() ?: return null
         val c=avatarContract ?: return null
         return runCatching {
-            val assembly=c.assembly.get(manager) ?: return@runCatching null
-            val delegate=c.delegate.get(assembly) ?: return@runCatching null
-            val avatar=c.avatar.get(delegate) as? View ?: return@runCatching null
+            val delegate=TypedFieldPath.parent(manager,c.path) ?: return@runCatching null
+            val avatar=c.path.last().get(delegate) as? View ?: return@runCatching null
             fun belongs(view:View):Boolean {
                 var cursor:View?=view
                 while(cursor!=null && cursor!==root)cursor=cursor.parent as? View
@@ -58,13 +57,25 @@ internal object NativeRightControls {
             if(View::class.java.isAssignableFrom(owner))return
             val root=ContractResolver.typedField(owner,FrameLayout::class.java) ?: return
             avatarContract=runCatching {
-                val assembly=Class.forName("com.dragon.read.component.shortvideo.impl.rightview.b",false,loader)
-                val delegate=Class.forName("t95.n",false,loader)
                 val avatar=Class.forName(AVATAR,false,loader)
                 require(View::class.java.isAssignableFrom(avatar))
-                AvatarContract(ContractResolver.typedField(owner,assembly) ?: error("assembly"),
-                    ContractResolver.typedField(assembly,delegate) ?: error("avatar delegate"),
-                    ContractResolver.typedField(delegate,avatar) ?: error("avatar view"))
+                val path=TypedFieldPath.unique(owner,avatar) { t->
+                    t.classLoader===loader && !t.isInterface && !t.isArray && !t.isEnum &&
+                        !t.isPrimitive && !View::class.java.isAssignableFrom(t) &&
+                        !android.content.Context::class.java.isAssignableFrom(t) &&
+                        !t.name.startsWith("java.") && !t.name.startsWith("kotlin.") &&
+                        !t.name.startsWith("android.") && !t.name.startsWith("androidx.")
+                }
+                // Exact audited 74767 fallback only, never a guessed path.
+                val verified=path ?: run {
+                    val assembly=Class.forName("com.dragon.read.component.shortvideo.impl.rightview.b",false,loader)
+                    val delegate=Class.forName("t95.n",false,loader)
+                    listOf(ContractResolver.typedField(owner,assembly) ?: error("assembly"),
+                        ContractResolver.typedField(assembly,delegate) ?: error("avatar delegate"),
+                        ContractResolver.typedField(delegate,avatar) ?: error("avatar view"))
+                }
+                LogUtil.info("作者控件合同: "+(if(path!=null)"structural" else "audited fallback")+" depth="+verified.size)
+                AvatarContract(verified)
             }.getOrNull()
             val constructors=owner.declaredConstructors.filter { c->
                 c.parameterTypes.toList()==listOf(android.content.Context::class.java,Boolean::class.javaPrimitiveType)

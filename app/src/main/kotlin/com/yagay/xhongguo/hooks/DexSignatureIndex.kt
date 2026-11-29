@@ -510,6 +510,56 @@ internal object DexSignatureIndex {
             }
             return out.distinct()
         }
+        /** Constructor argument order comes from direct iput-object writes,
+         * not reflection field order. Reject branches, aliases and overwritten
+         * input registers instead of guessing a layout. */
+        fun menuConstructorFields(ownerName:String):List<String> {
+            val owner=findType("L"+ownerName.replace('.','/')+";") ?: return emptyList()
+            val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
+            val data=u32(off+24);if(data==0)return emptyList()
+            val members=classMembers(data)
+            val listType="Ljava/util/List;"
+            val ctor=members.declarations.filter { d->
+                val c=call(d.index)
+                c.name=="<init>" && c.result=="V" && c.args.size==6 &&
+                    c.args.take(5).all { it==listType } && c.args.last().startsWith("L") && d.code>0
+            }.singleOrNull() ?: return emptyList()
+            val code=ctor.code
+            range(code,1,16)
+            val registers=u16(code);val incoming=u16(code+2);val tries=u16(code+6)
+            val size=u32(code+12)
+            if(incoming!=7 || registers<incoming || registers>16 || tries!=0 || size !in 13..256)return emptyList()
+            val start=code+16;range(start,size,2)
+            val self=registers-incoming
+            val names=arrayOfNulls<String>(6)
+            val assigned=HashSet<Int>()
+            val end=start+2*size
+            var at=start
+            var returned=false
+            while(at<end) {
+                val word=u16(at);val op=word and 255
+                val width=instructionWidth(word,at,size,end) ?: return emptyList()
+                when(op) {
+                    0x5b->{
+                        val value=(word ushr 8) and 15;val receiver=(word ushr 12) and 15
+                        val arg=value-self-1
+                        if(receiver!=self || arg !in names.indices || names[arg]!=null)return emptyList()
+                        val index=u16(at+2)
+                        if(index !in members.instanceFields || !assigned.add(index))return emptyList()
+                        val field=fieldOff+8*index
+                        if(u16(field)!=owner || descriptor(u16(field+2))!=call(ctor.index).args[arg])return emptyList()
+                        names[arg]=ascii(u32(field+4))
+                    }
+                    // Invocations do not write input registers; reject move-result,
+                    // branching and all other instructions for this narrow proof.
+                    0x70,0x71,0x76,0x77->if(assigned.isNotEmpty())return emptyList()
+                    0x0e->{ if(at+2!=end)return emptyList();returned=true }
+                    else->return emptyList()
+                }
+                at+=width*2
+            }
+            return if(returned && names.all { it!=null })names.filterNotNull() else emptyList()
+        }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {
             val name=findString(method) ?: return emptyList()
             val ret=findType(result) ?: return emptyList()
@@ -557,8 +607,9 @@ internal object DexSignatureIndex {
         }
     }
     data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
-        val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>)
-    fun inventory(bytes:ByteArray):Inventory {
+        val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
+        val menuFields:List<String> = emptyList())
+    fun inventory(bytes:ByteArray,menuOwner:String?=null):Inventory {
         val reader=Reader(bytes)
         val failed=linkedSetOf<String>()
         fun <T> query(id:String,block:()->List<T>):List<T> = try { block() } catch(e:Exception) {
@@ -566,7 +617,8 @@ internal object DexSignatureIndex {
         }
         return Inventory(query("gesture") { reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512) },
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
-            query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed)
+            query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
+            if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
