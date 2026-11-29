@@ -43,6 +43,7 @@ internal object NativeSeriesMiniBridge {
         var dismissed: Boolean = false, var feedTakeover:Boolean=false, val mountEpoch: PresentationEpoch = PresentationEpoch(),
         val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle())
     private var contract: Contract? = null
+    private var previousEpisodeReady=false
     private var exit: Exit? = null
     private var phScope: Any? = null
     private var active: Active? = null
@@ -175,12 +176,48 @@ internal object NativeSeriesMiniBridge {
             true
         }.getOrDefault(false)
     }
-    fun nextAudioEpisode(): Boolean {
-        val a = active ?: return false
-        val c = contract ?: return false
-        if (!a.audioOnly || managerEngine() == null || !PlaybackCoordinator.permitsAutomaticPlayback()) return false
-        return runCatching { c.manager.javaClass.getDeclaredMethod("playNext").apply { isAccessible=true }.invoke(c.manager); true }.getOrDefault(false)
+    private fun episodeMethod(c:Contract,direction:Int):Method? {
+        val name=when {
+            direction==1 -> "playNext"
+            direction==-1 && c.managerField.type.name=="uc5.e" -> "A0"
+            else -> return null
+        }
+        return runCatching { c.managerField.type.getDeclaredMethod(name).apply {
+            require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
+            isAccessible=true
+        } }.getOrNull()
     }
+    fun audioEpisodeControls(engine:Any?):EpisodeNavigator.Controls {
+        val a=active ?: return EpisodeNavigator.Controls()
+        val c=contract ?: return EpisodeNavigator.Controls()
+        if(!onMain() || engine==null || !a.audioOnly || a.returning || a.advancing ||
+            managerEngine()!==engine || AudioFocusCoordinator.blocksEpisodeNavigation() ||
+            !PlaybackCoordinator.permitsAutomaticPlayback())return EpisodeNavigator.Controls()
+        return runCatching {
+            val model=currentModel(c)
+            val vid=id(c.vid,model) ?: return@runCatching EpisodeNavigator.Controls()
+            val queue=(c.queue.get(null) as? List<*>)?.take(5000)?.map { id(c.vid,it) }
+                ?: return@runCatching EpisodeNavigator.Controls()
+            val indexes=queue.indices.filter { queue[it]==vid }
+            val i=indexes.singleOrNull() ?: return@runCatching EpisodeNavigator.Controls()
+            fun available(direction:Int)=queue.getOrNull(i+direction)?.let {
+                it!=vid && it in a.queueVids && (direction!= -1 || previousEpisodeReady) && episodeMethod(c,direction)!=null
+            }==true
+            EpisodeNavigator.Controls(available(-1),available(1))
+        }.getOrDefault(EpisodeNavigator.Controls())
+    }
+    fun navigateAudioEpisode(direction:Int,expected:Any?):Boolean {
+        val a=active ?: return false
+        val c=contract ?: return false
+        val controls=audioEpisodeControls(expected)
+        if(!(if(direction==1)controls.next else if(direction==-1)controls.previous else false))return false
+        val m=episodeMethod(c,direction) ?: return false
+        return runCatching {
+            m.invoke(c.manager)
+            true
+        }.onFailure { LogUtil.warn("原生音频切集失败 direction=$direction "+it.javaClass.simpleName) }.getOrDefault(false)
+    }
+    fun nextAudioEpisode()=navigateAudioEpisode(1,managerEngine())
     private fun confirmAudio(a: Active, attempt: Int = 0) {
         if (!a.audioOnly) return
         main.postDelayed({
@@ -297,6 +334,37 @@ internal object NativeSeriesMiniBridge {
                     module.hook(m).setId(name).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain -> block(chain) })
                 }
+            fun hookEpisode(m:Method,label:String)=hook(m,label) { chain ->
+                    val a = active
+                    val selected = contract != null && a != null && chain.thisObject === c.manager && onMain() &&
+                        !a.returning && runCatching { owns(c,a) }.getOrDefault(false)
+                    if (selected && a != null) a.advancing = true
+                    try { chain.proceed() } finally {
+                        if (selected && a != null) {
+                            a.advancing = false
+                            guarded("next") {
+                                val w = wrapper(c)
+                                val model = currentModel(c)
+                                if (active === a && w != null && matchesModel(c,a,model)) {
+                                    a.wrapper = w
+                                    val new = engine(c,w)
+                                    if (new != null) a.engine = new
+                                    LogUtil.incr("seriesMiniNativeNext")
+                                    if (a.audioOnly) {
+                                        val host = c.host.invoke(w) as? FrameLayout
+                                        if (host != null && host !== a.visibleHost) {
+                                            a.hiddenHost = host
+                                            a.hiddenSnapshot = engine(c,w)?.let { NativeVideoHostBridge.snapshot(w,it,host) }
+                                            a.visibleHost = null
+                                        }
+                                        confirmAudio(a)
+                                        if (InAppMiniPlayer.displayEnabled && !a.dismissed) scheduleMount(a,0)
+                                    } else scheduleMount(a,0)
+                                } else if (active === a) close("native-next-owner-lost")
+                            }
+                        }
+                    }
+            }
             // Gate all callbacks until the complete exit contract is installed.
             val hooks = listOf(
                 hook(exitPrepare,"series-native-prepare-exit") { chain ->
@@ -426,37 +494,7 @@ internal object NativeSeriesMiniBridge {
                         try { chain.proceed() } finally { if (exit === candidate) exit = null }
                     }
                 },
-                hook(next,"series-mini-native-next") { chain ->
-                    val a = active
-                    val selected = contract != null && a != null && chain.thisObject === c.manager && onMain() &&
-                        !a.returning && runCatching { owns(c,a) }.getOrDefault(false)
-                    if (selected && a != null) a.advancing = true
-                    try { chain.proceed() } finally {
-                        if (selected && a != null) {
-                            a.advancing = false
-                            guarded("next") {
-                                val w = wrapper(c)
-                                val model = currentModel(c)
-                                if (active === a && w != null && matchesModel(c,a,model)) {
-                                    a.wrapper = w
-                                    val new = engine(c,w)
-                                    if (new != null) a.engine = new
-                                    LogUtil.incr("seriesMiniNativeNext")
-                                    if (a.audioOnly) {
-                                        val host = c.host.invoke(w) as? FrameLayout
-                                        if (host != null && host !== a.visibleHost) {
-                                            a.hiddenHost = host
-                                            a.hiddenSnapshot = engine(c,w)?.let { NativeVideoHostBridge.snapshot(w,it,host) }
-                                            a.visibleHost = null
-                                        }
-                                        confirmAudio(a)
-                                        if (InAppMiniPlayer.displayEnabled && !a.dismissed) scheduleMount(a,0)
-                                    } else scheduleMount(a,0)
-                                } else if (active === a) close("native-next-owner-lost")
-                            }
-                        }
-                    }
-                },
+                hookEpisode(next,"series-mini-native-next"),
                 hook(release,"series-mini-native-release") { chain ->
                     val selected = contract != null && active != null && chain.thisObject === c.manager
                     try { chain.proceed() } finally {
@@ -464,6 +502,10 @@ internal object NativeSeriesMiniBridge {
                     }
                 }
             )
+            // Previous is optional and separately verified; it must not disable
+            // the entire audio handoff on older builds.
+            val previous=if(modern) episodeMethod(c,-1)?.let { hookEpisode(it,"series-mini-native-previous") }==true else false
+            previousEpisodeReady=previous
             if (hooks.all { it }) { contract = c; log("$version 原生共享/音频合同已验证；单例延迟到实际退出时读取，modern=$modern") }
             else log("合同 Hook 不完整，关闭全集小窗实验功能")
         } catch (e: Throwable) { LogUtil.error("剧集应用内小窗合同绑定失败",e) }
