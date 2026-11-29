@@ -1,0 +1,72 @@
+package com.yagay.xhongguo
+import com.yagay.xhongguo.ui.SettingsSchema
+
+/** Stable settings IDs are persisted keys; route IDs are semantic, not obfuscated names. */
+internal object FeatureTraceCatalog {
+    data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
+    fun contract(key:String):String=when {
+        key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER->"player.control.v2"
+        key in VideoMenuPolicy.keys || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
+        key in DanmakuMenuPolicy.keys->"menu.danmaku.popup.v2"
+        key.startsWith("timeline_")->"player.timeline.native.v2"
+        key=="series_current_episode_label"->"player.episode.identity.v2"
+        key in MineMenuPolicy.drawer.keys || key=="hide_mine_drawer"->"mine.sidebar.enum.v1"
+        key in MineMenuPolicy.shortcuts.keys || key=="hide_mine_shortcuts"->"mine.shortcut.model.v1"
+        key in AdCleanupPolicy.keys || key==AdCleanupPolicy.MASTER->"ad.native.gate.v1"
+        key=="double_tap_comment"->"gesture.doubletap.dex.v2"
+        key in setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar","app_playback_mode","mini_window_ratio")->"player.host.session.v2"
+        key in setOf("max_quality","default_speed","default_speed_value")->"player.sdk.v1"
+        key.startsWith("audio_")->"audio.session.v1"
+        key in FeatureAvailabilityPolicy.local->"local.settings.v1"
+        else->"feature."+key
+    }
+    fun features():List<Feature> {
+        val items=SettingsSchema.items
+        val defaults=items.flatMap { SettingsSchema.defaults(it).entries }.associate { it.key to it.value }
+        val byKey=items.associateBy { it.key }
+        return (byKey.keys+ModuleSettingsStore.BOOLEANS+ModuleSettingsStore.INTS+ModuleSettingsStore.FLOATS).sorted().map { key->
+            val item=byKey[key]
+            val definition=SettingsCatalog.definition(key)
+            val values=if(item!=null)SettingsSchema.defaults(item) else mapOf(key to
+                (defaults[key] ?: if(key in ModuleSettingsStore.BOOLEANS)ModuleSettingsStore.defaultBoolean(key) else "unknown_default"))
+            Feature(key,item?.title?:key,definition.page.title,definition.parentKeys,values,contract(key))
+        }
+    }
+    fun routeFeatures(route:String):Set<String> = when {
+        route=="video-menu-cleaner" || route=="video-menu-model"->VideoMenuPolicy.keys+VideoMenuPolicy.MASTER
+        route.startsWith("video-menu-settings")->setOf("video_longpress_settings")
+        route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
+        route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
+        route=="series-episode-label"->setOf("series_current_episode_label")
+        route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf("double_tap_comment")
+        route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
+        route.startsWith("mine-native-shortcuts")->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys
+        route.startsWith("adPause")->setOf("ad_hide_pause")
+        route.startsWith("adFeed")->setOf("ad_hide_feed")
+        route.startsWith("adMotion")->setOf("ad_hide_motion")
+        route.startsWith("adStory")->setOf("ad_hide_story")
+        route.startsWith("adEnd")->setOf("ad_hide_end")
+        route.startsWith("adIcon")->setOf("ad_hide_icon")
+        route.startsWith("adCoin")->setOf("ad_hide_coin")
+        route.startsWith("dynamic-native-host")->setOf("in_app_continuous_playback","in_app_mini_player","system_media_playback")
+        route.startsWith("continuity-")->setOf("in_app_continuous_playback")
+        route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")
+        route.startsWith("right-control-manager") || route=="player-control-scan"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
+        else->if(route in ModuleSettingsStore.BOOLEANS || route in ModuleSettingsStore.INTS || route in ModuleSettingsStore.FLOATS)setOf(route) else emptySet()
+    }
+    fun anchors(contract:String):List<String> = when(contract) {
+        "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","native view type / ancestor / semantic role")
+        "menu.more.model.v2"->listOf("MorePanelScreenKt","MoreItemKey","five List fields + metadata","13/14 constructor roles")
+        "menu.danmaku.popup.v2"->listOf("DanmakuActionId","ActionPanelBiz","show skipped, pause slot held by others","showHover, id=","shared state constructor")
+        "player.timeline.native.v2"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position")
+        "player.episode.identity.v2"->listOf("SaasVideoData","SaaSUgcPostData","AlbumDetailModel","vid","vidIndex","active engine identity","native selector label")
+        "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction")
+        "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","VideoGestureDetectLayout","CenterAnimationResConfigsWrap")
+        "mine.sidebar.enum.v1"->listOf("MineSidebarController","MyTabCellType")
+        "mine.shortcut.model.v1"->listOf("JgZoneItemId","native presentation model")
+        "ad.native.gate.v1"->listOf("FeedDrawAdManager","canShowPauseAd","canShowMotionComicPatchAd","canInsertInCurrentScene")
+        "player.sdk.v1"->listOf("TTVideoEngine","IVideoModel","getSupportResolutions","configResolution")
+        "audio.session.v1"->listOf("AudioManager","audio focus","confirmed playback session")
+        else->emptyList()
+    }
+}

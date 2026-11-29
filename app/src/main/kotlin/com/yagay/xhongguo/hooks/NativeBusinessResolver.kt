@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.os.Looper
 import java.lang.ref.WeakReference
@@ -153,6 +155,7 @@ internal object FeatureFaultGuard {
         if (failure.count < 3) return true
         if (android.os.SystemClock.elapsedRealtime() < failure.retryAt) return false
         failures.remove(name)
+        FeatureTrace.route(name,Stage.RECOVERED,"cooldown complete")
         LogUtil.info("功能隔离: $name 冷却结束，重新检测")
         return true
     }
@@ -160,6 +163,7 @@ internal object FeatureFaultGuard {
     @Synchronized private fun failure(name: String, error: Throwable) {
         val count = (failures[name]?.count ?: 0) + 1
         failures[name] = Failure(count, android.os.SystemClock.elapsedRealtime() + 60_000L)
+        FeatureTrace.route(name,if(count>=3)Stage.ISOLATED else Stage.ERROR,error.javaClass.name)
         LogUtil.warn("功能隔离: $name failures=$count disabled=" + (count >= 3) +
             " error=" + error.javaClass.name + ": " + error.message)
     }

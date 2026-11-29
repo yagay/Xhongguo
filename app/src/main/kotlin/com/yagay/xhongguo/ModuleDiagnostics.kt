@@ -125,6 +125,12 @@ object ModuleDiagnostics {
                     files["hook/" + pkg + "/" + name] = redact(content)
                 }
             }
+            val featureNames=asRoot(ctx,"ls -1t '"+dir+"'").orEmpty().lines().map { it.trim() }
+                .filter { it.matches(Regex("[A-Za-z0-9._-]+\\.xhfeatures")) && it.take(8) in recentDates }.take(3)
+            for(name in featureNames) {
+                val raw=asRoot(ctx,"tail -c 300000 '"+dir+"/"+name+"'")
+                if(!raw.isNullOrBlank())files["features/"+pkg+"/"+name+".json"]=raw
+            }
             val pids = asRoot(ctx, "pidof '" + pkg + "'").orEmpty().trim()
                 .split(Regex("\\s+"))
                 .filter { it.matches(Regex("\\d{1,8}")) }.take(3)
@@ -193,6 +199,8 @@ object ModuleDiagnostics {
         files.putAll(collectRoot(ctx))
         val evidence = files.filterKeys { it.startsWith("hook/") || it.startsWith("logcat/") }
             .values.joinToString("\n").takeLast(3_000_000)
+        files["FEATURE_MANIFEST.json"]=FeatureTrace.manifest()
+        files["FEATURES.txt"]=FeatureTrace.report(ctx,files.filterKeys { it.startsWith("features/") })
         files["REPORT.txt"] = FeatureDiagnostics.analyze(ctx, evidence,
             files["root/status.txt"] == "ROOT GRANTED")
         val output = ctx.contentResolver.openOutputStream(uri, "w")

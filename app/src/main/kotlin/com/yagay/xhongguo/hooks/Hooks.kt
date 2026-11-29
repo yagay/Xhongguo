@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
 import android.app.Dialog
 import android.app.NotificationChannel
@@ -298,6 +300,7 @@ object Hooks {
         // Context is available, so attach the passive probe at this point.
         // It remains independent of the master feature switch.
         OfficialPlaybackProbe.attach(ctx.applicationContext)
+        FeatureTrace.initialize(ctx,prefs)
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
@@ -427,6 +430,7 @@ object Hooks {
         if (key == "master_on" || key.startsWith("timeline_")) gPrefs?.let { PlayerTimelineOverlay.configure(it) }
         if (key == "master_on" || key == "series_current_episode_label") gPrefs?.let { SeriesEpisodeLabel.configure(it) }
         appCtx?.let {
+            gPrefs?.let { prefs->FeatureTrace.initialize(it,prefs) }
             if (!ModuleSettingsStore.pushFromTarget(it, key, value))
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
             if (com.yagay.xhongguo.SettingsCatalog.otherMode(key) != null) {
@@ -4294,14 +4298,14 @@ object Hooks {
             bindingAudit.methods(clazz, methodName, hookId) { method, index ->
                 module.hook(method).setId("${hookId}_$index")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain -> block(chain) })
+                    .intercept(Hooker { chain -> FeatureTrace.route(hookId,Stage.TRIGGERED);block(chain) })
             }
         fun hac(clazz: Class<*>, hookId: String, block: (XposedInterface.Chain) -> Any?) {
             clazz.declaredConstructors.forEachIndexed { i, constructor ->
                 bindingAudit.attempt(hookId, constructor.toGenericString()) {
                     module.hook(constructor).setId("${hookId}_$i")
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> block(chain) })
+                        .intercept(Hooker { chain -> FeatureTrace.route(hookId,Stage.TRIGGERED);block(chain) })
                 }
             }
         }

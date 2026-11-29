@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import com.yagay.xhongguo.LogUtil
@@ -24,6 +26,7 @@ internal class HookBindingAudit {
         }
         if (methods.isEmpty()) {
             missing++
+            FeatureTrace.route(id,Stage.MISSING,type.name+"#"+name)
             LogUtil.info("Hook审计: 未匹配 $id " + type.name + "#" + name)
         }
         var count = 0
@@ -37,13 +40,16 @@ internal class HookBindingAudit {
         return try {
         val key = id to signature
         if (key in registrations) return true
+        FeatureTrace.route(id,Stage.DISCOVERY,signature)
         install()
+        FeatureTrace.route(id,Stage.REGISTERED,signature)
         registrations.add(key)
         installed++
         counts[id] = count(id) + 1
         true
     } catch (e: Throwable) {
         failed++
+        FeatureTrace.route(id,Stage.ERROR,signature+" "+e.javaClass.simpleName)
         LogUtil.warn("Hook审计: 安装失败 $id $signature " + e.javaClass.name + ": " + e.message)
         false
         }
