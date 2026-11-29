@@ -16,14 +16,14 @@ import java.util.zip.ZipFile
  * and re-validate every cached candidate against the loaded class loader.
  * No native dependency and no global gesture hook. */
 internal object DexGestureDiscovery {
-    private const val CACHE_SCHEMA="shared-gesture-popup-quality-controller-v5"
+    private const val CACHE_SCHEMA="shared-gesture-popup-quality-v4-chain-v6"
     private const val MAX_TOTAL=384L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
-    private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,String)->Unit)
-    private data class Result(val methods:List<Method>,val popup:DexSignatureIndex.Popup?,val quality:DexSignatureIndex.QualitySelector?,val controller:DexSignatureIndex.QualityController?,val evidence:String)
+    private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,String)->Unit)
+    private data class Result(val methods:List<Method>,val popup:DexSignatureIndex.Popup?,val quality:DexSignatureIndex.QualitySelector?,val controller:DexSignatureIndex.QualityController?,val prepared:List<String>,val evidence:String)
     private var job:Job?=null
     private var started=false
-    @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,String)->Unit) {
+    @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,String)->Unit) {
         if(job==null)job=Job(pkg,loader,complete)
     }
     fun attach(context:Context) {
@@ -39,11 +39,12 @@ internal object DexGestureDiscovery {
             val popup=result.getOrNull()?.popup
             val quality=result.getOrNull()?.quality
             val controller=result.getOrNull()?.controller
+            val prepared=result.getOrNull()?.prepared.orEmpty()
             val evidence=result.getOrNull()?.evidence ?: "DEX discovery failed: "+result.exceptionOrNull()?.javaClass?.simpleName
             FeatureTrace.route("video-double-tap",if(methods.isEmpty())Stage.MISSING else Stage.MATCHED,"candidates="+methods.size)
             FeatureTrace.route("danmaku-click-menu",if(popup==null)Stage.MISSING else Stage.MATCHED,popup?.encode().orEmpty())
             LogUtil.info("通用视频手势: "+evidence+" candidates="+methods.map { it.declaringClass.name })
-            Handler(Looper.getMainLooper()).post { selected.complete(app,methods,popup,quality,controller,evidence) }
+            Handler(Looper.getMainLooper()).post { selected.complete(app,methods,popup,quality,controller,prepared,evidence) }
         },"xh-dex-gesture").apply { isDaemon=true;start() }
     }
     private fun resolve(ctx:Context,loader:ClassLoader):Result {
@@ -79,15 +80,18 @@ internal object DexGestureDiscovery {
             val controller=c?.let(DexSignatureIndex.QualityController::decode)?.takeIf {
                 quality!=null && NativePlaybackQuality.validateController(loader,it,quality)
             }
+            val stored=prefs.getStringSet("quality_prepared",emptySet()).orEmpty()
+            val prepared=stored.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
             if(verified.size==cached.size && (encoded==null || popup!=null) && (q==null || quality!=null) &&
-                (c==null || controller!=null))
-                return Result(verified,popup,quality,controller,"DEX inventory cache hit; reflection revalidated")
+                (c==null || controller!=null) && prepared.size==stored.size)
+                return Result(verified,popup,quality,controller,prepared,"DEX inventory cache hit; reflection revalidated")
         }
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
         val owners=linkedSetOf<String>()
         val popups=linkedSetOf<DexSignatureIndex.Popup>()
         val qualities=linkedSetOf<DexSignatureIndex.QualitySelector>()
         val controllers=linkedSetOf<DexSignatureIndex.QualityController>()
+        val preparedOwners=linkedSetOf<String>()
         for((path,name,size) in entries)ZipFile(File(path)).use { zip->
             val entry=zip.getEntry(name) ?: error("DEX changed")
             require(entry.size==size)
@@ -104,14 +108,16 @@ internal object DexGestureDiscovery {
             popups.addAll(DexSignatureIndex.popup(data))
             qualities.addAll(DexSignatureIndex.qualitySelectors(data))
             controllers.addAll(DexSignatureIndex.qualityControllers(data))
-            require(owners.size<=24 && popups.size<=8 && qualities.size<=8 && controllers.size<=8)
+            preparedOwners.addAll(DexSignatureIndex.preparedVideoInfoOwners(data))
+            require(owners.size<=24 && popups.size<=8 && qualities.size<=8 && controllers.size<=8 && preparedOwners.size<=24)
         }
         val verified=validate(owners)
         val popup=popups.singleOrNull()?.takeIf { DanmakuMenuCleaner.validate(loader,it) }
         val quality=qualities.singleOrNull()?.takeIf { NativePlaybackQuality.validate(loader,it) }
         val controller=controllers.singleOrNull()?.takeIf { quality!=null && NativePlaybackQuality.validateController(loader,it,quality) }
-        prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).putString("quality",quality?.encode()).putString("quality_controller",controller?.encode()).apply()
+        val prepared=preparedOwners.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
+        prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).putString("quality",quality?.encode()).putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet()).apply()
         LogUtil.info("画质控制器 DEX candidates="+controllers.size+" verified="+(controller!=null))
-        return Result(verified,popup,quality,controller,"DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size+" popup="+(popup!=null))
+        return Result(verified,popup,quality,controller,prepared,"DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size+" popup="+(popup!=null))
     }
 }

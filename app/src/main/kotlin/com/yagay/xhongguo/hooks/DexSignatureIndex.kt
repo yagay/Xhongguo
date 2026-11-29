@@ -23,16 +23,27 @@ internal object DexSignatureIndex {
             }
         }
     }
-    data class QualityController(val owner:String,val field:String,val model:String,val prepare:String,
-        val parameters:List<String>,val selectorOwner:String,val selector:String) {
-        fun encode()=listOf(owner,field,model,prepare,parameters.joinToString(","),selectorOwner,selector).joinToString("|")
+    data class PreparePath(val method:String,val parameters:List<String>) {
+        fun encode()=method+"="+parameters.joinToString(",")
+        companion object {
+            fun decode(s:String):PreparePath? {
+                val p=s.split('=');if(p.size!=2 || p.any { it.isBlank() || it.length>2048 })return null
+                val args=p[1].split(',');if(args.size !in 1..12)return null
+                return PreparePath(p[0],args)
+            }
+        }
+    }
+    data class QualityController(val owner:String,val field:String,val model:String,val paths:List<PreparePath>,
+        val selectorOwner:String,val selector:String) {
+        fun encode()=listOf(owner,field,model,paths.joinToString("~") { it.encode() },selectorOwner,selector).joinToString("|")
         companion object {
             fun decode(value:String):QualityController? {
                 val p=value.split('|')
-                if(p.size!=7 || p.any { it.isBlank() || it.length>2048 })return null
-                val params=p[4].split(',')
-                if(params.size !in 1..12)return null
-                return QualityController(p[0],p[1],p[2],p[3],params,p[5],p[6])
+                if(p.size!=6 || p.any { it.isBlank() || it.length>8192 })return null
+                val raw=p[3].split('~')
+                val paths=raw.mapNotNull(PreparePath::decode)
+                if(paths.size!=raw.size || paths.size !in 1..4 || paths.distinct().size!=paths.size)return null
+                return QualityController(p[0],p[1],p[2],paths,p[4],p[5])
             }
         }
     }
@@ -380,13 +391,60 @@ internal object DexSignatureIndex {
                     val first=e.calls.indexOf(m)
                     val bind=e.calls.indexOfFirst { it.owner==engine && it.name=="setVideoModel" && it.result=="V" && (it.args==listOf(model)||it.args==listOf(iface)) }
                     val prepare=e.calls.indexOfFirst { it.owner==engine && it.name=="prepare" && it.result=="V" && it.args.isEmpty() }
-                    first>=0 && bind>first && prepare>bind && field in e.engineFields
+                    val resolution=e.calls.indexOfFirst { it.owner==engine && it.name=="getCurrentResolution" && it.args.isEmpty() && it.result==res }
+                    val info=e.calls.indexOfFirst { it.owner=="Lcom/ss/ttvideoengine/model/VideoRef;" && it.name=="getVideoInfo" &&
+                        it.args==listOf(res,"Ljava/util/Map;") && it.result=="Lcom/ss/ttvideoengine/model/VideoInfo;" }
+                    val surface=e.calls.indexOfFirst { it.owner=="Landroid/view/SurfaceHolder;" && it.name=="setFixedSize" && it.args==listOf("I","I") && it.result=="V" }
+                    first>=0 && field in e.engineFields &&
+                        (bind>first && prepare>bind || resolution>first && info>resolution && surface>info)
                 }
-                val prep=matching.singleOrNull()?.first ?: continue
-                output.add(QualityController(javaName(m.owner),field,m.name,prep.name,prep.args,javaName(selector.owner),selector.name))
+                if(matching.isEmpty() || matching.size>4)continue
+                val paths=matching.map { PreparePath(it.first.name,it.first.args) }.distinct()
+                output.add(QualityController(javaName(m.owner),field,m.name,paths,javaName(selector.owner),selector.name))
                 require(output.size<=8)
             }
             return output
+        }
+        /** Only concrete short-series VideoInfo selectors that call the
+         * verified business preload API and read the exact model's list. */
+        fun preparedVideoInfoOwners():List<String> {
+            val model="Lcom/ss/ttvideoengine/model/VideoModel;"
+            val info="Lcom/ss/ttvideoengine/model/VideoInfo;"
+            val res="Lcom/ss/ttvideoengine/Resolution;"
+            val api="Lcom/dragon/read/component/shortvideo/api/ShortSeriesApi;"
+            val name=(0 until strings).firstOrNull { equalString(it,"selectVideoInfoToPlay") } ?: return emptyList()
+            val matching=(0 until protos).filter { proto(it)==(info to listOf(model)) }.toSet()
+            val targets=HashSet<Int>();val owners=HashSet<Int>()
+            for(i in 0 until methods) {
+                val off=methodOff+i*8
+                if(u32(off+4)==name && u16(off+2) in matching) { targets.add(i);owners.add(u16(off)) }
+            }
+            val out=ArrayList<String>()
+            for(i in 0 until classes) {
+                val off=classOff+i*32;val owner=u32(off)
+                if(owner !in owners || u32(off+4) and (0x200 or 0x400)!=0)continue
+                val ownerName=descriptor(owner)
+                if(!ownerName.startsWith("Lcom/dragon/read/component/shortvideo/impl/"))continue
+                val data=u32(off+24);if(data==0)continue
+                val cursor=Cursor(data);val counts=IntArray(4) { leb(cursor) }
+                require(counts.all { it in 0..65535 })
+                repeat(counts[0]+counts[1]) { leb(cursor);leb(cursor) }
+                for(k in 2..3) {
+                    var index=0
+                    repeat(counts[k]) {
+                        index+=leb(cursor);val access=leb(cursor);val code=leb(cursor)
+                        if(index in targets && code>0 && access and (8 or 0x400 or 0x1000 or 0x40)==0) {
+                            val ev=controllerCode(code,-1,-1,emptySet()) ?: return@repeat
+                            val preload=ev.calls.indexOfFirst { it.owner==api && it.name=="getPreloadResolution" &&
+                                it.args==listOf(model,"["+res,"Ljava/lang/String;","I") && it.result==res }
+                            val list=ev.calls.indexOfFirst { it.owner==model && it.name=="getVideoInfoList" && it.args.isEmpty() && it.result=="Ljava/util/List;" }
+                            val resolution=ev.calls.indexOfFirst { it.owner==info && it.name=="getResolution" && it.args.isEmpty() && it.result==res }
+                            if(preload>=0 && list>preload && resolution>list)out.add(javaName(ownerName))
+                        }
+                    }
+                }
+            }
+            return out.distinct()
         }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {
             val name=(0 until strings).firstOrNull { equalString(it,method) } ?: return emptyList()
@@ -451,6 +509,7 @@ internal object DexSignatureIndex {
             return found
         }
     }
+    fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
     fun qualitySelectors(bytes:ByteArray):List<QualitySelector> = runCatching { Reader(bytes).qualitySelectors() }.getOrDefault(emptyList())
     fun popup(bytes:ByteArray):List<Popup> {

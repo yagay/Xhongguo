@@ -10,14 +10,85 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.ref.WeakReference
 
-/** Highest prefers the verified native pre-prepare transaction.
- * Other model binds use main's SDK boundary; smooth is an exclusive
- * cache-choice strategy. Never invoke the manual quality UI or force retry. */
+/** V4: native preload and both playback preparation paths share one
+ * validated resolution policy. Observe the actual prepared VideoInfo;
+ * never replace a stream object or force a running decoder to switch. */
 internal object NativePlaybackQuality {
     const val OFFICIAL=0
     const val HIGHEST=1
     const val SMOOTH=2
+    const val HIGHEST_BALANCED=3
     @Volatile private var mode=OFFICIAL
+    @Volatile private var policyEpoch=0L
+    private fun highestPolicy(p:Int)=p==HIGHEST || p==HIGHEST_BALANCED
+    private data class Decision(val model:WeakReference<Any>,val epoch:Long,
+        var preload:Any?=null,var prepared:Any?=null,var play:Any?=null)
+    private val decisions=ArrayList<Decision>()
+    private val decisionLock=Any()
+    private fun readDecision(model:Any):Pair<Any?,Any?>?=synchronized(decisionLock) {
+        decisions.firstOrNull { it.model.get()===model && it.epoch==policyEpoch }?.let { it.preload to it.prepared }
+    }
+    private fun recordDecision(model:Any,epoch:Long,stage:Int,resolution:Any):Boolean=synchronized(decisionLock) {
+        if(epoch!=policyEpoch)return@synchronized false
+        decisions.removeAll { it.model.get()==null || it.epoch!=epoch }
+        val record=decisions.firstOrNull { it.model.get()===model } ?: Decision(WeakReference(model),epoch).also {
+            decisions.add(it);while(decisions.size>64)decisions.removeAt(0)
+        }
+        val previous=when(stage) { 0->record.preload;1->record.prepared;else->record.play }
+        when(stage) {
+            0->{ if(previous!==resolution)record.prepared=null;record.preload=resolution }
+            1->record.prepared=resolution
+            else->record.play=resolution
+        }
+        previous!==resolution
+    }
+    private data class PreparedContract(val method:Method,val list:Method,val resolution:Method)
+    private fun preparedContract(loader:ClassLoader,ownerName:String):PreparedContract?=runCatching {
+        require(ownerName.startsWith("com.dragon.read.component.shortvideo.impl."))
+        val owner=Class.forName(ownerName,false,loader)
+        val model=Class.forName("com.ss.ttvideoengine.model.VideoModel",false,loader)
+        val info=Class.forName("com.ss.ttvideoengine.model.VideoInfo",false,loader)
+        val resolution=Class.forName(NativeHookContract.RESOLUTION,false,loader)
+        val method=owner.getDeclaredMethod("selectVideoInfoToPlay",model).apply {
+            require(returnType==info && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers) &&
+                !isSynthetic && !isBridge);isAccessible=true
+        }
+        val list=model.getMethod("getVideoInfoList").apply { require(List::class.java.isAssignableFrom(returnType)) }
+        val res=info.getMethod("getResolution").apply { require(returnType==resolution) }
+        PreparedContract(method,list,res)
+    }.getOrNull()
+    fun validatePrepared(loader:ClassLoader,owner:String)=preparedContract(loader,owner)!=null
+    private val preparedInstalled=HashSet<String>()
+    @Volatile private var preparedCount=0
+    @Synchronized fun installPrepared(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,owners:List<String>) {
+        for(owner in owners.distinct()) {
+            if(owner in preparedInstalled)continue
+            val c=preparedContract(loader,owner) ?: continue
+            if(audit.attempt("quality-prepared-video-info",c.method.toGenericString()) {
+                module.hook(c.method).setId("xh_quality_prepared_"+preparedInstalled.size)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                        val epoch=policyEpoch
+                        val policy=mode
+                        val model=chain.getArg(0)
+                        val original=chain.proceed()
+                        if(policy!=OFFICIAL && mode==policy && epoch==policyEpoch && model!=null && original!=null) {
+                            FeatureFaultGuard.run("quality-prepared-video-info") {
+                                val list=c.list.invoke(model) as? List<*> ?: return@run
+                                if(list.none { it===original })return@run
+                                val resolution=c.resolution.invoke(original) ?: return@run
+                                if(ResolutionPolicy.rank((resolution as? Enum<*>)?.name)<=0)return@run
+                                val requested=readDecision(model)?.first
+                                if(recordDecision(model,epoch,1,resolution))
+                                    LogUtil.info("画质V4: prepared requested=$requested actual=$resolution matched="+(requested===resolution))
+                            }
+                        }
+                        original
+                    })
+            })preparedInstalled.add(owner)
+        }
+        preparedCount=preparedInstalled.size
+        LogUtil.info("画质V4: prepared VideoInfo observers=$preparedCount")
+    }
     @Volatile private var bound=false
     @Volatile private var boundSelector:DexSignatureIndex.QualitySelector?=null
     @Volatile private var controllerArmed=false
@@ -25,7 +96,7 @@ internal object NativePlaybackQuality {
     private data class NativeScope(val owner:Any,val engine:Any,val model:Any,val field:java.lang.reflect.Field,
         var selecting:Boolean=false)
     private val nativeScope=ThreadLocal<NativeScope>()
-    private data class Controller(val engine:java.lang.reflect.Field,val model:Method,val prepare:Method)
+    private data class Controller(val engine:java.lang.reflect.Field,val model:Method,val prepares:List<Method>)
     private fun descriptor(t:Class<*>):String=when {
         t.isArray->t.name.replace('.','/')
         t.isPrimitive->when(t) {
@@ -51,12 +122,14 @@ internal object NativePlaybackQuality {
         fun valid(m:Method)=m.returnType==Void.TYPE && !Modifier.isStatic(m.modifiers) &&
             !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic
         val config=owner.getDeclaredMethod(entry.model,model).apply { require(valid(this));isAccessible=true }
-        val prepare=owner.declaredMethods.single {
-            it.name==entry.prepare && valid(it) && it.parameterTypes.firstOrNull()==model &&
-                it.parameterTypes.map(::descriptor)==entry.parameters
-        }.apply { isAccessible=true }
-        require(config!=prepare)
-        Controller(field,config,prepare)
+        val prepares=entry.paths.map { path->
+            owner.declaredMethods.single {
+                it.name==path.method && valid(it) && it.parameterTypes.firstOrNull()==model &&
+                    it.parameterTypes.map(::descriptor)==path.parameters
+            }.apply { isAccessible=true }
+        }
+        require(prepares.isNotEmpty() && prepares.distinct().size==prepares.size && config !in prepares)
+        Controller(field,config,prepares)
     }.getOrNull()
     fun validateController(loader:ClassLoader,entry:DexSignatureIndex.QualityController,
                            selector:DexSignatureIndex.QualitySelector)=resolveController(loader,entry,selector)!=null
@@ -68,12 +141,13 @@ internal object NativePlaybackQuality {
         // reflection-compatible but unrelated fast-path selector.
         if(!bound || boundSelector!=selector)return false
         val c=resolveController(loader,entry,selector) ?: return false
-        val prepare=audit.attempt("quality-controller-prepare",c.prepare.toGenericString()) {
-            module.hook(c.prepare).setId("xh_quality_controller_prepare")
+        val prepares=c.prepares.mapIndexed { index,method->
+            audit.attempt("quality-controller-prepare",method.toGenericString()) {
+            module.hook(method).setId("xh_quality_controller_prepare_"+index)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
                     val owner=chain.thisObject
                     val model=chain.getArg(0)
-                    if(!controllerArmed || mode!=HIGHEST || owner==null || model==null)return@Hooker chain.proceed()
+                    if(!controllerArmed || !highestPolicy(mode) || owner==null || model==null)return@Hooker chain.proceed()
                     val engine=runCatching { c.engine.get(owner) }.getOrNull() ?: return@Hooker chain.proceed()
                     if(NativePlaybackSession.engine()===engine && NativePlaybackSession.playing(engine))return@Hooker chain.proceed()
                     val prior=nativeScope.get()
@@ -82,20 +156,21 @@ internal object NativePlaybackQuality {
                     try { chain.proceed() }
                     finally { if(prior==null)nativeScope.remove() else nativeScope.set(prior) }
                 })
+            }
         }
         val configure=audit.attempt("quality-controller-model",c.model.toGenericString()) {
             module.hook(c.model).setId("xh_quality_controller_model")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
                     val scope=nativeScope.get()
-                    if(!controllerArmed || mode!=HIGHEST || scope==null || scope.owner!==chain.thisObject ||
+                    if(!controllerArmed || !highestPolicy(mode) || scope==null || scope.owner!==chain.thisObject ||
                         scope.model!==chain.getArg(0))return@Hooker chain.proceed()
                     val before=scope.selecting
                     scope.selecting=true
                     try { chain.proceed() } finally { scope.selecting=before }
                 })
         }
-        controllerArmed=prepare && configure
-        LogUtil.info("画质原生合同: owner="+entry.owner+" prepare=$prepare model=$configure armed=$controllerArmed")
+        controllerArmed=prepares.isNotEmpty() && prepares.all { it } && configure
+        LogUtil.info("画质V4: controller="+entry.owner+" paths="+entry.paths.map { it.method }+" bound="+prepares.count { it }+"/"+prepares.size+" model=$configure armed=$controllerArmed")
         return controllerArmed
     }
     private val bindingDepth=ThreadLocal.withInitial { java.util.IdentityHashMap<Any,Int>() }
@@ -105,8 +180,11 @@ internal object NativePlaybackQuality {
     private var lastCurrent:Any?=null
     private var lastGeneration=-1L
     private var lastVideoId:String?=null
-    fun configure(master:Boolean,highest:Boolean,smooth:Boolean) {
-        mode=if(!master)OFFICIAL else if(smooth)SMOOTH else if(highest)HIGHEST else OFFICIAL
+    fun configure(master:Boolean,highest:Boolean,smooth:Boolean,balanced:Boolean=false) {
+        val next=if(!master)OFFICIAL else if(smooth)SMOOTH else if(highest && balanced)HIGHEST_BALANCED else if(highest)HIGHEST else OFFICIAL
+        synchronized(decisionLock) {
+            if(next!=mode) { policyEpoch++;decisions.clear();mode=next }
+        }
     }
     fun installed()=modelHooks>0
     fun modelBindingCount()=modelHooks
@@ -146,8 +224,11 @@ internal object NativePlaybackQuality {
                         val candidate=chain.thisObject
                         if(mode!=HIGHEST || candidate==null)return@Hooker chain.proceed()
                         val native=nativeScope.get()
+                        // Never apply a second quality operation after a verified
+                        // prepare transaction, or alter an already prepared stream.
                         if(native!=null && native.engine===candidate && native.model===chain.getArg(0))
                             return@Hooker chain.proceed()
+                        if(controllerArmed && preparedCount>0)return@Hooker chain.proceed()
                         val depth=bindingDepth.get()
                         val prior=depth[candidate] ?: 0
                         depth[candidate]=prior+1
@@ -192,7 +273,8 @@ internal object NativePlaybackQuality {
         lastEngine.clear();lastModel.clear();lastCurrent=null;lastGeneration=-1L;lastVideoId=null
     }
     private data class Contract(val play:Method,val preload:Method,val allowed:Method,
-        val offline:Method,val service:Method,val cache:Method?,val modelSupported:Method)
+        val offline:Method,val service:Method,val cache:Method?,val modelSupported:Method,
+        val videoInfo:Method,val infoResolution:Method)
     private fun resolve(loader:ClassLoader,selector:DexSignatureIndex.QualitySelector):Contract?=runCatching {
         fun load(n:String)=Class.forName(n,false,loader)
         val owner=load(selector.owner)
@@ -224,7 +306,10 @@ internal object NativePlaybackQuality {
                 require(Modifier.isStatic(modifiers) && returnType==java.lang.Long.TYPE)
             }
         }.getOrNull()
-        Contract(play,preload,allowed,offline,service,cache,modelSupported)
+        val info=load("com.ss.ttvideoengine.model.VideoInfo")
+        val videoInfo=iface.getMethod("getVideoInfo",resolution).apply { require(returnType==info) }
+        val infoResolution=info.getMethod("getResolution").apply { require(returnType==resolution) }
+        Contract(play,preload,allowed,offline,service,cache,modelSupported,videoInfo,infoResolution)
     }.getOrNull()
     fun validate(loader:ClassLoader,selector:DexSignatureIndex.QualitySelector)=resolve(loader,selector)!=null
     @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,selector:DexSignatureIndex.QualitySelector):Boolean {
@@ -235,12 +320,18 @@ internal object NativePlaybackQuality {
         fun hook(m:Method,preload:Boolean)=audit.attempt(if(preload)"quality-native-preload" else "quality-native-play",m.toGenericString()) {
             module.hook(m).setId(if(preload)"xh_quality_preload" else "xh_quality_play")
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
-                    val original=chain.proceed()
                     val policy=mode
-                    if(!installed.get() || policy==OFFICIAL || preload || original==null)return@Hooker original
-                    val scope=if(policy==HIGHEST)nativeScope.get() else null
-                    if(policy==HIGHEST && (!controllerArmed || scope==null || !scope.selecting ||
-                        scope.model!==chain.getArg(0)))return@Hooker original
+                    val epoch=policyEpoch
+                    val original=chain.proceed()
+                    if(!installed.get() || policy==OFFICIAL || original==null || policy!=mode || epoch!=policyEpoch)
+                        return@Hooker original
+                    val scope=if(!preload && highestPolicy(policy))nativeScope.get() else null
+                    if(highestPolicy(policy)) {
+                        if(!controllerArmed || preparedCount==0)return@Hooker original
+                        if(!preload && (scope==null || !scope.selecting || scope.model!==chain.getArg(0)))
+                            return@Hooker original
+                    }
+                    if(preload && policy==SMOOTH)return@Hooker original
                     FeatureFaultGuard.prepare("native-quality-selector") {
                         val model=chain.getArg(0) ?: return@prepare null
                         if(scope!=null && (scope.field.get(scope.owner)!==scope.engine ||
@@ -255,24 +346,32 @@ internal object NativePlaybackQuality {
                                 ResolutionPolicy.rank((r as? Enum<*>)?.name)>0
                         }.distinct()
                         if(candidates.isEmpty() || candidates.none { it===original })return@prepare null
-                        // Retain the official offline choice, including downloaded
-                        // sources that do not have the highest online resolution.
                         val service=c.service.invoke(null) ?: return@prepare null
                         if(c.offline.invoke(service,model)!=null)return@prepare null
+                        val highest=ResolutionPolicy.highest(candidates.toTypedArray()) ?: return@prepare null
+                        val prior=readDecision(model)
                         val chosen=when(policy) {
-                            HIGHEST->ResolutionPolicy.highest(candidates.toTypedArray())
+                            HIGHEST->highest
+                            // Preserve the native preload budget: do not make
+                            // extra high-resolution network requests. Reuse a
+                            // verified prepared stream or a matching preload choice.
+                            HIGHEST_BALANCED->ResolutionPolicy.balanced(candidates,original,preload,prior?.second,prior?.first)
                             SMOOTH->{
                                 if(c.cache==null)return@prepare null
                                 val sizes=candidates.map { r->r to ((c.cache.invoke(null,model,r) as? Number)?.toLong() ?: 0L) }
-                                val cached=sizes.filter { it.second>0L }.maxWithOrNull(
-                                    compareBy<Pair<Any,Long>> { it.second }.thenBy { ResolutionPolicy.rank((it.first as? Enum<*>)?.name) })
-                                cached?.first
+                                sizes.filter { it.second>0L }.maxWithOrNull(
+                                    compareBy<Pair<Any,Long>> { it.second }.thenBy { ResolutionPolicy.rank((it.first as? Enum<*>)?.name) })?.first
                             }
                             else->null
                         } ?: return@prepare null
-                        if(chosen!==original) {
-                            LogUtil.incr(if(preload)"qualityNativePreloadSelected" else "qualityNativePlaySelected")
-                            LogUtil.info((if(policy==HIGHEST)"画质原生准备" else "画质流畅优先")+": original=$original selected=$chosen")
+                        // Confirm a real VideoInfo with exactly the proposed
+                        // resolution; never rely on an enum or cached VID alone.
+                        val info=c.videoInfo.invoke(model,chosen) ?: return@prepare null
+                        if(c.infoResolution.invoke(info)!==chosen)return@prepare null
+                        if(policy!=mode || epoch!=policyEpoch)return@prepare null
+                        if(recordDecision(model,epoch,if(preload)0 else 2,chosen)) {
+                            LogUtil.info("画质V4: "+(if(preload)"preload" else "play")+" policy=$policy original=$original selected=$chosen highest=$highest prepared="+prior?.second)
+                            if(chosen!==original)LogUtil.incr(if(preload)"qualityNativePreloadSelected" else "qualityNativePlaySelected")
                         }
                         chosen
                     } ?: original
@@ -296,7 +395,8 @@ internal object NativePlaybackQuality {
             val vid=NativePlaybackSession.videoId(engine)
             if(lastEngine.get()!==engine || lastModel.get()!==model || lastCurrent!==current || lastGeneration!=gen || lastVideoId!=vid) {
                 lastEngine=WeakReference(engine);lastModel=WeakReference(model);lastCurrent=current;lastGeneration=gen;lastVideoId=vid
-                LogUtil.info("画质实际值: policy=$mode current=$current sourceHighest=$highest generation=$gen")
+                val planned=readDecision(model)
+                LogUtil.info("画质V4: actual=$current sourceHighest=$highest policy=$mode generation=$gen preload="+planned?.first+" prepared="+planned?.second)
                 if(current===highest)LogUtil.incr("maxQualityVerified")
             }
             current===highest

@@ -18,4 +18,10 @@ internal object ResolutionPolicy {
     fun highest(values: Array<*>): Any? =
         values.filter { rank((it as? Enum<*>)?.name) > 0 }
             .maxByOrNull { rank((it as? Enum<*>)?.name) }
+    /** A prior preparation can be reused only if it is still a candidate
+     * from this model and this native selector. No ordinal or VID guessing. */
+    fun balanced(candidates:List<Any>,original:Any,preload:Boolean,prepared:Any?,requested:Any?):Any? =
+        if(preload)original.takeIf { c->candidates.any { it===c } }
+        else listOfNotNull(prepared,requested).firstOrNull { c->candidates.any { it===c } }
+            ?: highest(candidates.toTypedArray())
 }

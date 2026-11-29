@@ -340,7 +340,7 @@ object Hooks {
         gProgressOff = prefs.getBoolean("progress_off", false)
         gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
-        NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false))
+        NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
         gDisableDoubleTapOn = doubleTapBindingReady && prefs.getBoolean("double_tap_comment", false) // Retain the legacy preference key for upgrades.
@@ -4638,9 +4638,11 @@ object Hooks {
         // Always discover unknown gesture/popup owners from the actual APK;
         // known class names are a fast path, not an exhaustive version map.
         if(pkg==TargetNames.CN_PACKAGE) {
-            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,evidence->
-                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null)
+            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,evidence->
+                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {
+                    NativePlaybackQuality.installPrepared(module,classLoader,bindingAudit,prepared)
                     NativePlaybackQuality.installController(module,classLoader,bindingAudit,controller,quality)
+                }
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
