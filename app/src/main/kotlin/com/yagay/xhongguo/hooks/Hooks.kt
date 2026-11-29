@@ -296,50 +296,67 @@ object Hooks {
         // Context is available, so attach the passive probe at this point.
         // It remains independent of the master feature switch.
         OfficialPlaybackProbe.attach(ctx.applicationContext)
-        FeatureTrace.initialize(ctx,prefs)
         val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady)
-        if(appliedSettings==snapshot)return
+        val previous=appliedSettings
+        if(previous==snapshot)return
+        FeatureTrace.initialize(ctx,prefs)
+        val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
+        val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed
+        fun affected(vararg keys:String)=full || changed.any { key->keys.any { pattern->
+            if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern
+        } }
         gMasterOn = prefs.getBoolean("master_on", false)
         gStatusOn = prefs.getBoolean("status_bar", false)
         gControlOn = prefs.getBoolean("control_hide", false)
-        val playerControlSelection=com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it, false) }.filterNot { it.item == com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet()
-        SameProductHotspots.configure(gMasterOn,playerControlSelection)
-        PlayerControlCleaner.configure(playerControlSelection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())
+        if(affected("player_controls_custom","player_control_*")) {
+            val selection=com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
+                .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet()
+            SameProductHotspots.configure(gMasterOn,selection)
+            PlayerControlCleaner.configure(selection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())
+        }
         gVideoLongPressSettingsOn = prefs.getBoolean("video_longpress_settings", true)
-        DanmakuMenuCleaner.configure(prefs,gMasterOn)
-        VideoMenuCleaner.configure(if (gMasterOn) com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it, false) } else emptySet())
+        if(affected("danmaku_click_menu_*"))DanmakuMenuCleaner.configure(prefs,gMasterOn)
+        if(affected("hide_video_menu_items","video_menu_hide_*"))
+            VideoMenuCleaner.configure(if(gMasterOn)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
         gDisableShoppingMall = com.yagay.xhongguo.SettingsConsolidation.mallDisabled { prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
         gMiniPlayerOn = prefs.getBoolean("in_app_mini_player", false)
         gSystemMediaOn = prefs.getBoolean("system_media_playback", false)
-        PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs))
-        PlayerTimelineOverlay.configure(prefs)
-        SeriesEpisodeLabel.configure(prefs)
-        configureAudioFocus(ctx)
+        if(affected("in_app_*","mini_*","continuity_*","system_media_playback"))
+            PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs))
+        if(affected("timeline_*","player_controls_custom","player_control_*","progress_off","restore_controls_pause"))
+            PlayerTimelineOverlay.configure(prefs)
+        if(affected("series_current_episode_label"))SeriesEpisodeLabel.configure(prefs)
+        if(affected("audio_*","system_media_playback"))configureAudioFocus(ctx)
         gPlayerOn = prefs.getBoolean("player_bar", false)
         // Dedicated default-on cleanup for the requested build. Keep the old
         // ad_block provider key for compatibility, but use one new UI toggle.
         gAdOn = prefs.getBoolean(com.yagay.xhongguo.AdCleanupPolicy.MASTER, true)
         gVipOn = prefs.getBoolean("vip_unlock", false)
         gVipIconOn = prefs.getBoolean("vip_icon", false)
-        AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key, default -> prefs.getBoolean(key, default) })
+        if(affected("hide_all_ads","ad_*"))
+            AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key,default->prefs.getBoolean(key,default) })
         gMineShortcutsOff = prefs.getBoolean("hide_mine_shortcuts", true)
-        val shortcutSelection = if (gMasterOn)
-            com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
-                val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) gAdOn else gMineShortcutsOff
-                parentEnabled && prefs.getBoolean(key, ModuleSettingsStore.defaultBoolean(key))
-            }.values.toSet() else emptySet()
-        val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
-            com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
-        NativeMineMenu.configure(shortcutSelection, drawerSelection, ctx.applicationContext)
-        MineUiCleaner.configure(shortcutSelection, drawerSelection, adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
+        if(affected("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*")) {
+            val shortcutSelection = if (gMasterOn)
+                com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
+                    val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) gAdOn else gMineShortcutsOff
+                    parentEnabled && prefs.getBoolean(key, ModuleSettingsStore.defaultBoolean(key))
+                }.values.toSet() else emptySet()
+            val drawerSelection = if (gMasterOn && prefs.getBoolean("hide_mine_drawer", true))
+                com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
+            NativeMineMenu.configure(shortcutSelection, drawerSelection, ctx.applicationContext)
+            MineUiCleaner.configure(shortcutSelection, drawerSelection, adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
+        }
         gRefreshOff = prefs.getBoolean("pull_refresh", false)
         gTopZoneOn = prefs.getBoolean("top_zone", false)
         gNavBarOff = prefs.getBoolean("nav_bar_off", false)
         gProgressOff = prefs.getBoolean("progress_off", false)
         gRestoreControlsOnPause = prefs.getBoolean("restore_controls_pause", false)
         gMaxQualityOn = prefs.getBoolean("max_quality", false)
-        NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
-        NativeSwipePerformanceController.configure(gMasterOn,prefs.getBoolean(NativeSwipePerformanceController.KEY,false))
+        if(affected("max_quality","quality_*"))
+            NativePlaybackQuality.configure(gMasterOn,gMaxQualityOn,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
+        if(affected(NativeSwipePerformanceController.KEY))
+            NativeSwipePerformanceController.configure(gMasterOn,prefs.getBoolean(NativeSwipePerformanceController.KEY,false))
         gDefaultSpeedOn = prefs.getBoolean(DEFAULT_SPEED_PREF, false)
         gDefaultSpeed = normalizeDefaultSpeed(prefs.getFloat(DEFAULT_SPEED_VALUE_PREF, 1.0f))
         gDisableDoubleTapOn = doubleTapBindingReady && prefs.getBoolean("double_tap_comment", false) // Retain the legacy preference key for upgrades.
@@ -405,8 +422,8 @@ object Hooks {
         val previousRestore=gRestoreControlsOnPause
         initPrefs(context,mirror=false)
         val after=appliedSettings?.values ?: return
-        val groups=if(before==null)RuntimeSettingsDelta.Group.entries.toSet()
-            else RuntimeSettingsDelta.groups(RuntimeSettingsDelta.changed(before,after))
+        val delta=if(before==null)setOf("master_on") else RuntimeSettingsDelta.changed(before,after)
+        val groups=RuntimeSettingsDelta.groups(delta)
         if(RuntimeSettingsDelta.Group.CLEANUP in groups) {
             PlayerControlCleaner.restore()
             if(!previousRestore && gRestoreControlsOnPause)refreshVideoPauseState("module-settings",gVideoPaused)
@@ -430,7 +447,7 @@ object Hooks {
             }
             applyToCurrent()
         }
-        if(RuntimeSettingsDelta.Group.PRESENTATION in groups)NativeSeriesMiniBridge.onModeChanged()
+        if(RuntimeSettingsDelta.presentationModeChanged(delta))NativeSeriesMiniBridge.onModeChanged()
         if(RuntimeSettingsDelta.Group.WINDOW in groups)gCurrentActivity?.let { activity ->
             if(gMasterOn && gStatusOn)applyCleanTop(activity) else showStatusBar(activity)
             if(gMasterOn && gNavBarOff)applyNavBar(activity) else showNavBar(activity)
@@ -1572,15 +1589,17 @@ object Hooks {
         try {
 
             if(v.visibility!=View.VISIBLE && ViewMutationRegistry.desired(v)!=View.VISIBLE)return
+            val before=v.visibility
             rememberViewState(v)
             val collapse=shouldCollapseControl(v)
-            setModuleVisibility(v, if (collapse) View.GONE else View.INVISIBLE)
-            if (collapse) {
-                v.requestLayout()
-                (v.parent as? View)?.requestLayout()
-                LogUtil.incr("collapseControl")
+            setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE)
+            if(before!=v.visibility) {
+                if(collapse) {
+                    ViewLayoutMutation.ensureLayout(v,true)
+                    LogUtil.incr("collapseControl")
+                }
+                LogUtil.incr("blindOK")
             }
-            LogUtil.incr("blindOK")
         } catch (_: Exception) {}
     }
 
@@ -1767,8 +1786,7 @@ object Hooks {
     }
     private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE):Boolean {
         if(root==null || mask==0)return true
-        return LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
-            { node,index->(node as? ViewGroup)?.getChildAt(index) },limit) { node,active->
+        val apply:(View,Int)->Int={ node,active->
             var matched=0
             // Unlike a hide rule, guard registration must descend even if a
             // parent matched a separate cleanup rule.
@@ -1788,6 +1806,10 @@ object Hooks {
             }
             matched
         }
+        val index=UiTraversalEngine.current()
+        return if(index!=null)LegacyUiRules.walkChildren(root,mask,index::direct,limit,apply)
+            else LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
+                { node,i->(node as? ViewGroup)?.getChildAt(i) },limit,apply)
     }
     private fun scanTreeQuick(v:View?) {
         if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
@@ -2246,7 +2268,11 @@ object Hooks {
     private val pauseRestoreToken=Any()
     private fun setVideoPaused(paused: Boolean, reason: String = "callback") {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
-            mainHandler.post { setVideoPaused(paused,reason) };return
+            val owner=java.lang.ref.WeakReference(gCurrentActivity)
+            val epoch=NativePlaybackSession.generation()
+            mainHandler.post {
+                if(owner.get()===gCurrentActivity && epoch==NativePlaybackSession.generation())setVideoPaused(paused,reason)
+            };return
         }
         val changed = gVideoPaused != paused
         gVideoPaused = paused
@@ -2420,9 +2446,11 @@ object Hooks {
         FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
             if (gCurrentActivity == null) return
+            UiTraversalEngine.scoped { index->
             scanShoppingTabIfNeeded(gCurrentActivity)
             val allRoots=collectAllWindows()
             scanMineUiIfNeeded(roots=allRoots)
+            index.nextPhase()
             val decor = gCurrentActivity!!.window.decorView
             gNames.hideIdNames.forEach { resolveEntryId(it, decor) }
             gNames.progressIdNames.forEach { resolveEntryId(it, decor, gProgressIdSet, "进度条资源") }
@@ -2454,9 +2482,9 @@ object Hooks {
             if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
             restoreKnownLegacyViews(clean)
             if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
-            UiTraversalEngine.scoped {
-                scanIndependentPlayerControls()
-                FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
+            index.nextPhase()
+            scanIndependentPlayerControls()
+            FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
             }
             syncShortVideoMasks()
             syncCnHomeFragmentMasks()

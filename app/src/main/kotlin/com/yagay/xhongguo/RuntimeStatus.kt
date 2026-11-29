@@ -22,7 +22,6 @@ internal object RuntimeStatus {
         if (ctx == null || key !in keys ||
             ctx.packageName !in setOf("com.phoenix.read", "com.phoenix.read.oversea.gp") ||
             Application.getProcessName() != ctx.packageName) return
-        val id = identity(ctx, ctx.packageName) ?: return
         val now = SystemClock.elapsedRealtime()
         synchronized(last) {
             if (last[key]?.let { now - it in 0L..15_000L } == true) return
@@ -30,11 +29,14 @@ internal object RuntimeStatus {
         }
         val app = ctx.applicationContext ?: ctx
         executor.execute {
-            val ok = runCatching {
+            // Identity lookup involves PackageManager IPC; do it only on the
+            // rate-limited worker rather than every native playback callback.
+            val id=identity(app,app.packageName)
+            val ok=id!=null && runCatching {
                 app.contentResolver.call(ModuleSettingsStore.URI, "runtime_status", null,
                     Bundle().apply { putString("key", key); putString("package", app.packageName); putString("identity", id) })?.getBoolean("ok") == true
             }.getOrDefault(false)
-            if (!ok) synchronized(last) { last.remove(key) }
+            if(!ok)synchronized(last) { if(last[key]==now)last.remove(key) }
         }
     }
     fun accept(ctx: Context, data: Bundle?): Bundle {

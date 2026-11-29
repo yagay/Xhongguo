@@ -36,6 +36,7 @@ internal object PlaybackCoordinator {
     @Volatile private var protectUnknownPause=true
     @Volatile private var protectUnknownStop=false
     fun configureStopPolicy(pause:Boolean,stop:Boolean) {
+        if(protectUnknownPause==pause && protectUnknownStop==stop)return
         protectUnknownPause=pause;protectUnknownStop=stop
         com.yagay.xhongguo.LogUtil.info("统一停止许可: defaultPause=$pause defaultStop=$stop")
     }

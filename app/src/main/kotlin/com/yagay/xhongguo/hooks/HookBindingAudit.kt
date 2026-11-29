@@ -16,7 +16,7 @@ internal class HookBindingAudit {
                 install: (Method, Int) -> Unit): Int {
         if (name.isBlank()) return 0
         val methods = try {
-            type.declaredMethods.filter { it.name == name &&
+            ClassMemberIndex.declaredMethods(type).filter { it.name == name &&
                 !Modifier.isAbstract(it.modifiers) }
                 .sortedBy { it.toGenericString() }
         } catch (e: Throwable) {

@@ -17,6 +17,9 @@ internal class UiTraversalEngine {
             if(edges.size<6000)edges[root]=it
         }
     }
+    /** Feature mutations can change hierarchy membership synchronously.
+     * Keep only validated child edges across phases, not derived node lists. */
+    fun nextPhase() { cached.clear();memoized.clear() }
     fun children(root:View):List<View> {
         cached[root]?.let { return it }
         return walk(root,6000).also { if(cached.size<64)cached[root]=it }

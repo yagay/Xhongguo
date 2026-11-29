@@ -24,9 +24,15 @@ internal object LegacyUiRules {
         return true
     }
     fun <T:Any> walk(root:T,mask:Int,children:(T)->List<T>,apply:(T,Int)->Int) {
+        walkChildren(root,mask,children,Int.MAX_VALUE,apply)
+    }
+    fun <T:Any> walkChildren(root:T,mask:Int,children:(T)->List<T>,limit:Int,apply:(T,Int)->Int):Boolean {
+        if(mask==0)return true
         val stack=java.util.ArrayDeque<Pending<T>>()
         stack.push(Pending(root,mask))
+        var visited=0
         while(stack.isNotEmpty()) {
+            if(visited++>=limit)return false
             val item=stack.pop()
             if(item.mask==0)continue
             val left=item.mask and apply(item.node,item.mask).inv()
@@ -34,5 +40,6 @@ internal object LegacyUiRules {
             val list=children(item.node)
             for(i in list.indices.reversed())stack.push(Pending(list[i],left))
         }
+        return true
     }
 }
