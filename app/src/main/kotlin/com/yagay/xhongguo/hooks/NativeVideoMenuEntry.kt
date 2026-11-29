@@ -10,7 +10,7 @@ import com.yagay.xhongguo.LogUtil
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
-/** Verified 7.4.2.32 native external action contract. No overlay or fake enum. */
+/** Verified 74232 and 74767 native external action contracts. No overlay or fake enum. */
 internal class NativeVideoMenuEntry private constructor(
     private val entry: Any,
     private val itemType: Class<*>,
@@ -82,17 +82,21 @@ internal class NativeVideoMenuEntry private constructor(
             val slotType = load(base+"extension.MorePanelSlot")
             val toneType = load(base+"extension.MorePanelItemTone")
             val dislikeType = load(base+"state.MorePanelDislikeScene")
-            val imageType = load("androidx.compose.ui.graphics.g1")
+            val modern=item.name=="uh5.d"
+            require(modern || item.name=="ha5.d")
+            val extPackage=if(modern)"sh5" else "fa5"
+            val modelPackage=item.name.substringBeforeLast('.')
+            val imageType = load(if(modern)"androidx.compose.ui.graphics.h1" else "androidx.compose.ui.graphics.g1")
             val imageImpl = load("androidx.compose.ui.graphics.i")
-            val visualType = load("fa5.d")
-            val externalType = load("fa5.b")
-            val action = load("fa5.b\$a")
-            val sourceType = load("ha5.f")
-            val source = load("ha5.f\$b")
-            val event = load("ha5.b\$e")
-            val actionEvent = load("fa5.a\$a")
+            val visualType = load(extPackage+".d")
+            val externalType = load(extPackage+".b")
+            val action = load(extPackage+".b\$a")
+            val sourceType = load(modelPackage+".f")
+            val source = load(modelPackage+".f\$b")
+            val event = load(modelPackage+".b\$e")
+            val actionEvent = load(extPackage+".a\$a")
             val eventAction = event.getDeclaredField("a").apply {
-                require(type == load("fa5.a")); isAccessible = true
+                require(type == load(extPackage+".a")); isAccessible = true
             }
             val eventId = actionEvent.getMethod("getItemId").apply { require(returnType == String::class.java) }
             val externalMethod = item.getDeclaredMethod("b").apply { require(returnType==externalType); isAccessible=true }
@@ -133,9 +137,9 @@ internal class NativeVideoMenuEntry private constructor(
             val hostUnit = load("kotlin.Unit").getField("INSTANCE").get(null)
             val bound = NativeVideoMenuEntry(nativeItem,item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit)
             val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(ID)
-            val probeEvent = event.getDeclaredConstructor(load("fa5.a")).apply { isAccessible = true }.newInstance(probeAction)
+            val probeEvent = event.getDeclaredConstructor(load(extPackage+".a")).apply { isAccessible = true }.newInstance(probeAction)
             require(bound.isOurItem(nativeItem) && bound.isOurEvent(probeEvent))
-            LogUtil.info("原生菜单设置项创建成功: visualMask=2 secondaryText=non-null itemIdVerified=true eventVerified=true")
+            LogUtil.info("原生菜单设置项创建成功: model="+item.name+" visualMask=2 secondaryText=non-null itemIdVerified=true eventVerified=true")
             LogUtil.incr("nativeVideoMenuSettingsBound")
             bound
             }.onFailure {

@@ -10,7 +10,7 @@ import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Exact CN 7.4.2.32 UI capture contract. Does not alter playback or menu business state. */
+/** Verified native menu capture and optional external settings action. */
 internal object VideoMenuCleaner {
     @Volatile private var selected = emptySet<String>()
     @Volatile private var lastNativeEntryAt = 0L
@@ -28,10 +28,13 @@ internal object VideoMenuCleaner {
             val ctor=contract.capture
             val f0=contract.f0
             val f1=contract.f1
-            // External action construction has additional business semantics.
-            // Keep the verified reference implementation for this optional entry.
-            val item=if(version==NativeHookContract.APK_VERSION && model.name=="ha5.l")
-                runCatching { load("ha5.d") }.getOrNull() else null
+            // Independently verify the native external action for each APK.
+            val itemName=when {
+                version=="7.4.7.67" && model.name=="uh5.l" -> "uh5.d"
+                version==NativeHookContract.APK_VERSION && model.name=="ha5.l" -> "ha5.d"
+                else -> null
+            }
+            val item=itemName?.let { runCatching { load(it) }.getOrNull() }
             fun bindSettings()=item?.let { NativeVideoMenuEntry.bind(loader,it,f0,f1) }
             var settings=bindSettings()
             var lastBindAttempt = android.os.SystemClock.uptimeMillis()
@@ -119,9 +122,10 @@ internal object VideoMenuCleaner {
                 LogUtil.info("播放器菜单: 动态合同已注册 model="+model.name+"；设置入口="+(settings!=null))
                 // Read-only observation of the official row renderer. Never alter its arguments.
                 if(item!=null)try {
-                    val row = load("ia5.i").getDeclaredMethod("a", item,
+                    val modern=item.name=="uh5.d"
+                    val row = load(if(modern)"vh5.i" else "ia5.i").getDeclaredMethod("a", item,
                         Boolean::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!,
-                        Boolean::class.javaPrimitiveType!!, f1, load("androidx.compose.ui.graphics.g1"),
+                        Boolean::class.javaPrimitiveType!!, f1, load(if(modern)"androidx.compose.ui.graphics.h1" else "androidx.compose.ui.graphics.g1"),
                         load("androidx.compose.runtime.Composer"), Int::class.javaPrimitiveType!!,
                         Int::class.javaPrimitiveType!!).apply {
                         require(Modifier.isStatic(modifiers) && returnType == Void.TYPE)
@@ -135,7 +139,7 @@ internal object VideoMenuCleaner {
                                 if (ours) {
                                     LogUtil.incr("nativeVideoMenuSettingsRendered")
                                     if (rendered.compareAndSet(false, true))
-                                        LogUtil.info("原生菜单设置项已进入官方行渲染器: ia5.i.a")
+                                        LogUtil.info("原生菜单设置项已进入官方行渲染器: "+row.declaringClass.name+".a")
                                 }
                                 result
                             })
