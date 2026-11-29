@@ -338,6 +338,7 @@ internal object InAppPlaybackContinuity {
             return
         }
         clear("replace-hold")
+        FeatureFaultGuard.run("media-before-navigation") { MediaMetadataRepository.beforeNavigation(a,e) }
         val h = Hold(e,a,reason,SystemClock.uptimeMillis())
         if(explicit) PageMiniPresentation.navigationStarted(a)
         held = h
