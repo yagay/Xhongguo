@@ -12,3 +12,46 @@ internal object PauseArbitration {
         return Result.ALLOW
     }
 }
+
+/** Pure stop permission rules. Lifecycle evidence is only required by the
+ * compatibility mode; the default mode protects a verified active session.
+ * Never suppress cleanup, explicit transport, audio interruption or a real
+ * episode change. Unknown stop() is opt-in, release is never protected. */
+internal object PlaybackStopPolicy {
+    enum class Operation { PAUSE, STOP, RELEASE }
+    enum class Reason { DISABLED, CLEANUP, TRANSITION, TRANSPORT, AUDIO, USER_GESTURE, UNVERIFIED, BACKGROUND, LIFECYCLE, DEFAULT_PROTECTION, NATIVE }
+    data class Evidence(
+        val operation:Operation, val active:Boolean, val verified:Boolean,
+        val foreground:Boolean, val transition:Boolean=false, val transport:Boolean=false,
+        val audio:Boolean=false, val cleanup:Boolean=false, val userGesture:Boolean=false,
+        val lifecycle:Boolean=false, val defaultPause:Boolean=true,val defaultStop:Boolean=false
+    )
+    data class Decision(val protect:Boolean,val reason:Reason)
+    fun decide(e:Evidence):Decision = when {
+        !e.active -> Decision(false,Reason.DISABLED)
+        e.operation==Operation.RELEASE || e.cleanup -> Decision(false,Reason.CLEANUP)
+        e.transition -> Decision(false,Reason.TRANSITION)
+        e.transport -> Decision(false,Reason.TRANSPORT)
+        e.audio -> Decision(false,Reason.AUDIO)
+        e.userGesture && !e.lifecycle -> Decision(false,Reason.USER_GESTURE)
+        !e.verified -> Decision(false,Reason.UNVERIFIED)
+        !e.foreground -> Decision(false,Reason.BACKGROUND)
+        e.operation==Operation.STOP -> if(e.defaultStop) Decision(true,Reason.DEFAULT_PROTECTION) else Decision(false,Reason.NATIVE)
+        e.lifecycle -> Decision(true,Reason.LIFECYCLE)
+        e.defaultPause -> Decision(true,Reason.DEFAULT_PROTECTION)
+        else -> Decision(false,Reason.NATIVE)
+    }
+    /** An inner ViewPager2 selection is a video transition; an outer
+     * ViewPager scroll-state change is only UI navigation. */
+    fun episodeSelection(stack:Array<StackTraceElement>) = stack.any {
+        it.methodName=="onPageSelected" && (it.className.startsWith("androidx.viewpager2.") ||
+            it.className.startsWith("com.dragon.read.component.shortvideo.impl.v2.view.adapter."))
+    }
+    fun cleanup(stack:Array<StackTraceElement>,op:Operation) = stack.any {
+        it.methodName in setOf("onCompletion","onError","release","releaseAsync","playNext","playPrevious") ||
+            (op==Operation.PAUSE && it.methodName=="stop")
+    }
+    fun userGesture(stack:Array<StackTraceElement>) = stack.any {
+        it.methodName in setOf("onClick","performClick","onSingleTapUp","onSingleTapConfirmed","onMediaButtonEvent")
+    }
+}

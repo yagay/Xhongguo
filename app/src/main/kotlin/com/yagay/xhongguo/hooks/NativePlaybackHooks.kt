@@ -37,12 +37,13 @@ internal object NativePlaybackHooks {
                             }
                             "pause" -> PlaybackCoordinator.protectPause(candidate,
                                 PlaybackCoordinator.PauseLayer.ENGINE)
+                            "stop" -> PlaybackCoordinator.protectStop(candidate)
                             else -> false
                         }
                         if (blocked) return@Hooker null
                         if (method.name == "pause" && !replacingPause) FeatureFaultGuard.run("native-pause-intent") {
                             InAppPlaybackContinuity.observeUnclassifiedPause(candidate)
-                            AudioFocusCoordinator.observeNativePauseIntent(candidate, activity)
+                            // User intent is handled before arbitration by PlaybackCoordinator.
                         }
                         val result = chain.proceed()
                         FeatureFaultGuard.run("native-transport-observer") {

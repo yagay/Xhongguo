@@ -20,6 +20,8 @@ internal object SettingsSchema {
         Item("master_on", "模块总开关", "控制模块功能", "常用"),
         Item("system_media_playback", "系统媒体后台播放", "通过系统媒体卡片控制原播放器", "后台播放", note = "实验功能 · 原生生命周期可能限制播放"),
         Item("app_playback_mode", "应用内播放模式", "同一播放会话：纯音频、迷你播放条或视频小窗", "应用内播放", Kind.MODE, "小窗 后台 保活"),
+        Item("continuity_protect_unknown_pause", "默认持续播放", "未明确获准的普通暂停请求默认保护当前会话；关闭后使用原有页面识别策略", "应用内播放", aliases="停止许可 暂停保护 通用兼容"),
+        Item("continuity_protect_unknown_stop", "保护普通停止请求", "实验功能：保护当前会话的非明确 stop 请求；资源释放、错误与切集始终放行", "应用内播放", aliases="stop 停止保护"),
         Item("mini_window_ratio", "小窗显示比例", "自动适配、固定 9:16 或裁剪填充（固定宿主支持裁剪）", "应用内播放", Kind.MINI_RATIO, "黑边 比例 裁剪 填充"),
         Item("audio_external_pause", "其他应用播放时暂停", "检测实际媒体音频", "其他应用音频", note = "需要系统框架作用域；首次启用后重启手机"),
         Item("audio_external_auto_resume", "停止后自动恢复", "仅恢复被中断的原视频", "其他应用音频"),

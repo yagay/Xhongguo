@@ -86,6 +86,7 @@ internal class SettingsSurface(
     // Availability and dependencies affect interaction, never visibility.
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
+            (item.key !in setOf("continuity_protect_unknown_pause","continuity_protect_unknown_stop") || mode()!=0) &&
             (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
     private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {

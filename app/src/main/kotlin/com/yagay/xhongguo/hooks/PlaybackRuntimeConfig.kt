@@ -5,7 +5,8 @@ import android.content.SharedPreferences
 import com.yagay.xhongguo.ModuleSettingsStore
 
 /** One immutable configuration snapshot for the two V3 display modes. */
-internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val systemMedia:Boolean,val miniRatio:Int=0) {
+internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val systemMedia:Boolean,val miniRatio:Int=0,
+    val protectUnknownPause:Boolean=true,val protectUnknownStop:Boolean=false) {
     enum class Mode { OFF,AUDIO,AUDIO_BAR,MINI }
     companion object {
         fun read(prefs:SharedPreferences):PlaybackRuntimeConfig {
@@ -15,9 +16,12 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
                 b("in_app_mini_player")->Mode.MINI
                 else->Mode.OFF
             }
-            return PlaybackRuntimeConfig(b("master_on"),mode,b("system_media_playback"),prefs.getInt("mini_window_ratio",0).coerceIn(0,2))
+            return PlaybackRuntimeConfig(b("master_on"),mode,b("system_media_playback"),prefs.getInt("mini_window_ratio",0).coerceIn(0,2),
+                b("continuity_protect_unknown_pause"),b("continuity_protect_unknown_stop"))
         }
         fun apply(ctx:Context,c:PlaybackRuntimeConfig) {
+            PlaybackCoordinator.configureStopPolicy(c.master && c.mode!=Mode.OFF && c.protectUnknownPause,
+                c.master && c.mode!=Mode.OFF && c.protectUnknownStop)
             InAppMiniPlayer.displayEnabled=c.master && c.mode==Mode.MINI
             InAppMiniPlayer.configureRatio(c.miniRatio)
             InAppAudioBar.configure(c.master && c.mode==Mode.AUDIO_BAR)

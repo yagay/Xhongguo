@@ -10,8 +10,10 @@ internal object FeatureAvailabilityPolicy {
     val local = setOf("master_on", "ui_theme", "ui_density", "ui_color", "ui_custom_rgb",
         "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon", PlayerControlPolicy.MASTER)
     val retired = SettingsConsolidation.retired
-    val experimental = setOf("oled_protect", "in_app_mini_player")
+    val experimental = setOf("oled_protect", "in_app_mini_player", "continuity_protect_unknown_stop")
     val dependencies = mapOf("default_speed_value" to "default_speed",
+        "continuity_protect_unknown_pause" to "app_playback_mode",
+        "continuity_protect_unknown_stop" to "app_playback_mode",
         "audio_external_auto_resume" to "audio_external_pause",
         "audio_external_resume_delay_ms" to "audio_external_pause",
         "audio_call_auto_resume" to "audio_call_pause",

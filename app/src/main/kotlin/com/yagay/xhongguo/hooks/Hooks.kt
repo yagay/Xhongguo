@@ -433,7 +433,7 @@ object Hooks {
             gPrefs?.let { prefs->FeatureTrace.initialize(it,prefs) }
             if (!ModuleSettingsStore.pushFromTarget(it, key, value))
                 LogUtil.warn("设置同步: 模块 Provider 暂不可用 key=$key")
-            if (key in setOf("master_on","system_media_playback","in_app_continuous_playback","in_app_audio_bar","in_app_mini_player")) {
+            if (key in setOf("master_on","system_media_playback","in_app_continuous_playback","in_app_audio_bar","in_app_mini_player","continuity_protect_unknown_pause","continuity_protect_unknown_stop")) {
                 gMiniPlayerOn = gPrefs?.getBoolean("in_app_mini_player", false) == true
                 gPrefs?.let { prefs -> PlaybackRuntimeConfig.apply(it,PlaybackRuntimeConfig.read(prefs)) }
                 NativeSeriesMiniBridge.onModeChanged()

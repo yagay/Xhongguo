@@ -28,6 +28,20 @@ internal object PlaybackCoordinator {
     @Volatile private var appBackground = false
     fun isAppBackground() = appBackground
     private var lastDecision: String? = null
+    @Volatile private var protectUnknownPause=true
+    @Volatile private var protectUnknownStop=false
+    fun configureStopPolicy(pause:Boolean,stop:Boolean) {
+        protectUnknownPause=pause;protectUnknownStop=stop
+        com.yagay.xhongguo.LogUtil.info("统一停止许可: defaultPause=$pause defaultStop=$stop")
+    }
+    private fun reportPermission(layer:PauseLayer,operation:PlaybackStopPolicy.Operation,
+                                 engine:Any?,reason:PlaybackStopPolicy.Reason,protect:Boolean) {
+        val signature="$operation/$layer/$reason/$protect/"+System.identityHashCode(engine)
+        if(signature!=lastDecision) {
+            lastDecision=signature
+            com.yagay.xhongguo.LogUtil.info("统一停止许可: $signature generation="+NativePlaybackSession.generation())
+        }
+    }
 
     /** The mode switches are independent, but ownership and pause arbitration are not. */
     fun continuityRequested() = InAppPlaybackContinuity.enabled || SystemMediaBridge.enabled
@@ -36,60 +50,69 @@ internal object PlaybackCoordinator {
         InAppPlaybackContinuity.isNativeBusinessPause() ||
             InAppPlaybackContinuity.isHandoffPause(candidate)
 
-    /** All pause entry points use the same priority. Feature providers only
-     * supply evidence for their mode; they do not override an explicit stop. */
-    fun decidePause(candidate: Any?, layer: PauseLayer, verifiedEngine: Any? = null): PauseDecision {
-        if (candidate == null || !continuityRequested())
-            return PauseDecision.ALLOW
-        val engine = verifiedEngine ?: if (layer == PauseLayer.ENGINE) candidate
+    /** All native pause and stop entry points share one permission decision.
+     * UI navigation hooks only establish presentation/ownership evidence. */
+    fun decidePause(candidate: Any?, layer: PauseLayer, verifiedEngine: Any? = null,
+                    operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE): PauseDecision {
+        if (candidate == null || !continuityRequested())return PauseDecision.ALLOW
+        val engine=verifiedEngine ?: if(layer==PauseLayer.ENGINE)candidate
             else NativePlaybackSession.boundEngine(candidate)
-        val stack = Thread.currentThread().stackTrace
-        val explicit = isTransitionPause(engine) || PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive() ||
-            AudioFocusCoordinator.blocksPauseProtection() || !permitsAutomaticPlayback() ||
-            stack.any { f ->
-                f.methodName in setOf("onCompletion","onError","release","releaseAsync","stop","playNext") ||
-                    f.methodName.equals("onAudioFocusChange",true) ||
-                    f.methodName.contains("audioFocusLoss",true)
+        val stack=Thread.currentThread().stackTrace
+        val transition=isTransitionPause(engine) || PlaybackStopPolicy.episodeSelection(stack)
+        val transport=PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive()
+        val audio=AudioFocusCoordinator.blocksPauseProtection() || !permitsAutomaticPlayback()
+        val cleanup=PlaybackStopPolicy.cleanup(stack,operation)
+        val lifecycle=InAppPlaybackContinuity.lifecycleStack(engine,operation)
+        val gesture=PlaybackStopPolicy.userGesture(stack) && !lifecycle
+        val verified=engine!=null && NativePlaybackSession.engine()===engine &&
+            NativePlaybackSession.confirmedPlaying(engine)
+        // A synchronous click without navigation evidence may be the native
+        // play/pause control. Fail open rather than trap the user in playback.
+        // Record intent before calling the engine so recovery cannot undo it.
+        if(gesture && verified && !transition && !transport && !audio && !cleanup &&
+            layer==PauseLayer.ENGINE && !appBackground)
+            AudioFocusCoordinator.userPaused()
+        if(transition || transport || audio || cleanup || gesture || operation==PlaybackStopPolicy.Operation.RELEASE) {
+            val reason=when {
+                cleanup || operation==PlaybackStopPolicy.Operation.RELEASE -> PlaybackStopPolicy.Reason.CLEANUP
+                transition -> PlaybackStopPolicy.Reason.TRANSITION
+                transport -> PlaybackStopPolicy.Reason.TRANSPORT
+                audio -> PlaybackStopPolicy.Reason.AUDIO
+                else -> PlaybackStopPolicy.Reason.USER_GESTURE
             }
-        if (explicit) return PauseDecision.ALLOW
-        val decision = PauseArbitration.choose(
-            hardAllow = false,
-            inApp = {
-                !appBackground && engine != null && FeatureFaultGuard.test("continuity-pause") {
-                    InAppPlaybackContinuity.keepLifecyclePause(engine)
-                }
-            },
-            mini = { false }, // old independent reparenting backend removed
-            background = {
-                // Preserve the established background backend. A wrapper may
-                // participate only through its verified underlying engine.
-                FeatureFaultGuard.test("background-pause") {
-                    when (layer) {
-                        PauseLayer.ENGINE, PauseLayer.WRAPPER ->
-                            engine != null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine)
-                        PauseLayer.VIDEO_CONTEXT, PauseLayer.CONTROLLER ->
-                            SystemMediaBridge.shouldSuppressLifecyclePause(candidate)
-                    }
-                }
-            }
-        )
-        val result = when (decision) {
-            PauseArbitration.Result.IN_APP -> PauseDecision.IN_APP
-            PauseArbitration.Result.MINI -> PauseDecision.MINI
-            PauseArbitration.Result.BACKGROUND -> PauseDecision.BACKGROUND
-            PauseArbitration.Result.ALLOW -> PauseDecision.ALLOW
+            reportPermission(layer,operation,engine,reason,false)
+            return PauseDecision.ALLOW
         }
-        if (result != PauseDecision.ALLOW) {
-            val signature = "$layer/$result/" + System.identityHashCode(engine ?: candidate)
-            if (signature != lastDecision) {
-                lastDecision = signature
-                com.yagay.xhongguo.LogUtil.info("统一播放决策: $signature")
-            }
+        val evidence=PlaybackStopPolicy.Evidence(operation,
+            InAppPlaybackContinuity.enabled,
+            verified && InAppPlaybackContinuity.canProtectCurrent(engine),!appBackground,
+            transition,transport,audio,cleanup,gesture,lifecycle,protectUnknownPause,protectUnknownStop)
+        val permission=PlaybackStopPolicy.decide(evidence)
+        if(permission.protect && FeatureFaultGuard.test("continuity-pause") {
+            InAppPlaybackContinuity.keepLifecyclePause(engine,
+                permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation)
+        }) {
+            reportPermission(layer,operation,engine,permission.reason,true)
+            return PauseDecision.IN_APP
         }
-        return result
+        // Background remains a separate user-controlled setting. Never apply
+        // experimental stop suppression to the background backend.
+        if(operation==PlaybackStopPolicy.Operation.PAUSE && FeatureFaultGuard.test("background-pause") {
+            when(layer) {
+                PauseLayer.ENGINE,PauseLayer.WRAPPER -> engine!=null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine)
+                PauseLayer.VIDEO_CONTEXT,PauseLayer.CONTROLLER -> SystemMediaBridge.shouldSuppressLifecyclePause(candidate)
+            }
+        }) {
+            reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.BACKGROUND,true)
+            return PauseDecision.BACKGROUND
+        }
+        reportPermission(layer,operation,engine,permission.reason,false)
+        return PauseDecision.ALLOW
     }
-    fun protectPause(candidate: Any?, layer: PauseLayer, verifiedEngine: Any? = null): Boolean =
-        decidePause(candidate,layer,verifiedEngine) != PauseDecision.ALLOW
+    fun protectPause(candidate:Any?,layer:PauseLayer,verifiedEngine:Any?=null):Boolean =
+        decidePause(candidate,layer,verifiedEngine)!=PauseDecision.ALLOW
+    fun protectStop(candidate:Any?):Boolean =
+        decidePause(candidate,PauseLayer.ENGINE,candidate,PlaybackStopPolicy.Operation.STOP)!=PauseDecision.ALLOW
 
     /** Activity.onPause alone does not prove background. Match the existing
      * backend's process importance test, and discard stale navigation probes. */

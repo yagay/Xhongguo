@@ -472,8 +472,9 @@ internal object InAppPlaybackContinuity {
         val manager = NativeSeriesMiniBridge.managerEngine()
         if (enabled && NativeSeriesMiniBridge.audioOwned(manager)) {
             if (NativePlaybackSession.playing(manager)) NativeSeriesMiniBridge.managerTransport(false)
-        } else if (enabled && h != null && NativePlaybackSession.engine() === h.engine) {
-            pauseForLaunch(h.engine,h.wrapper,"background-disabled")
+        } else if(enabled) {
+            val current=NativePlaybackSession.engine()
+            if(current!=null)pauseForLaunch(current,h?.takeIf { it.engine===current }?.wrapper,"background-disabled")
         }
     }
     fun onProcessForeground() {
@@ -523,9 +524,10 @@ internal object InAppPlaybackContinuity {
                 it.methodName=="dispatchOnScrollStateChanged"
         }
     }
-    private fun lifecycleStack(candidate:Any?): Boolean {
+    internal fun lifecycleStack(candidate:Any?,operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE): Boolean {
         val stack = Thread.currentThread().stackTrace
-        if (stack.any { it.methodName in setOf("onAudioFocusChange","onCompletion","onError","release","stop","playNext") ||
+        if (stack.any { it.methodName in setOf("onAudioFocusChange","onCompletion","onError","release","playNext") ||
+            (operation==PlaybackStopPolicy.Operation.PAUSE && it.methodName=="stop") ||
             (it.className == NativeHookContract.SERIES && it.methodName in setOf("finish","onCreate","onResume")) }) return false
         if(seriesDetailPagerPause(candidate,stack)) {
             LogUtil.incr("continuitySeriesDetailPager")
@@ -545,12 +547,22 @@ internal object InAppPlaybackContinuity {
                     it.className.endsWith("VideoFeedTabFragmentImpl") && it.methodName in setOf("U0","df","E4"))
         }
     }
-    fun keepLifecyclePause(candidate: Any?): Boolean {
+    fun canProtectCurrent(candidate:Any?):Boolean {
+        if(!enabled || !onMain() || candidate==null || userLeaving ||
+            NativePlaybackSession.engine()!==candidate || !NativePlaybackSession.confirmedPlaying(candidate) ||
+            SystemClock.uptimeMillis()<playerNavigationUntil) return false
+        if(NativeSeriesMiniBridge.audioOwned(candidate))return true
+        return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
+    }
+    fun keepLifecyclePause(candidate: Any?, allowUnclassified:Boolean=false,
+                           operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE): Boolean {
         if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() || isHandoffPause(candidate) ||
             userLeaving || candidate == null || !NativePlaybackSession.confirmedPlaying(candidate) ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             SystemMediaBridge.userTransportActive() || SystemClock.uptimeMillis() < playerNavigationUntil ||
-            !lifecycleStack(candidate)) return false
+            (!allowUnclassified && !lifecycleStack(candidate,operation))) return false
+        if(!canProtectCurrent(candidate))return false
+        if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
         val owner = NativePlaybackSession.owner() ?: return false
         if (!valid(owner) || NativeSeriesMiniBridge.ownsEngine(candidate)) return false
         // No page-specific arm is required: verified current session plus
@@ -559,7 +571,13 @@ internal object InAppPlaybackContinuity {
         if (held?.engine !== candidate || held?.owner !== owner)
             begin(owner,"confirmed-session-lifecycle")
         val h = held
-        if (h?.engine !== candidate || h.owner !== owner) return false
+        // The UI hold is best effort; a confirmed current session is the
+        // playback authority, even when the original fragment is invisible.
+        if (h?.engine !== candidate || h.owner !== owner) {
+            if(!allowUnclassified)return false
+            LogUtil.incr("continuityDefaultWithoutPresentation")
+            return true
+        }
         LogUtil.incr("inAppContinuityLifecyclePause")
         log("保留已确认会话的页面生命周期播放 reason=" + h.reason)
         return true
