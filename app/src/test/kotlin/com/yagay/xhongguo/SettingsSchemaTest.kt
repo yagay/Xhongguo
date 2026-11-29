@@ -67,7 +67,12 @@ class SettingsSchemaTest {
     }
     @Test fun modeResetIsAtomicAndDoesNotChangeSystemMedia() {
         val item = SettingsSchema.items.single { it.key == "app_playback_mode" }
-        assertEquals(mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false), SettingsSchema.defaults(item))
+        val defaults = SettingsSchema.defaults(item)
+        assertEquals(mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false,
+            "in_app_audio_bar" to false), defaults)
+        assertFalse(defaults.containsKey("system_media_playback"))
+        assertTrue(defaults.keys.all { it in ModuleSettingsStore.BOOLEANS })
+        assertFalse(ModuleSettingsStore.defaultBoolean("in_app_audio_bar"))
         assertEquals(SettingsCatalog.Page.BACKGROUND, item.page)
     }
     @Test fun accordionCoversAllSettingsAndDoesNotDuplicateRows() {
