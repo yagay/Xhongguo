@@ -367,7 +367,10 @@ internal object TimelineController {
                         val text=s.renderer.text(sample)
                         val textChanged=s.text!=text
                         if(textChanged)s.text=text
-                        if(textChanged || s.state==TimelineSession.State.VERIFIED)invalidateRenderer(s)
+                        // Also refresh a verified/active overlay after transient native
+                        // layout or display-list changes, even within the same second.
+                        if(s.state==TimelineSession.State.VERIFIED ||
+                            s.state==TimelineSession.State.ACTIVE)invalidateRenderer(s)
                         if(s.state==TimelineSession.State.VERIFIED &&
                             SystemClock.uptimeMillis()-s.requestedAt>=renderTimeoutMs)request()
                         if(s.state==TimelineSession.State.PREPARING &&
@@ -413,7 +416,11 @@ internal object TimelineController {
             session=s
             report("timeline.session",Stage.MATCHED,"page="+p+" "+view.javaClass.name+" "+view.width+"x"+view.height+" local="+band)
         }
-        s.text=s.renderer.text(sample)
+        val reconciledText=s.renderer.text(sample)
+        if(s.text!=reconciledText) {
+            s.text=reconciledText
+            invalidateRenderer(s)
+        }
         val now=SystemClock.uptimeMillis()
         if(!canChange(view)) { request(180);return }
         val previous=s.geometry
