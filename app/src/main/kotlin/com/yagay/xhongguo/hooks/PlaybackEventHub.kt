@@ -28,6 +28,7 @@ internal object PlaybackEventHub {
     }
     fun publish(engine:Any,action:String,activity:Activity?) {
         PlaybackTimelineProvider.invalidate()
+        EpisodeNavigator.invalidateControls()
         if(action.startsWith("release"))NativePlaybackQuality.onReleased(engine)
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
@@ -47,6 +48,7 @@ internal object PlaybackEventHub {
         }
     }
     fun resumed(a:Activity,preserveBackground:Boolean) {
+        EpisodeNavigator.invalidateControls()
         FeatureFaultGuard.run("timeline-resume") { PlayerTimelineOverlay.resume(a) }
         FeatureFaultGuard.run("series-episode-label-resume") { SeriesEpisodeLabel.resume(a) }
         PlaybackCoordinator.onActivityResumed(preserveBackground)

@@ -218,19 +218,32 @@ internal object EpisodeNavigator {
         return target
     }
 
-    fun controls(activity: Activity?, engine: Any?): Controls {
-        if (pending != null || AudioFocusCoordinator.blocksEpisodeNavigation()) return Controls()
-        if(engine==null || PlaybackTransport.current()!==engine) return Controls()
+    private data class ControlSample(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,
+        val generation:Long,val vid:String,val revision:Long,val at:Long,val value:Controls)
+    private var controlSample:ControlSample?=null
+    fun invalidateControls() { controlSample=null }
+    fun controls(activity:Activity?,engine:Any?):Controls {
+        if(pending!=null || AudioFocusCoordinator.blocksEpisodeNavigation())return Controls()
+        if(engine==null || PlaybackTransport.current()!==engine)return Controls()
         if(NativeSeriesMiniBridge.audioOwned(engine))return NativeSeriesMiniBridge.audioEpisodeControls(engine)
         val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
-        val target = resolve(owner, engine) ?: return Controls()
-        return Controls(
-            previous = target.model.previousVideoId != null,
-            next = target.model.nextVideoId != null
-        )
+        val generation=NativePlaybackSession.generation()
+        val vid=NativePlaybackSession.videoId(engine)
+        val revision=MediaMetadataRepository.revision()
+        val now=SystemClock.uptimeMillis()
+        val cacheable=android.os.Looper.myLooper()==android.os.Looper.getMainLooper() &&
+            owner!=null && !owner.isDestroyed && !owner.isFinishing && vid!=null &&
+            NativePlaybackSession.engine()===engine && !PlaybackTransport.inProgress()
+        if(cacheable)controlSample?.takeIf { it.engine.get()===engine && it.owner.get()===owner &&
+            it.generation==generation && it.vid==vid && it.revision==revision && now-it.at in 0L..180L }?.let { return it.value }
+        val target=resolve(owner,engine) ?: return Controls()
+        val result=Controls(previous=target.model.previousVideoId!=null,next=target.model.nextVideoId!=null)
+        if(cacheable && vid!=null)controlSample=ControlSample(WeakReference(engine),WeakReference(owner),generation,vid,revision,now,result)
+        return result
     }
 
     fun navigate(direction: Int, activity: Activity?, engine: Any?): Boolean {
+        invalidateControls()
         if (AudioFocusCoordinator.blocksEpisodeNavigation()) {
             LogUtil.info("系统媒体切集: 音频中断期间禁止切集")
             return false
@@ -389,6 +402,7 @@ internal object EpisodeNavigator {
     }
 
     fun reset() {
+        invalidateControls()
         pending = null
         lastCapabilityReason = ""
         lastCapabilityDiagnosticAt = 0L

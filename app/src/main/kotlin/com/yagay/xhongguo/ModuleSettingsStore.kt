@@ -66,21 +66,21 @@ object ModuleSettingsStore {
     fun notifyChanged(ctx: Context) { ctx.contentResolver.notifyChange(URI, null) }
 
     // Atomic settings transactions for radio modes, numeric forms and reset.
+    private fun writeValue(editor:SharedPreferences.Editor,key:String,value:Any,booleanKeys:Set<String>,strictSpeed:Boolean):Boolean {
+        when {
+            key in booleanKeys && value is Boolean -> writeBoolean(editor,key,value)
+            key in INTS && value is Int && validInt(key,value)->editor.putInt(key,value)
+            key in FLOATS && value is Float && value.isFinite() && (!strictSpeed || value in .75f..3f)->editor.putFloat(key,value)
+            else->return false
+        }
+        return true
+    }
     fun saveBatch(ctx: Context, values: Map<String, Any>): Boolean {
         val prefs = prefs(ctx)
         val edit = prefs.edit()
         if (values["in_app_mini_player"] == true && values["in_app_continuous_playback"] == true) return false
         val booleanKeys=BOOLEANS
-        for ((key, value) in values) {
-            when {
-                key in booleanKeys && value is Boolean -> edit.putBoolean(key, value)
-                key in INTS && value is Int && validInt(key, value) -> edit.putInt(key, value)
-                key in FLOATS && value is Float && value.isFinite() && value in 0.75f..3f -> edit.putFloat(key, value)
-                else -> return false
-            }
-        }
-        if (values["in_app_mini_player"] == true) edit.putBoolean("in_app_continuous_playback", false)
-        if (values["in_app_continuous_playback"] == true) edit.putBoolean("in_app_mini_player", false)
+        for((key,value) in values)if(!writeValue(edit,key,value,booleanKeys,true))return false
         val ok = edit.commit()
         if (ok) notifyChanged(ctx)
         return ok
@@ -99,12 +99,7 @@ object ModuleSettingsStore {
 
     fun save(ctx: Context, key: String, value: Any): Boolean {
         val editor = prefs(ctx).edit()
-        when {
-            key in BOOLEANS && value is Boolean -> writeBoolean(editor, key, value)
-            key in FLOATS && value is Float && value.isFinite() -> editor.putFloat(key, value)
-            key in INTS && value is Int && validInt(key, value) -> editor.putInt(key, value)
-            else -> return false
-        }
+        if(!writeValue(editor,key,value,BOOLEANS,false))return false
         val ok = editor.commit()
         if (ok) notifyChanged(ctx)
         return ok
@@ -236,25 +231,15 @@ class ModuleSettingsProvider : ContentProvider() {
             "runtime_status" -> RuntimeStatus.accept(ctx, extras)
             "feature_availability" -> FeatureAvailabilityRegistry.accept(ctx, extras)
             "set" -> {
-                val key = extras?.getString("key").orEmpty()
-                val editor = prefs.edit()
-                val valid = when {
-                    key in ModuleSettingsStore.BOOLEANS && extras?.containsKey("b") == true -> {
-                        ModuleSettingsStore.writeBoolean(editor, key, extras.getBoolean("b")); true
-                    }
-                    key in ModuleSettingsStore.FLOATS && extras?.containsKey("f") == true -> {
-                        val v = extras.getFloat("f")
-                        if (v.isFinite()) { editor.putFloat(key, v); true } else false
-                    }
-                    key in ModuleSettingsStore.INTS && extras?.containsKey("i") == true -> {
-                        val v = extras.getInt("i")
-                        if (ModuleSettingsStore.validInt(key, v)) { editor.putInt(key, v); true } else false
-                    }
-                    else -> false
+                val key=extras?.getString("key").orEmpty()
+                val value=when {
+                    key in ModuleSettingsStore.BOOLEANS && extras?.containsKey("b")==true->extras.getBoolean("b")
+                    key in ModuleSettingsStore.FLOATS && extras?.containsKey("f")==true->extras.getFloat("f")
+                    key in ModuleSettingsStore.INTS && extras?.containsKey("i")==true->extras.getInt("i")
+                    else->null
                 }
-                val ok = valid && editor.commit()
-                if (ok) ModuleSettingsStore.notifyChanged(ctx)
-                Bundle().apply { putBoolean("ok", ok) }
+                val ok=value!=null && ModuleSettingsStore.save(ctx,key,value)
+                Bundle().apply { putBoolean("ok",ok) }
             }
             "import" -> {
                 // A target-local legacy mirror is only a one-time migration.

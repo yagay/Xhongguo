@@ -217,7 +217,7 @@ internal object InAppAudioBar {
         if(changed || b.mediaRevision!=MediaMetadataRepository.revision() || now-b.metadataAt>=2500L) {
             b.vid=id; b.generation=generation; b.businessId=businessId; b.metadataAt=now
             if(changed) { b.title.text="正在播放的短剧"; b.episode=null; b.artRequest?.cancel(); b.art=null; b.cover.setImageDrawable(null) }
-            val meta=runCatching { MediaMetadataRepository.read(owner,engine,false,null,null,null) }.getOrNull()
+            val meta=runCatching { PlaybackDisplaySnapshot.metadata(owner,engine) }.getOrNull()
             b.mediaRevision=MediaMetadataRepository.revision()
             if(meta!=null) {
                 b.title.text=meta.title ?: "正在播放的短剧"
@@ -239,11 +239,11 @@ internal object InAppAudioBar {
         if(b.detail.text.toString()!=detail)b.detail.text=detail
         if(changed || now-b.controlsAt>=1500L) {
             b.controlsAt=now
-            val controls=EpisodeNavigator.controls(owner,engine)
+            val controls=PlaybackDisplaySnapshot.controls(owner,engine)
             b.previous.isEnabled=controls.previous; b.previous.alpha=if(controls.previous)1f else .32f
             b.next.isEnabled=controls.next; b.next.alpha=if(controls.next)1f else .32f
         }
-        val sample=PlaybackTimelineProvider.read(engine)
+        val sample=PlaybackDisplaySnapshot.timeline(engine)
         val progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
         val elapsed=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
         val duration=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"

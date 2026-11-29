@@ -478,66 +478,21 @@ object Hooks {
     private fun scheduleDefaultSpeedApply(reason:String)=speedController.schedule(reason)
 
 
-    private fun readBooleanPrefFromDisk(key: String, defaultValue: Boolean = false): Boolean {
-        try {
-            val dataDir = try {
-                appCtx?.applicationInfo?.dataDir
-            } catch (_: Throwable) { null } ?: "/data/user/0/$gPkg"
-            val file = java.io.File(dataDir, "shared_prefs/lspilot_kejiyu.xml")
-            if (!file.isFile) return defaultValue
-            java.io.FileInputStream(file).use { input ->
-                val parser = android.util.Xml.newPullParser()
-                parser.setInput(input, "UTF-8")
-                var event = parser.eventType
-                while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                    if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "boolean") {
-                        if (parser.getAttributeValue(null, "name") == key) {
-                            return parser.getAttributeValue(null, "value")?.toBooleanStrictOrNull() ?: defaultValue
-                        }
-                    }
-                    event = parser.next()
-                }
-            }
-        } catch (_: Throwable) {}
-        return defaultValue
+    private fun legacySettingsFile():java.io.File {
+        val dir=runCatching { appCtx?.applicationInfo?.dataDir }.getOrNull() ?: "/data/user/0/$gPkg"
+        return java.io.File(dir,"shared_prefs/lspilot_kejiyu.xml")
     }
-
-    private fun readIntPrefFromDisk(key: String, defaultValue: Int): Int {
-        try {
-            val dataDir = try {
-                appCtx?.applicationInfo?.dataDir
-            } catch (_: Throwable) { null } ?: "/data/user/0/$gPkg"
-            val file = java.io.File(dataDir, "shared_prefs/lspilot_kejiyu.xml")
-            if (!file.isFile) return defaultValue
-            java.io.FileInputStream(file).use { input ->
-                val parser = android.util.Xml.newPullParser()
-                parser.setInput(input, "UTF-8")
-                var event = parser.eventType
-                while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                    if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "int") {
-                        if (parser.getAttributeValue(null, "name") == key) {
-                            return parser.getAttributeValue(null, "value")?.toIntOrNull() ?: defaultValue
-                        }
-                    }
-                    event = parser.next()
-                }
-            }
-        } catch (_: Throwable) {}
-        return defaultValue
+    private fun downloadUnlimitEnabledNow():Boolean {
+        val values=LegacyPreferenceSnapshot.read(legacySettingsFile())
+        return (values["master_on"] as? Boolean ?: gMasterOn) &&
+            (values[DOWNLOAD_LIMIT_PREF] as? Boolean ?: gDownloadLimitUnlimitOn)
     }
-
-    private fun downloadUnlimitEnabledNow(): Boolean {
-        val master = readBooleanPrefFromDisk("master_on", gMasterOn)
-        val feature = readBooleanPrefFromDisk(DOWNLOAD_LIMIT_PREF, gDownloadLimitUnlimitOn)
-        return master && feature
-    }
-
-    private fun currentDownloadLimitValues(): Triple<Int, Int, Int> {
-        fun clean(v: Int): Int = v.coerceIn(1, 999_999_999)
-        val episode = clean(readIntPrefFromDisk(DOWNLOAD_LIMIT_EPISODE_PREF, gDownloadOneDayEpisode))
-        val series = clean(readIntPrefFromDisk(DOWNLOAD_LIMIT_SERIES_PREF, gDownloadOneDaySeries))
-        val total = clean(readIntPrefFromDisk(DOWNLOAD_LIMIT_TOTAL_PREF, gDownloadTotalSeries))
-        return Triple(episode, series, total)
+    private fun currentDownloadLimitValues():Triple<Int,Int,Int> {
+        val values=LegacyPreferenceSnapshot.read(legacySettingsFile())
+        fun clean(key:String,default:Int)=(values[key] as? Int ?: default).coerceIn(1,999_999_999)
+        return Triple(clean(DOWNLOAD_LIMIT_EPISODE_PREF,gDownloadOneDayEpisode),
+            clean(DOWNLOAD_LIMIT_SERIES_PREF,gDownloadOneDaySeries),
+            clean(DOWNLOAD_LIMIT_TOTAL_PREF,gDownloadTotalSeries))
     }
 
     private fun customDownloadLimitJson(): String {

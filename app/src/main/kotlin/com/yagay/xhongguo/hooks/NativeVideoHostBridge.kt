@@ -48,6 +48,10 @@ internal object NativeVideoHostBridge {
         val renderer:RendererSnapshot?)
     private class FrameWatch(var count:Int=0)
     private val frameWatches=WeakHashMap<View,FrameWatch>()
+    private val verifications=java.util.IdentityHashMap<Any,()->Unit>()
+    fun cancelVerification(engine:Any) {
+        if(Looper.myLooper()==Looper.getMainLooper())verifications.remove(engine)?.invoke()
+    }
     private var frameHook=false
     private data class Measure(val parent:WeakReference<View>,val width:Int,val height:Int)
     private val measures=WeakHashMap<View,Measure>()
@@ -527,14 +531,27 @@ internal object NativeVideoHostBridge {
     fun verify(w:Any,engine:Any,host:FrameLayout,label:String,stillCurrent:()->Boolean,
                done:(Boolean)->Unit,original:Snapshot?=null,
                fixedOriginal:Snapshot?=null,expectedFixed:FixedHostGeometry.Size?=null) {
+        cancelVerification(engine)
         val watch=FrameWatch()
         var watched:View?=null
+        var pending:Runnable?=null
         fun stopWatch() {
             watched?.let { if(frameWatches[it]===watch) frameWatches.remove(it) }
         }
+        val cancel:()->Unit={
+            pending?.let { main.removeCallbacks(it) }
+            pending=null
+            stopWatch()
+        }
+        verifications[engine]=cancel
+        fun finish() {
+            if(verifications[engine]===cancel)verifications.remove(engine)
+            cancel()
+        }
         fun inspect(attempt:Int) {
-            main.postDelayed({
-                if(!stillCurrent()) { stopWatch(); return@postDelayed }
+            val task=Runnable {
+                pending=null
+                if(!stillCurrent()) { finish();return@Runnable }
                 val c=contract
                 var detail="unbound"
                 var geometry=false
@@ -583,7 +600,7 @@ internal object NativeVideoHostBridge {
                     geometry && surface && frameReady
                 }.onFailure { detail+=" error="+it.javaClass.simpleName }.getOrDefault(false)
                 if(ready || attempt>=7) {
-                    stopWatch()
+                    finish()
                     log("宿主渲染验证 label=$label ready=$ready geometry=$geometry surface=$surface frame=$frameReady "+
                         "host="+host.width+"x"+host.height+" "+detail)
                     done(ready)
@@ -594,7 +611,9 @@ internal object NativeVideoHostBridge {
                         runCatching { restoreRenderer(c,w,engine,original) }
                     inspect(attempt+1)
                 }
-            },if(attempt==0) 100L else 250L)
+            }
+            pending=task
+            main.postDelayed(task,if(attempt==0)100L else 250L)
         }
         inspect(0)
     }

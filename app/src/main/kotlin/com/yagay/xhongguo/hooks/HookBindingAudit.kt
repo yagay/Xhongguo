@@ -36,6 +36,8 @@ internal class HookBindingAudit {
         return count
     }
     private val registrations = HashSet<Pair<String,String>>()
+    @Synchronized fun hasEquivalent(signature:String,ids:Set<String>):Boolean =
+        registrations.any { it.second==signature && it.first in ids }
     @Synchronized fun attempt(id: String, signature: String, install: () -> Unit): Boolean {
         return try {
         val key = id to signature

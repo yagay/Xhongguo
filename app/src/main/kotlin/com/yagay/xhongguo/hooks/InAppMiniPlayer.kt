@@ -349,11 +349,12 @@ internal object InAppMiniPlayer {
         if(session!==s || NativePlaybackSession.engine()!==s.engine)return
         updatePlayButton(s)
         val owner=NativePlaybackSession.owner()
-        val controls=EpisodeNavigator.controls(owner,s.engine)
+        val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine)
+        val controls=snapshot.controls
         s.prev?.let { it.isEnabled=controls.previous;it.alpha=if(controls.previous)1f else .32f }
         s.next?.let { it.isEnabled=controls.next;it.alpha=if(controls.next)1f else .32f }
-        val meta=MediaMetadataRepository.read(owner,s.engine,false,null,null,null)
-        val timeline=PlaybackTimelineProvider.read(s.engine)
+        val meta=snapshot.metadata
+        val timeline=snapshot.timeline
         val text=listOfNotNull(meta.title,meta.episode,timeline?.let {
             PlaybackTimelineProvider.format(it.position)+" / "+PlaybackTimelineProvider.format(it.duration)
         }).joinToString("\n")

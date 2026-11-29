@@ -368,7 +368,7 @@ internal object TimelineController {
                 val e=NativePlaybackSession.currentFor(a)
                 if(UiWorkBudget.optionalDelay()>0L)return@guarded
                 if(e!=null && hidden(a,e)) { if(session!=null)release("player page hidden");previousData=null;return@guarded }
-                val sample=e?.let { PlaybackTimelineProvider.read(it) }
+                val sample=e?.let { PlaybackDisplaySnapshot.timeline(it) }
                 val data=sample?.takeIf { a.hasWindowFocus() }?.let { it.generation to it.playing }
                 val s=session
                 if(data!=previousData) { previousData=data;request() }

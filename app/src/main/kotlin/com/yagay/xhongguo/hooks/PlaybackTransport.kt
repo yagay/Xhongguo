@@ -21,6 +21,8 @@ internal object PlaybackTransport {
         if (current() !== engine || !NativePlaybackSession.isEngine(engine) ||
             NativeMetadataAccess.call(engine,"isReleased")==true) return false
         if (play && !PlaybackCoordinator.permitsAutomaticPlayback()) return false
+        PlaybackTimelineProvider.invalidate()
+        EpisodeNavigator.invalidateControls()
         val prior=executing.get()
         executing.set(true)
         return try {
@@ -37,6 +39,9 @@ internal object PlaybackTransport {
         } catch(e:Throwable) {
             LogUtil.warn("统一播放控制失败 "+e.javaClass.simpleName)
             false
-        } finally { if(prior==null) executing.remove() else executing.set(prior) }
+        } finally {
+            PlaybackTimelineProvider.invalidate()
+            if(prior==null) executing.remove() else executing.set(prior)
+        }
     }
 }

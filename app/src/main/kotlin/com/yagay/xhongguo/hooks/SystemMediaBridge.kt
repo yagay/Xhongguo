@@ -299,10 +299,10 @@ internal object SystemMediaBridge {
                 if(knownPlaying)scheduleTimelinePoll(600L)
                 return
             }
-            readCurrentTimeline()
+            readCurrentTimeline(fresh=false)
             captureNativePlayEntity("periodic")
             updateSessionMetadata()
-            val available = EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
+            val available = PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (available != lastEpisodeControls && reportedCard) {
                 lastEpisodeControls = available
                 updateMediaNotification(knownPlaying,available)
@@ -327,14 +327,14 @@ internal object SystemMediaBridge {
     private fun reflectNumber(target:Any,name:String):Number?=ContractResolver.legacyValue(target,name) as? Number
 
     /** Always use the most recently *playing* engine, not preloaded decoders. */
-    private fun readCurrentTimeline() {
+    private fun readCurrentTimeline(fresh:Boolean=true) {
         val engine = videoEngine.get() ?: return
         if (engine.javaClass.name != "com.ss.ttvideoengine.TTVideoEngine") return
         try {
             val released=ContractResolver.legacyValue(engine,"isReleased") as? Boolean
             if (released == true) return
 
-            val confirmed=PlaybackTimelineProvider.read(engine)
+            val confirmed=if(fresh)PlaybackTimelineProvider.read(engine) else PlaybackDisplaySnapshot.timeline(engine)
             // Keep legacy sampling only when no confirmed session exists.
             val nativeDuration = confirmed?.duration ?: if(NativePlaybackSession.engine()==null)
                 reflectNumber(engine,"getDuration")?.toLong() else null
@@ -610,6 +610,7 @@ internal object SystemMediaBridge {
     }
 
     private fun requestSeek(position: Long, reason: String) {
+        PlaybackTimelineProvider.invalidate()
         if (!enabled || durationMs <= 0L) {
             LogUtil.warn("系统媒体: 进度跳转未启用（总时长未知）")
             return
@@ -1424,7 +1425,7 @@ internal object SystemMediaBridge {
             var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
             if (canSeek) actions = actions or PlaybackState.ACTION_SEEK_TO
-            val episode = controls ?: EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
+            val episode = controls ?: PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (episode.previous)
                 actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             if (episode.next)
@@ -1459,7 +1460,7 @@ internal object SystemMediaBridge {
         ensureSession()
         val ctx = appContext ?: return
         val media = session ?: return
-        val episode = controls ?: EpisodeNavigator.controls(foregroundActivity.get(),PlaybackTransport.current())
+        val episode = controls ?: PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
         lastEpisodeControls=episode
         // Capture metadata before state and notification so a new episode's
         // notification cannot be intentionally queued ahead of its metadata.

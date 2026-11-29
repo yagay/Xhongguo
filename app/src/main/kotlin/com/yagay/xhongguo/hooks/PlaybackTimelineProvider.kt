@@ -7,7 +7,11 @@ internal object PlaybackTimelineProvider {
     private data class Cached(val engine:java.lang.ref.WeakReference<Any>,val at:Long,val sample:Sample)
     @Volatile private var cached:Cached?=null
     fun invalidate() { cached=null }
-    fun read(engine: Any): Sample? {
+    /** Display consumers may share one very recent native sample.
+     * Transport and verification callers keep the existing 48ms contract. */
+    fun readForDisplay(engine:Any):Sample?=read(engine,160L)
+    fun read(engine:Any):Sample?=read(engine,48L)
+    private fun read(engine:Any,maxAge:Long):Sample? {
         if (NativePlaybackSession.engine() !== engine) return null
         val generation = NativePlaybackSession.generation()
         val id = NativePlaybackSession.videoId(engine)
@@ -15,7 +19,7 @@ internal object PlaybackTimelineProvider {
         val now=android.os.SystemClock.uptimeMillis()
         if(onMain && id!=null && !PlaybackTransport.inProgress()) {
             cached?.takeIf { it.engine.get()===engine && it.sample.generation==generation &&
-                it.sample.videoId==id && now-it.at in 0L..48L }?.let { return it.sample }
+                it.sample.videoId==id && now-it.at in 0L..maxAge }?.let { return it.sample }
         }
         val duration=PlaybackSdkContract.duration(engine) ?: return null
         val position=PlaybackSdkContract.position(engine,duration) ?: return null

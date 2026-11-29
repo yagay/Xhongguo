@@ -126,7 +126,8 @@ internal object MineUiCleaner {
                     }
                     view.layoutParams = lp
                 }
-                if (view.visibility == View.GONE) view.visibility = saved.visibility
+                if(!ViewMutationRegistry.release(view,"mine-row") { view.visibility=it } &&
+                    !ViewMutationRegistry.owns(view) && view.visibility==View.GONE)view.visibility=saved.visibility
                 view.requestLayout()
             }
         }
@@ -150,9 +151,8 @@ internal object MineUiCleaner {
             if (lp is ViewGroup.MarginLayoutParams) { lp.topMargin = 0; lp.bottomMargin = 0 }
             view.layoutParams = lp
         }
-        view.visibility = View.GONE
+        ViewMutationRegistry.hide(view,"mine-row") { view.visibility=it }
         view.requestLayout()
-        (view.parent as? View)?.requestLayout()
         LogUtil.info("我的页面精简: " + (if (drawer) "右侧菜单" else "快捷入口") +
             " 已隐藏 " + label + " class=" + view.javaClass.name + " recycler=" + collapse)
         if(view.visibility!=View.VISIBLE) {
@@ -387,7 +387,7 @@ internal object MineUiCleaner {
                     if (lp is ViewGroup.MarginLayoutParams) { lp.topMargin = 0; lp.bottomMargin = 0 }
                     view.layoutParams = lp
                 }
-                view.visibility = View.GONE
+                ViewMutationRegistry.hide(view,"mine-row") { view.visibility=it }
                 view.requestLayout()
             }
             val labels = collectVisibleText(decor)

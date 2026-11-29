@@ -35,6 +35,15 @@ internal object LegacyAdCompatibility {
                     LogUtil.info("旧版广告兼容: $id 唯一签名未匹配 count=" + matches.size)
                     return
                 }
+                val equivalent=when(id) {
+                    "adLegacyPauseEligibility"->"adPauseEligibilityBlocked"
+                    "adLegacyPauseShow"->"adPauseShowBlocked"
+                    "adLegacyEndPresentation"->"adEndPresentationBlocked"
+                    "adLegacyEndEvent"->"adEndEventBlocked"
+                    "adLegacyIconEvent"->"adIconEventBlocked"
+                    else->null
+                }
+                if(equivalent!=null && audit.hasEquivalent(m.toGenericString(),setOf(equivalent)))return
                 if (audit.attempt(id, m.toGenericString()) {
                     module.hook(m).setId("xh_" + id)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -49,8 +58,7 @@ internal object LegacyAdCompatibility {
         val icon = "com.dragon.read.pages.video.layers.adiconlayer.AdIconLayer"
         val bool = Boolean::class.javaPrimitiveType!!
         // The generic native cleaner may already have matched a pause signature.
-        if (audit.count("adPauseEligibilityBlocked") == 0)
-            bind(pause, "canShowPauseAd", "adLegacyPauseEligibility",
+        bind(pause, "canShowPauseAd", "adLegacyPauseEligibility",
                 { it.returnType == bool }) { chain ->
                 if (enabled(Category.PAUSE)) {
                     AdRuntimeEvidence.record("adLegacyPauseEligibilityBlocked")

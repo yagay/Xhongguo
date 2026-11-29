@@ -16,7 +16,10 @@ internal object VideoRenderController {
     // A reentrant callback must not initiate another native transfer.
     private val transaction=ThreadLocal<Any>()
     private val hostTickets=PresentationTickets()
-    private fun advance(engine:Any) { hostTickets.advance(engine) }
+    private fun advance(engine:Any) {
+        NativeVideoHostBridge.cancelVerification(engine)
+        hostTickets.advance(engine)
+    }
     private fun guardedCurrent(engine:Any,check:()->Boolean):()->Boolean {
         val ticket=hostTickets.ticket(engine)
         return { hostTickets.ticket(engine)==ticket && check() }
