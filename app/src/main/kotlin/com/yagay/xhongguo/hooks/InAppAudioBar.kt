@@ -44,8 +44,12 @@ internal object InAppAudioBar {
     private var dismissed=WeakReference<Any>(null)
     private class Bar(val activity:Activity,val engine:Any,val manager:Boolean,val root:FrameLayout,
         val view:FrameLayout,val title:TextView,val detail:TextView,val cover:ImageView,
-        val play:Glyph,val next:Glyph,val progress:ProgressBar) {
+        val play:Glyph,val previous:Glyph,val next:Glyph,val progress:ProgressBar,
+        val elapsed:TextView,val duration:TextView) {
         var vid:String?=null
+        var generation:Long=-1L
+        var episode:String?=null
+        var controlsAt=0L
         var art:String?=null
         var metadataAt=0L
         var artRequest:MediaArtworkLoader.Subscription?=null
@@ -166,41 +170,39 @@ internal object InAppAudioBar {
         b.play.contentDescription=if(b.play.pause) "暂停" else "播放"
         val id=NativePlaybackSession.videoId(engine)
         val now=android.os.SystemClock.uptimeMillis()
-        if(id!=b.vid || now-b.metadataAt>=2500L) {
-            val changed=id!=b.vid
-            b.vid=id; b.metadataAt=now
-            if(changed) { b.title.text="正在播放的短剧"; b.detail.text=""; b.artRequest?.cancel(); b.art=null; b.cover.setImageDrawable(null) }
-            val meta=runCatching {
-                if(manager) NativeSeriesMiniBridge.audioBarInfo(engine)
-                else {
-                    val owner=page?.owner?.get()
-                    val data=MediaMetadataRepository.read(owner,engine,false,null,null,null)
-                    FullSeriesMediaInfo.Info(data.title,data.episode,data.source,data.artwork,data.seriesId)
-                }
-            }.getOrNull()
+        val generation=NativePlaybackSession.generation()
+        val owner=page?.owner?.get()
+        val changed=id!=b.vid || generation!=b.generation
+        if(changed || now-b.metadataAt>=2500L) {
+            b.vid=id; b.generation=generation; b.metadataAt=now
+            if(changed) { b.title.text="正在播放的短剧"; b.episode=null; b.artRequest?.cancel(); b.art=null; b.cover.setImageDrawable(null) }
+            val meta=runCatching { MediaMetadataRepository.read(owner,engine,false,null,null,null) }.getOrNull()
             if(meta!=null) {
                 b.title.text=meta.title ?: "正在播放的短剧"
-                b.detail.text=listOfNotNull(meta.episode,if(b.play.pause) "持续播放中" else "已暂停").joinToString(" · ")
-                val url=meta.artworkUrl
+                b.episode=meta.episode
+                val url=meta.artwork
                 if(url!=b.art) {
                     b.artRequest?.cancel()
                     b.art=url; b.cover.setImageDrawable(null)
                     val record=b
                     if(url!=null) b.artRequest=MediaArtworkLoader.load(a.applicationContext,url) { bitmap,_ ->
-                        if(shown===record && record.vid==id && record.art==url && bitmap!=null)
+                        if(shown===record && record.vid==id && record.generation==generation && record.art==url && bitmap!=null)
                             record.cover.setImageBitmap(bitmap)
                     }
                 }
             }
-        } else {
-            val label=b.detail.text.toString().substringBeforeLast(" · ", "")
-            b.detail.text=listOfNotNull(label.takeIf { it.isNotBlank() },if(b.play.pause) "持续播放中" else "已暂停").joinToString(" · ")
         }
-        val duration=(NativeMetadataAccess.call(engine,"getDuration") as? Number)?.toLong() ?: 0L
-        val time=(NativeMetadataAccess.call(engine,"getCurrentPlaybackTimeAsync") as? Number)?.toLong()
-            ?: (NativeMetadataAccess.call(engine,"getCurrentPlaybackTime") as? Number)?.toLong() ?: 0L
-        b.progress.progress=if(duration in 1000..86_400_000L && time>=0)
-            (time.coerceAtMost(duration)*1000/duration).toInt() else 0
+        b.detail.text=b.episode ?: if(b.play.pause)"持续播放中" else "已暂停"
+        if(changed || now-b.controlsAt>=1500L) {
+            b.controlsAt=now
+            val controls=EpisodeNavigator.controls(owner,engine)
+            b.previous.isEnabled=controls.previous; b.previous.alpha=if(controls.previous)1f else .32f
+            b.next.isEnabled=controls.next; b.next.alpha=if(controls.next)1f else .32f
+        }
+        val sample=PlaybackTimelineProvider.read(engine)
+        b.progress.progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
+        b.elapsed.text=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
+        b.duration.text=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"
         main.removeCallbacks(tick)
         main.postDelayed(tick,750L)
     }
@@ -240,7 +242,7 @@ internal object InAppAudioBar {
             orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
             setPadding(dp(a,8),0,dp(a,4),0)
         }
-        bar.addView(row,FrameLayout.LayoutParams(-1,-1))
+        bar.addView(row,FrameLayout.LayoutParams(-1,dp(a,53),Gravity.TOP))
         val cover=ImageView(a).apply {
             scaleType=ImageView.ScaleType.CENTER_CROP
             background=theme.shape(theme.muted,theme.controlRadius)
@@ -255,30 +257,48 @@ internal object InAppAudioBar {
         val detail=theme.label("",12,muted).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
         labels.addView(title); labels.addView(detail)
         row.addView(labels,LinearLayout.LayoutParams(0,-1,1f))
+        val previous=Glyph(a,3,fg).apply { contentDescription="上一集"; isEnabled=false;alpha=.32f }
         val play=Glyph(a,0,theme.accent).apply { contentDescription="暂停" }
         val next=Glyph(a,1,fg).apply { contentDescription="下一集" }
         val close=Glyph(a,2,muted).apply { contentDescription="关闭并暂停" }
-        row.addView(play,LinearLayout.LayoutParams(dp(a,42),dp(a,48)))
-        row.addView(next,LinearLayout.LayoutParams(dp(a,40),dp(a,48)))
-        row.addView(close,LinearLayout.LayoutParams(dp(a,34),dp(a,48)))
-        next.visibility=if(manager || NativeBusinessResolver.knownPage(page?.owner?.get()?.javaClass)==NativeBusinessResolver.Page.SERIES) View.VISIBLE else View.GONE
+        next.isEnabled=false;next.alpha=.32f
+        row.addView(previous,LinearLayout.LayoutParams(dp(a,34),dp(a,48)))
+        row.addView(play,LinearLayout.LayoutParams(dp(a,38),dp(a,48)))
+        row.addView(next,LinearLayout.LayoutParams(dp(a,34),dp(a,48)))
+        row.addView(close,LinearLayout.LayoutParams(dp(a,30),dp(a,48)))
         val progress=ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal).apply {
             max=1000; progressTintList=ColorStateList.valueOf(theme.accent); progressBackgroundTintList=ColorStateList.valueOf(theme.muted)
         }
-        bar.addView(progress,FrameLayout.LayoutParams(-1,dp(a,3),Gravity.BOTTOM))
-        val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,next,progress)
+        val timeRow=LinearLayout(a).apply {
+            orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(a,9),0,dp(a,9),dp(a,3))
+        }
+        fun timeLabel()=theme.label("--:--",10,muted).apply {
+            maxLines=1; typeface=android.graphics.Typeface.MONOSPACE
+        }
+        val elapsed=timeLabel()
+        val duration=timeLabel()
+        timeRow.addView(elapsed,LinearLayout.LayoutParams(-2,-2))
+        timeRow.addView(progress,LinearLayout.LayoutParams(0,dp(a,3),1f).apply {
+            leftMargin=dp(a,7);rightMargin=dp(a,7)
+        })
+        timeRow.addView(duration,LinearLayout.LayoutParams(-2,-2))
+        bar.addView(timeRow,FrameLayout.LayoutParams(-1,dp(a,23),Gravity.BOTTOM))
+        val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,previous,next,progress,elapsed,duration)
         cover.setOnClickListener { returnToPage(b) }
         labels.setOnClickListener { returnToPage(b) }
         play.setOnClickListener {
             if(valid(b)) { PlaybackTransport.user(engine,!NativePlaybackSession.playing(engine),PlaybackTransport.Reason.AUDIO_BAR); refresh() }
         }
-        next.setOnClickListener {
-            if(valid(b) && PlaybackCoordinator.permitsAutomaticPlayback() && !AudioFocusCoordinator.blocksEpisodeNavigation()) {
-                if(manager) NativeSeriesMiniBridge.nextAudioEpisode()
-                else EpisodeNavigator.navigate(1,page?.owner?.get(),engine)
+        fun navigate(direction:Int) {
+            if(valid(b)) {
+                EpisodeNavigator.navigate(direction,page?.owner?.get(),engine)
+                b.controlsAt=0L
                 refresh()
             }
         }
+        previous.setOnClickListener { navigate(-1) }
+        next.setOnClickListener { navigate(1) }
         close.setOnClickListener {
             if(valid(b)) {
                 if(manager) NativeSeriesMiniBridge.close("audio-bar-close")
@@ -290,7 +310,7 @@ internal object InAppAudioBar {
                 hideWindow()
             }
         }
-        root.addView(bar,FrameLayout.LayoutParams(-1,dp(a,64),Gravity.BOTTOM).apply { leftMargin=dp(a,8); rightMargin=dp(a,8); bottomMargin=dp(a,6) })
+        root.addView(bar,FrameLayout.LayoutParams(-1,dp(a,78),Gravity.BOTTOM).apply { leftMargin=dp(a,8); rightMargin=dp(a,8); bottomMargin=dp(a,6) })
         val listener=View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> if(shown===b) position(b) }
         b.layoutListener=listener
         root.addOnLayoutChangeListener(listener)
@@ -328,6 +348,7 @@ internal object InAppAudioBar {
                 0 -> if(pause) { c.drawRoundRect(5f,4f,10f,20f,1f,1f,paint); c.drawRoundRect(14f,4f,19f,20f,1f,1f,paint) }
                     else { path.moveTo(6f,3f); path.lineTo(21f,12f); path.lineTo(6f,21f); path.close(); c.drawPath(path,paint) }
                 1 -> { path.moveTo(4f,4f); path.lineTo(16f,12f); path.lineTo(4f,20f); path.close(); c.drawPath(path,paint); c.drawRect(18f,4f,21f,20f,paint) }
+                3 -> { path.moveTo(20f,4f); path.lineTo(8f,12f); path.lineTo(20f,20f); path.close(); c.drawPath(path,paint); c.drawRect(3f,4f,6f,20f,paint) }
                 else -> { paint.style=Paint.Style.STROKE; c.drawLine(6f,6f,18f,18f,paint); c.drawLine(18f,6f,6f,18f,paint) }
             }
             c.restoreToCount(save)
