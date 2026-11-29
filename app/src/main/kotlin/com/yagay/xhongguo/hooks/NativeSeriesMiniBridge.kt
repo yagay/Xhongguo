@@ -56,6 +56,12 @@ internal object NativeSeriesMiniBridge {
         else if (!InAppMiniPlayer.displayEnabled) hideDisplay("audio-mode")
         else if (!a.dismissed) foreground.get()?.let { onResumed(it) }
     }
+    fun minimizeDisplay() {
+        val a=active ?: return
+        a.dismissed=true
+        a.presentation.dismiss()
+        if(hideDisplay("user-close"))InAppAudioBar.fallback(null,a.engine,"manager-user-minimize",force=true)
+    }
     fun dismissDisplay() {
         active?.let { it.dismissed=true; it.presentation.dismiss() }
         hideDisplay("user-close")
@@ -326,7 +332,7 @@ internal object NativeSeriesMiniBridge {
             val eh = method(fragment,if(modern)"Ji" else "Eh",bool)
             // The newer video Surface transaction is not yet validated; audio
             // modes must not depend on it or silently substitute a video window.
-            fun modeEligible()=InAppPlaybackContinuity.enabled && (!modern || !InAppMiniPlayer.displayEnabled)
+            fun modeEligible()=InAppPlaybackContinuity.enabled
             val next = method(managerType,"playNext",void)
             val release = c.release
             fun hook(m: Method, name: String, block: (XposedInterface.Chain) -> Any?): Boolean =
@@ -521,6 +527,7 @@ internal object NativeSeriesMiniBridge {
         if (a.audioOnly) {
             InAppAudioBar.refresh()
             if (activity.javaClass.name == SERIES) {
+                InAppAudioBar.clearFallback(a.engine)
                 hideDisplay("series-page")
                 a.presentation.requestNormal()
                 // Native ownership, not elapsed time, completes reverse handoff.
@@ -562,6 +569,7 @@ internal object NativeSeriesMiniBridge {
     }
 
     private fun scheduleMount(a: Active, attempt: Int) {
+        if(InAppAudioBar.isFallback(a.engine))return
         if(!a.presentation.requestMini()) return
         val ticket = a.mountEpoch.next()
         main.postDelayed({
@@ -590,7 +598,11 @@ internal object NativeSeriesMiniBridge {
                 if (a.hiddenHost == null) a.hiddenHost = c.host.invoke(a.wrapper) as? FrameLayout
                 val hidden = a.hiddenHost ?: return@guarded
                 if (a.hiddenSnapshot == null) a.hiddenSnapshot = NativeVideoHostBridge.snapshot(a.wrapper,actual,hidden)
-                if (a.hiddenSnapshot == null) return@guarded
+                if (a.hiddenSnapshot == null) {
+                    a.presentation.fail()
+                    if(a.audioOnly)InAppAudioBar.fallback(null,actual,"manager-no-host-contract")
+                    return@guarded
+                }
                 val mounted = InAppMiniPlayer.mountTransferred(activity,actual) { host ->
                     runCatching {
                         // Same official changePlayerHost signature as ph(), but attach to
@@ -609,9 +621,10 @@ internal object NativeSeriesMiniBridge {
                     }.getOrDefault(false)
                 }
                 if (!mounted) {
-                    if (a.audioOnly) { a.presentation.fail(); hideDisplay("host-bind-failed") }
+                    if (a.audioOnly) { a.presentation.fail(); if(hideDisplay("host-bind-failed"))InAppAudioBar.fallback(null,actual,"manager-host-bind-failed") }
                     else if (attempt < 4) scheduleMount(a,attempt+1) else close("host-bind-failed")
                 } else {
+                    InAppAudioBar.videoMounted(actual)
                     a.presentation.mounted()
                     val expected = actual
                     val targetHost = a.visibleHost
@@ -620,7 +633,7 @@ internal object NativeSeriesMiniBridge {
                             a.mountEpoch.valid(ticket) && a.visibleHost === targetHost && !a.returning },
                         { ready ->
                             InAppMiniPlayer.describeTransferred(expected,"manager-host-check")
-                            if (!ready) { a.presentation.fail(); hideDisplay("surface-unavailable") }
+                            if (!ready) { a.presentation.fail(); if(hideDisplay("surface-unavailable"))InAppAudioBar.fallback(null,expected,"manager-surface-unavailable") }
                         })
 
                 }

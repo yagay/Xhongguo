@@ -14,6 +14,7 @@ internal object FeatureAvailabilityPolicy {
     val dependencies = mapOf("default_speed_value" to "default_speed",
         "continuity_protect_unknown_pause" to "app_playback_mode",
         "continuity_protect_unknown_stop" to "app_playback_mode",
+        "mini_fallback_bar" to "app_playback_mode",
         "audio_external_auto_resume" to "audio_external_pause",
         "audio_external_resume_delay_ms" to "audio_external_pause",
         "audio_call_auto_resume" to "audio_call_pause",

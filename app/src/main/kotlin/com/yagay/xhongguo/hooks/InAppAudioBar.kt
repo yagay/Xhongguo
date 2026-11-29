@@ -30,8 +30,32 @@ import java.lang.ref.WeakReference
 /** Presentation only: no decoder, no Surface and no independent playback state.
  * The page or official audio manager owns the session. */
 internal object InAppAudioBar {
-    @Volatile var enabled=false
-        private set
+    @Volatile private var configured=false
+    @Volatile private var allowFallback=true
+    private var fallbackEngine=WeakReference<Any>(null)
+    private var fallbackOwner=WeakReference<Activity>(null)
+    private var fallbackGeneration=-1L
+    val enabled:Boolean get()=configured || isFallback(NativePlaybackSession.engine())
+    fun isFallback(engine:Any?):Boolean=engine!=null && fallbackEngine.get()===engine &&
+        fallbackGeneration==NativePlaybackSession.generation() && InAppMiniPlayer.displayEnabled
+    fun fallback(owner:Activity?,engine:Any,reason:String,force:Boolean=false) {
+        if(!InAppMiniPlayer.displayEnabled || (!allowFallback && !force) ||
+            NativePlaybackSession.engine()!==engine || NativeMetadataAccess.call(engine,"isReleased")==true)return
+        fallbackEngine=WeakReference(engine);fallbackOwner=WeakReference(owner)
+        fallbackGeneration=NativePlaybackSession.generation()
+        dismissed.clear()
+        if(owner!=null)requestPage(owner,engine,reason) else refresh()
+        LogUtil.info("统一显示: 视频小窗降级到迷你播放条 reason=$reason")
+    }
+    fun clearFallback(engine:Any?=null) {
+        if(engine!=null && fallbackEngine.get()!==engine)return
+        val had=fallbackEngine.get()!=null
+        fallbackEngine.clear();fallbackOwner.clear();fallbackGeneration=-1L
+        if(had && !configured) {
+            page=null;pending=null;epoch.invalidate();hideWindow()
+        }
+    }
+    fun videoMounted(engine:Any) { clearFallback(engine) }
     var bottomBar:((Activity)->View?)?=null
     private val main=Handler(Looper.getMainLooper())
     private var front=WeakReference<Activity>(null)
@@ -57,10 +81,12 @@ internal object InAppAudioBar {
         var artRequest:MediaArtworkLoader.Subscription?=null
         var layoutListener:View.OnLayoutChangeListener?=null
     }
-    fun configure(value:Boolean) {
-        if(enabled==value) return
-        enabled=value
-        if(!value) {
+    fun configure(value:Boolean,fallback:Boolean=true) {
+        allowFallback=fallback
+        if(!InAppMiniPlayer.displayEnabled)clearFallback()
+        if(configured==value) return
+        configured=value
+        if(!value && !enabled) {
             page=null; pending=null; epoch.invalidate(); dismissed.clear()
             hideWindow()
         } else refresh()
@@ -69,6 +95,7 @@ internal object InAppAudioBar {
     fun returnedToPlayer(a:Activity) { if(hasPage(a)) clearPage("player-visible") }
     fun clearPage(reason:String) {
         val old=page
+        if(fallbackOwner.get()!=null)clearFallback()
         pending=null; page=null; epoch.invalidate()
         if(old!=null && shown?.manager==false) hideWindow()
     }
@@ -82,7 +109,8 @@ internal object InAppAudioBar {
         if(p.owner.get()===a && p.reason.startsWith("activity:")) clearPage("owner-resumed")
     }
     fun requestPage(owner:Activity,engine:Any,reason:String) {
-        if(!enabled || !NativePlaybackSession.confirmedPlaying(engine)) return
+        if(!enabled || (NativePlaybackSession.engine()!==engine) ||
+            (!NativePlaybackSession.confirmedPlaying(engine) && !isFallback(engine))) return
         if(page?.engine?.get()===engine && page?.owner?.get()===owner) { refresh(); return }
         if(pending?.engine?.get()===engine && pending?.owner?.get()===owner) return
         val ticket=epoch.next()
@@ -106,6 +134,8 @@ internal object InAppAudioBar {
         if(a!=null && front.get()===a) { front.clear(); hideWindow() }
     }
     fun onEngine(engine:Any,action:String) {
+        if((action=="play" && fallbackEngine.get()!=null && !isFallback(engine)) ||
+            ((action=="stop" || action.startsWith("release")) && fallbackEngine.get()===engine))clearFallback()
         if(action=="stop" || action.startsWith("release")) {
             if(page?.engine?.get()===engine || pending?.engine?.get()===engine) clearPage("engine-end")
             if(shown?.engine===engine) hideWindow()

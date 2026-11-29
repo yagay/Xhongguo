@@ -24,10 +24,11 @@ import java.util.WeakHashMap
 internal object NativeVideoHostBridge {
     private val main = Handler(Looper.getMainLooper())
     private data class Contract(val engine: Method,val host: Method,val bind: Method,
-        val holder: Field,val getView: Method,val available: Method,val setMode: Method,
-        val surfaceHelper: Field,val textureHelper: Field,val oldMode: Field,
-        val newModeConfig: Field,val configMode: Field,val customMode: Field,
-        val configExtra: Field,val configRatio: Field,val configCtor: Constructor<*>,val setVideoSize: Method)
+        val holder: Field,val getView: Method,val available: Method,val setMode: Method?,
+        val surfaceHelper: Field?,val textureHelper: Field?,val oldMode: Field?,
+        val newModeConfig: Field?,val configMode: Field?,val customMode: Field?,
+        val configExtra: Field?,val configRatio: Field?,val configCtor: Constructor<*>?,val setVideoSize: Method,
+        val modern:Boolean=false)
     private var contract: Contract? = null
     private data class Args(val host: WeakReference<FrameLayout>,val first: Boolean,
         val second: Boolean,val delayed: Boolean,val mode: Int?)
@@ -46,7 +47,12 @@ internal object NativeVideoHostBridge {
     private var frameHook=false
     private fun log(s: String) = LogUtil.info("V3 统一视频宿主: $s")
     fun install(module: MainHook,loader: ClassLoader,pkg: String,version: String?,audit: HookBindingAudit) {
-        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        if (pkg != TargetNames.CN_PACKAGE) return
+        if(version=="7.4.7.67") {
+            installModern(module,loader,audit)
+            return
+        }
+        if(version!=NativeHookContract.APK_VERSION)return
         try {
             fun load(n:String) = Class.forName(n,false,loader)
             fun field(t:Class<*>,n:String,type:Class<*>) = t.getDeclaredField(n).apply {
@@ -105,33 +111,72 @@ internal object NativeVideoHostBridge {
             }
         } catch(e:Throwable) { LogUtil.error("统一视频宿主合同绑定失败",e) }
     }
+    /** 74767 e(FrameLayout, xc5.a, ZZZ, Integer) resolves a new
+     * holder through a0(host). Preserve the actual official call's flags,
+     * never reuse a holder or fabricate a display mode. */
+    private fun installModern(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        runCatching {
+            val d=NativeHostContractResolver.resolve(loader) ?: error("dynamic host")
+            require(d.wrapper.name=="sc5.y")
+            val holder=d.holder.type
+            val engine=d.wrapper.getDeclaredMethod("F").apply {
+                require(returnType==d.engine.type);isAccessible=true
+            }
+            val host=d.wrapper.getDeclaredMethod("z").apply {
+                require(returnType==FrameLayout::class.java);isAccessible=true
+            }
+            val c=Contract(engine,host,d.bind,d.holder,d.nativeView,holder.getMethod("isSurfaceAvailable"),
+                null,null,null,null,null,null,null,null,null,null,
+                holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE),true)
+            val ok=audit.attempt("unified-native-host-modern",c.bind.toGenericString()) {
+                module.hook(c.bind).setId("xh_unified_native_host_modern")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        val w=chain.thisObject
+                        val target=chain.getArg(0) as? FrameLayout
+                        val first=chain.getArg(2) as? Boolean
+                        val second=chain.getArg(3) as? Boolean
+                        val delayed=chain.getArg(4) as? Boolean
+                        val mode=chain.getArg(5) as? Int
+                        val result=chain.proceed()
+                        if(internal.get()!=true && Looper.myLooper()==Looper.getMainLooper() &&
+                            w!=null && target!=null && first!=null && second!=null && delayed!=null)runCatching {
+                            if(c.host.invoke(w)===target)
+                                observed[w]=Args(WeakReference(target),first,second,delayed,mode)
+                        }
+                        result
+                    })
+            }
+            if(ok) { contract=c;log("74767 原生宿主合同：只重放已观察参数，不猜测渲染配置") }
+        }.onFailure { LogUtil.error("74767 视频宿主验证失败",it) }
+    }
+    fun available()=contract!=null
     private fun mode(c:Contract,w:Any):Int? = runCatching {
         val holder=c.holder.get(w) ?: return@runCatching null
         val view=c.getView.invoke(holder) ?: return@runCatching null
-        if (c.customMode.declaringClass.isInstance(view)) return@runCatching c.customMode.getInt(view)
+        if (c.customMode?.declaringClass?.isInstance(view)==true) return@runCatching c.customMode.getInt(view)
         val helper=when {
-            c.surfaceHelper.declaringClass.isInstance(view) -> c.surfaceHelper.get(view)
-            c.textureHelper.declaringClass.isInstance(view) -> c.textureHelper.get(view)
+            c.surfaceHelper?.declaringClass?.isInstance(view)==true -> c.surfaceHelper.get(view)
+            c.textureHelper?.declaringClass?.isInstance(view)==true -> c.textureHelper.get(view)
             else -> null
         } ?: return@runCatching null
         when {
-            c.oldMode.declaringClass.isInstance(helper) -> c.oldMode.getInt(helper)
-            c.newModeConfig.declaringClass.isInstance(helper) -> c.newModeConfig.get(helper)?.let { c.configMode.getInt(it) }
+            c.oldMode?.declaringClass?.isInstance(helper)==true -> c.oldMode.getInt(helper)
+            c.newModeConfig?.declaringClass?.isInstance(helper)==true -> c.newModeConfig.get(helper)?.let { c.configMode?.getInt(it) }
             else -> null
         }
     }.getOrNull()
     private fun renderer(c:Contract,w:Any):View? =
         c.holder.get(w)?.let { c.getView.invoke(it) as? View }
     private fun helper(c:Contract,view:View):Any? = when {
-        c.surfaceHelper.declaringClass.isInstance(view)->c.surfaceHelper.get(view)
-        c.textureHelper.declaringClass.isInstance(view)->c.textureHelper.get(view)
+        c.surfaceHelper?.declaringClass?.isInstance(view)==true->c.surfaceHelper.get(view)
+        c.textureHelper?.declaringClass?.isInstance(view)==true->c.textureHelper.get(view)
         else->null
     }
     private fun configuration(c:Contract,view:View):RenderConfig? {
         val h=helper(c,view) ?: return null
-        if(!c.newModeConfig.declaringClass.isInstance(h)) return null
+        if(c.newModeConfig?.declaringClass?.isInstance(h)!=true) return null
         val q=c.newModeConfig.get(h) ?: return null
-        return RenderConfig(c.configMode.getInt(q),c.configExtra.get(q) as? Int,c.configRatio.getFloat(q))
+        return RenderConfig(c.configMode?.getInt(q) ?: return null,c.configExtra?.get(q) as? Int,c.configRatio?.getFloat(q) ?: return null)
     }
     private fun capture(c:Contract,w:Any,engine:Any,host:FrameLayout):RendererSnapshot? {
         val view=renderer(c,w) ?: return null
@@ -152,8 +197,8 @@ internal object NativeVideoHostBridge {
         if(r!=null) {
             val h=helper(c,view)
             val q=r.config
-            if(q!=null && h!=null && c.newModeConfig.declaringClass.isInstance(h))
-                c.newModeConfig.set(h,c.configCtor.newInstance(q.mode,q.extra,q.ratio))
+            if(q!=null && h!=null && c.newModeConfig?.declaringClass?.isInstance(h)==true)
+                c.newModeConfig.set(h,c.configCtor?.newInstance(q.mode,q.extra,q.ratio) ?: return false)
             if(geometryCompatible(r,original.host,view,engine)) {
                 val lp=r.layout
                 if(lp!=null && view.parent===original.host && view.layoutParams is FrameLayout.LayoutParams)
@@ -179,7 +224,7 @@ internal object NativeVideoHostBridge {
             if(c.engine.invoke(w)!==engine || c.host.invoke(w)!==expected) return@runCatching null
             val args=observed[w]?.takeIf { it.host.get()===expected }
             val actual=mode(c,w) ?: args?.mode
-            if(actual==null && args==null) {
+            if((c.modern && args==null) || (actual==null && args==null)) {
                 log("原生显示参数尚未验证，跳过小窗 engine="+System.identityHashCode(engine))
                 return@runCatching null
             }
@@ -206,7 +251,7 @@ internal object NativeVideoHostBridge {
                 // Its holder argument is NOT a reusable original Surface.
                 if(current!==target) c.bind.invoke(w,target,null,first,second,delayed,mode)
                 if(c.host.invoke(w)!==target) return@runCatching false
-                if(mode!=null) c.holder.get(w)?.let { c.setMode.invoke(it,mode) }
+                if(mode!=null) c.holder.get(w)?.let { c.setMode?.invoke(it,mode) }
                 log("原生宿主切换 engine="+System.identityHashCode(engine)+" target="+
                     System.identityHashCode(target)+" mode=$mode")
                 true
@@ -219,6 +264,7 @@ internal object NativeVideoHostBridge {
         return FixedHostGeometry.size(w,h)
     }
     fun fixedSize(original:Snapshot):FixedHostGeometry.Size? {
+        if(contract?.modern==true)return null
         val r=original.renderer ?: return null
         // TextureView participates in ordinary View transforms. Do not
         // assume identical clipping/compositing behavior for SurfaceView.
@@ -229,6 +275,11 @@ internal object NativeVideoHostBridge {
     fun mount(w:Any,engine:Any,from:FrameLayout?,target:FrameLayout,
               fixedOriginal:Snapshot?=null):Boolean {
         if(bound(w,engine,target)) return true
+        val backend=contract ?: return false
+        if(backend.modern) {
+            val args=observed[w] ?: return false
+            return transfer(w,engine,from,target,args.first,args.second,args.delayed,args.mode)
+        }
         if(!transfer(w,engine,from,target,false,false,false,fixedOriginal?.mode ?: 0)) return false
         if(fixedOriginal==null) return true
         val c=contract ?: return false
@@ -237,8 +288,8 @@ internal object NativeVideoHostBridge {
             if(!within(view,target)) return@runCatching false
             val q=fixedOriginal.renderer?.config
             val helper=helper(c,view)
-            if(q!=null && helper!=null && c.newModeConfig.declaringClass.isInstance(helper))
-                c.newModeConfig.set(helper,c.configCtor.newInstance(q.mode,q.extra,q.ratio))
+            if(q!=null && helper!=null && c.newModeConfig?.declaringClass?.isInstance(helper)==true)
+                c.newModeConfig.set(helper,c.configCtor?.newInstance(q.mode,q.extra,q.ratio) ?: return false)
             view.requestLayout()
             target.requestLayout()
             log("固定尺寸宿主绑定，沿用原生模式="+fixedOriginal.mode)

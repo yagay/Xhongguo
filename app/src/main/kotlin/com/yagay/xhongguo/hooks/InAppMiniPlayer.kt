@@ -35,7 +35,7 @@ internal object InAppMiniPlayer {
         main.post { session?.let { layout(it) } }
     }
     data class DisplayActions(val playing: () -> Boolean, val toggle: () -> Unit,
-                              val expand: () -> Unit, val close: () -> Unit)
+                              val expand: () -> Unit, val close: () -> Unit,val minimize:(()->Unit)?=null)
     private val main = Handler(Looper.getMainLooper())
     private const val FLOAT_TAG = "XHONGGUO_IN_APP_VIDEO_WINDOW"
     private data class Session(
@@ -45,7 +45,9 @@ internal object InAppMiniPlayer {
         var display: Activity? = null,
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
         var controls: List<View> = emptyList(), var playButton: MiniIconButton? = null,
-        var controlsGeneration: Int = 0, val actions: DisplayActions? = null
+        var controlsGeneration: Int = 0, val actions: DisplayActions? = null,
+        var prev:MiniIconButton?=null,var next:MiniIconButton?=null,
+        var info:android.widget.TextView?=null
     )
     @Volatile private var session: Session? = null
     private fun dp(a: Activity, n: Float) = (a.resources.displayMetrics.density * n + 0.5f).toInt()
@@ -217,7 +219,7 @@ internal object InAppMiniPlayer {
         // Mode may change without changing the viewport dimensions.
         (s.source.parent as? FixedViewport)?.requestLayout()
     }
-    private enum class MiniGlyph { EXPAND, CLOSE, PLAY, PAUSE }
+    private enum class MiniGlyph { EXPAND, CLOSE, PLAY, PAUSE, MINIMIZE, PREVIOUS, NEXT }
 
     /** Density-independent vector controls: full touch area, compact optical
      * circle, consistent rounded strokes. No font-dependent symbol glyphs. */
@@ -277,6 +279,16 @@ internal object InAppMiniPlayer {
                     canvas.drawLine(6f, 6f, 18f, 18f, paint)
                     canvas.drawLine(18f, 6f, 6f, 18f, paint)
                 }
+                MiniGlyph.MINIMIZE -> canvas.drawLine(5f,12f,19f,12f,paint)
+                MiniGlyph.PREVIOUS,MiniGlyph.NEXT -> {
+                    paint.style=Paint.Style.FILL
+                    val previous=glyph==MiniGlyph.PREVIOUS
+                    path.moveTo(if(previous)19f else 5f,4f)
+                    path.lineTo(if(previous)7f else 17f,12f)
+                    path.lineTo(if(previous)19f else 5f,20f)
+                    path.close();canvas.drawPath(path,paint)
+                    canvas.drawRect(if(previous)3f else 18f,4f,if(previous)6f else 21f,20f,paint)
+                }
                 MiniGlyph.PLAY -> {
                     paint.style = Paint.Style.FILL
                     path.moveTo(8f, 5f); path.lineTo(20f, 12f); path.lineTo(8f, 19f)
@@ -301,12 +313,30 @@ internal object InAppMiniPlayer {
         s.playButton?.glyph = if (playing) MiniGlyph.PAUSE else MiniGlyph.PLAY
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
+    private fun updateMedia(s:Session) {
+        if(session!==s || NativePlaybackSession.engine()!==s.engine)return
+        updatePlayButton(s)
+        val owner=NativePlaybackSession.owner()
+        val controls=EpisodeNavigator.controls(owner,s.engine)
+        s.prev?.let { it.isEnabled=controls.previous;it.alpha=if(controls.previous)1f else .32f }
+        s.next?.let { it.isEnabled=controls.next;it.alpha=if(controls.next)1f else .32f }
+        val meta=MediaMetadataRepository.read(owner,s.engine,false,null,null,null)
+        val timeline=PlaybackTimelineProvider.read(s.engine)
+        s.info?.text=listOfNotNull(meta.title,meta.episode,timeline?.let {
+            PlaybackTimelineProvider.format(it.position)+" / "+PlaybackTimelineProvider.format(it.duration)
+        }).joinToString("\n")
+    }
     private fun showControls(s: Session, visible: Boolean) {
         if (session !== s) return
         s.controls.forEach { it.visibility = if (visible) View.VISIBLE else View.GONE }
         val generation = ++s.controlsGeneration
         if (visible) {
-            updatePlayButton(s)
+            fun refreshMedia() {
+                if(session!==s || generation!=s.controlsGeneration)return
+                FeatureFaultGuard.run("mini-shared-media") { updateMedia(s) }
+                main.postDelayed({ refreshMedia() },750L)
+            }
+            refreshMedia()
             main.postDelayed({
                 if (session === s && generation == s.controlsGeneration)
                     showControls(s, false)
@@ -330,7 +360,29 @@ internal object InAppMiniPlayer {
             topMargin = dp(a, 2f); rightMargin = dp(a, 2f)
         })
         overlay.addView(play, FrameLayout.LayoutParams(dp(a, 48f), dp(a, 48f), Gravity.CENTER))
-        s.controls = listOf(expand, close, play)
+        val minimize=button(a,MiniGlyph.MINIMIZE,"缩小为迷你播放条")
+        overlay.addView(minimize,FrameLayout.LayoutParams(size,size,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        val previous=button(a,MiniGlyph.PREVIOUS,"上一集")
+        val next=button(a,MiniGlyph.NEXT,"下一集")
+        val nav=android.widget.LinearLayout(a).apply { orientation=android.widget.LinearLayout.HORIZONTAL;gravity=Gravity.CENTER }
+        // Put navigation below the central play button, rather than overlap it.
+        nav.addView(previous,android.widget.LinearLayout.LayoutParams(dp(a,40f),dp(a,40f)))
+        nav.addView(next,android.widget.LinearLayout.LayoutParams(dp(a,40f),dp(a,40f)))
+        overlay.addView(nav,FrameLayout.LayoutParams(-1,dp(a,40f),Gravity.CENTER).apply { topMargin=dp(a,86f) })
+        val info=android.widget.TextView(a).apply {
+            setTextColor(Color.WHITE);textSize=10f;maxLines=3
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            setPadding(dp(a,5f),dp(a,3f),dp(a,5f),dp(a,3f))
+            setBackgroundColor(0x99191C22.toInt())
+        }
+        overlay.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        s.prev=previous;s.next=next;s.info=info
+        minimize.setOnClickListener {
+            if(session===s) s.actions?.minimize?.invoke() ?: NativeSeriesMiniBridge.minimizeDisplay()
+        }
+        previous.setOnClickListener { if(session===s) EpisodeNavigator.navigate(-1,NativePlaybackSession.owner(),s.engine);showControls(s,true) }
+        next.setOnClickListener { if(session===s) EpisodeNavigator.navigate(1,NativePlaybackSession.owner(),s.engine);showControls(s,true) }
+        s.controls = listOf(expand, close, play,minimize,nav,info)
         s.controls.forEach { it.visibility = View.GONE }
         expand.setOnClickListener { returnToVideo() }
         close.setOnClickListener {

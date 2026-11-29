@@ -66,7 +66,11 @@ internal object PageMiniPresentation {
             returningOwner.get() === owner || failedOwner.get()===owner
     private data class SeriesPages(val presenter: Field,val pager: Field,val adapter: Field,val key: Method)
     private var seriesPages: SeriesPages? = null
+    private var modernPage:Pair<Field,Field>?=null
     private fun pageKey(owner: Activity): String? = runCatching {
+        modernPage?.let { (presenter,key) ->
+            return@runCatching key.get(presenter.get(owner)) as? String
+        }
         val p = seriesPages ?: return@runCatching null
         val presenter = p.presenter.get(owner) ?: return@runCatching null
         val pager = p.pager.get(presenter) ?: return@runCatching null
@@ -79,7 +83,23 @@ internal object PageMiniPresentation {
             pageKey(owner) == "page_series_detail"
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
     fun install(loader: ClassLoader,pkg: String,version: String?) {
-        if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
+        if(pkg!=TargetNames.CN_PACKAGE)return
+        if(version=="7.4.7.67") {
+            runCatching {
+                val d=NativeHostContractResolver.resolve(loader) ?: error("host")
+                require(d.wrapper.name=="sc5.y")
+                val e=d.wrapper.getDeclaredMethod("F").apply { require(returnType==d.engine.type);isAccessible=true }
+                val h=d.wrapper.getDeclaredMethod("z").apply { require(returnType==FrameLayout::class.java);isAccessible=true }
+                val presenter=Class.forName("yy4.b1",false,loader)
+                val f=Class.forName(NativeHookContract.SERIES,false,loader).getDeclaredField("a").apply { require(type==presenter);isAccessible=true }
+                val key=presenter.getDeclaredField("j").apply { require(type==String::class.java);isAccessible=true }
+                modernPage=f to key
+                contract=Contract(e,h,d.bind,d.holder)
+                log("74767 官方宿主及外层 page key 已绑定")
+            }.onFailure { LogUtil.error("74767 页面小窗合同不可用",it) }
+            return
+        }
+        if(version!=NativeHookContract.APK_VERSION)return
         try {
             fun load(name: String) = Class.forName(name,false,loader)
             val core=ReferenceHostContract.resolve(loader)
@@ -100,8 +120,12 @@ internal object PageMiniPresentation {
             c.engine.invoke(l.wrapper) === l.engine && !NativeSeriesMiniBridge.ownsEngine(l.engine)
     fun schedule(owner: Activity,engine: Any,wrapper: Any,front: () -> Activity?,
                  current: () -> Boolean,reason: String,attempt: Int = 0) {
-        if (!InAppMiniPlayer.displayEnabled || contract == null ||
+        if (!InAppMiniPlayer.displayEnabled ||
             dismissedOwner.get() === owner || returningOwner.get() === owner) return
+        if(contract==null || !NativeVideoHostBridge.available()) {
+            InAppAudioBar.fallback(owner,engine,reason)
+            return
+        }
         if (lease?.returning==true) {
             cycle.leaveNormal()
             pendingOwner=java.lang.ref.WeakReference(owner)
@@ -144,9 +168,12 @@ internal object PageMiniPresentation {
                 if (lease != null) return
             }
             val active = lease ?: run {
-                val original = c.host.invoke(wrapper) as? FrameLayout ?: return
-                if (!original.isAttachedToWindow || c.engine.invoke(wrapper) !== engine) return
-                val snapshot = NativeVideoHostBridge.snapshot(wrapper,engine,original) ?: return
+                val original = c.host.invoke(wrapper) as? FrameLayout
+                if(original==null || !original.isAttachedToWindow || c.engine.invoke(wrapper)!==engine) {
+                    InAppAudioBar.fallback(owner,engine,reason);return
+                }
+                val snapshot = NativeVideoHostBridge.snapshot(wrapper,engine,original)
+                if(snapshot==null) { InAppAudioBar.fallback(owner,engine,reason);return }
                 Lease(owner,engine,wrapper,original,gen,reason,snapshot).also { lease = it }
             }
             if (active.returning || returningOwner.get() === owner) return
@@ -164,7 +191,9 @@ internal object PageMiniPresentation {
                 { toggle(active) }, { expand(active) },
                 { dismissedOwner = java.lang.ref.WeakReference(owner)
                     cycle.dismiss()
-                    hide("user-close") })
+                    hide("user-close") },
+                { dismissedOwner=java.lang.ref.WeakReference(owner);cycle.dismiss()
+                    if(hide("user-close"))InAppAudioBar.fallback(owner,engine,reason,force=true) })
             val ok = InAppMiniPlayer.mountTransferred(target,engine,actions,fixedSize=fixed) { host ->
                 val previous = active.mini ?: active.original
                 val ok = NativeVideoHostBridge.mount(wrapper,engine,previous,host,
@@ -177,8 +206,9 @@ internal object PageMiniPresentation {
             }
             if (!ok) {
                 if(active.fixed && fallback(active,target,current,"fixed-bind-failed")) return
-                fail(owner); hide("mount-failed"); return
+                fail(owner); if(hide("mount-failed"))InAppAudioBar.fallback(owner,engine,reason); return
             }
+            InAppAudioBar.videoMounted(engine)
             cycle.mounted()
             val host = active.mini
             log("绑定同一播放器 engine=" + System.identityHashCode(engine) + " page=" + target.javaClass.simpleName +
@@ -189,14 +219,14 @@ internal object PageMiniPresentation {
                     if (!ready) {
                         if(!active.fixed || !fallback(active,target,current,"fixed-verify-failed")) {
                             fail(owner)
-                            hide("surface-unavailable")
+                            if(hide("surface-unavailable"))InAppAudioBar.fallback(owner,engine,reason)
                         }
                     }
                 },fixedOriginal=active.snapshot.takeIf { active.fixed })
         } catch (e: Throwable) {
             LogUtil.error("V3 页面小窗显示失败",e)
             fail(owner)
-            hide("mount-exception")
+            if(hide("mount-exception"))InAppAudioBar.fallback(owner,engine,reason)
         }
     }
     /** One fallback only, after native ownership is restored. No retry may

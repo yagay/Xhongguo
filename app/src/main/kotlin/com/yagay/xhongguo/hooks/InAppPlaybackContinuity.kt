@@ -357,8 +357,12 @@ internal object InAppPlaybackContinuity {
             InAppAudioBar.requestPage(h.owner,h.engine,h.reason)
             return
         }
-        val wrapper=h.wrapper ?: return
         if (!InAppMiniPlayer.displayEnabled) return
+        val wrapper=h.wrapper ?: NativeHostContractResolver.observedWrapper(h.engine)
+        if(wrapper==null) {
+            InAppAudioBar.fallback(h.owner,h.engine,h.reason)
+            return
+        }
         PageMiniPresentation.schedule(h.owner,h.engine,wrapper,
             { foreground.get() ?: h.owner },
             { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine },

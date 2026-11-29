@@ -30,7 +30,7 @@ internal object SettingsCatalog {
         "auto_hide_unsupported", "show_unsupported", "show_experimental" -> Page.MODULE
         "oled_protect", "official_playback_probe" -> Page.ADVANCED
         "in_app_continuous_playback", "in_app_mini_player", "app_playback_mode", "mini_window_ratio",
-        "continuity_protect_unknown_pause", "continuity_protect_unknown_stop" -> Page.BACKGROUND
+        "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
@@ -48,7 +48,7 @@ internal object SettingsCatalog {
 
     private val defaultOn = setOf("video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
-        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "continuity_protect_unknown_pause")
+        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "continuity_protect_unknown_pause", "mini_fallback_bar")
     fun definition(key: String): Definition {
         val parents = when (key) {
             in PlayerControlPolicy.keys -> listOf(PlayerControlPolicy.MASTER)
@@ -60,7 +60,7 @@ internal object SettingsCatalog {
             "audio_external_resume_delay_ms" -> listOf("audio_external_pause", "audio_external_auto_resume")
             "audio_focus_auto_resume", "audio_focus_pause_duck" -> listOf("audio_focus_pause")
             "audio_call_auto_resume" -> listOf("audio_call_pause")
-            "mini_window_ratio" -> listOf("in_app_mini_player")
+            "mini_window_ratio", "mini_fallback_bar" -> listOf("in_app_mini_player")
             "timeline_home", "timeline_series", in TimelinePreferences.keys -> listOf("timeline_enabled")
             "default_speed_value" -> listOf("default_speed")
             "download_limit_values" -> listOf("download_limit_unlimit")
