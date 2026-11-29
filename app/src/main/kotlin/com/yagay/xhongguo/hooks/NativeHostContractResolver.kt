@@ -60,6 +60,18 @@ internal object NativeHostContractResolver {
     private data class Observed(val wrapper:WeakReference<Any>,val engine:WeakReference<Any>,
         val host:WeakReference<FrameLayout>,val videoId:String?)
     private var observed:Observed?=null
+    /** Only return an actually observed and still bound native wrapper.
+     * Never construct a player or invoke a lazy getter to recover one. */
+    fun observedWrapper(engine:Any):Any? {
+        val record=observed ?: return null
+        if(record.engine.get()!==engine || record.videoId!=PlaybackSdkContract.videoId(engine))return null
+        val wrapper=record.wrapper.get() ?: return null
+        val host=record.host.get() ?: return null
+        val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
+        return runCatching {
+            wrapper.takeIf { c.engine.get(it)===engine && c.host.get(it)===host }
+        }.getOrNull()
+    }
     fun existingEngine(value:Any):Any? {
         val loader=value.javaClass.classLoader ?: return null
         val c=resolve(loader) ?: return null
