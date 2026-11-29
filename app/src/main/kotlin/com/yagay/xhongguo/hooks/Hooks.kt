@@ -89,13 +89,10 @@ object Hooks {
 
     private val gRightViewAgencies = mutableListOf<java.lang.ref.WeakReference<Any>>()
     private val gForcedShortMaskVisibility = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Int>()
+        java.util.WeakHashMap<View, Boolean>()
     )
 
-    private data class SavedViewState(var visibility: Int, val alpha: Float)
-    private val gSavedViewStates = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, SavedViewState>()
-    )
+    private val legacyViews=UiVisibilityOwner("legacy-ui")
 
     private data class PauseForcedState(
         val visibility: Int,
@@ -550,7 +547,7 @@ object Hooks {
         try {
             synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[v] = true }
             if(v.visibility!=View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
-                rememberViewState(v)
+
                 setModuleVisibility(v,View.GONE)
                 v.requestLayout()
                 (v.parent as? View)?.requestLayout()
@@ -688,7 +685,7 @@ object Hooks {
         try {
             synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
             if (v.visibility != View.GONE) {
-                rememberViewState(v)
+
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
                 setModuleVisibility(v, View.GONE)
                 LogUtil.info("底部原生栏已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
@@ -708,7 +705,7 @@ object Hooks {
         try {
             synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[v] = true }
             if (v.visibility != View.GONE) {
-                rememberViewState(v)
+
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
                 setModuleVisibility(v, View.GONE)
                 LogUtil.info("短视频底部 mask 已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
@@ -1199,7 +1196,7 @@ object Hooks {
                 val kind = seriesToolbarKind(view)
                 if (kind != 0) rememberSeriesToolbar(view, kind)
                 if (kind != 0 && view.visibility == View.VISIBLE) {
-                    rememberViewState(view)
+
                     setModuleVisibility(view, View.INVISIBLE)
                     LogUtil.incr("seriesLayoutGuardHide")
                 }
@@ -1300,7 +1297,7 @@ object Hooks {
         rememberSeriesToolbar(v, kind)
         try {
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
-                rememberViewState(v)
+
                 setModuleVisibility(v,View.INVISIBLE)
                 LogUtil.incr(if (kind == 1) "seriesTopHide" else "seriesBottomHide")
             }
@@ -1314,23 +1311,8 @@ object Hooks {
         return try { block() } finally { gInternalViewMutation.set(old) }
     }
 
-    private fun rememberViewState(v: View, desiredVisibility: Int? = null) {
-        synchronized(gSavedViewStates) {
-            val old = gSavedViewStates[v]
-            if (old == null) {
-                gSavedViewStates[v] = SavedViewState(desiredVisibility ?: ViewMutationRegistry.desired(v) ?: v.visibility, v.alpha)
-            } else if (desiredVisibility != null) {
-
-                old.visibility = desiredVisibility
-            }
-        }
-    }
-
-    private fun setModuleVisibility(v: View, visibility: Int) {
-        val saved=synchronized(gSavedViewStates) { gSavedViewStates[v] }
-        if(saved!=null && visibility!=View.VISIBLE)
-            ViewMutationRegistry.hide(v,"legacy-ui",visibility,saved.visibility) { state -> internalViewMutation { v.visibility=state } }
-        else if(v.visibility!=visibility)internalViewMutation { v.visibility=visibility }
+    private fun setModuleVisibility(v:View,visibility:Int) {
+        legacyViews.hide(v,visibility)
     }
 
     private fun blindView(v: View?) {
@@ -1339,7 +1321,7 @@ object Hooks {
 
             if(v.visibility!=View.VISIBLE && ViewMutationRegistry.desired(v)!=View.VISIBLE)return
             val before=v.visibility
-            rememberViewState(v)
+
             val collapse=shouldCollapseControl(v)
             setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE)
             if(before!=v.visibility) {
@@ -1352,44 +1334,18 @@ object Hooks {
         } catch (_: Exception) {}
     }
 
-    private fun restoreView(v: View?) {
-        if (v == null) return
-        val state = synchronized(gSavedViewStates) { gSavedViewStates.remove(v) } ?: return
-        val before=v.visibility
-        try {
-            internalViewMutation {
-                if(v.alpha!=state.alpha)v.alpha=state.alpha
-                if(!ViewMutationRegistry.release(v,"legacy-ui") { v.visibility=it } && !ViewMutationRegistry.owns(v))
-                    v.visibility=state.visibility
-            }
-        } catch (_: Exception) {}
-        runCatching { ViewLayoutMutation.ensureLayout(v,before!=v.visibility) }
-    }
+    private fun restoreView(v:View?) { if(v!=null)legacyViews.restore(v) }
 
     private fun restoreAllSavedViews() {
-        restoreFeedViewportBottomMargins(clear = true)
-        val entries = synchronized(gSavedViewStates) {
-            val copy = gSavedViewStates.entries.map { Pair(it.key, SavedViewState(it.value.visibility, it.value.alpha)) }
-            gSavedViewStates.clear()
-            copy
-        }
-        for ((v, state) in entries) {
-            try {
-                internalViewMutation {
-                    if(v.alpha!=state.alpha)v.alpha=state.alpha
-                    if(!ViewMutationRegistry.release(v,"legacy-ui") { v.visibility=it } && !ViewMutationRegistry.owns(v))
-                        v.visibility=state.visibility
-                }
-                v.requestLayout()
-                (v.parent as? View)?.requestLayout()
-            } catch (_: Throwable) {}
-        }
+        if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { restoreAllSavedViews() };return }
+        restoreFeedViewportBottomMargins(clear=true)
+        val count=legacyViews.restoreAll()
         synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.clear() }
         synchronized(gCleanMaskViews) { gCleanMaskViews.clear() }
-        if (entries.isNotEmpty()) LogUtil.info("restore saved views: ${entries.size}")
+        if(count>0)LogUtil.info("restore saved views: "+count)
     }
     private fun forceOnePauseRestoreView(v: View?) {
-        if (v == null) return
+        if(v==null || ViewMutationRegistry.owns(v))return
         try {
             synchronized(gPauseForcedStates) {
                 if (!gPauseForcedStates.containsKey(v)) {
@@ -1547,7 +1503,7 @@ object Hooks {
             }
             if(active and LegacyUiRules.PROGRESS!=0 && isProgressBar(node)) {
                 if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
-                    rememberViewState(node);setModuleVisibility(node,View.GONE);LogUtil.incr("progressHide")
+                    setModuleVisibility(node,View.GONE);LogUtil.incr("progressHide")
                 }
                 matched=matched or LegacyUiRules.PROGRESS
             }
@@ -1710,10 +1666,10 @@ object Hooks {
             if (mask.visibility != View.VISIBLE) return
             synchronized(gForcedShortMaskVisibility) {
                 if (!gForcedShortMaskVisibility.containsKey(mask)) {
-                    gForcedShortMaskVisibility[mask] = mask.visibility
+                    gForcedShortMaskVisibility[mask] = true
                 }
             }
-            rememberViewState(mask)
+
             synchronized(gCleanMaskViews) { gCleanMaskViews[mask] = true }
             setModuleVisibility(mask, View.INVISIBLE)
             LogUtil.incr("shortMaskDirectFallback")
@@ -1725,14 +1681,10 @@ object Hooks {
     private fun restoreForcedShortVideoMask(holder: Any) {
         try {
             val mask = findFieldValue(holder, gNames.shortMaskField) as? View ?: return
-            val original = synchronized(gForcedShortMaskVisibility) {
-                gForcedShortMaskVisibility.remove(mask)
-            } ?: return
-
+            val owned=synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.remove(mask) }==true
+            if(!owned)return
             synchronized(gCleanMaskViews) { gCleanMaskViews.remove(mask) }
-            val saved = synchronized(gSavedViewStates) { gSavedViewStates[mask] }
-            if(saved!=null)restoreView(mask)
-            else if(!ViewMutationRegistry.owns(mask))internalViewMutation { mask.visibility=original }
+            restoreView(mask)
             LogUtil.incr("shortMaskDirectRestore")
         } catch (e: Throwable) {
             LogUtil.warn("restore short-video mask failed: ${holder.javaClass.name}: $e")
@@ -1797,7 +1749,7 @@ object Hooks {
             if (fieldName.isBlank()) return
             val mask = findFieldValue(fragment, fieldName) as? View ?: return
             if (mask.visibility != View.VISIBLE) return
-            rememberViewState(mask)
+
             synchronized(gCleanMaskViews) { gCleanMaskViews[mask] = true }
             setModuleVisibility(mask, View.INVISIBLE)
             LogUtil.incr("homeFragmentMaskHide")
@@ -2067,7 +2019,7 @@ object Hooks {
         }
     }
     private fun restoreKnownLegacyViews(clean:Boolean) {
-        val views=synchronized(gSavedViewStates) { gSavedViewStates.keys.toList() }
+        val views=legacyViews.snapshot()
         for(v in views) {
             if(!v.isAttachedToWindow)continue
             val toolbar=seriesToolbarKind(v)!=0
@@ -2082,7 +2034,7 @@ object Hooks {
     private fun scanTreeRestore(v:View?) {
         if(v==null)return
         // Restore only owned views, not every descendant of a recycled cell.
-        val views=synchronized(gSavedViewStates) { gSavedViewStates.keys.toList() }
+        val views=legacyViews.snapshot()
         for(node in views) {
             var cursor:View?=node
             while(cursor!=null && cursor!==v)cursor=cursor.parent as? View
@@ -2187,7 +2139,7 @@ object Hooks {
             PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
             val scoped=runCatching {
                 PlayerControlCleaner.scanRight(gCurrentActivity,roots) { v->
-                    synchronized(gSavedViewStates) { gSavedViewStates.containsKey(v) } || isKnownShoppingTabView(v)
+                    legacyViews.owns(v) || isKnownShoppingTabView(v)
                 }
             }.onFailure { LogUtil.warn("右侧增量清理失败 "+it.javaClass.simpleName) }.getOrDefault(false)
             if(scoped) {
@@ -2271,7 +2223,7 @@ object Hooks {
         FeatureFaultGuard.run("player-control-scan") {
             PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
                 { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) },
-                { v -> synchronized(gSavedViewStates) { gSavedViewStates.containsKey(v) } || isKnownShoppingTabView(v) })
+                { v -> legacyViews.owns(v) || isKnownShoppingTabView(v) })
         }
     }
     private fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
@@ -4674,9 +4626,7 @@ object Hooks {
                 if (gInternalViewMutation.get() == true || ViewMutationRegistry.isMutating()) return@ham chain.proceed()
                 val view = chain.thisObject as? View
                 val targetVisibility = chain.getArg(0) as? Int
-                val managedLegacy = if(view!=null && targetVisibility!=null) synchronized(gSavedViewStates) {
-                    gSavedViewStates[view]?.let { it.visibility=targetVisibility;true } ?: false
-                } else false
+                val managedLegacy=view!=null && legacyViews.owns(view)
                 if(view!=null && targetVisibility!=null) {
                     val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
                     if(replacement!=null && replacement!=targetVisibility) {
@@ -4748,10 +4698,9 @@ object Hooks {
                             else -> null
                         }
                         if (replacement != null) {
-                            rememberViewState(view, View.VISIBLE)
-                            ViewMutationRegistry.claim(view,"legacy-ui",replacement,View.VISIBLE)
+                            val effective=legacyViews.claim(view,replacement,View.VISIBLE) ?: return@prepare null
                             val args = chain.args.toTypedArray()
-                            args[0] = replacement
+                            args[0] = effective
                             return@prepare args
                         }
                     }
@@ -4808,7 +4757,7 @@ object Hooks {
                         if (gRefreshOff && isRefreshAccessoryContainer(v)) hideRefreshAccessory(v)
                         if (gPlayerOn) hideSeriesToolbarView(v)
                         if (gProgressOff && isProgressBar(v) && v.visibility == View.VISIBLE) {
-                            rememberViewState(v)
+
                             setModuleVisibility(v, View.GONE)
                         }
                     }
