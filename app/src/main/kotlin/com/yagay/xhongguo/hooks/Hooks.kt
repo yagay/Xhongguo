@@ -6330,7 +6330,7 @@ object Hooks {
             LogUtil.warn("  暂停广告入口 ${gNames.pauseAdEntryClass}.${gNames.pauseAdEntryMethod} 未找到: $e")
         }
 
-        NativeAdCleaner.install(module, classLoader, bindingAudit, pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32") { category -> adEnabled(category) }
+        NativeAdCleaner.install(module,classLoader,bindingAudit,pkg==TargetNames.CN_PACKAGE,pkg==TargetNames.CN_PACKAGE && detected.first=="7.4.2.32") { category -> adEnabled(category) }
         LegacyAdCompatibility.install(module, classLoader, bindingAudit, gNames, ::adEnabled)
         if (pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32")
             LiveFeedCleaner.install(module, classLoader, bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }

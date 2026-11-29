@@ -548,9 +548,10 @@ internal object InAppPlaybackContinuity {
             fun load(s: String) = Class.forName(s,false,loader)
             fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
                 type.getDeclaredMethod(name,*args).apply { require(returnType == result); isAccessible = true }
-            val w = load("l65.x")
-            val bool = Boolean::class.javaPrimitiveType!!
-            val c = Contract(method(w,"I",load(NativeHookContract.ENGINE)),method(w,"W",Void.TYPE,bool),
+            val core=ReferenceHostContract.resolve(loader)
+            val w=core.wrapper
+            val bool=Boolean::class.javaPrimitiveType!!
+            val c=Contract(core.engine,method(w,"W",Void.TYPE,bool),
                 w.getDeclaredField("S").apply { require(type == bool); isAccessible = true })
             val feed = load("com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl")
             val series = load("j65.v1")

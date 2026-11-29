@@ -54,11 +54,10 @@ internal object NativeVideoHostBridge {
             }
             fun method(t:Class<*>,n:String,type:Class<*>,vararg args:Class<*>) =
                 t.getDeclaredMethod(n,*args).apply { require(returnType==type); isAccessible=true }
-            val w=load("l65.x"); val holder=load("q65.a"); val b=Boolean::class.javaPrimitiveType!!
-            val i=Int::class.javaPrimitiveType!!; val helper=load("q65.v"); val config=load("m65.q")
-            val c=Contract(method(w,"I",load(NativeHookContract.ENGINE)),method(w,"D",FrameLayout::class.java),
-                method(w,"z",Void.TYPE,FrameLayout::class.java,holder,b,b,b,java.lang.Integer::class.java),
-                field(w,"g",holder),method(holder,"getView",View::class.java),
+            val core=ReferenceHostContract.resolve(loader)
+            val holder=core.holder;val b=Boolean::class.javaPrimitiveType!!
+            val i=Int::class.javaPrimitiveType!!;val helper=load("q65.v");val config=load("m65.q")
+            val c=Contract(core.engine,core.host,core.bind,ReferenceHostContract.holderField(core),method(holder,"getView",View::class.java),
                 method(holder,"isSurfaceAvailable",b),method(holder,"a",Void.TYPE,i),
                 field(load("q65.p"),"a",helper),field(load("q65.s"),"a",helper),
                 field(load("q65.u"),"j",i),field(load("q65.x"),"j",config),

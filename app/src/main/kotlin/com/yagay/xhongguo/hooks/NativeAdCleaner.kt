@@ -8,13 +8,10 @@ import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Exact APK contracts: gate ad-specific eligibility or display, never fake reward/entitlement. */
 internal object NativeAdCleaner {
-    fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, verified74232: Boolean, enabled: (Category) -> Boolean) {
-        fun bind(owner: String, name: String, params: List<String>, result: Class<*>, id: String, block: Any?, category: Category) {
-            try {
-                val c = Class.forName(owner, false, loader)
-                val m = c.getDeclaredMethod(name, *params.map { Class.forName(it, false, loader) }.toTypedArray())
-                require(m.returnType == result)
-                audit.attempt(id, m.toGenericString()) {
+    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,verified74232:Boolean,enabled:(Category)->Boolean) {
+        fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category) {
+            require(!java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isSynthetic && !m.isBridge)
+            audit.attempt(id,m.toGenericString()) {
                     module.hook(m).setId("xh_ad_" + id).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
                             if (!enabled(category)) chain.proceed() else {
@@ -23,14 +20,49 @@ internal object NativeAdCleaner {
                             }
                         })
                 }
-            } catch (e: Throwable) { LogUtil.warn("广告清理: 未绑定 $id " + e.javaClass.simpleName) }
         }
-        if (verified74232) FeedAdCleaner.install(module, loader, audit) { enabled(Category.FEED) }
+        fun bind(owner:String,name:String,params:List<String>,result:Class<*>,id:String,block:Any?,category:Category) {
+            try {
+                val c=Class.forName(owner,false,loader)
+                val m=c.getDeclaredMethod(name,*params.map { Class.forName(it,false,loader) }.toTypedArray())
+                require(m.returnType==result)
+                bindMethod(m,id,block,category)
+            }catch(e:Throwable){LogUtil.warn("广告清理: 未绑定 $id "+e.javaClass.simpleName)}
+        }
+        if(cn)FeedAdCleaner.install(module,loader,audit,verified74232){enabled(Category.FEED)}
         val pause = "com.dragon.read.ad.onestop.seriespause.impl.SeriesPauseAdImpl"
         val motion = "com.dragon.read.ad.onestop.motioncomicpatch.impl.MotionComicPatchAdImpl"
         val story = "com.dragon.read.ad.onestop.story.controller.StoryAdController"
         val bool = Boolean::class.javaPrimitiveType!!
-        bind(pause, "canShowPauseAd", listOf("iq4.i"), bool, "adPauseEligibilityBlocked", false, Category.PAUSE)
+        // Same three named ad-specific gates take sl4.h in 73532 and
+        // iq4.i in 74232. Infer their shared scene parameter, never guess a
+        // one-argument method on unrelated business classes.
+        val gates=listOf(Triple(pause,"canShowPauseAd",Category.PAUSE),
+            Triple(motion,"canShowMotionComicPatchAd",Category.MOTION),
+            Triple(story,"canInsertInCurrentScene",Category.STORY))
+        val sceneMethods=gates.mapNotNull { (owner,name,category)-> runCatching {
+            val type=Class.forName(owner,false,loader)
+            val method=type.declaredMethods.single { m->m.name==name && m.returnType==bool &&
+                m.parameterCount==1 && !m.parameterTypes[0].isPrimitive &&
+                !java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic }
+            method to category
+        }.getOrNull() }
+        val sceneType=sceneMethods.map { it.first.parameterTypes[0] }.distinct().singleOrNull()
+        if(cn && sceneMethods.size>=2 && sceneType!=null) {
+            for((method,category) in sceneMethods)runCatching {
+                val id=when(category) {
+                    Category.PAUSE->"adPauseEligibilityBlocked"
+                    Category.MOTION->"adMotionEligibilityBlocked"
+                    else->"adStoryEligibilityBlocked"
+                }
+                bindMethod(method,id,false,category)
+            }.onFailure { LogUtil.warn("广告场景合同未绑定 "+it.javaClass.simpleName) }
+            LogUtil.info("广告清理: 动态场景参数 "+sceneType.name+" gates="+sceneMethods.size)
+        } else if(verified74232) {
+            bind(pause,"canShowPauseAd",listOf("iq4.i"),bool,"adPauseEligibilityBlocked",false,Category.PAUSE)
+            bind(motion,"canShowMotionComicPatchAd",listOf("iq4.i"),bool,"adMotionEligibilityBlocked",false,Category.MOTION)
+            bind(story,"canInsertInCurrentScene",listOf("iq4.i"),bool,"adStoryEligibilityBlocked",false,Category.STORY)
+        }
         bind(pause, "enablePauseAd", emptyList(), bool, "adPauseEnabledBlocked", false, Category.PAUSE)
         bind(pause, "enableCoinBox", emptyList(), bool, "adCoinBoxBlocked", false, Category.COIN)
         // The current APK requestAd calls v53.b.a() and exits on the native
@@ -61,9 +93,7 @@ internal object NativeAdCleaner {
         } catch (e: Throwable) { LogUtil.warn("广告清理: 片尾事件未绑定 " + e.javaClass.simpleName) }
         }
 
-        bind(motion, "canShowMotionComicPatchAd", listOf("iq4.i"), bool, "adMotionEligibilityBlocked", false, Category.MOTION)
-        bind(motion, "enableMotionComicPatchAd", emptyList(), bool, "adMotionEnabledBlocked", false, Category.MOTION)
-        bind(story, "canInsertInCurrentScene", listOf("iq4.i"), bool, "adStoryEligibilityBlocked", false, Category.STORY)
+        bind(motion,"enableMotionComicPatchAd",emptyList(),bool,"adMotionEnabledBlocked",false,Category.MOTION)
         // This is a dedicated insertion function, not a generic feed/episode callback.
         // Preserve all upstream state and non-ad content.
         try {

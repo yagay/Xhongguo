@@ -31,11 +31,11 @@ internal object MineShortcutCleaner {
             val lambda = load("com.dragon.read.kmp.mine.page.ui.w0\$a")
             require(enumType.isEnum && base.isAssignableFrom(group) && base.isAssignableFrom(single))
             val title = field(model, "b", String::class.java)
-            val id = field(model, "a", enumType)
-            val groupItems = field(group, "a", List::class.java)
-            val singleItem = field(single, "a", model)
-            val items = field(presentation, "a", List::class.java)
-            val promptField = field(presentation, "b", prompt)
+            val id=ContractResolver.typedField(model,enumType) ?: error("shortcut enum field ambiguous")
+            val groupItems=ContractResolver.typedField(group,List::class.java) ?: error("group list ambiguous")
+            val singleItem=ContractResolver.typedField(single,model) ?: error("single item ambiguous")
+            val items=ContractResolver.typedField(presentation,List::class.java) ?: error("presentation list ambiguous")
+            val promptField=ContractResolver.typedField(presentation,prompt) ?: error("prompt ambiguous")
             val groupCtor = group.getDeclaredConstructor(List::class.java).apply { isAccessible = true }
             val copyCtor = presentation.getDeclaredConstructor(List::class.java, prompt).apply { isAccessible = true }
             val more = load("oz5.h\$c")
@@ -115,7 +115,8 @@ internal object MineShortcutCleaner {
                                 discover(observed.toSet())
                                 if (removed.isEmpty()) null else {
                                     val copy = copyCtor.newInstance(filtered, promptField.get(original))
-                                    require(copy.javaClass == presentation) { "copy type=" + copy.javaClass.name }
+                                    require(copy.javaClass==presentation && items.get(copy)===filtered &&
+                                        promptField.get(copy)===promptField.get(original)) { "presentation copy contract mismatch" }
                                     require(chain.args.size == ctor.parameterCount) { "constructor argument count=" + chain.args.size }
                                     val args = chain.args.toTypedArray()
                                     args[0] = copy

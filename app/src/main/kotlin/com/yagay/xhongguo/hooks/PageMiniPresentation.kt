@@ -82,14 +82,8 @@ internal object PageMiniPresentation {
         if (pkg != TargetNames.CN_PACKAGE || version != NativeHookContract.APK_VERSION) return
         try {
             fun load(name: String) = Class.forName(name,false,loader)
-            val w = load("l65.x")
-            val q = load("q65.a")
-            val b = Boolean::class.javaPrimitiveType!!
-            fun m(name: String,result: Class<*>,vararg args: Class<*>) =
-                w.getDeclaredMethod(name,*args).apply { require(returnType == result); isAccessible=true }
-            contract = Contract(m("I",load(NativeHookContract.ENGINE)),m("D",FrameLayout::class.java),
-                m("z",Void.TYPE,FrameLayout::class.java,q,b,b,b,java.lang.Integer::class.java),
-                w.getDeclaredField("g").apply { require(type == q); isAccessible=true })
+            val core=ReferenceHostContract.resolve(loader)
+            contract=Contract(core.engine,core.host,core.bind,ReferenceHostContract.holderField(core))
             val presenter = load("nt4.a1")
             val adapter = load("s15.c")
             seriesPages = SeriesPages(

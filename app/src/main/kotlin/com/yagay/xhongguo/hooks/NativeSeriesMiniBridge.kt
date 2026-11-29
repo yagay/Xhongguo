@@ -243,16 +243,16 @@ internal object NativeSeriesMiniBridge {
             val adapter = load(base+"a")
             val seriesAdapter = load(base+"f")
             val handler = load(base+"PlayerHandlerExt")
-            val wrapper = load("l65.f")
-            val managerType = load("n65.b")
+            val core=ReferenceHostContract.resolve(loader,true)
+            val wrapper=core.wrapper
+            val managerType=load("n65.b")
             val video = load(NativeHookContract.VIDEO)
             val managerField = field(managerType,"a",managerType).apply {
                 require(java.lang.reflect.Modifier.isStatic(modifiers))
             }
             // Never evaluate a static value during onPackageReady.
             val c = Contract(managerField,field(managerType,"d",wrapper),field(managerType,"f",video),
-                method(wrapper,"I",load(NativeHookContract.ENGINE)),method(wrapper,"D",FrameLayout::class.java),
-                method(wrapper,"z",void,FrameLayout::class.java,load("q65.a"),bool,bool,bool,java.lang.Integer::class.java),
+                core.engine,core.host,core.bind,
                 method(wrapper,"I1",void,bool),method(wrapper,"W",void,bool),
                 method(managerType,"pause",void),method(managerType,"resume",void),method(managerType,"release",void),
                 method(fragment,"Ah",seriesAdapter),method(adapter,"C3",handler),field(handler,"f",wrapper),

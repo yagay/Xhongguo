@@ -87,16 +87,21 @@ internal object NativeMineMenu {
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, code: Long, audit: HookBindingAudit) {
         drawerBound = false
         shortcutsBound = false
-        if (pkg != TargetNames.CN_PACKAGE || version != "7.4.2.32" || code != 74232L) {
-            LogUtil.info("我的页面精简: 原生列表映射仅适用已核对国版74232，保留界面兜底")
-            return
-        }
+        if(pkg!=TargetNames.CN_PACKAGE)return
+        val reference=version=="7.4.2.32" && code==74232L
+        // Sidebar controller and model.n field roles verified in both 73532
+        // and 74232. The independent shortcut presentation remains versioned.
         fun load(name: String) = Class.forName(name, false, loader)
         try {
             val controller = load("com.dragon.read.kmp.mine.sidebar.MineSidebarController")
             val model = load("com.dragon.read.kmp.mine.model.n")
             val title = field(model, "b", String::class.java)
-            val typeId = field(model, "a", java.lang.Integer::class.java)
+            val typeId=ContractResolver.typedField(model,java.lang.Integer::class.java)
+                ?: error("sidebar model id ambiguous")
+            require(model.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.let { fields->
+                fields.size==6 && fields.count { it.type==String::class.java }==4 &&
+                fields.count { it.type==java.lang.Boolean::class.java }==1
+            })
             val enumType = load("com.dragon.read.rpc.model.MyTabCellType")
             val getValue = enumType.getMethod("getValue")
             require(enumType.isEnum && getValue.returnType == Integer.TYPE)
@@ -109,14 +114,18 @@ internal object NativeMineMenu {
                 val label = known[name] ?: return@mapNotNull null
                 (getValue.invoke(value) as? Int)?.let { it to label }
             }.toMap()
-            val method = listMethod(controller, "e")
+            val method=controller.declaredMethods.single {
+                it.returnType==List::class.java && it.parameterCount==0 &&
+                    !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers) &&
+                    !it.isSynthetic && !it.isBridge
+            }.apply { isAccessible=true }
             drawerBound = audit.attempt("mine-native-drawer", method.toGenericString()) {
                 module.hook(method).setId("xh_mine_native_drawer").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(Hooker { chain ->
                         val original = chain.proceed()
-                        try {
-                            val list = original as? List<*> ?: return@Hooker original
-                            if (list.any { it == null || it.javaClass != model }) return@Hooker original
+                        FeatureFaultGuard.prepare("mine-sidebar-model") {
+                            val list=original as? List<*> ?: return@prepare null
+                            if(list.any { it==null || it.javaClass!=model })return@prepare null
                             discover(list.mapNotNull { item -> MineMenuPolicy.drawerLabel(title.get(item) as? String).ifBlank { ids[typeId.get(item) as? Int].orEmpty() }.takeIf { it.isNotBlank() } }.toSet())
                             val selected = drawer
                             val removed = ArrayList<String>()
@@ -132,14 +141,12 @@ internal object NativeMineMenu {
                             }
                             report(true, list.size, removed)
                             if (removed.isEmpty()) original else filtered
-                        } catch (e: Throwable) {
-                            LogUtil.warn("我的页面精简: 原生右侧菜单过滤失败 " + e.javaClass.simpleName)
-                            original
-                        }
+                        } ?: original
                     })
             }
-            if (drawerBound) LogUtil.info("我的页面精简: 原生右侧菜单 Hook 已注册 MineSidebarController.e")
+            if(drawerBound)LogUtil.info("我的页面精简: 原生右侧菜单动态合同已注册 "+method.toGenericString())
         } catch (e: Throwable) { LogUtil.warn("我的页面精简: 原生右侧菜单绑定失败 " + e.javaClass.simpleName) }
-        shortcutsBound = MineShortcutCleaner.install(module, loader, audit, { shortcuts }, ::discoverShortcuts)
+        if(reference)shortcutsBound=MineShortcutCleaner.install(module,loader,audit,{shortcuts},::discoverShortcuts)
+        else LogUtil.info("我的快捷入口: 未验证当前 Compose 展示合同，保留界面兜底")
     }
 }
