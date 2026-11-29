@@ -87,8 +87,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
             shape(color,radius).apply { setStroke(dp(1),stroke) },shape(Color.WHITE,radius))
     fun categoryBackground(expanded:Boolean)=outlinedClick(
         if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,12)
-    fun groupBackground(expanded:Boolean)=outlinedClick(
-        if(expanded)accentSoft else inset,if(expanded)accentOutline else outline,controlRadius)
+    fun groupBackground(expanded:Boolean)=clickBackground(if(expanded)accentSoft else surface,controlRadius)
     fun counter(expanded:Boolean=false)=label("",12,if(expanded)accent else secondary,true).apply {
         background=shape(if(expanded)blend(surface,accent,.20f) else muted,7)
         gravity=Gravity.CENTER;setPadding(dp(7),dp(4),dp(7),dp(4))
@@ -145,6 +144,11 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
             this.text = value; textSize = size.toFloat(); setTextColor(tint)
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
+    fun toggle()=android.widget.Switch(dialogContext()).apply {
+        thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(onAccent,secondary))
+        trackTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(accent,muted))
+        setShowText(false);minimumHeight=dp(48)
+    }
     fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     fun row() = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     fun action(value: String, onClick: () -> Unit): TextView = label(value, 14, accent, true).apply {

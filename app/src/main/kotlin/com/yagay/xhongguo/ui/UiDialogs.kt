@@ -9,7 +9,7 @@ import android.widget.TextView
 /** Platform dialogs are safe inside the host process. Apply module palette after creation. */
 internal object UiDialogs {
     fun style(dialog:AlertDialog,t:UiTheme):AlertDialog {
-        dialog.window?.setBackgroundDrawable(t.card(20))
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(t.card(20),t.dp(12),t.dp(6),t.dp(12),t.dp(6)))
         for(which in intArrayOf(AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL)) {
             dialog.getButton(which)?.setTextColor(if(which==AlertDialog.BUTTON_POSITIVE)t.accent else t.secondary)
         }

@@ -23,6 +23,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.ModuleSettingsStore
+import com.yagay.xhongguo.ui.UiTheme
 import java.lang.ref.WeakReference
 
 /** Presentation only: no decoder, no Surface and no independent playback state.
@@ -226,14 +228,13 @@ internal object InAppAudioBar {
     }
     private fun mount(a:Activity,engine:Any,manager:Boolean):Bar? {
         val root=a.findViewById<View>(android.R.id.content) as? FrameLayout ?: return null
-        val dark=(a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES
-        val fg=if(dark) 0xfff5f5f5.toInt() else 0xff202124.toInt()
-        val muted=if(dark) 0xffb9b9b9.toInt() else 0xff63666b.toInt()
-        val base=if(dark) 0xff242424.toInt() else 0xfffafafa.toInt()
-        val shape=GradientDrawable().apply { setColor(base); cornerRadius=dp(a,13).toFloat(); setStroke(dp(a,1),if(dark) 0xff414141.toInt() else 0xffe5e5e5.toInt()) }
+        val theme=UiTheme(a,ModuleSettingsStore.prefs(a))
+        val fg=theme.text
+        val muted=theme.secondary
+        val shape=theme.card(theme.cardRadius)
         val bar=FrameLayout(a).apply {
             tag="XHONGGUO_AUDIO_BAR"; background=shape; clipToOutline=true
-            elevation=dp(a,18).toFloat(); isClickable=true
+            elevation=dp(a,8).toFloat(); isClickable=true
         }
         val row=LinearLayout(a).apply {
             orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
@@ -242,7 +243,7 @@ internal object InAppAudioBar {
         bar.addView(row,FrameLayout.LayoutParams(-1,-1))
         val cover=ImageView(a).apply {
             scaleType=ImageView.ScaleType.CENTER_CROP
-            background=GradientDrawable().apply { setColor(if(dark) 0xff444444.toInt() else 0xffdadce0.toInt()); cornerRadius=dp(a,7).toFloat() }
+            background=theme.shape(theme.muted,theme.controlRadius)
             clipToOutline=true; contentDescription="返回正在播放的短剧"
         }
         row.addView(cover,LinearLayout.LayoutParams(dp(a,43),dp(a,43)))
@@ -250,11 +251,11 @@ internal object InAppAudioBar {
             orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_VERTICAL; isClickable=true
             setPadding(dp(a,9),0,dp(a,4),0)
         }
-        val title=TextView(a).apply { text="正在播放的短剧"; setTextColor(fg); textSize=14f; maxLines=1; ellipsize=TextUtils.TruncateAt.END }
-        val detail=TextView(a).apply { setTextColor(muted); textSize=11f; maxLines=1; ellipsize=TextUtils.TruncateAt.END }
+        val title=theme.label("正在播放的短剧",14,fg,true).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
+        val detail=theme.label("",12,muted).apply { maxLines=1;ellipsize=TextUtils.TruncateAt.END }
         labels.addView(title); labels.addView(detail)
         row.addView(labels,LinearLayout.LayoutParams(0,-1,1f))
-        val play=Glyph(a,0,fg).apply { contentDescription="暂停" }
+        val play=Glyph(a,0,theme.accent).apply { contentDescription="暂停" }
         val next=Glyph(a,1,fg).apply { contentDescription="下一集" }
         val close=Glyph(a,2,muted).apply { contentDescription="关闭并暂停" }
         row.addView(play,LinearLayout.LayoutParams(dp(a,42),dp(a,48)))
@@ -262,7 +263,7 @@ internal object InAppAudioBar {
         row.addView(close,LinearLayout.LayoutParams(dp(a,34),dp(a,48)))
         next.visibility=if(manager || NativeBusinessResolver.knownPage(page?.owner?.get()?.javaClass)==NativeBusinessResolver.Page.SERIES) View.VISIBLE else View.GONE
         val progress=ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal).apply {
-            max=1000; progressTintList=ColorStateList.valueOf(0xffef5350.toInt()); progressBackgroundTintList=ColorStateList.valueOf(0x22666666)
+            max=1000; progressTintList=ColorStateList.valueOf(theme.accent); progressBackgroundTintList=ColorStateList.valueOf(theme.muted)
         }
         bar.addView(progress,FrameLayout.LayoutParams(-1,dp(a,3),Gravity.BOTTOM))
         val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,next,progress)

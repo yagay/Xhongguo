@@ -231,7 +231,7 @@ internal object InAppMiniPlayer {
             }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            strokeWidth = 2.0f
+            strokeWidth = 1.8f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
@@ -244,7 +244,7 @@ internal object InAppMiniPlayer {
             val radius = dp(a, 24f).toFloat()
             val bubble = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (primary) 0xA6191C22.toInt() else 0x88191C22.toInt())
+                setColor(if (primary) 0xB3191C22.toInt() else 0x99191C22.toInt())
                 setStroke(dp(a, 0.5f).coerceAtLeast(1), 0x24FFFFFF)
             }
             val mask = GradientDrawable().apply {

@@ -30,7 +30,6 @@ internal class SettingsSurface(
     private val close: () -> Unit,
     private val standalone: Boolean,
     private val tools: () -> Unit,
-    private val factory: ((Context) -> CompoundButton)? = null,
     private val statusNote: () -> String = { "" },
     private val onNavigationChanged:(Boolean)->Unit = {}
 ) {
@@ -125,16 +124,16 @@ internal class SettingsSurface(
     fun open(target: SettingsCatalog.Page, key: String? = null) {
         val primary=key?.let(com.yagay.xhongguo.SettingsConsolidation::primary)
         val item = SettingsSchema.visibleItems.firstOrNull { it.key == primary }
+        rememberPosition()
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
         val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
             .firstOrNull { g -> g.items.any { it.key == value.key } }?.id }
-        rememberPosition()
         val destination=item?.page ?: target
         accordion.open(destination,if(key!=null)group else openGroups[destination])
         val wasSearching = searching
         searching = false
         if (wasSearching || !::content.isInitialized) render() else renderTree(false)
-        if(key!=null)focusRow(primary?.let(rows::get) ?: groupRows[group],true)
+        if(key!=null)focusRow(primary?.let(rows::get) ?: group?.let(groupRows::get),true)
         else { val pos=scrollPositions[destination] ?: 0;scroll.post { scroll.scrollTo(0,pos) } }
     }
     private fun revealRow(row: View?) {
@@ -328,7 +327,10 @@ internal class SettingsSurface(
             }
         }
         if(category==SettingsCatalog.Page.CONTROLS)parent.addView(theme.sectionHint("控件分类"))
-        for (g in SettingsGroups.groups(category,accordion.scope,list)) {
+        val groupList=SettingsGroups.groups(category,accordion.scope,list)
+        val groupsCard=if(groupList.isNotEmpty())group(parent) else parent
+        for (g in groupList) {
+            separator(groupsCard)
             val expanded = accordion.group == g.id
             val row = theme.row().apply {
                 minimumHeight=theme.dp(theme.groupHeight); setPadding(theme.dp(10),theme.dp(3),theme.dp(10),theme.dp(3))
@@ -349,14 +351,14 @@ internal class SettingsSurface(
             bindings.add { count.text=countLabel(g.items) }
             row.addView(UiIcon(activity,if(expanded)"chevron-up" else "chevron-down",if(expanded)theme.accent else theme.secondary),LinearLayout.LayoutParams(theme.dp(20),theme.dp(20)).apply { marginStart=theme.dp(4) })
             row.contentDescription = g.title + if (expanded) "，已展开" else "，已收起"
-            parent.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(4);bottomMargin=theme.dp(2) }); groupRows[g.id]=row
+            groupsCard.addView(row,LinearLayout.LayoutParams(-1,-2)); groupRows[g.id]=row
             if (expanded) {
                 val body = theme.column().apply {
                     background=theme.shape(theme.surface,theme.controlRadius)
                     clipToOutline=true
                     setPadding(theme.dp(4),theme.dp(4),theme.dp(4),theme.dp(4))
                 }
-                parent.addView(body,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(4) })
+                groupsCard.addView(body,LinearLayout.LayoutParams(-1,-2))
                 val selectable = g.items.filter { SettingsGroups.compact(it) || it.kind==SettingsSchema.Kind.ACTION_VISIBILITY }
                 if (selectable.size > 1) {
                     val actions = theme.row()
@@ -449,11 +451,7 @@ internal class SettingsSurface(
         val control: CompoundButton? = if (item.kind == SettingsSchema.Kind.SWITCH) {
             val button = if (compact) CheckBox(theme.dialogContext()).apply {
                 buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(theme.accent,theme.secondary))
-            } else factory?.invoke(activity) ?: Switch(activity).apply {
-                thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(theme.onAccent,theme.secondary))
-                trackTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(theme.accent,theme.muted))
-                setShowText(false)
-            }
+            } else theme.toggle()
             button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
             row.addView(button,LinearLayout.LayoutParams(-2,-2))
             button.setOnCheckedChangeListener { _, checked ->

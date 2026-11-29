@@ -20,7 +20,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
-import com.google.android.material.materialswitch.MaterialSwitch
 
 /** Standalone shell. All feature settings share the renderer used by the injected panel. */
 open class MainActivity : Activity() {
@@ -234,6 +233,15 @@ open class MainActivity : Activity() {
         identity.addView(t.label("X红果", 20, t.text, true))
         identity.addView(t.label("模块 " + BuildConfig.VERSION_NAME, 12, t.secondary))
         top.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(t.toggle().apply {
+            contentDescription="模块总开关";isChecked=master
+            setOnCheckedChangeListener { button,checked ->
+                if(!ModuleSettingsStore.saveBatch(this@MainActivity,mapOf("master_on" to checked))) {
+                    button.setOnCheckedChangeListener(null);button.isChecked=master
+                    Toast.makeText(this@MainActivity,"保存失败",Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
         hero.addView(top, LinearLayout.LayoutParams(-1, -2))
         hero.addView(t.row().apply {
             setPadding(0, t.dp(13), 0, 0)
@@ -298,11 +306,18 @@ open class MainActivity : Activity() {
                 val titles = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title } +
                     mapOf("in_app_mini_player" to "应用内小窗", "in_app_continuous_playback" to "应用内持续播放")
                 val latest = FeatureAvailabilityRegistry.snapshot(this, pkg)
-                val details = latest.entries.joinToString("\n\n") { (key, value) ->
-                    "${titles[key] ?: key}：${value.state.title}\n${value.reason}"
+                val palette=theme()
+                val list=palette.column().apply { setPadding(palette.dp(12),0,palette.dp(12),palette.dp(8)) }
+                val details=DashboardCards(palette,list)
+                if(latest.isEmpty())details.note("尚无检测结果")
+                else for((state,entries) in latest.entries.groupBy { it.value.state }) {
+                    details.heading(state.title+" · "+entries.size)
+                    val card=details.card()
+                    for((key,value) in entries)details.evidence(card,titles[key] ?: key,value.reason.ifBlank { state.title })
                 }
-                AlertDialog.Builder(theme().dialogContext()).setTitle("$name 功能检测")
-                    .setMessage(details.ifBlank { "尚无检测结果" }).setPositiveButton("关闭", null).showStyled(theme())
+                val scroll=ScrollView(this).apply { addView(list) }
+                AlertDialog.Builder(palette.dialogContext()).setTitle("$name 功能检测")
+                    .setView(scroll).setPositiveButton("关闭",null).showStyled(palette)
             }
             val recent = c.card()
             for ((label, key) in listOf("LSPosed Hook 初始化" to "hook_init", "设置同步" to "settings_sync",
@@ -360,7 +375,7 @@ open class MainActivity : Activity() {
                             if (success && relaunch) launch(pkg)
                         }
                     }.start()
-                }.show()
+                }.showStyled(theme())
         }
     }
     private fun root(command: String): Pair<Int, String> {
@@ -404,7 +419,7 @@ open class MainActivity : Activity() {
                                 val ok = runCatching { SettingsBackup.apply(this, values) }
                                 Toast.makeText(this, if (ok.isSuccess) "配置已恢复" else "恢复失败", Toast.LENGTH_LONG).show()
                                 settings.refresh(); showTab(tab)
-                            }.show()
+                            }.showStyled(theme())
                     }
                 }
             }.start()
