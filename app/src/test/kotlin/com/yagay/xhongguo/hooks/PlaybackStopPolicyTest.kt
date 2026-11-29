@@ -22,6 +22,13 @@ class PlaybackStopPolicyTest {
         assertFalse(protect(base.copy(active=false)))
         assertFalse(protect(base.copy(operation=PlaybackStopPolicy.Operation.RELEASE,defaultStop=true)))
     }
+    @Test fun mandatoryReasonsHaveOneSharedPriority() {
+        val evidence=base.copy(cleanup=true,transition=true,audio=true,userGesture=true)
+        assertEquals(PlaybackStopPolicy.Reason.CLEANUP,PlaybackStopPolicy.decide(evidence).reason)
+        assertEquals(PlaybackStopPolicy.Reason.TRANSITION,
+            PlaybackStopPolicy.hardReason(evidence.operation,false,true,false,true,true,false))
+        assertNull(PlaybackStopPolicy.hardReason(base.operation,false,false,false,false,true,true))
+    }
     @Test fun stopProtectionIsOptIn() {
         val stop=base.copy(operation=PlaybackStopPolicy.Operation.STOP)
         assertFalse(protect(stop))

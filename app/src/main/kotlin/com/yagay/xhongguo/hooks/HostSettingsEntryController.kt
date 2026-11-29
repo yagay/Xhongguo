@@ -25,7 +25,7 @@ internal class HostSettingsEntryController(
     private val collectUiTexts:(View?,Int)->List<String>
 ) {
     private var settingsActivity=java.lang.ref.WeakReference<Activity>(null)
-    fun remember(a:Activity) { settingsActivity=java.lang.ref.WeakReference(a) }
+    fun remember(a:Activity?) { settingsActivity=java.lang.ref.WeakReference(a) }
     fun activity()=settingsActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
     private val gXhongguoBtnTag="XHONGGUO_BTN_TAG"
     private val gXhongguoSettingsWrapperTag="XHONGGUO_SETTINGS_WRAPPER_TAG"

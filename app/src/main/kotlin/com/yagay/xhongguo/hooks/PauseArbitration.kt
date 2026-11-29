@@ -34,19 +34,29 @@ internal object PlaybackStopPolicy {
         val lifecycle:Boolean=false, val defaultPause:Boolean=true,val defaultStop:Boolean=false
     )
     data class Decision(val protect:Boolean,val reason:Reason)
-    fun decide(e:Evidence):Decision = when {
-        !e.active -> Decision(false,Reason.DISABLED)
-        e.operation==Operation.RELEASE || e.cleanup -> Decision(false,Reason.CLEANUP)
-        e.transition -> Decision(false,Reason.TRANSITION)
-        e.transport -> Decision(false,Reason.TRANSPORT)
-        e.audio -> Decision(false,Reason.AUDIO)
-        e.userGesture && !e.lifecycle -> Decision(false,Reason.USER_GESTURE)
+    /** Shared mandatory-allow priority, independent of which optional
+     * protection backend is enabled. */
+    fun hardReason(operation:Operation,cleanup:Boolean,transition:Boolean,transport:Boolean,
+                   audio:Boolean,gesture:Boolean,lifecycle:Boolean):Reason?=when {
+        operation==Operation.RELEASE || cleanup->Reason.CLEANUP
+        transition->Reason.TRANSITION
+        transport->Reason.TRANSPORT
+        audio->Reason.AUDIO
+        gesture && !lifecycle->Reason.USER_GESTURE
+        else->null
+    }
+    fun decide(e:Evidence):Decision {
+        if(!e.active)return Decision(false,Reason.DISABLED)
+        hardReason(e.operation,e.cleanup,e.transition,e.transport,e.audio,e.userGesture,e.lifecycle)
+            ?.let { return Decision(false,it) }
+        return when {
         !e.verified -> Decision(false,Reason.UNVERIFIED)
         !e.foreground -> Decision(false,Reason.BACKGROUND)
         e.operation==Operation.STOP -> if(e.defaultStop) Decision(true,Reason.DEFAULT_PROTECTION) else Decision(false,Reason.NATIVE)
         e.lifecycle -> Decision(true,Reason.LIFECYCLE)
         e.defaultPause -> Decision(true,Reason.DEFAULT_PROTECTION)
         else -> Decision(false,Reason.NATIVE)
+        }
     }
     /** An inner ViewPager2 selection is a video transition; an outer
      * ViewPager scroll-state change is only UI navigation. */

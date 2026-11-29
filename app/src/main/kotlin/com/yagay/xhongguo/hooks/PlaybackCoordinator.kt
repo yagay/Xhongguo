@@ -88,15 +88,9 @@ internal object PlaybackCoordinator {
         if(gesture && verified && !transition && !transport && !audio && !cleanup &&
             layer==PauseLayer.ENGINE && !appBackground)
             AudioFocusCoordinator.userPaused()
-        if(transition || transport || audio || cleanup || gesture || operation==PlaybackStopPolicy.Operation.RELEASE) {
-            val reason=when {
-                cleanup || operation==PlaybackStopPolicy.Operation.RELEASE -> PlaybackStopPolicy.Reason.CLEANUP
-                transition -> PlaybackStopPolicy.Reason.TRANSITION
-                transport -> PlaybackStopPolicy.Reason.TRANSPORT
-                audio -> PlaybackStopPolicy.Reason.AUDIO
-                else -> PlaybackStopPolicy.Reason.USER_GESTURE
-            }
-            reportPermission(layer,operation,engine,reason,false)
+        val mandatory=PlaybackStopPolicy.hardReason(operation,cleanup,transition,transport,audio,gesture,lifecycle)
+        if(mandatory!=null) {
+            reportPermission(layer,operation,engine,mandatory,false)
             return PauseDecision.ALLOW
         }
         val evidence=PlaybackStopPolicy.Evidence(operation,
@@ -104,26 +98,27 @@ internal object PlaybackCoordinator {
             verified && InAppPlaybackContinuity.canProtectCurrent(engine),!appBackground,
             transition,transport,audio,cleanup,gesture,lifecycle,protectUnknownPause,protectUnknownStop)
         val permission=PlaybackStopPolicy.decide(evidence)
-        if(permission.protect && FeatureFaultGuard.test("continuity-pause") {
-            InAppPlaybackContinuity.keepLifecyclePause(engine,
-                permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation,lifecycle,stack)
-        }) {
-            reportPermission(layer,operation,engine,permission.reason,true)
-            return PauseDecision.IN_APP
+        val result=PauseArbitration.choose(false,
+            inApp={permission.protect && FeatureFaultGuard.test("continuity-pause") {
+                InAppPlaybackContinuity.keepLifecyclePause(engine,
+                    permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation,lifecycle,stack)
+            }},
+            mini={false}, // Mini and audio presentation now share the in-app permission.
+            background={operation==PlaybackStopPolicy.Operation.PAUSE && FeatureFaultGuard.test("background-pause") {
+                when(layer) {
+                    PauseLayer.ENGINE,PauseLayer.WRAPPER -> engine!=null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine,stack)
+                    PauseLayer.VIDEO_CONTEXT,PauseLayer.CONTROLLER -> SystemMediaBridge.shouldSuppressLifecyclePause(candidate,stack)
+                }
+            }})
+        val decision=when(result) {
+            PauseArbitration.Result.IN_APP,PauseArbitration.Result.MINI->PauseDecision.IN_APP
+            PauseArbitration.Result.BACKGROUND->PauseDecision.BACKGROUND
+            PauseArbitration.Result.ALLOW->PauseDecision.ALLOW
         }
-        // Background remains a separate user-controlled setting. Never apply
-        // experimental stop suppression to the background backend.
-        if(operation==PlaybackStopPolicy.Operation.PAUSE && FeatureFaultGuard.test("background-pause") {
-            when(layer) {
-                PauseLayer.ENGINE,PauseLayer.WRAPPER -> engine!=null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine,stack)
-                PauseLayer.VIDEO_CONTEXT,PauseLayer.CONTROLLER -> SystemMediaBridge.shouldSuppressLifecyclePause(candidate,stack)
-            }
-        }) {
-            reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.BACKGROUND,true)
-            return PauseDecision.BACKGROUND
-        }
-        reportPermission(layer,operation,engine,permission.reason,false)
-        return PauseDecision.ALLOW
+        reportPermission(layer,operation,engine,
+            if(decision==PauseDecision.BACKGROUND)PlaybackStopPolicy.Reason.BACKGROUND else permission.reason,
+            decision!=PauseDecision.ALLOW)
+        return decision
     }
     fun protectPause(candidate:Any?,layer:PauseLayer,verifiedEngine:Any?=null,call:PauseCallEvidence?=null):Boolean =
         decidePause(candidate,layer,verifiedEngine,call=call)!=PauseDecision.ALLOW
