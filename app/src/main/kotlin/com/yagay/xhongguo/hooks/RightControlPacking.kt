@@ -103,13 +103,26 @@ internal object RightControlPacking {
         while (p != null) { if (p === root) return true; p = p.parent as? View }
         return false
     }
-    private fun nativeGroups(root:View):List<ViewGroup> = listOf("t","u").mapNotNull { name ->
+    private fun nativeGroups(root:View):List<ViewGroup> {
+        val legacy=listOf("t","u").mapNotNull { name ->
         runCatching {
             val field=root.javaClass.getDeclaredField(name).apply { isAccessible=true }
             if(!ViewGroup::class.java.isAssignableFrom(field.type))return@runCatching null
             (field.get(root) as? ViewGroup)?.takeIf { it!==root && belongs(it,root) }
         }.getOrNull()
     }.distinct()
+        if(legacy.isNotEmpty())return legacy
+        if(!NativeRightControls.isRoot(root))return emptyList()
+        val candidates=ArrayList<ViewGroup>()
+        val queue=java.util.ArrayDeque<View>();queue.add(root)
+        var seen=0
+        while(queue.isNotEmpty() && seen++<512) {
+            val v=queue.removeFirst() as? ViewGroup ?: continue
+            if(NativeMetadataAccess.extendsType(v.javaClass,CONSTRAINT) && runCatching { chain(v)!=null }.getOrDefault(false))candidates.add(v)
+            for(i in 0 until v.childCount)queue.add(v.getChildAt(i))
+        }
+        return candidates.filter { outer->candidates.none { inner->inner!==outer && belongs(inner,outer) } }
+    }
     /** Promote only a single-action branch, never a wrapper containing another visible action. */
     fun slotFor(right:View,target:View):View {
         for(group in nativeGroups(right)) {

@@ -4,16 +4,18 @@ import com.yagay.xhongguo.PlayerControlPolicy.Item
 
 /** Exact standalone album display format; no generic substring deletion. */
 internal object AlbumControlText {
-    private val combined=Regex("^\\s*合集\\s*[·・•|｜]\\s*(.+?)\\s*[·・•|｜]\\s*((?:更新至|全|共)\\s*[0-9]{1,5}\\s*集|已完结)\\s*$")
+    private val combined=Regex("^\\s*合集\\s*[·・•|｜]\\s*(.+?)\\s*[·・•|｜]\\s*((?:更新至(?:第)?|全|共)\\s*[0-9]{1,5}\\s*集|已完结)\\s*$")
     private val episode=Regex("^\\s*(第\\s*[0-9]{1,5}\\s*集)\\s*[|｜·・•]\\s*(.+)$",RegexOption.DOT_MATCHES_ALL)
-    private val count=Regex("^(?:更新至|全|共)\\s*[0-9]{1,5}\\s*集$|^已完结$")
+    private val count=Regex("^(?:更新至(?:第)?|全|共)\\s*[0-9]{1,5}\\s*集$|^已完结$")
     fun isCount(s:String)=count.matches(s.trim())
     fun album(s:String)=combined.matchEntire(s)
     fun episode(s:String)=episode.matchEntire(s)
-    fun albumPrefix(s:String)=s.trim()=="合集" || combined.matches(s)
+    private val short=Regex("^\\s*合集\\s*[·・•|｜]\\s*((?:更新至(?:第)?|全|共)\\s*[0-9]{1,5}\\s*集|已完结)\\s*$")
+    fun albumPrefix(s:String)=s.trim()=="合集" || hasCombined(s)
+    fun hasCombined(s:String)=combined.matches(s) || short.matches(s)
     /** Remove spans by validated group boundaries, retain original styling on remaining text. */
     fun albumRemoval(s:String,chosen:Set<Item>):List<IntRange> {
-        val m=album(s) ?: return emptyList()
+        val m=album(s) ?: return if(short.matches(s) && Item.ALBUM_COUNT in chosen) listOf((s.indexOf("合集")+2)..s.lastIndex) else emptyList()
         val name=m.groups[1]!!.range
         val status=m.groups[2]!!.range
         return when {

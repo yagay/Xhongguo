@@ -351,6 +351,7 @@ internal object PlayerControlCleaner {
         // native album-format text. A shared progress bar may live in its
         // parent, so use only a dedicated subtree, never the whole bottom panel.
         val albumRows=linkedMapOf<View,TextView>()
+        val sharedAlbumRows=linkedMapOf<View,TextView>()
         val density=decor.resources.displayMetrics.density
         for(label in nodes.filterIsInstance<TextView>()) {
             if(!AlbumControlText.albumPrefix(ownText(label)))continue
@@ -359,21 +360,25 @@ internal object PlayerControlCleaner {
                 val v=current ?: return@repeat
                 current=v.parent as? View
                 val sub=children(v)
-                if(sub.any { progress(it) || type(it,RIGHT) || type(it,HEADER) || type(it,HOT_COMMENT) })return@repeat
-                val semantic=AlbumControlText.album(ownText(label))!=null ||
+                if(sub.any { type(it,RIGHT) || type(it,HEADER) || type(it,HOT_COMMENT) })return@repeat
+                val semantic=AlbumControlText.hasCombined(ownText(label)) ||
                     sub.any { AlbumControlText.isCount(ownText(it)) }
                 val known=saved[v]?.item==Item.ALBUM_ENTRY
                 if(semantic && (known || v.width>=decor.width*.5f && v.height in (24*density).toInt()..(96*density).toInt() &&
                         (v.isClickable || v.hasOnClickListeners()))) {
-                    albumRows[v]=label;current=null
+                    if(sub.any(progress))sharedAlbumRows[v]=label else albumRows[v]=label
+                    current=null
                 }
             }
         }
         // Multiple pages may be attached during feed transitions. Only act on
         // an unambiguous active row, or on an already-owned hidden row.
         val visibleRows=albumRows.filter { (v,_)->v.isShown || saved[v]?.item==Item.ALBUM_ENTRY }
-        visibleRows.entries.singleOrNull()?.let { (row,label)->
-            add(row,Item.ALBUM_ENTRY)
+        val shared=sharedAlbumRows.filter { (v,_)->v.isShown }
+        val rowEntry=visibleRows.entries.singleOrNull() ?: if(visibleRows.isEmpty())shared.entries.singleOrNull() else null
+        rowEntry?.let { (row,label)->
+            val sharedProgress=row in sharedAlbumRows
+            if(!sharedProgress)add(row,Item.ALBUM_ENTRY) else add(label,Item.ALBUM_ENTRY)
             val sub=children(row)
             val labelSource=PlaybackTextCleanup.original(label).toString()
             val ranges=AlbumControlText.albumRemoval(labelSource,chosen)
@@ -385,8 +390,10 @@ internal object PlayerControlCleaner {
                 it!==label && ownText(it).isNotBlank() && !AlbumControlText.isCount(ownText(it)) &&
                     ownText(it)!="合集" && !AiDeclarationPolicy.matches(ownText(it))
             }.singleOrNull()?.let { add(it,Item.ALBUM_NAME) }
-            uniqueLabel(row,setOf("合集图标","合集标识"))?.takeIf { it!==row && it!==label }?.let { add(it,Item.ALBUM_ICON) }
-            uniqueLabel(row,setOf("展开合集","收起合集","进入合集","合集箭头","展开选集","收起选集"))?.takeIf { it!==row && it!==label }?.let { add(it,Item.ALBUM_ARROW) }
+            val icon=uniqueLabel(row,setOf("合集图标","合集标识"))?.takeIf { it!==row && it!==label && children(it).none(progress) }
+            val arrow=uniqueLabel(row,setOf("展开合集","收起合集","进入合集","合集箭头","展开选集","收起选集"))?.takeIf { it!==row && it!==label && children(it).none(progress) }
+            add(icon,Item.ALBUM_ICON);add(arrow,Item.ALBUM_ARROW)
+            if(sharedProgress && Item.ALBUM_ENTRY in chosen) { add(icon,Item.ALBUM_ENTRY);add(arrow,Item.ALBUM_ENTRY) }
         }
         // Named native clean-screen accessors survive obfuscation of the
         // catalog toolbar owner. Invoke only within that exact namespace.
