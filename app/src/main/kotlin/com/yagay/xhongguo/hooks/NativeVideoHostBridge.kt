@@ -33,6 +33,9 @@ internal object NativeVideoHostBridge {
     private data class Args(val host: WeakReference<FrameLayout>,val first: Boolean,
         val second: Boolean,val delayed: Boolean,val mode: Int?)
     private val observed = WeakHashMap<Any,Args>()
+    private data class AttachMode(val host:WeakReference<FrameLayout>,val engine:WeakReference<Any>,val mode:Int)
+    private val modernAttach=WeakHashMap<Any,AttachMode>()
+    private val modernEngine=WeakHashMap<Any,WeakReference<Any>>()
     private val internal = ThreadLocal<Boolean>()
     data class RenderConfig(val mode:Int,val extra:Int?,val ratio:Float)
     data class RendererSnapshot(val type:Class<*>,val hostWidth:Int,val hostHeight:Int,
@@ -140,13 +143,73 @@ internal object NativeVideoHostBridge {
                         val result=chain.proceed()
                         if(internal.get()!=true && Looper.myLooper()==Looper.getMainLooper() &&
                             w!=null && target!=null && first!=null && second!=null && delayed!=null)runCatching {
-                            if(c.host.invoke(w)===target)
+                            val live=c.engine.invoke(w)
+                            if(c.host.invoke(w)===target && live!=null) {
                                 observed[w]=Args(WeakReference(target),first,second,delayed,mode)
+                                modernEngine[w]=WeakReference(live)
+                                modernAttach.remove(w)
+                                log("74767 原生共享宿主参数已采集 mode=$mode")
+                            }
                         }
                         result
                     })
             }
-            if(ok) { contract=c;log("74767 原生宿主合同：只重放已观察参数，不猜测渲染配置") }
+            if(ok) {
+                contract=c
+                // DEX A(host,mode,model): iput A; a0(host); holder.a(mode);
+                // wc5.i.k(holder,mode). This is the normal attach/pre-attach
+                // entry, not the shared-host change e() used on exit.
+                val model=Class.forName(NativeHookContract.VIDEO,false,loader)
+                val attach=d.wrapper.getDeclaredMethod("A",FrameLayout::class.java,Integer.TYPE,model).apply {
+                    require(returnType==Void.TYPE);isAccessible=true
+                }
+                val modeField=d.wrapper.getDeclaredField("A").apply { require(type==Integer.TYPE);isAccessible=true }
+                fun captureAttach(w:Any,e:Any,host:FrameLayout,mode:Int) {
+                    if(c.engine.invoke(w)!==e || c.host.invoke(w)!==host || modeField.getInt(w)!=mode)return
+                    val view=renderer(c,w) ?: return
+                    if(!within(view,host))return
+                    val shared=observed[w]
+                    if(shared?.host?.get()===host && modernEngine[w]?.get()===e)return
+                    modernAttach[w]=AttachMode(WeakReference(host),WeakReference(e),mode)
+                    log("74767 正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
+                }
+                val attached=audit.attempt("unified-native-host-normal-attach",attach.toGenericString()) {
+                    module.hook(attach).setId("xh_unified_native_host_normal_attach")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                            val w=chain.thisObject;val target=chain.getArg(0) as? FrameLayout
+                            val mode=chain.getArg(1) as? Int
+                            val result=chain.proceed()
+                            if(w!=null && target!=null && mode!=null && Looper.myLooper()==Looper.getMainLooper())
+                                FeatureFaultGuard.run("native-normal-host-capture") {
+                                    observed.remove(w);modernEngine.remove(w)
+                                    val live=c.engine.invoke(w)
+                                    if(live!=null)captureAttach(w,live,target,mode)
+                                }
+                            result
+                        })
+                }
+                // If the initial attach ran off main or before decoder
+                // creation, read its actual stored mode on the confirmed frame.
+                val render=d.wrapper.getDeclaredMethod("onRenderStart",d.engine.type)
+                val rendered=audit.attempt("unified-native-host-render-mode",render.toGenericString()) {
+                    module.hook(render).setId("xh_unified_native_host_render_mode")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                            val w=chain.thisObject;val e=chain.getArg(0)
+                            val result=chain.proceed()
+                            if(w!=null && e!=null) {
+                                val work=Runnable {
+                                    FeatureFaultGuard.run("native-render-host-capture") {
+                                        val actual=c.host.invoke(w) as? FrameLayout ?: return@run
+                                        captureAttach(w,e,actual,modeField.getInt(w))
+                                    }
+                                }
+                                if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                            }
+                            result
+                        })
+                }
+                log("74767 原生宿主合同 normalAttach=$attached render=$rendered shared=$ok")
+            }
         }.onFailure { LogUtil.error("74767 视频宿主验证失败",it) }
     }
     fun available()=contract!=null
@@ -222,7 +285,13 @@ internal object NativeVideoHostBridge {
         val c=contract ?: return null
         return runCatching {
             if(c.engine.invoke(w)!==engine || c.host.invoke(w)!==expected) return@runCatching null
-            val args=observed[w]?.takeIf { it.host.get()===expected }
+            val shared=observed[w]?.takeIf { it.host.get()===expected &&
+                (!c.modern || modernEngine[w]?.get()===engine) }
+            val normal=if(c.modern)modernAttach[w]?.takeIf { it.host.get()===expected && it.engine.get()===engine } else null
+            // With an explicit mode e() bypasses the first/second boolean
+            // mode calculation. false delayed avoids global old-Surface
+            // bookkeeping; the native command binds the new holder.
+            val args=shared ?: normal?.let { Args(it.host,false,false,false,it.mode) }
             val actual=mode(c,w) ?: args?.mode
             if((c.modern && args==null) || (actual==null && args==null)) {
                 log("原生显示参数尚未验证，跳过小窗 engine="+System.identityHashCode(engine))
@@ -277,8 +346,10 @@ internal object NativeVideoHostBridge {
         if(bound(w,engine,target)) return true
         val backend=contract ?: return false
         if(backend.modern) {
-            val args=observed[w] ?: return false
-            return transfer(w,engine,from,target,args.first,args.second,args.delayed,args.mode)
+            val args=observed[w]?.takeIf { modernEngine[w]?.get()===engine }
+                ?: modernAttach[w]?.takeIf { it.engine.get()===engine }?.let { Args(it.host,false,false,false,it.mode) }
+                ?: return false
+            return transfer(w,engine,from,target,args.first,args.second,false,args.mode)
         }
         if(!transfer(w,engine,from,target,false,false,false,fixedOriginal?.mode ?: 0)) return false
         if(fixedOriginal==null) return true
@@ -297,7 +368,8 @@ internal object NativeVideoHostBridge {
         }.onFailure { LogUtil.error("固定宿主配置失败",it) }.getOrDefault(false)
     }
     fun restore(w:Any,engine:Any,from:FrameLayout?,original:Snapshot):Boolean {
-        if(!transfer(w,engine,from,original.host,original.first,original.second,original.delayed,original.mode)) return false
+        if(!transfer(w,engine,from,original.host,original.first,original.second,
+                if(contract?.modern==true)false else original.delayed,original.mode)) return false
         val c=contract ?: return false
         // The native binding already succeeded; a renderer not yet attached
         // is handled by bounded verification rather than retaining the old host.

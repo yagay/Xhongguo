@@ -59,11 +59,34 @@ internal object NativeHostContractResolver {
     }
     private data class Observed(val wrapper:WeakReference<Any>,val engine:WeakReference<Any>,
         val host:WeakReference<FrameLayout>,val videoId:String?)
-    private var observed:Observed?=null
+    // Preloading can bind several wrappers before the actual video renders.
+    // Keep weak records per decoder instead of a global last-bound wrapper.
+    private val observed=java.util.WeakHashMap<Any,Observed>()
+    private val main=android.os.Handler(Looper.getMainLooper())
+    private fun remember(c:Contract,wrapper:Any,expected:Any?=null) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val engine=c.engine.get(wrapper) ?: return
+        if(expected!=null && expected!==engine)return
+        if(!NativePlaybackSession.isEngine(engine))return
+        val host=c.host.get(wrapper) as? FrameLayout ?: return
+        val holder=c.holder.get(wrapper) ?: return
+        val renderer=c.nativeView.invoke(holder) as? View ?: return
+        var parent:View?=renderer
+        while(parent!=null && parent!==host)parent=parent.parent as? View
+        if(parent!==host)return
+        val id=PlaybackSdkContract.videoId(engine)
+        val old=observed[engine]
+        if(old?.wrapper?.get()!==wrapper || old?.host?.get()!==host || old?.videoId!=id) {
+            observed[engine]=Observed(WeakReference(wrapper),WeakReference(engine),WeakReference(host),id)
+            LogUtil.incr("dynamicNativeHostObserved")
+            LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
+        }
+    }
     /** Only return an actually observed and still bound native wrapper.
      * Never construct a player or invoke a lazy getter to recover one. */
     fun observedWrapper(engine:Any):Any? {
-        val record=observed ?: return null
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        val record=observed[engine] ?: return null
         if(record.engine.get()!==engine || record.videoId!=PlaybackSdkContract.videoId(engine))return null
         val wrapper=record.wrapper.get() ?: return null
         val host=record.host.get() ?: return null
@@ -87,23 +110,32 @@ internal object NativeHostContractResolver {
                     if(Looper.myLooper()==Looper.getMainLooper())FeatureFaultGuard.run("dynamic-native-host-observe") {
                         val wrapper=chain.thisObject ?: return@run
                         val host=chain.getArg(0) as? FrameLayout ?: return@run
-                        val engine=c.engine.get(wrapper) ?: return@run
-                        if(c.host.get(wrapper)!==host || !NativePlaybackSession.isEngine(engine))return@run
-                        val surfaceHolder=c.holder.get(wrapper) ?: return@run
-                        val renderer=c.nativeView.invoke(surfaceHolder) as? View ?: return@run
-                        var parent:View?=renderer
-                        while(parent!=null && parent!==host)parent=parent.parent as? View
-                        if(parent!==host)return@run
-                        val id=PlaybackSdkContract.videoId(engine)
-                        if(observed?.engine?.get()!==engine || observed?.host?.get()!==host || observed?.videoId!=id) {
-                            observed=Observed(WeakReference(wrapper),WeakReference(engine),WeakReference(host),id)
-                            LogUtil.incr("dynamicNativeHostObserved")
-                            LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
-                        }
+                        if(c.host.get(wrapper)===host)remember(c,wrapper)
                     }
                     result
                 })
         }
+        // onRenderStart carries the actual decoder, unlike the shared-host
+        // callback which is not exercised by the ordinary feed attach path.
+        runCatching {
+            val render=c.wrapper.getDeclaredMethod("onRenderStart",c.engine.type)
+            require(render.returnType==Void.TYPE && !Modifier.isStatic(render.modifiers))
+            audit.attempt("dynamic-native-host-render",render.toGenericString()) {
+                module.hook(render).setId("xh_dynamic_native_host_render")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        val w=chain.thisObject
+                        val e=chain.getArg(0)
+                        val result=chain.proceed()
+                        if(w!=null && e!=null) {
+                            val work=Runnable {
+                                FeatureFaultGuard.run("dynamic-native-host-render") { remember(c,w,e) }
+                            }
+                            if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                        }
+                        result
+                    })
+            }
+        }.onFailure { LogUtil.warn("原生首帧宿主观察未绑定 "+it.javaClass.simpleName) }
         LogUtil.info("原生宿主动态签名: "+c.bind.toGenericString()+"；仅观察实际宿主绑定，未启用未验证的 Surface 迁移")
     }
 }

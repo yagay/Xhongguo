@@ -350,7 +350,7 @@ internal object InAppPlaybackContinuity {
         log("已确认原生播放会话 reason=$reason")
         schedulePageMini(h)
     }
-    private fun schedulePageMini(h: Hold) {
+    private fun schedulePageMini(h: Hold,attempt:Int=0) {
         // Audio presentation needs only the confirmed engine, not a video
         // Surface transfer contract. Keep those two capabilities independent.
         if(InAppAudioBar.enabled) {
@@ -360,9 +360,16 @@ internal object InAppPlaybackContinuity {
         if (!InAppMiniPlayer.displayEnabled) return
         val wrapper=h.wrapper ?: NativeHostContractResolver.observedWrapper(h.engine)
         if(wrapper==null) {
-            InAppAudioBar.fallback(h.owner,h.engine,h.reason)
+            // Tab touch can arrive before the first confirmed wrapper/frame.
+            // Don't lock this navigation into audio-only on the first miss.
+            if(attempt<4) main.postDelayed({
+                if(held===h && enabled && !userLeaving && NativePlaybackSession.engine()===h.engine)
+                    schedulePageMini(h,attempt+1)
+            },180L)
+            else InAppAudioBar.fallback(h.owner,h.engine,h.reason)
             return
         }
+        safely("late-wrapper") { bindWrapper(h,wrapper) }
         PageMiniPresentation.schedule(h.owner,h.engine,wrapper,
             { foreground.get() ?: h.owner },
             { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine },
