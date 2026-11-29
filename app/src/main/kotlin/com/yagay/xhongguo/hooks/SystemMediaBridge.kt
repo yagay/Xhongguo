@@ -59,6 +59,9 @@ internal object SystemMediaBridge {
         Handler(thread.looper)
     }
     private val publication=LatestMediaPublication()
+    private val lateMetadataTasks=EpochTaskGroup(handler)
+    private val legacyStartTasks=EpochTaskGroup(handler)
+    private var legacyStartCandidate=WeakReference<Any>(null)
     private var notificationRequested=false
     private var metadataRequest=0L
     private var lastMetadataQueuedEpoch=-1L
@@ -718,6 +721,9 @@ internal object SystemMediaBridge {
     fun onNativeEngineCommand(candidate: Any?, action: String) {
         if (!enabled || candidate == null || !NativePlaybackSession.isEngine(candidate))return
         if(action!="play" && videoEngine.get()!==candidate)return
+        if(action=="play" || action=="stop" || action.startsWith("release")) {
+            lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
+        }
         presentationEpoch++
         nativeEventDepth++
         try { handleNativeEngineCommand(candidate,action) }
@@ -803,7 +809,7 @@ internal object SystemMediaBridge {
             // for every video while the user is rapidly swiping.
             val act = foregroundActivity.get()
             val generation=NativePlaybackSession.generation()
-            handler.postDelayed({
+            lateMetadataTasks.postDelayed({
                 if (enabled && videoEngine.get()===candidate &&
                     NativePlaybackSession.generation()==generation &&
                     foregroundActivity.get() === act && act != null &&
@@ -999,10 +1005,16 @@ internal object SystemMediaBridge {
         rememberVideoContext(candidate)
         rememberController(candidate)
         rememberLayer(candidate)
-        // play() may be called before the engine has rendered its first frame.
-        // Probe later and announce PLAYING only when isPlaying() confirms it.
-        for (delay in longArrayOf(160L, 650L)) {
-            handler.postDelayed({
+        val active=NativePlaybackSession.engine()
+        if(active!=null && NativePlaybackSession.matches(candidate,active) &&
+            NativePlaybackSession.confirmedPlaying(active) && videoEngine.get()===active && knownPlaying)return
+        if(legacyStartCandidate.get()===candidate)return
+        legacyStartTasks.cancel()
+        legacyStartCandidate=WeakReference(candidate)
+        // Keep the legacy verification path for an unconfirmed engine.
+        for(delay in longArrayOf(160L,650L)) {
+            legacyStartTasks.postDelayed({
+                if(delay==650L)legacyStartCandidate.clear()
                 if (!enabled) return@postDelayed
                 val active = NativePlaybackSession.engine()
                 if (active != null && !NativePlaybackSession.matches(candidate, active)) return@postDelayed
@@ -1563,6 +1575,7 @@ internal object SystemMediaBridge {
     fun stop() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { handler.post { stop() };return }
         pendingBackground=null
+        lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
         pendingPresentation?.let(handler::removeCallbacks)
         pendingPresentation=null
         if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())

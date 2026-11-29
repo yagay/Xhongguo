@@ -21,10 +21,27 @@ internal class UiCleanupCoordinator(
     private var dirtyAt:Long?=null
     private var lastFullEnd=0L
     private var fullRunning=false
+    private var fullAgain=false
+    private var fullPasses=0L
+    private var dirtyPasses=0L
+    private var lastReport=0L
+    private fun report() {
+        val now=SystemClock.uptimeMillis()
+        if(now-lastReport>=15000L) {
+            lastReport=now
+            LogUtil.info("UI清理调度 full=$fullPasses dirty=$dirtyPasses")
+        }
+    }
+    /** Ordinary layout feedback is not an explicit structural invalidation. */
+    fun requestLayoutHint() {
+        if(fullRunning)return
+        requestFull()
+    }
     private val task=Runnable { drain() }
     fun requestFull() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestFull() };return }
-        if(fullRunning || fullAt!=null)return
+        if(fullRunning) { fullAgain=true;return }
+        if(fullAt!=null)return
         val now=SystemClock.uptimeMillis()
         fullAt=maxOf(now+100L,lastFullEnd+1000L)
         arm()
@@ -33,7 +50,6 @@ internal class UiCleanupCoordinator(
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestDirty(root) };return }
         // Structural add/bind callbacks can occur synchronously during a pass.
         // Preserve them for the next bounded pass rather than dropping them.
-        if(ViewMutationRegistry.isMutating())return
         if(!roots.offer(root,::covers)) {
             roots.clear()
             dirtyAt=null
@@ -53,7 +69,7 @@ internal class UiCleanupCoordinator(
     }
     fun cancel() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { cancel() };return }
-        fullAt=null;dirtyAt=null;roots.clear()
+        fullAt=null;dirtyAt=null;fullAgain=false;roots.clear()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_CLEANUP)
     }
     private fun arm() {
@@ -74,11 +90,20 @@ internal class UiCleanupCoordinator(
         if(fullDeadline!=null && now>=fullDeadline) {
             fullAt=null;dirtyAt=null;roots.clear()
             fullRunning=true
+            fullPasses++
             try { full() }
-            finally { lastFullEnd=SystemClock.uptimeMillis();fullRunning=false;arm() }
+            finally {
+                lastFullEnd=SystemClock.uptimeMillis();fullRunning=false
+                if(fullAgain) {
+                    fullAgain=false
+                    fullAt=maxOf(fullAt ?: 0L,lastFullEnd+1000L)
+                }
+                report();arm()
+            }
             return
         }
         dirtyAt=null
+        dirtyPasses++
         try {
             if(dirty(roots.take(4)))requestFull()
         } catch(e:Exception) {
@@ -86,7 +111,7 @@ internal class UiCleanupCoordinator(
             requestFull()
         } finally {
             if(!roots.isEmpty())dirtyAt=SystemClock.uptimeMillis()+32L
-            arm()
+            report();arm()
         }
     }
 }

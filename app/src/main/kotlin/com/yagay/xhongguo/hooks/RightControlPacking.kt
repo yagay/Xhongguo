@@ -22,17 +22,15 @@ internal object RightControlPacking {
     private const val PACKED = 2
     private data class Values(val style: Int, val bias: Float, val top: Int, val bottom: Int,
                               val goneTop: Int, val goneBottom: Int)
-    private data class Change(val original: Values, val applied: Values)
     private data class Fields(val style: Field, val bias: Field, val topToTop: Field,
         val topToBottom: Field, val bottomToTop: Field, val bottomToBottom: Field,
         val goneTop: Field, val goneBottom: Field)
-    private val saved = WeakHashMap<View, Change>()
+    private val saved=WeakHashMap<View,LayoutLease<Values>>()
     private val fields = WeakHashMap<Class<*>, Fields>()
     private val logged = WeakHashMap<ViewGroup, Boolean>()
     private val unmatched = WeakHashMap<View, Boolean>()
     private data class LinearValues(val height:Int,val weight:Float,val top:Int,val bottom:Int)
-    private data class LinearChange(val original:LinearValues,val applied:LinearValues)
-    private val linearSaved=WeakHashMap<View,LinearChange>()
+    private val linearSaved=WeakHashMap<View,LayoutLease<LinearValues>>()
     private val gravitySaved=WeakHashMap<LinearLayout,Pair<Int,Int>>()
     fun active(): Boolean = saved.isNotEmpty() || linearSaved.isNotEmpty() || gravitySaved.isNotEmpty()
     private fun reflect(p: ViewGroup.LayoutParams): Fields? = runCatching {
@@ -52,42 +50,50 @@ internal object RightControlPacking {
     private fun write(v: View, value: Values) {
         val p = v.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val f = reflect(p) ?: return
-        if (read(p,f) == value) return
-        f.style.setInt(p,value.style); f.bias.setFloat(p,value.bias)
-        p.topMargin = value.top; p.bottomMargin = value.bottom
-        f.goneTop.setInt(p,value.goneTop); f.goneBottom.setInt(p,value.goneBottom)
-        v.layoutParams = p
+        ViewLayoutMutation.update(v,p) { params->
+            if(read(params,f)==value)false else {
+                f.style.setInt(params,value.style);f.bias.setFloat(params,value.bias)
+                params.topMargin=value.top;params.bottomMargin=value.bottom
+                f.goneTop.setInt(params,value.goneTop);f.goneBottom.setInt(params,value.goneBottom)
+                true
+            }
+        }
     }
-    private fun restore(v: View) {
-        val old = saved.remove(v) ?: return
+    private fun merge(now:Values,original:Values,applied:Values)=Values(
+        if(now.style==applied.style)original.style else now.style,
+        if(now.bias==applied.bias)original.bias else now.bias,
+        if(now.top==applied.top)original.top else now.top,
+        if(now.bottom==applied.bottom)original.bottom else now.bottom,
+        if(now.goneTop==applied.goneTop)original.goneTop else now.goneTop,
+        if(now.goneBottom==applied.goneBottom)original.goneBottom else now.goneBottom)
+    private fun restore(v:View) {
+        val old=saved.remove(v) ?: return
         runCatching {
-            val p = v.layoutParams as? ViewGroup.MarginLayoutParams ?: return@runCatching
-            val f = reflect(p) ?: return@runCatching
-            val now = read(p,f)
-            // Restore only fields still owned by us; host changes win.
-            write(v, Values(
-                if (now.style == old.applied.style) old.original.style else now.style,
-                if (now.bias == old.applied.bias) old.original.bias else now.bias,
-                if (now.top == old.applied.top) old.original.top else now.top,
-                if (now.bottom == old.applied.bottom) old.original.bottom else now.bottom,
-                if (now.goneTop == old.applied.goneTop) old.original.goneTop else now.goneTop,
-                if (now.goneBottom == old.applied.goneBottom) old.original.goneBottom else now.goneBottom))
+            val p=v.layoutParams as? ViewGroup.MarginLayoutParams ?: return@runCatching
+            val f=reflect(p) ?: return@runCatching
+            if(old.matches(p))write(v,old.baseline(p,read(p,f),::merge))
         }
     }
     private fun readLinear(p:LinearLayout.LayoutParams)=LinearValues(p.height,p.weight,p.topMargin,p.bottomMargin)
     private fun writeLinear(v:View,value:LinearValues) {
         val p=v.layoutParams as? LinearLayout.LayoutParams ?: return
-        if(readLinear(p)==value)return
-        p.height=value.height; p.weight=value.weight; p.topMargin=value.top; p.bottomMargin=value.bottom
-        v.layoutParams=p
+        ViewLayoutMutation.update(v,p) { params->
+            if(readLinear(params)==value)false else {
+                params.height=value.height;params.weight=value.weight
+                params.topMargin=value.top;params.bottomMargin=value.bottom
+                true
+            }
+        }
     }
+    private fun mergeLinear(now:LinearValues,old:LinearValues,applied:LinearValues)=LinearValues(
+        if(now.height==applied.height)old.height else now.height,
+        if(now.weight==applied.weight)old.weight else now.weight,
+        if(now.top==applied.top)old.top else now.top,
+        if(now.bottom==applied.bottom)old.bottom else now.bottom)
     private fun restoreLinear(v:View) {
         val change=linearSaved.remove(v) ?: return
         val p=v.layoutParams as? LinearLayout.LayoutParams ?: return
-        val now=readLinear(p); val old=change.original; val applied=change.applied
-        writeLinear(v,LinearValues(if(now.height==applied.height)old.height else now.height,
-            if(now.weight==applied.weight)old.weight else now.weight,
-            if(now.top==applied.top)old.top else now.top,if(now.bottom==applied.bottom)old.bottom else now.bottom))
+        if(change.matches(p))writeLinear(v,change.baseline(p,readLinear(p),::mergeLinear))
     }
     private fun restoreGravity(group:LinearLayout) {
         val change=gravitySaved.remove(group) ?: return
@@ -201,12 +207,12 @@ internal object RightControlPacking {
                     for(v in items) {
                         val p=v.layoutParams as? LinearLayout.LayoutParams ?: continue
                         val now=readLinear(p); val old=linearSaved[v]
-                        val original=old?.takeIf { it.applied==now }?.original ?: now
+                        val original=old?.baseline(p,now,::mergeLinear) ?: now
                         val visible=v.visibility==View.VISIBLE
                         val desired=original.copy(height=if(original.weight>0f || original.height==0)ViewGroup.LayoutParams.WRAP_CONTENT else original.height,
                             weight=0f,top=if(visible && previousVisible)gap else 0,bottom=0)
                         if(visible)previousVisible=true
-                        keepLinear.add(v); writeLinear(v,desired); linearSaved[v]=LinearChange(original,desired)
+                        keepLinear.add(v); writeLinear(v,desired); linearSaved[v]=LayoutLease(p,original,desired)
                     }
                     if(logged.put(group,true)==null)LogUtil.info("右侧控件紧凑排列: native linear slots="+items.size)
                     continue
@@ -220,7 +226,7 @@ internal object RightControlPacking {
                     val f = reflect(p) ?: continue
                     val now = read(p,f)
                     val old = saved[v]
-                    val original = if (old != null && old.applied == now) old.original else now
+                    val original=old?.baseline(p,now,::merge) ?: now
                     // Packed chain anchored at its original bottom edge.
                     // A visible successor receives a fixed gap even if the
                     // preceding slot is GONE; no spread or empty weight.
@@ -234,7 +240,7 @@ internal object RightControlPacking {
                     keep.add(v)
                     runCatching {
                         if (desired != now) write(v,desired)
-                        saved[v] = Change(original,desired)
+                        saved[v]=LayoutLease(p,original,desired)
                     }.onFailure { LogUtil.warn("右侧控件紧凑排列: " + it.javaClass.simpleName) }
                 }
                 if (logged.put(group,true) == null) LogUtil.info("右侧控件紧凑排列: native chain slots=" + ordered.size)

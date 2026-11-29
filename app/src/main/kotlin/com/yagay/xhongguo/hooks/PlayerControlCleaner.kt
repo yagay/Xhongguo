@@ -55,8 +55,8 @@ internal object PlayerControlCleaner {
         val child = method.invoke(bar) as? View ?: return@runCatching null
         child.takeIf { it !== bar && inside(it, bar) }
     }.getOrNull()
-    private fun ownText(v: View): String = (v as? TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty()
-    private fun desc(v: View): String = v.contentDescription?.toString()?.trim().orEmpty()
+    private fun ownText(v:View):String=UiTraversalEngine.nodeLabels(v).text
+    private fun desc(v:View):String=UiTraversalEngine.nodeLabels(v).description
     private fun entry(v:View):String=ResourceNameIndex.entry(v)
     private fun matches(v: View, vararg labels: String): Boolean =
         ownText(v) in labels || desc(v) in labels

@@ -177,7 +177,7 @@ internal object OfficialPlaybackCoverage {
         val c = try { Class.forName(className, false, loader) }
             catch (_: Throwable) { return 0 }
         var count = 0
-        for ((index, m) in c.declaredMethods.filter { it.name == methodName }.withIndex()) {
+        for ((index, m) in ClassMemberIndex.declaredMethods(c).filter { it.name==methodName }.withIndex()) {
             val key = className + "#" + methodName + "#" + index
             if (!installed.add(key)) continue
             try {

@@ -141,27 +141,8 @@ object Hooks {
         override fun initialValue(): Boolean = false
     }
 
-    private val gSavedTopMargins = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Int>()
-    )
-
-    private data class SavedBottomLayoutState(
-        val width: Int,
-        val height: Int,
-        val paddingLeft: Int,
-        val paddingTop: Int,
-        val paddingRight: Int,
-        val paddingBottom: Int,
-        val marginLeft: Int?,
-        val marginTop: Int?,
-        val marginRight: Int?,
-        val marginBottom: Int?,
-        val bottomToTop: Int?,
-        val bottomToBottom: Int?,
-        val goneBottomMargin: Int?,
-    )
-    private val gSavedBottomLayoutStates = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, SavedBottomLayoutState>()
+    private val gSavedTopMargins=java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<View,LayoutLease<Int>>()
     )
 
     private val gSeriesGuardedViews = java.util.Collections.synchronizedMap(
@@ -966,71 +947,6 @@ object Hooks {
         if (entries.isNotEmpty()) LogUtil.info("首页视频底部占位已恢复 | count=${entries.size}")
     }
 
-    private fun reflectIntField(obj: Any?, name: String): Int? {
-        if (obj == null) return null
-        var c: Class<*>? = obj.javaClass
-        while (c != null) {
-            try {
-                val f = c.getDeclaredField(name)
-                f.isAccessible = true
-                return f.getInt(obj)
-            } catch (_: Throwable) {}
-            c = c.superclass
-        }
-        return null
-    }
-
-    private fun setReflectIntField(obj: Any?, name: String, value: Int): Boolean {
-        if (obj == null) return false
-        var c: Class<*>? = obj.javaClass
-        while (c != null) {
-            try {
-                val f = c.getDeclaredField(name)
-                f.isAccessible = true
-                f.setInt(obj, value)
-                return true
-            } catch (_: Throwable) {}
-            c = c.superclass
-        }
-        return false
-    }
-
-
-
-    private fun restoreBottomLayoutReclaim() {
-        val entries = synchronized(gSavedBottomLayoutStates) {
-            val copy = gSavedBottomLayoutStates.entries.map { it.key to it.value }
-            gSavedBottomLayoutStates.clear()
-            copy
-        }
-        for ((v, st) in entries) {
-            try {
-                val lp = v.layoutParams
-                if (lp != null) {
-                    lp.width = st.width
-                    lp.height = st.height
-                    val mlp = lp as? ViewGroup.MarginLayoutParams
-                    if (mlp != null && st.marginLeft != null && st.marginTop != null &&
-                        st.marginRight != null && st.marginBottom != null) {
-                        mlp.setMargins(st.marginLeft, st.marginTop, st.marginRight, st.marginBottom)
-                    }
-                    st.bottomToTop?.let { setReflectIntField(lp, "bottomToTop", it) }
-                    st.bottomToBottom?.let { setReflectIntField(lp, "bottomToBottom", it) }
-                    st.goneBottomMargin?.let { setReflectIntField(lp, "goneBottomMargin", it) }
-                    v.layoutParams = lp
-                }
-                v.setPadding(st.paddingLeft, st.paddingTop, st.paddingRight, st.paddingBottom)
-                v.requestLayout()
-                (v.parent as? View)?.requestLayout()
-            } catch (_: Throwable) {}
-        }
-        if (entries.isNotEmpty()) LogUtil.info("restore bottom layout reclaim: ${entries.size}")
-    }
-
-
-
-
-
     private fun collapseHomeBottomBackdrop(marker: View?) {
         if (marker == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
 
@@ -1599,7 +1515,6 @@ object Hooks {
 
     private fun restoreAllSavedViews() {
         restoreFeedViewportBottomMargins(clear = true)
-        restoreBottomLayoutReclaim()
         val entries = synchronized(gSavedViewStates) {
             val copy = gSavedViewStates.entries.map { Pair(it.key, SavedViewState(it.value.visibility, it.value.alpha)) }
             gSavedViewStates.clear()
@@ -1798,7 +1713,6 @@ object Hooks {
     private fun restoreAllControls() {
         mainHandler.post {
             restoreFeedViewportBottomMargins(clear = false)
-            restoreBottomLayoutReclaim()
             restoreShortVideoNativeControls()
             restoreKnownLegacyViews(false)
 
@@ -2445,7 +2359,6 @@ object Hooks {
                 if(gMasterOn && gRestoreControlsOnPause) {
                     if(gVideoPaused) {
                         restoreFeedViewportBottomMargins(clear=false)
-                        restoreBottomLayoutReclaim()
                         restoreShortVideoNativeControls()
                         restoreNativeBottomWindowColor(gCurrentActivity)
                         setVideoToolbarsVisible(true)
@@ -2486,7 +2399,7 @@ object Hooks {
     }
     /** All dirty-layout hints converge on the same settled scan executor.
      * No second whole-window traversal with an independent cooldown. */
-    private fun scanVisibleUi() { requestFullScan() }
+    private fun scanVisibleUi() { cleanupCoordinator.requestLayoutHint() }
     private fun scanIndependentPlayerControls() {
         if (!PlayerControlCleaner.active()) return
         if(!FeatureFaultGuard.available("player-control-scan")) { PlayerControlCleaner.restore();return }
@@ -2600,19 +2513,16 @@ object Hooks {
             val params = topBar.layoutParams as? ViewGroup.MarginLayoutParams ?: return
             if (statusHidden) {
                 synchronized(gSavedTopMargins) {
-                    if (!gSavedTopMargins.containsKey(topBar)) gSavedTopMargins[topBar] = params.topMargin
+                    val now=params.topMargin
+                    val original=gSavedTopMargins[topBar]?.baseline(params,now) { v,old,applied->if(v==applied)old else v } ?: now
+                    gSavedTopMargins[topBar]=LayoutLease(params,original,0)
                 }
-                if (params.topMargin != 0) {
-                    params.topMargin = 0
-                    topBar.layoutParams = params
-                    topBar.requestLayout()
-                }
+                if(params.topMargin!=0)ViewLayoutMutation.heightMargins(topBar,params,params.height,0,null)
             } else {
-                val original = synchronized(gSavedTopMargins) { gSavedTopMargins.remove(topBar) } ?: return
-                if (params.topMargin != original) {
-                    params.topMargin = original
-                    topBar.layoutParams = params
-                    topBar.requestLayout()
+                val lease=synchronized(gSavedTopMargins) { gSavedTopMargins.remove(topBar) } ?: return
+                if(lease.matches(params)) {
+                    val original=lease.baseline(params,params.topMargin) { v,old,applied->if(v==applied)old else v }
+                    ViewLayoutMutation.heightMargins(topBar,params,params.height,original,null)
                 }
             }
         } catch (_: Exception) {}

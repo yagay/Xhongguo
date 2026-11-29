@@ -43,6 +43,7 @@ internal class UiScanScheduler(private val handler: Handler,
     }
     private val listener = ViewTreeObserver.OnGlobalLayoutListener { request() }
     fun start(a: Activity?) {
+        if(running && activity.get()===a && observer?.isAlive==true) { request();return }
         stop()
         if (a == null || a.isDestroyed || a.isFinishing) return
         running = true

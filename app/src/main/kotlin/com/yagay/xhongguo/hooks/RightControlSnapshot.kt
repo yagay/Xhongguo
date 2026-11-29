@@ -6,13 +6,8 @@ import java.util.IdentityHashMap
 
 /** Read only for one right-control scan, before visibility/layout mutations. */
 internal class RightControlSnapshot(val root:View,val nodes:List<View>,private val index:UiTraversalEngine) {
-    private data class Label(val text:String,val description:String)
-    private val labels=IdentityHashMap<View,Label>()
     private val typed=HashMap<String,List<View>>()
-    private fun label(v:View)=labels.getOrPut(v) {
-        Label((v as? TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty(),
-            v.contentDescription?.toString()?.trim().orEmpty())
-    }
+    private fun label(v:View)=index.labels(v)
     fun text(v:View)=label(v).text
     fun matches(v:View,values:Set<String>):Boolean=label(v).let { it.text in values || it.description in values }
     fun type(v:View,name:String)=NativeMetadataAccess.extendsType(v.javaClass,name)

@@ -10,6 +10,11 @@ internal class UiTraversalEngine {
     private val edges=IdentityHashMap<View,List<View>>()
     private val cached=IdentityHashMap<View,List<View>>()
     private val memoized=IdentityHashMap<View,MutableMap<String,Any>>()
+    private val labels=IdentityHashMap<View,NodeLabels>()
+    data class NodeLabels(val text:String,val description:String)
+    fun labels(v:View):NodeLabels=labels.getOrPut(v) {
+        readLabels(v)
+    }
     fun direct(root:View):List<View> {
         if(root !is ViewGroup)return emptyList()
         edges[root]?.takeIf { it.size==root.childCount && it.indices.all { i->root.getChildAt(i)===it[i] } }?.let { return it }
@@ -19,7 +24,7 @@ internal class UiTraversalEngine {
     }
     /** Feature mutations can change hierarchy membership synchronously.
      * Keep only validated child edges across phases, not derived node lists. */
-    fun nextPhase() { cached.clear();memoized.clear() }
+    fun nextPhase() { cached.clear();memoized.clear();labels.clear() }
     fun children(root:View):List<View> {
         cached[root]?.let { return it }
         return walk(root,6000).also { if(cached.size<64)cached[root]=it }
@@ -50,6 +55,10 @@ internal class UiTraversalEngine {
     companion object {
         private val local=ThreadLocal<UiTraversalEngine>()
         fun current():UiTraversalEngine?=local.get()
+        private fun readLabels(v:View)=NodeLabels(
+            (v as? android.widget.TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty(),
+            v.contentDescription?.toString()?.trim().orEmpty())
+        fun nodeLabels(v:View)=current()?.labels(v) ?: readLabels(v)
         fun <T> scoped(block:(UiTraversalEngine)->T):T {
             val prior=local.get()
             if(prior!=null)return block(prior)

@@ -310,7 +310,7 @@ internal object OfficialPlaybackProbe {
                               label: String): Int {
         val cls = try { Class.forName(className, false, loader) } catch (_: Throwable) { return 0 }
         var count = 0
-        for ((index, method) in cls.declaredMethods.filter { it.name == methodName }.withIndex()) {
+        for ((index, method) in ClassMemberIndex.declaredMethods(cls).filter { it.name==methodName }.withIndex()) {
             val signature = className + "#" + methodName + ":" + index
             if (!installed.add(signature)) continue
             try {
@@ -347,7 +347,7 @@ internal object OfficialPlaybackProbe {
                 val cls = Class.forName(name, false, loader)
                 // Names and primitive types only; never inspect model values.
                 name.substringAfterLast('.') + "{" +
-                    cls.declaredFields.asSequence()
+                    ClassMemberIndex.fields(cls).asSequence()
                         .filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
                         .map { it.name.take(48) }
                         .take(16).joinToString(",") + "}"

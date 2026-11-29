@@ -29,8 +29,8 @@ internal object AuthorControlGroup {
     private val signatures=WeakHashMap<View,String>()
     fun clear() { retained.clear();signatures.clear() }
     private fun type(v:View,name:String)=NativeMetadataAccess.extendsType(v.javaClass,name)
-    private fun text(v:View)=(v as? TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty()
-    private fun desc(v:View)=v.contentDescription?.toString()?.trim().orEmpty()
+    private fun text(v:View)=UiTraversalEngine.nodeLabels(v).text
+    private fun desc(v:View)=UiTraversalEngine.nodeLabels(v).description
     private fun matches(v:View,labels:Set<String>)=text(v) in labels || desc(v) in labels
     private fun inside(v:View,root:View):Boolean {
         var p:View?=v

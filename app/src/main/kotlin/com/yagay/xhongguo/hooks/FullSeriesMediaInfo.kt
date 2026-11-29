@@ -90,16 +90,25 @@ internal object FullSeriesMediaInfo {
     private fun modelTotal(model:Any?,detail:Any?)=
         number(field(detail,"episodeTotalCnt"))?.takeIf { it in 1L..5000L }
             ?: number(field(model,"episodesCount"))?.takeIf { it in 1L..5000L }
-    fun observeVideoData(model: Any?) = observeVideoData(model, true)
-
-    private fun observeVideoData(model: Any?, notify: Boolean) {
-        if (!NativeMetadataAccess.extendsType(model?.javaClass,DATA)) return
-        val videoId = seriesId(field(model, "vid")) ?: return
+    private data class ModelFacts(val videoId:String,val seriesId:String?,val directTitle:String?,
+        val title:String?,val poster:String?,val total:Long?)
+    private fun modelFacts(model:Any?):ModelFacts? {
+        if(!NativeMetadataAccess.extendsType(model?.javaClass,DATA))return null
+        val videoId=seriesId(field(model,"vid")) ?: return null
         val nested=sdkDetail(model)
-        val id=modelSeries(model,nested)
-        val title=modelTitle(model,nested)
-        val poster=modelPoster(model,nested)
-        if (title == null && poster == null && id == null) return
+        val direct=str(field(nested,"seriesTitle")) ?: str(field(model,"seriesName"))
+        return ModelFacts(videoId,modelSeries(model,nested),direct,direct ?: str(field(model,"title")),
+            modelPoster(model,nested),modelTotal(model,nested))
+    }
+    fun observeVideoData(model:Any?) {
+        modelFacts(model)?.let { recordVideoFacts(it,true) }
+    }
+    private fun recordVideoFacts(facts:ModelFacts,notify:Boolean) {
+        val videoId=facts.videoId
+        val id=facts.seriesId
+        val title=facts.title
+        val poster=facts.poster
+        if(title==null && poster==null && id==null)return
         val now = SystemClock.uptimeMillis()
         var newMetadata = false
         synchronized(detailLock) {
@@ -142,23 +151,20 @@ internal object FullSeriesMediaInfo {
      * but ONLY if its real series ID matches this current model.
      */
     fun infoForVideoData(model: Any?): Info {
-        if (!NativeMetadataAccess.extendsType(model?.javaClass,DATA)) return Info()
-        val videoId = seriesId(field(model, "vid")) ?: return Info()
-        observeVideoData(model, false)
-        val cached = synchronized(detailLock) {
-            observedVideos[videoId]?.takeIf {
+        val facts=modelFacts(model) ?: return Info()
+        recordVideoFacts(facts,false)
+        val cached=synchronized(detailLock) {
+            observedVideos[facts.videoId]?.takeIf {
                 SystemClock.uptimeMillis() - it.observedAt in 0L..VIDEO_TTL_MS
             }
         }
-        val nested=sdkDetail(model)
-        val modelSeriesId=modelSeries(model,nested) ?: cached?.seriesId
+        val modelSeriesId=facts.seriesId ?: cached?.seriesId
         val detail=detailForSeries(modelSeriesId)
-        val modelCover=modelPoster(model,nested)
         return Info(
-            title=detail?.title ?: str(field(nested,"seriesTitle")) ?: str(field(model,"seriesName")) ?: cached?.title ?: modelTitle(model,nested),
-            episode=episodeFromIndex(model,detail?.total ?: modelTotal(model,nested)),
+            title=detail?.title ?: facts.directTitle ?: cached?.title ?: facts.title,
+            episode=episodeFromIndex(model,detail?.total ?: facts.total),
             source="home-native-current-item",
-            artworkUrl=detail?.artworkUrl ?: modelCover ?: cached?.poster
+            artworkUrl=detail?.artworkUrl ?: facts.poster ?: cached?.poster
                 ?: MediaArtworkLoader.normalize(field(model,"episodeCover") as? String),
             seriesId=modelSeriesId
         )
