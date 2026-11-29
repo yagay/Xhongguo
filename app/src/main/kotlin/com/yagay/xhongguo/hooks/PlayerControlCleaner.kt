@@ -202,10 +202,7 @@ internal object PlayerControlCleaner {
             val targets=linkedMapOf<View,Item>()
             fun add(v:View?,item:Item) { if(v!=null && item in chosen && v.isAttachedToWindow)targets.putIfAbsent(v,item) }
             for(right in rights)collectRight(right,chosen,index,::add)
-            targets.keys.filter { legacyOwns(it) && !ViewMutationRegistry.owns(it) }.toList().forEach { targets.remove(it) }
-            fun affected(v:View)=rights.any { inside(v,it) }
-            reconcileVisibility(scope,targets,::affected)
-            RightControlPacking.update(rights.toList(),targets.filterValues { it in packedItems }.keys,scoped=true)
+            reconcileControls(scope,targets,rights.toList(),legacyOwns,scoped=true)
             true
         }
     }
@@ -483,7 +480,7 @@ internal object PlayerControlCleaner {
         // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
         // Visibility claims coexist; a legacy-owned hidden View can also have
         // an independent rule. Special non-registry native owners stay excluded.
-        targets.keys.filter { legacyOwns(it) && !ViewMutationRegistry.owns(it) }.toList().forEach { targets.remove(it) }
+        excludeSpecialOwners(targets,legacyOwns)
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
         PlaybackTextCleanup.retain(textTargets.keys)
         for((view,ranges) in textTargets) {
@@ -496,9 +493,16 @@ internal object PlayerControlCleaner {
         }
         for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
-        reconcileVisibility(scope,targets)
-        val hiddenButtons=targets.filterValues { it in packedItems }.keys
-        RightControlPacking.update(rights,hiddenButtons)
+        reconcileControls(scope,targets,rights,legacyOwns,scoped=false)
+    }
+    private fun excludeSpecialOwners(targets:MutableMap<View,Item>,legacyOwns:(View)->Boolean) {
+        targets.keys.removeAll { legacyOwns(it) && !ViewMutationRegistry.owns(it) }
+    }
+    private fun reconcileControls(scope:Scope,targets:MutableMap<View,Item>,rights:List<View>,
+                                  legacyOwns:(View)->Boolean,scoped:Boolean) {
+        if(scoped)excludeSpecialOwners(targets,legacyOwns)
+        reconcileVisibility(scope,targets) { v->!scoped || rights.any { inside(v,it) } }
+        RightControlPacking.update(rights,targets.filterValues { it in packedItems }.keys,scoped=scoped)
     }
     private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,affected:(View)->Boolean={true}) {
         val stale = saved.keys.filter { affected(it) && it !in targets }

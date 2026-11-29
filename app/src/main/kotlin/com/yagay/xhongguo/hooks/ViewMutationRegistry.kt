@@ -29,7 +29,8 @@ internal object ViewMutationRegistry {
     }
     fun hide(v:View,owner:String,apply:(Int)->Unit)=hide(v,owner,View.GONE,v.visibility,apply)
     fun hide(v:View,owner:String,visibility:Int,desired:Int,apply:(Int)->Unit) {
-        if(!main()) { apply(visibility);return }
+        // Never mutate an Android View outside its owning main thread.
+        if(!main())return
         claim(v,owner,visibility,desired)
         entries[v]?.let { write(v,effective(it),apply) }
     }

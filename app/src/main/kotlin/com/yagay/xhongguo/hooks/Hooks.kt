@@ -2319,7 +2319,7 @@ object Hooks {
             if(!scanLegacyRules(view,mask,128))fallback=true
             PlayerTimelineOverlay.onViewAdded(view)
         }
-        if(!fallback && mask==0 && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
+        if(!fallback && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
             PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
             val scoped=runCatching {
                 PlayerControlCleaner.scanRight(gCurrentActivity,roots) { v->
@@ -2332,7 +2332,8 @@ object Hooks {
             }
         }
         UiWorkBudget.record("dirty-subtrees",started)
-        return fallback || PlayerControlCleaner.active() || MineUiCleaner.active() ||
+        return fallback || PlayerControlCleaner.active() ||
+            (MineUiCleaner.active() && MineUiCleaner.isMain(gCurrentActivity)) ||
             SeriesEpisodeLabel.active() || isShoppingMallDisabled()
     }
     private fun requestFullScan()=cleanupCoordinator.requestFull()

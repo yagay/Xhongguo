@@ -29,7 +29,6 @@ internal object PlaybackEventHub {
     fun publish(engine:Any,action:String,activity:Activity?) {
         val generation=NativePlaybackSession.generation()
         val kind=PlaybackEventKind.from(action)
-        PlaybackTimelineProvider.invalidate()
         PlaybackDisplaySnapshot.invalidate()
         if(kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
         if(kind==PlaybackEventKind.RELEASE) {

@@ -80,12 +80,20 @@ internal object NativePlaybackSession {
     }
     /** Immutable identity read for display data. Still validate live SDK
      * state/VID before accepting a timeline sample. */
-    data class Identity(val engine:Any,val generation:Long,val videoId:String?,val ownership:Ownership)
+    data class Identity(val engine:Any,val generation:Long,val videoId:String?,val ownership:Ownership,
+                        val owner:Activity?=null)
     fun identity(candidate:Any):Identity? {
         val s=current ?: return null
         if(s.engine.get()!==candidate || NativeMetadataAccess.call(candidate,"isReleased")==true)return null
         val vid=videoId(candidate)
-        return if(current===s)Identity(candidate,s.generation,vid,s.ownership) else null
+        return if(current===s)Identity(candidate,s.generation,vid,s.ownership,s.owner.get()) else null
+    }
+    /** Exact confirmed decoder/VID/generation match; no fallback engine
+     * may authorize a deferred presentation or automatic transport. */
+    fun matches(candidate:Any?,expected:Any?,vid:String?,generation:Long):Boolean {
+        if(candidate==null || candidate!==expected || generation<0)return false
+        val current=identity(candidate) ?: return false
+        return current.generation==generation && current.videoId==vid
     }
     fun generation(): Long = current?.generation ?: -1L
     fun videoId(engine: Any?): String? = PlaybackSdkContract.videoId(engine)

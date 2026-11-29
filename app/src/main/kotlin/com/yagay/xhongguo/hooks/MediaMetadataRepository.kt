@@ -228,7 +228,6 @@ internal object MediaMetadataRepository {
                 read(NativePlaybackSession.owner() ?: pendingCaptureOwner.get(),engine,false,null,null,null)
             }
         } finally {
-            UiWorkBudget.finishOptional()
             UiWorkBudget.record("metadata-capture-settled",started)
         }
     }

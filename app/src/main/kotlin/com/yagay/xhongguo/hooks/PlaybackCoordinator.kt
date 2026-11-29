@@ -179,8 +179,5 @@ internal object PlaybackCoordinator {
     }
     fun permitsAutomaticPlayback(): Boolean = !gate.blocked()
     fun sameSession(engine: Any?, expected: Any?, video: String?, epoch: Long): Boolean =
-        engine != null && engine === expected && epoch >= 0 &&
-            NativePlaybackSession.generation() == epoch &&
-            NativePlaybackSession.videoId(engine) == video &&
-            NativeMetadataAccess.call(engine, "isReleased") != true
+        NativePlaybackSession.matches(engine,expected,video,epoch)
 }

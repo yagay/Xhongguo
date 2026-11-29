@@ -7,27 +7,13 @@ import android.app.Activity
 internal object PlaybackDisplaySnapshot {
     data class Snapshot(val metadata:MediaMetadataRepository.Snapshot,
         val timeline:PlaybackTimelineProvider.Sample?,val controls:EpisodeNavigator.Controls)
-    private data class Cached(val engine:java.lang.ref.WeakReference<Any>,val owner:java.lang.ref.WeakReference<Activity>,
-        val generation:Long,val revision:Long,val at:Long,val snapshot:Snapshot)
-    private var cached:Cached?=null
-    fun invalidate() { cached=null }
+    // Each source owns its validated cache. An aggregate cache after all
+    // three reads only duplicates identity state and cannot save reflection.
+    fun invalidate() { PlaybackTimelineProvider.invalidate() }
     fun read(owner:Activity?,engine:Any):Snapshot {
-        val now=android.os.SystemClock.uptimeMillis()
-        val main=android.os.Looper.myLooper()==android.os.Looper.getMainLooper()
-        // Controls retain independent interruption checks, timeline retains
-        // its identity check. Never use cached transport authorization.
-        val metadata=MediaMetadataRepository.read(owner,engine,false,null,null,null)
-        val timeline=PlaybackTimelineProvider.readForDisplay(engine)
-        val controls=EpisodeNavigator.controls(owner,engine)
-        if(main && metadata.source=="native-render-bound-model" && owner!=null && timeline!=null) {
-            val generation=NativePlaybackSession.generation();val revision=MediaMetadataRepository.revision()
-            cached?.takeIf { it.engine.get()===engine && it.owner.get()===owner && it.generation==generation &&
-                it.revision==revision && now-it.at in 0L..125L && it.snapshot.metadata===metadata &&
-                it.snapshot.timeline===timeline && it.snapshot.controls==controls }?.let { return it.snapshot }
-            return Snapshot(metadata,timeline,controls).also {
-                cached=Cached(java.lang.ref.WeakReference(engine),java.lang.ref.WeakReference(owner),generation,revision,now,it)
-            }
-        }
+        val metadata=metadata(owner,engine)
+        val timeline=timeline(engine)
+        val controls=controls(owner,engine)
         return Snapshot(metadata,timeline,controls)
     }
     fun timeline(engine:Any)=PlaybackTimelineProvider.readForDisplay(engine)

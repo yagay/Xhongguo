@@ -34,16 +34,21 @@ internal class UiCleanupCoordinator(
     }
     /** Ordinary layout feedback is not an explicit structural invalidation. */
     fun requestLayoutHint() {
-        if(fullRunning)return
-        requestFull()
+        if(fullRunning || fullAt!=null)return
+        val now=SystemClock.uptimeMillis()
+        // A layout callback is not an explicit structural invalidation.
+        // Give bounded dirty roots the first chance, but retain a full
+        // reconciliation deadline so unrelated changes cannot starve.
+        fullAt=UiCleanupTiming.layoutDeadline(now,lastFullEnd)
+        arm()
     }
     private val task=Runnable { drain() }
     fun requestFull() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestFull() };return }
         if(fullRunning) { fullAgain=true;return }
-        if(fullAt!=null)return
         val now=SystemClock.uptimeMillis()
-        fullAt=maxOf(now+100L,lastFullEnd+1000L)
+        val requested=maxOf(now+100L,lastFullEnd+1000L)
+        fullAt=minOf(fullAt ?: requested,requested)
         arm()
     }
     fun requestDirty(root:View) {
@@ -116,6 +121,7 @@ internal class UiCleanupCoordinator(
     }
 }
 internal object UiCleanupTiming {
+    fun layoutDeadline(now:Long,lastFullEnd:Long)=maxOf(now+100L,lastFullEnd+1600L)
     fun nextAt(full:Long?,dirty:Long?):Long?=when {
         full==null->dirty
         dirty==null->full
