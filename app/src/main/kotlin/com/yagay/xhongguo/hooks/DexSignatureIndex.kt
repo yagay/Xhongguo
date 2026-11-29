@@ -629,11 +629,14 @@ internal object DexSignatureIndex {
     data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
         val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
         val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList())
-    fun inventory(bytes:ByteArray,menuOwner:String?=null):Inventory {
+    fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles):Inventory {
         val reader=Reader(bytes)
         val failed=linkedSetOf<String>()
-        fun <T> query(id:String,block:()->List<T>):List<T> = try { block() } catch(e:Exception) {
-            failed.add(id);emptyList()
+        fun <T> query(id:String,block:()->List<T>):List<T> {
+            if(id !in requested)return emptyList()
+            return try { block() } catch(e:Exception) {
+                failed.add(id);emptyList()
+            }
         }
         return Inventory(query("gesture") { reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512) },
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },

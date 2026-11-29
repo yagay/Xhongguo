@@ -253,7 +253,7 @@ object Hooks {
     @Volatile private var appliedSettings:AppliedSettings?=null
     @Volatile private var reconciledSettings:Map<String,*>?=null
     private fun initPrefs(ctx: Context,mirror:Boolean=true) {
-        DexGestureDiscovery.attach(ctx)
+        DexContractDiscovery.attach(ctx)
         reportHookStatus(ctx)
         if (gPrefs == null) {
             gPrefs = ctx.getSharedPreferences("lspilot_kejiyu", Context.MODE_PRIVATE)
@@ -4040,7 +4040,7 @@ object Hooks {
         // Always discover unknown gesture/popup owners from the actual APK;
         // known class names are a fast path, not an exhaustive version map.
         if(pkg==TargetNames.CN_PACKAGE) {
-            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,live,evidence->
+            DexContractDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,live,evidence->
                 LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
                 if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {
                     NativePlaybackQuality.installPrepared(module,classLoader,bindingAudit,prepared)

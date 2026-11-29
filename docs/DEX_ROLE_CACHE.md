@@ -1,0 +1,3 @@
+# Per-role DEX discovery
+
+Rename the shared worker to DexContractDiscovery. Fingerprint stable split/DEX inventory; cache completed roles independently, validate positive entries against the live ClassLoader, invalidate the controller when its selector is invalid, and rescan only incomplete roles. A missing menu owner does not persist a negative result. One ZIP handle per APK and one decompressed DEX at a time; bounded retries on later attachment, with a 15s cooldown and at most three attempts per process. Do not turn an incomplete scan into a verified negative result. No new native dependency. Runtime mutation remains protected by each feature's verified contract.
