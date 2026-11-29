@@ -5931,8 +5931,8 @@ object Hooks {
                     try { observeNativeTabTouch(ev, activity) } catch (e: Throwable) {
                         LogUtil.warn("应用内小窗触摸导航检测失败: " + e.message)
                     }
-                    try { observeVideoLongPress(ev, activity) } catch (_: Throwable) {}
-                    FeatureFaultGuard.run("timeline-touch") { PlayerTimelineOverlay.touch(activity, ev) }
+                    if (!PlayerTimelineOverlay.ownsTouch(activity, ev))
+                        try { observeVideoLongPress(ev, activity) } catch (_: Throwable) {}
                     if (gMasterOn && gTopZoneOn && handleTopZoneEvent(ev)) true
                     else chain.proceed()
                 })
@@ -5965,10 +5965,10 @@ object Hooks {
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(Hooker { chain ->
                             val activity = chain.thisObject as? Activity
-                            FeatureFaultGuard.run("timeline-touch") { PlayerTimelineOverlay.touch(activity, chain.getArg(0) as? android.view.MotionEvent) }
                             try {
-                                observeVideoLongPress(chain.getArg(0) as? android.view.MotionEvent,
-                                    activity)
+                                val event = chain.getArg(0) as? android.view.MotionEvent
+                                if (!PlayerTimelineOverlay.ownsTouch(activity,event))
+                                    observeVideoLongPress(event, activity)
                             } catch (e: Throwable) {
                                 LogUtil.warn("全集长按触摸观察异常: " + e.message)
                             }

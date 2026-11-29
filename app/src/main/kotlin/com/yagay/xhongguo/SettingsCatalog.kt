@@ -35,7 +35,7 @@ internal object SettingsCatalog {
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
         "max_quality", "default_speed", "default_speed_value", "double_tap_comment",
         "pull_refresh", "top_zone", "timeline_enabled", "timeline_home", "timeline_series",
-        "timeline_preview", "timeline_style", "timeline_visibility", "timeline_font" -> Page.PLAYER
+        "timeline_font", "timeline_thickness" -> Page.PLAYER
         "status_bar", "nav_bar_off" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block",
         "vip_unlock", "vip_icon" -> Page.CONTENT
@@ -47,7 +47,7 @@ internal object SettingsCatalog {
 
     private val defaultOn = setOf("video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
-        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "timeline_preview")
+        "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series")
     fun definition(key: String): Definition {
         val parents = when (key) {
             in PlayerControlPolicy.keys -> listOf(PlayerControlPolicy.MASTER)
@@ -60,7 +60,7 @@ internal object SettingsCatalog {
             "audio_focus_auto_resume", "audio_focus_pause_duck" -> listOf("audio_focus_pause")
             "audio_call_auto_resume" -> listOf("audio_call_pause")
             "mini_window_ratio" -> listOf("in_app_mini_player")
-            "timeline_home", "timeline_series", "timeline_preview", "timeline_style", "timeline_visibility", "timeline_font" -> listOf("timeline_enabled")
+            "timeline_home", "timeline_series", "timeline_font", "timeline_thickness" -> listOf("timeline_enabled")
             "default_speed_value" -> listOf("default_speed")
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
