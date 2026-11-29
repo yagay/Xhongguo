@@ -409,7 +409,8 @@ internal object NativeVideoHostBridge {
                 // Its holder argument is NOT a reusable original Surface.
                 if(current!==target) c.bind.invoke(w,target,null,first,second,delayed,mode)
                 if(c.host.invoke(w)!==target) return@runCatching false
-                if(mode!=null) c.holder.get(w)?.let { c.setMode?.invoke(it,mode) }
+                // Modern e() already applies the mode to the new holder.
+                if(mode!=null && !c.modern)c.holder.get(w)?.let { c.setMode?.invoke(it,mode) }
                 log("原生宿主切换 engine="+System.identityHashCode(engine)+" target="+
                     System.identityHashCode(target)+" mode=$mode")
                 true
@@ -431,13 +432,19 @@ internal object NativeVideoHostBridge {
     }
     fun mount(w:Any,engine:Any,from:FrameLayout?,target:FrameLayout,
               fixedOriginal:Snapshot?=null):Boolean {
-        if(bound(w,engine,target)) return true
         val backend=contract ?: return false
+        if(bound(w,engine,target)) {
+            val view=renderer(backend,w) ?: return false
+            return if(backend.modern) (view is TextureView)==(fixedOriginal!=null) else true
+        }
         if(backend.modern) {
             val args=observed[w]?.takeIf { modernEngine[w]?.get()===engine }
                 ?: modernAttach[w]?.takeIf { it.engine.get()===engine }?.let { Args(it.host,false,false,false,it.mode) }
                 ?: return false
             if(!transfer(w,engine,from,target,args.first,args.second,false,args.mode))return false
+            // A native holder factory can choose a different renderer on
+            // transfer. Never let an unplanned TextureView shrink to mini size.
+            if(fixedOriginal==null && renderer(backend,w) is TextureView)return false
             if(fixedOriginal!=null) {
                 val view=renderer(backend,w) ?: return false
                 if(view !is TextureView || !within(view,target))return false
@@ -518,7 +525,8 @@ internal object NativeVideoHostBridge {
                     val expectedW=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.width ?: 0
                     val expectedH=baseline?.takeIf { geometryCompatible(it,host,view,engine) }?.height ?: 0
                     val fixed=expectedFixed ?: fixedOriginal?.let { fixedSize(it) }
-                    val normalCoverage=original==null || baseline==null || baseline.width<=0 || baseline.height<=0 ||
+                    val normalCoverage=original==null || baseline==null || baseline.videoId!=NativePlaybackSession.videoId(engine) ||
+                        baseline.width<=0 || baseline.height<=0 ||
                         VideoRenderPolicy.coverage(view.width,view.height,host.width,host.height,
                             baseline.width,baseline.height,baseline.hostWidth,baseline.hostHeight)
                     val stableSize=fixed==null || (view is TextureView &&

@@ -610,7 +610,16 @@ internal object NativeSeriesMiniBridge {
                     if(a.audioOnly)InAppAudioBar.fallback(null,actual,"manager-no-stable-size")
                     return@guarded
                 }
-                val mounted = InAppMiniPlayer.mountTransferred(activity,actual,fixedSize=plan.fixedSize) { host ->
+                val mounted = InAppMiniPlayer.mountTransferred(activity,actual,fixedSize=plan.fixedSize,
+                    rollback={ host ->
+                        if(!NativeVideoHostBridge.bound(a.wrapper,actual,host))true
+                        else runCatching {
+                            a.visibleHost=host
+                            c.withoutSurface.invoke(a.wrapper,true)
+                            c.audioMode.invoke(a.wrapper,true)
+                            VideoRenderController.restore(a.wrapper,actual,host,snapshot)
+                        }.getOrDefault(false)
+                    }) { host ->
                     runCatching {
                         // Same official changePlayerHost signature as ph(), but attach to
                         // an Activity-owned visible host. Native code manages Surface lifetime.
@@ -624,7 +633,8 @@ internal object NativeSeriesMiniBridge {
                         true
                     }.onFailure {
                         LogUtil.error("剧集小窗原生宿主绑定失败",it)
-                        hideDisplay("host-bind-exception")
+                        // The shared display transaction rolls back before
+                        // detaching its candidate host.
                     }.getOrDefault(false)
                 }
                 if (!mounted) {

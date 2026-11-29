@@ -118,6 +118,7 @@ internal object InAppMiniPlayer {
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
     fun mountTransferred(activity: Activity, engine: Any, actions: DisplayActions? = null,
                          fixedSize:FixedHostGeometry.Size?=null,
+                         rollback:((FrameLayout)->Boolean)?=null,
                          bind: (FrameLayout) -> Boolean): Boolean {
         if (!displayEnabled || !onMain() || !isAlive(activity)) return false
         val old = session
@@ -139,14 +140,27 @@ internal object InAppMiniPlayer {
         }
         val next = Session(activity, source, overlay, engine,fixedSize,
             display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false, actions = actions)
+        fun rollbackCandidate():Boolean {
+            val restored=runCatching { rollback?.invoke(source) ?: true }.getOrDefault(false)
+            if(restored) (overlay.parent as? ViewGroup)?.removeView(overlay)
+            else {
+                // A partially bound decoder must not lose its Surface before
+                // the owning adapter can restore the original native host.
+                session=next
+                if(old!=null)(old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
+                overlay.bringToFront()
+                root.post { if(session===next)layout(next) }
+                LogUtil.warn("小窗回滚未确认，保留候选宿主直至原生恢复")
+            }
+            return false
+        }
         return try {
             overlay.addView(viewport ?: source, FrameLayout.LayoutParams(-1,-1))
             addControls(next)
             root.addView(overlay, FrameLayout.LayoutParams(dp(activity,124f),dp(activity,220f),
                 Gravity.BOTTOM or Gravity.RIGHT))
             if (!bind(source)) {
-                root.removeView(overlay)
-                false
+                rollbackCandidate()
             } else {
                 session = next
                 if (old != null) (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
@@ -158,9 +172,8 @@ internal object InAppMiniPlayer {
                 true
             }
         } catch (e: Throwable) {
-            (overlay.parent as? ViewGroup)?.removeView(overlay)
             LogUtil.error("剧集小窗挂载失败", e)
-            false
+            rollbackCandidate()
         }
     }
     fun describeTransferred(engine: Any, reason: String) {

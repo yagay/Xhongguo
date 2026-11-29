@@ -192,7 +192,8 @@ internal object PageMiniPresentation {
         if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target)) return
         try {
             val old = lease
-            if (old != null && (old.engine !== engine || old.wrapper !== wrapper || old.owner !== owner)) {
+            if (old != null && (old.engine !== engine || old.wrapper !== wrapper || old.owner !== owner ||
+                old.generation!=gen)) {
                 hide("new-page-session")
                 if (lease != null) return
             }
@@ -227,7 +228,14 @@ internal object PageMiniPresentation {
                     hide("user-close") },
                 { dismissedOwner=java.lang.ref.WeakReference(owner);cycle.dismiss()
                     if(hide("user-close"))InAppAudioBar.fallback(owner,engine,reason,force=true) })
-            val ok = InAppMiniPlayer.mountTransferred(target,engine,actions,fixedSize=fixed) { host ->
+            val ok = InAppMiniPlayer.mountTransferred(target,engine,actions,fixedSize=fixed,
+                rollback={ host ->
+                    if(!NativeVideoHostBridge.bound(wrapper,engine,host))true
+                    else {
+                        active.mini=host;active.display=target
+                        VideoRenderController.restore(wrapper,engine,host,active.snapshot)
+                    }
+                }) { host ->
                 val previous = active.mini ?: active.original
                 val ok=VideoRenderController.mount(wrapper,engine,previous,host,active.snapshot,plan)
                 if (ok || NativeVideoHostBridge.bound(wrapper,engine,host)) {
@@ -329,7 +337,8 @@ internal object PageMiniPresentation {
     }
     fun onEngine(engine: Any,action: String,owner: Activity?) {
         val l = lease ?: return
-        if (action == "play" && (l.engine !== engine || owner != null && owner !== l.owner))
+        if (action == "play" && (l.engine !== engine || owner != null && owner !== l.owner ||
+                NativePlaybackSession.generation()!=l.generation))
             hide("session-replaced")
         else if (l.engine === engine && (action == "stop" || action.startsWith("release")))
             hide("native-$action")
