@@ -16,14 +16,14 @@ import java.util.zip.ZipFile
  * and re-validate every cached candidate against the loaded class loader.
  * No native dependency and no global gesture hook. */
 internal object DexGestureDiscovery {
-    private const val CACHE_SCHEMA="native-contract-inventory-v8"
+    private const val CACHE_SCHEMA="native-contract-inventory-v9"
     private const val MAX_TOTAL=384L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
-    private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,String)->Unit)
-    private data class Result(val methods:List<Method>,val popup:DexSignatureIndex.Popup?,val quality:DexSignatureIndex.QualitySelector?,val controller:DexSignatureIndex.QualityController?,val prepared:List<String>,val evidence:String)
+    private data class Job(val pkg:String,val loader:ClassLoader,val complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,List<LiveFeedRoutes.Match>,String)->Unit)
+    private data class Result(val methods:List<Method>,val popup:DexSignatureIndex.Popup?,val quality:DexSignatureIndex.QualitySelector?,val controller:DexSignatureIndex.QualityController?,val prepared:List<String>,val live:List<LiveFeedRoutes.Match>,val evidence:String)
     private var job:Job?=null
     private var started=false
-    @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,String)->Unit) {
+    @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,List<LiveFeedRoutes.Match>,String)->Unit) {
         if(job==null)job=Job(pkg,loader,complete)
     }
     fun attach(context:Context) {
@@ -40,11 +40,12 @@ internal object DexGestureDiscovery {
             val quality=result.getOrNull()?.quality
             val controller=result.getOrNull()?.controller
             val prepared=result.getOrNull()?.prepared.orEmpty()
+            val live=result.getOrNull()?.live.orEmpty()
             val evidence=result.getOrNull()?.evidence ?: "DEX discovery failed: "+result.exceptionOrNull()?.javaClass?.simpleName
             FeatureTrace.route("video-double-tap",if(methods.isEmpty())Stage.MISSING else Stage.MATCHED,"candidates="+methods.size)
             FeatureTrace.route("danmaku-click-menu",if(popup==null)Stage.MISSING else Stage.MATCHED,popup?.encode().orEmpty())
             LogUtil.info("通用视频手势: "+evidence+" candidates="+methods.map { it.declaringClass.name })
-            Handler(Looper.getMainLooper()).post { selected.complete(app,methods,popup,quality,controller,prepared,evidence) }
+            Handler(Looper.getMainLooper()).post { selected.complete(app,methods,popup,quality,controller,prepared,live,evidence) }
         },"xh-dex-gesture").apply { isDaemon=true;start() }
     }
     private fun resolve(ctx:Context,loader:ClassLoader):Result {
@@ -84,10 +85,14 @@ internal object DexGestureDiscovery {
             val stored=prefs.getStringSet("quality_prepared",emptySet()).orEmpty()
             val prepared=stored.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
             val menu=prefs.getString("menu_fields",null)?.split("|")
-            val menuValid=menuOwner==null || (menu!=null && MoreMenuContract.acceptOrder(loader,menu))
+            val menuValid=menuOwner==null || (menu!=null && MoreMenuContract.acceptOrder(loader,menu)) ||
+                prefs.getBoolean("menu-layout-no-match",false)
+            val storedLive=prefs.getStringSet("live_routes",emptySet()).orEmpty()
+            val live=storedLive.mapNotNull(LiveFeedRoutes.Match::decode).filter { LiveFeedCleaner.resolve(loader,it)!=null }
+            val liveValid=live.size==storedLive.size && LiveFeedRoutes.unique(live).size==live.size
             if(verified.size==cached.size && (encoded==null || popup!=null) && (q==null || quality!=null) &&
-                (c==null || controller!=null) && prepared.size==stored.size && menuValid)
-                return Result(verified,popup,quality,controller,prepared,"DEX inventory cache hit; reflection revalidated")
+                (c==null || controller!=null) && prepared.size==stored.size && menuValid && liveValid)
+                return Result(verified,popup,quality,controller,prepared,live,"DEX inventory cache hit; reflection revalidated")
         }
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
         val owners=linkedSetOf<String>()
@@ -97,6 +102,7 @@ internal object DexGestureDiscovery {
         val preparedOwners=linkedSetOf<String>()
         val failed=linkedSetOf<String>()
         val menuLayouts=linkedSetOf<List<String>>()
+        val liveRoutes=linkedSetOf<LiveFeedRoutes.Match>()
         for((path,name,size) in entries)ZipFile(File(path)).use { zip->
             val entry=zip.getEntry(name) ?: error("DEX changed")
             require(entry.size==size)
@@ -107,11 +113,13 @@ internal object DexGestureDiscovery {
                 require(stream.read()==-1);bytes
             }
             val inventory=runCatching { DexSignatureIndex.inventory(data,menuOwner) }.getOrElse {
-                failed.addAll(listOf("gesture","popup","selector","controller","prepared","menu-layout"))
+                failed.addAll(listOf("gesture","popup","selector","controller","prepared","menu-layout","live-feed"))
                 return@use
             }
             failed.addAll(inventory.failed)
             if(inventory.menuFields.isNotEmpty())menuLayouts.add(inventory.menuFields)
+            liveRoutes.addAll(inventory.liveRoutes)
+            if(liveRoutes.size>24) { failed.add("live-feed");liveRoutes.clear() }
             for(shape in inventory.gestures)if(NativeDoubleTapContract.matchesShape(shape,base))owners.add(shape.name)
             popups.addAll(inventory.popups)
             qualities.addAll(inventory.selectors)
@@ -129,11 +137,15 @@ internal object DexGestureDiscovery {
         val controller=controllers.singleOrNull()?.takeIf { "controller" !in failed && quality!=null && NativePlaybackQuality.validateController(loader,it,quality) }
         val prepared=if("prepared" in failed)emptyList() else preparedOwners.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
         val menu=menuLayouts.singleOrNull()?.takeIf { "menu-layout" !in failed && MoreMenuContract.acceptOrder(loader,it) }
+        val live=if("live-feed" in failed)emptyList() else LiveFeedRoutes.unique(liveRoutes)
+            .filter { LiveFeedCleaner.resolve(loader,it)!=null }
         if(menuOwner!=null)FeatureTrace.route("video-menu-cleaner",if(menu!=null)Stage.MATCHED else Stage.MISSING,"constructor field order DEX")
         if(failed.isNotEmpty())LogUtil.warn("原生合同部分发现失败: "+failed.joinToString())
         // Never persist an incomplete inventory as a successful negative result.
-        if(failed.isEmpty())prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).putString("quality",quality?.encode()).putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet()).putString("menu_fields",menu?.joinToString("|")).apply()
+        if(failed.isEmpty())prefs.edit().putString("fingerprint",id).putStringSet("owners",verified.map { it.declaringClass.name }.toSet()).putString("popup",popup?.encode()).putString("quality",quality?.encode()).putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet()).putString("menu_fields",menu?.joinToString("|"))
+            .putBoolean("menu-layout-no-match",menuOwner!=null && menuLayouts.isEmpty())
+            .putStringSet("live_routes",live.map { it.encode() }.toSet()).apply()
         LogUtil.info("画质控制器 DEX candidates="+controllers.size+" verified="+(controller!=null))
-        return Result(verified,popup,quality,controller,prepared,"DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size+" popup="+(popup!=null))
+        return Result(verified,popup,quality,controller,prepared,live,"DEX structural discovery; fingerprint="+id.take(12)+" inspected="+entries.size+" popup="+(popup!=null))
     }
 }

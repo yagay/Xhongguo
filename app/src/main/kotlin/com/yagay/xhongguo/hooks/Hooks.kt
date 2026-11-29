@@ -4040,7 +4040,8 @@ object Hooks {
         // Always discover unknown gesture/popup owners from the actual APK;
         // known class names are a fast path, not an exhaustive version map.
         if(pkg==TargetNames.CN_PACKAGE) {
-            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,evidence->
+            DexGestureDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,live,evidence->
+                LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
                 if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {
                     NativePlaybackQuality.installPrepared(module,classLoader,bindingAudit,prepared)
                     NativePlaybackQuality.installController(module,classLoader,bindingAudit,controller,quality)

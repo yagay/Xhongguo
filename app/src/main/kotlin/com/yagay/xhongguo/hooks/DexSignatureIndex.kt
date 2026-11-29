@@ -513,6 +513,26 @@ internal object DexSignatureIndex {
         /** Constructor argument order comes from direct iput-object writes,
          * not reflection field order. Reject branches, aliases and overwritten
          * input registers instead of guessing a layout. */
+        fun liveFeedRoutes():List<LiveFeedRoutes.Match> {
+            val owner=findType("L"+LiveFeedRoutes.OWNER.replace('.','/')+";") ?: return emptyList()
+            val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
+            val data=u32(off+24);if(data==0)return emptyList()
+            val result=ArrayList<LiveFeedRoutes.Match>()
+            for(role in LiveFeedRoutes.roles) {
+                val marker=findString(role.marker) ?: continue
+                for(d in classMembers(data).declarations) {
+                    if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)continue
+                    val c=call(d.index)
+                    if(c.result!="V" || c.args!=role.descriptors)continue
+                    val evidence=controllerCode(d.code,-1,-1,setOf(marker)) ?: continue
+                    if(marker in evidence.logs && evidence.calls.any {
+                            it.owner=="Lcom/dragon/read/base/util/LogHelper;" } &&
+                        evidence.calls.any { it.owner=="Lcom/dragon/read/component/shortvideo/impl/feedtab/FeedTabDataStrategyAgency;" })
+                        result.add(LiveFeedRoutes.Match(role.id,c.name))
+                }
+            }
+            return result
+        }
         fun menuConstructorFields(ownerName:String):List<String> {
             val owner=findType("L"+ownerName.replace('.','/')+";") ?: return emptyList()
             val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
@@ -608,7 +628,7 @@ internal object DexSignatureIndex {
     }
     data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
         val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
-        val menuFields:List<String> = emptyList())
+        val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null):Inventory {
         val reader=Reader(bytes)
         val failed=linkedSetOf<String>()
@@ -618,7 +638,8 @@ internal object DexSignatureIndex {
         return Inventory(query("gesture") { reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512) },
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
-            if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) })
+            if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
+            query("live-feed") { reader.liveFeedRoutes() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
