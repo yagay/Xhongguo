@@ -205,6 +205,8 @@ internal object SystemMediaBridge {
     }
     private var progressPolling = false
     private var lastProgressDiagnosticAt = 0L
+    private var lastSharedMediaRevision=-1L
+    private var lastSharedBusinessId:String?=null
 
     private val timelineTicker = object : Runnable {
         override fun run() {
@@ -409,8 +411,15 @@ internal object SystemMediaBridge {
         val episode = resolved.episode
         val artworkUrl = resolved.artwork
         val resolvedSeriesId = resolved.seriesId
-        val identityChanged = resolvedSeriesId != null && currentSeriesIdentity != null &&
-            resolvedSeriesId != currentSeriesIdentity
+        val businessId=MediaMetadataRepository.businessIdentity(engine)
+        val businessChanged=lastSharedBusinessId!=null && businessId!=lastSharedBusinessId
+        val transition=resolved.source=="native-model-transition"
+        lastSharedBusinessId=businessId
+        lastSharedMediaRevision=MediaMetadataRepository.revision()
+        val identityChanged = (resolvedSeriesId != null && currentSeriesIdentity != null &&
+            resolvedSeriesId != currentSeriesIdentity) ||
+            ((businessChanged || transition) && (resolvedSeriesId==null || resolvedSeriesId!=currentSeriesIdentity))
+        if(businessChanged || transition)episodeTitle=null
         if (identityChanged) {
             // One Activity may navigate to another drama. A confirmed ID
             // change must invalidate the old title, poster and late callback.
@@ -429,7 +438,7 @@ internal object SystemMediaBridge {
             if (isFullSeries) "series" else "feed"
         if (artworkUrl != null) currentArtworkUrl = artworkUrl
         requestNativeArtwork(currentArtworkUrl, "unified:$reason")
-        var changed = identityChanged
+        var changed = identityChanged || businessChanged || transition
         if (title != null && title != seriesTitle) {
             seriesTitle = title
             changed = true
@@ -471,7 +480,8 @@ internal object SystemMediaBridge {
         if (!enabled) return
         val engine = videoEngine.get() ?: return
         val now = SystemClock.uptimeMillis()
-        if (reason == "periodic" && now - lastNativeMetaProbeAt < 4000L) return
+        if (reason == "periodic" && now - lastNativeMetaProbeAt < 4000L &&
+            lastSharedMediaRevision==MediaMetadataRepository.revision()) return
         lastNativeMetaProbeAt = now
         val activity = foregroundActivity.get()
         val videoId = try {
@@ -480,13 +490,8 @@ internal object SystemMediaBridge {
         } catch (_: Throwable) { null }
         if (videoId != null && currentEngineVideoIdentity != null &&
             videoId != currentEngineVideoIdentity) {
-            val incoming = when (NativeBusinessResolver.page(activity, engine)) {
-                NativeBusinessResolver.Page.SERIES -> FullSeriesMediaInfo.read(activity, engine)
-                NativeBusinessResolver.Page.FEED -> HomeFeedMediaInfo.read(activity, engine)
-                else -> FullSeriesMediaInfo.observedForEngine(engine)
-            }
-            val sameSeries = incoming.seriesId != null &&
-                incoming.seriesId == currentSeriesIdentity
+            val incomingSeries=MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,engine)
+            val sameSeries=incomingSeries!=null && incomingSeries==currentSeriesIdentity
             episodeTitle = null
             if (!sameSeries) {
                 seriesTitle = null
@@ -627,11 +632,7 @@ internal object SystemMediaBridge {
                 // the SAME drama. Preserve its official poster and title
                 // until a native series ID actually changes.
                 val activity = foregroundActivity.get()
-                val incomingSeries = when (NativeBusinessResolver.page(activity, candidate)) {
-                    NativeBusinessResolver.Page.SERIES -> FullSeriesMediaInfo.read(activity, candidate).seriesId
-                    NativeBusinessResolver.Page.FEED -> HomeFeedMediaInfo.read(activity, candidate).seriesId
-                    else -> FullSeriesMediaInfo.observedForEngine(candidate).seriesId
-                }
+                val incomingSeries=MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,candidate)
                 val sameSeries = incomingSeries != null &&
                     incomingSeries == currentSeriesIdentity
                 durationMs = -1L
@@ -1437,6 +1438,8 @@ internal object SystemMediaBridge {
         handler.removeCallbacks(timelineTicker)
         handler.removeCallbacks(delayedMetadataSync)
         progressPolling = false
+        lastSharedMediaRevision=-1L
+        lastSharedBusinessId=null
         durationMs = -1L
         positionMs = -1L
         bufferedMs = -1L
