@@ -10,6 +10,14 @@ internal object TimelineLayoutEngine {
     data class Box(val left:Int,val top:Int,val right:Int,val bottom:Int) {
         val width get()=right-left
         val height get()=bottom-top
+        fun contains(other:Box)=other.left>=left && other.right<=right && other.top>=top && other.bottom<=bottom
+    }
+    /** A native seek view can be partly clipped by its parent; the visible
+     * local band is authoritative, not the full measured touch height. */
+    fun usableBand(width:Int,height:Int,clip:Box,minHeight:Int):Box? {
+        if(width<=0 || height<=0 || minHeight<=0)return null
+        val band=Box(maxOf(0,clip.left),maxOf(0,clip.top),minOf(width,clip.right),minOf(height,clip.bottom))
+        return band.takeIf { it.width>0 && it.width>=width*.75f && it.height>=minHeight }
     }
     data class Plan(val box:Box,val padding:Padding,val side:String,val reserve:Int)
     fun validTrack(width:Int,p:Padding,length:Float):Boolean=width>0 && p.left>=0 && p.right>=0 &&
@@ -21,20 +29,24 @@ internal object TimelineLayoutEngine {
         return size.takeIf { it>=6f*density && ceil(it*inkRatio).toInt()+2*padPx<=bandPx }
     }
     fun plan(width:Int,height:Int,original:Padding,labelWidth:Int,labelHeight:Int,margin:Int,gap:Int,
-             preference:Int,minimumTrack:Int,allowReserve:Boolean):Plan? {
+             preference:Int,minimumTrack:Int,allowReserve:Boolean,clip:Box=Box(0,0,width,height)):Plan? {
         if(width<=0 || height<=0 || labelWidth<=0 || labelHeight<=0 ||
-            labelHeight>height || margin<0 || gap<0)return null
-        val need=margin+labelWidth+gap
-        val y=(height-labelHeight)/2
+            margin<0 || gap<0)return null
+        val band=usableBand(width,height,clip,labelHeight) ?: return null
+        val y=band.top+(band.height-labelHeight)/2
         val candidates=listOf(false,true).mapNotNull { left->
             val old=if(left)original.left else original.right
+            // Reserve relative to the actual track endpoints in full View
+            // coordinates, including any horizontal clipping.
+            val x=if(left)band.left+margin else band.right-margin-labelWidth
+            val label=Box(x,y,x+labelWidth,y+labelHeight)
+            if(!band.contains(label))return@mapNotNull null
+            val need=if(left)label.right+gap else width-label.left+gap
             val extra=(need-old).coerceAtLeast(0)
             if(!allowReserve && extra>0)return@mapNotNull null
             val p=if(left)original.copy(left=old+extra) else original.copy(right=old+extra)
             if(width-p.left-p.right<minimumTrack)return@mapNotNull null
-            val x=if(left)margin else width-margin-labelWidth
-            if(x<0 || x+labelWidth>width)return@mapNotNull null
-            Plan(Box(x,y,x+labelWidth,y+labelHeight),p,if(left)"left" else "right",extra)
+            Plan(label,p,if(left)"left" else "right",extra)
         }
         // A continuous native track has two ends, not a free middle.
         // Prefer a side, or choose the smaller adjustment for centered preference.

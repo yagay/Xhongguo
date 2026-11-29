@@ -9,7 +9,7 @@ internal class TimelineSession(val view:View,val engine:Any,
     val renderer:TimelineRenderer,val track:TimelineTrackAdapter) {
     enum class State { RESOLVED, PREPARING, VERIFIED, ACTIVE, BLOCKED, RESTORED }
     data class Geometry(val width:Int,val height:Int,val durationDigits:Int,
-        val padding:TimelineLayoutEngine.Padding,val direction:Int)
+        val padding:TimelineLayoutEngine.Padding,val direction:Int,val clip:TimelineLayoutEngine.Box)
     var state=State.RESOLVED
     var geometry:Geometry?=null
     var plan:TimelineLayoutEngine.Plan?=null

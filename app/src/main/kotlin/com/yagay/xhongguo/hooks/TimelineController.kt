@@ -36,6 +36,7 @@ internal object TimelineController {
     private val nativeViews=WeakHashMap<View,Boolean>()
     private var session:TimelineSession?=null
     private var lastDiscovery=0L
+    private var lastUnboundRetry=0L
     private val rejectedTypes=mutableSetOf<String>()
     private var touching=false
     private var lastTouch=0L
@@ -104,7 +105,7 @@ internal object TimelineController {
     fun resume(a:Activity) {
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post { resume(a) };return}
         if(activity.get()!==a) {
-            release("activity changed");detachRoot();touching=false;previousData=null;lastDiscovery=0L
+            release("activity changed");detachRoot();touching=false;previousData=null;lastDiscovery=0L;lastUnboundRetry=0L
             activity=WeakReference(a)
             val v=a.window.decorView;root=WeakReference(v)
             v.viewTreeObserver.addOnGlobalLayoutListener(global)
@@ -201,7 +202,7 @@ internal object TimelineController {
                         v.isLayoutRequested) { request();return@guarded }
                     val plan=s.plan ?: return@guarded
                     val clip=Rect()
-                    if(!v.getLocalVisibleRect(clip) || !clip.contains(plan.box.left,plan.box.top,plan.box.right,plan.box.bottom))return@guarded
+                    if(!v.getLocalVisibleRect(clip) || !clip.contains(plan.box.left,plan.box.top,plan.box.right,plan.box.bottom)) { request();return@guarded }
                     if(s.renderer.draw(canvas,plan.box,s.text)) {
                         s.state=TimelineSession.State.ACTIVE
                         if(!s.effectRecorded) {
@@ -223,19 +224,45 @@ internal object TimelineController {
         s.drawable?.let { s.view.overlay.remove(it) }
         s.drawable=null
     }
-    private fun isVisible(v:View,r:View):Boolean {
-        if(!v.isAttachedToWindow || !v.isShown || v.width<=0 || v.height<=0 || v.windowVisibility!=View.VISIBLE)return false
+    private data class Visibility(val band:TimelineLayoutEngine.Box?,val reason:String)
+    private fun visibility(v:View,r:View):Visibility {
+        fun reject(reason:String)=Visibility(null,reason)
+        if(!v.isAttachedToWindow)return reject("detached")
+        if(!v.isShown)return reject("not shown")
+        if(v.width<=0 || v.height<=0)return reject("empty size")
+        if(v.windowVisibility!=View.VISIBLE)return reject("window hidden")
         var cursor:View?=v
         while(cursor!=null && cursor!==r) {
-            if(cursor.alpha<=.05f || cursor.tag=="XHONGGUO_IN_APP_VIDEO_WINDOW")return false
+            if(cursor.alpha<=.05f)return reject("alpha hidden")
+            if(cursor.tag=="XHONGGUO_IN_APP_VIDEO_WINDOW")return reject("mini player")
             cursor=cursor.parent as? View
         }
-        if(cursor!==r || r.alpha<=.05f)return false
-        val visible=Rect()
-        if(!v.getLocalVisibleRect(visible))return false
+        if(cursor!==r)return reject("different window")
+        if(r.alpha<=.05f)return reject("root alpha hidden")
+        val local=Rect()
+        if(!v.getLocalVisibleRect(local))return reject("no visible rect")
         val d=r.resources.displayMetrics.density
-        return visible.width()>=v.width*.95f && visible.height()>=v.height &&
-            v.width>=maxOf(r.width*.35f,120*d) && v.height<=80*d
+        if(v.width<maxOf(r.width*.35f,120*d) || v.height>80*d)return reject("not seek band size "+v.width+"x"+v.height)
+        val clip=TimelineLayoutEngine.Box(local.left,local.top,local.right,local.bottom)
+        val band=TimelineLayoutEngine.usableBand(v.width,v.height,clip,ceil(6*d).toInt())
+            ?:return reject("visible band too small local="+local.toShortString())
+        return Visibility(band,"visible local="+local.toShortString()+" measured="+v.width+"x"+v.height)
+    }
+    private data class Candidate(val view:View,val band:TimelineLayoutEngine.Box)
+    private fun candidates(r:View):List<Candidate> {
+        val visible=nativeViews.keys.toList().mapNotNull { v->
+            if(!NativeTimelineContract.supports(v))return@mapNotNull null
+            val result=visibility(v,r)
+            result.band?.let { Candidate(v,it) }
+        }
+        // If an SDK wrapper contains another eligible seek view, retain the
+        // actual innermost control. Independent visible siblings stay ambiguous.
+        fun within(v:View,ancestor:View):Boolean {
+            var p=v.parent as? View
+            while(p!=null){if(p===ancestor)return true;p=p.parent as? View}
+            return false
+        }
+        return visible.filter { a->visible.none { b->a!==b && within(b.view,a.view) } }
     }
     private fun page(a:Activity,engine:Any):NativeBusinessResolver.Page {
         val p=NativeBusinessResolver.page(a,engine)
@@ -283,6 +310,10 @@ internal object TimelineController {
                     previousData=null
                     return@guarded
                 }
+                if(s==null && SystemClock.uptimeMillis()-lastUnboundRetry>=2000L) {
+                    lastUnboundRetry=SystemClock.uptimeMillis()
+                    request()
+                }
                 if(s!=null) {
                     if(!s.matches(e,sample,s.page) || !eligible(s.page,sample) ||
                         s.geometry?.durationDigits!=PlaybackTimelineProvider.format(sample.duration).length)request()
@@ -306,17 +337,21 @@ internal object TimelineController {
         val sample=PlaybackTimelineProvider.read(engine) ?: run { release("sample unavailable");report("timeline.data",Stage.BLOCKED,"duration/position unavailable");return }
         val p=page(a,engine)
         if(!eligible(p,sample)) { release("page or timing disabled");return }
-        var candidates=nativeViews.keys.toList().filter { isVisible(it,r) && NativeTimelineContract.supports(it) }
-        if(candidates.isEmpty()) {
+        var found=candidates(r)
+        if(found.isEmpty()) {
             discover(r)
-            candidates=nativeViews.keys.toList().filter { isVisible(it,r) && NativeTimelineContract.supports(it) }
+            found=candidates(r)
         }
-        val view=candidates.singleOrNull()
-        if(view==null) {
+        val selected=found.singleOrNull()
+        if(selected==null) {
             release("native candidate not unique")
-            report("timeline.session",Stage.MISSING,"page="+p+" candidates="+candidates.size+" registered="+nativeViews.size+" shapes="+nativeViews.keys.take(4).joinToString { it.javaClass.simpleName+":"+it.width+"x"+it.height+" attached="+it.isAttachedToWindow+" shown="+it.isShown })
+            val evidence=nativeViews.keys.toList().sortedByDescending { it.isAttachedToWindow && it.isShown }.take(5)
+                .joinToString(";") { it.javaClass.simpleName+":"+visibility(it,r).reason }
+            report("timeline.session",Stage.MISSING,"page="+p+" candidates="+found.size+" registered="+nativeViews.size+" reasons="+evidence)
             return
         }
+        val view=selected.view
+        val band=selected.band
         var s=session
         if(s!=null && (s.view!==view || !s.matches(engine,sample,p))) {
             release("playback identity changed");s=null
@@ -326,7 +361,7 @@ internal object TimelineController {
             s=TimelineSession(view,engine,sample.generation,sample.videoId,p,
                 TimelineRenderer(metrics.density,metrics.scaledDensity,config.appearance),TimelineTrackAdapter(view))
             session=s
-            report("timeline.session",Stage.MATCHED,"page="+p+" "+view.javaClass.name+" "+view.width+"x"+view.height)
+            report("timeline.session",Stage.MATCHED,"page="+p+" "+view.javaClass.name+" "+view.width+"x"+view.height+" local="+band)
         }
         s.text=s.renderer.text(sample)
         val now=SystemClock.uptimeMillis()
@@ -334,7 +369,7 @@ internal object TimelineController {
         val previous=s.geometry
         val changed=previous==null || previous.width!=view.width || previous.height!=view.height ||
             previous.durationDigits!=PlaybackTimelineProvider.format(sample.duration).length ||
-            previous.direction!=view.layoutDirection
+            previous.direction!=view.layoutDirection || previous.clip!=band
         if(changed && previous!=null) {
             release("geometry changed");request();return
         }
@@ -375,20 +410,20 @@ internal object TimelineController {
         val length=NativeTimelineContract.measuredLength(view)
         if(length==null || view.layoutDirection!=View.LAYOUT_DIRECTION_LTR ||
             !TimelineLayoutEngine.validTrack(view.width,padding,length)) {
-            s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection)
+            s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection,band)
             block(s,"unverified native track geometry");return
         }
         val d=view.resources.displayMetrics.density
-        s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection)
-        val size=s.renderer.measure(view.height,sample.duration) ?: run { block(s,"numeric ink exceeds native band");return }
+        s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection,band)
+        val size=s.renderer.measure(band.height,sample.duration) ?: run { block(s,"numeric ink exceeds native band");return }
         val ap=config.appearance
         val plan=TimelineLayoutEngine.plan(view.width,view.height,padding,size.width,size.height,
             ceil(6*d).toInt(),ceil(4*d).toInt(),ap.horizontal,
-            maxOf(ceil(view.width*.55f).toInt(),ceil(120*d).toInt()),!s.fallbackOnly)
-            ?:run { block(s,"no safe native end reservation; page="+p+" band="+view.height+" label="+size.width+"x"+size.height);return }
+            maxOf(ceil(view.width*.55f).toInt(),ceil(120*d).toInt()),!s.fallbackOnly,band)
+            ?:run { block(s,"no safe native end reservation; page="+p+" band="+band+" label="+size.width+"x"+size.height);return }
         if(!s.track.apply(plan)){request(100);return}
         s.plan=plan;s.requestedAt=now;s.state=TimelineSession.State.PREPARING;s.effectRecorded=false
-        report("timeline.measure",Stage.MATCHED,"native="+view.width+"x"+view.height+" text="+size.width+"x"+size.height+" fontPx="+size.fontPx)
+        report("timeline.measure",Stage.MATCHED,"native="+view.width+"x"+view.height+" visible="+band+" text="+size.width+"x"+size.height+" fontPx="+size.fontPx)
         report("timeline.layout",Stage.MATCHED,"side="+plan.side+" reserve="+plan.reserve+" local="+plan.box)
         report("timeline.track",Stage.TRIGGERED,"waiting for native measure")
         request()
