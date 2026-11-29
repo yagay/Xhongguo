@@ -16,8 +16,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /** No app resource IDs here: also safe to construct with the target Activity. */
-internal class UiTheme(val context: Context, prefs: SharedPreferences?) {
-    val mode = prefs?.getInt("ui_theme", 0) ?: 0
+internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOverride:Int?=null) {
+    val mode = modeOverride ?: prefs?.getInt("ui_theme", 0) ?: 0
     val compact = prefs?.getInt("ui_density", 0) == 1
     val dark = mode == 2 || mode == 3 || mode == 0 &&
         (context.resources.configuration.uiMode and 0x30) == 0x20

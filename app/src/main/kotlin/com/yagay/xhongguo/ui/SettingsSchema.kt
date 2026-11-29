@@ -10,7 +10,7 @@ import com.yagay.xhongguo.TimelinePreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_PARAMETER }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, TIMELINE_PARAMETER }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         val page get() = SettingsCatalog.page(key)
@@ -23,6 +23,7 @@ internal object SettingsSchema {
         Item("continuity_protect_unknown_pause", "默认持续播放", "未明确获准的普通暂停请求默认保护当前会话；关闭后使用原有页面识别策略", "应用内播放", aliases="停止许可 暂停保护 通用兼容"),
         Item("continuity_protect_unknown_stop", "保护普通停止请求", "实验功能：保护当前会话的非明确 stop 请求；资源释放、错误与切集始终放行", "应用内播放", aliases="stop 停止保护"),
         Item("mini_fallback_bar","小窗失败时显示迷你播放条","视频宿主不可用时保持原会话，关闭则仅保留音频","应用内播放"),
+        Item("mini_audio_bar_theme", "迷你播放条主题", "自动跟随红果主题、始终浅色或始终深色；仅影响迷你播放条", "应用内播放", Kind.MINI_AUDIO_THEME, "夜间模式 黑暗模式 颜色"),
         Item("mini_window_ratio", "小窗显示比例", "自动适配、固定 9:16 或裁剪填充（固定宿主支持裁剪）", "应用内播放", Kind.MINI_RATIO, "黑边 比例 裁剪 填充"),
         Item("audio_external_pause", "其他应用播放时暂停", "检测实际媒体音频", "其他应用音频", note = "需要系统框架作用域；首次启用后重启手机"),
         Item("audio_external_auto_resume", "停止后自动恢复", "仅恢复被中断的原视频", "其他应用音频"),

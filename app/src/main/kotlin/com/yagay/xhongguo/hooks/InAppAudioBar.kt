@@ -3,6 +3,7 @@ package com.yagay.xhongguo.hooks
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.util.TypedValue
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -66,10 +67,13 @@ internal object InAppAudioBar {
     private val epoch=PresentationEpoch()
     private var shown:Bar?=null
     private var dismissed=WeakReference<Any>(null)
+    private data class BarPalette(val dark:Boolean,val accent:Int,val surface:Int,val outline:Int,val muted:Int,
+        val text:Int,val secondary:Int,val radius:Int,val controlRadius:Int)
     private class Bar(val activity:Activity,val engine:Any,val manager:Boolean,val root:FrameLayout,
         val view:FrameLayout,val title:TextView,val detail:TextView,val cover:ImageView,
-        val play:Glyph,val previous:Glyph,val next:Glyph,val progress:ProgressBar,
+        val play:Glyph,val previous:Glyph,val next:Glyph,val close:Glyph,val progress:ProgressBar,
         val elapsed:TextView,val duration:TextView) {
+        var palette:BarPalette?=null
         var vid:String?=null
         var generation:Long=-1L
         var mediaRevision:Long=-1L
@@ -200,6 +204,7 @@ internal object InAppAudioBar {
             b=mount(a,engine,manager) ?: return
             shown=b
         }
+        updateTheme(b)
         position(b)
         b.play.pause=NativePlaybackSession.playing(engine)
         b.play.contentDescription=if(b.play.pause) "暂停" else "播放"
@@ -266,9 +271,49 @@ internal object InAppAudioBar {
             }
         }.onFailure { LogUtil.error("迷你播放条返回失败",it) }
     }
+    /** Target activity configuration may override the application/system mode.
+     * A resolved Android isLightTheme flag covers hosts with a themed Activity.
+     * No app-specific private API, view traversal or pixel sampling. */
+    private fun autoDark(a:Activity):Boolean {
+        val mask=Configuration.UI_MODE_NIGHT_MASK
+        val local=a.resources.configuration.uiMode and mask
+        val system=a.applicationContext.resources.configuration.uiMode and mask
+        if(local!=system && local!=Configuration.UI_MODE_NIGHT_UNDEFINED)
+            return local==Configuration.UI_MODE_NIGHT_YES
+        val flag=TypedValue()
+        val light=runCatching {
+            if(a.theme.resolveAttribute(android.R.attr.isLightTheme,flag,true) &&
+                flag.type==TypedValue.TYPE_INT_BOOLEAN)flag.data!=0 else null
+        }.getOrNull()
+        return light?.not() ?: ((if(local==Configuration.UI_MODE_NIGHT_UNDEFINED)system else local)==Configuration.UI_MODE_NIGHT_YES)
+    }
+    private fun audioTheme(a:Activity):UiTheme {
+        val prefs=ModuleSettingsStore.prefs(a)
+        val mode=prefs.getInt("mini_audio_bar_theme",0).coerceIn(0,2)
+        return UiTheme(a,prefs,if(mode==0) { if(autoDark(a))2 else 1 } else mode)
+    }
+    private fun updateTheme(b:Bar,theme:UiTheme=audioTheme(b.activity)) {
+        val palette=BarPalette(theme.dark,theme.accent,theme.surface,theme.outline,theme.muted,
+            theme.text,theme.secondary,theme.cardRadius,theme.controlRadius)
+        if(b.palette==palette)return
+        b.palette=palette
+        b.view.background=theme.card(theme.cardRadius)
+        b.cover.background=theme.shape(theme.muted,theme.controlRadius)
+        b.title.setTextColor(theme.text)
+        b.detail.setTextColor(theme.secondary)
+        b.elapsed.setTextColor(theme.secondary)
+        b.duration.setTextColor(theme.secondary)
+        b.previous.recolor(theme.text,theme.dark)
+        b.next.recolor(theme.text,theme.dark)
+        b.play.recolor(theme.accent,theme.dark)
+        b.close.recolor(theme.secondary,theme.dark)
+        b.progress.progressTintList=ColorStateList.valueOf(theme.accent)
+        b.progress.progressBackgroundTintList=ColorStateList.valueOf(theme.muted)
+        LogUtil.info("迷你播放条主题 dark="+theme.dark)
+    }
     private fun mount(a:Activity,engine:Any,manager:Boolean):Bar? {
         val root=a.findViewById<View>(android.R.id.content) as? FrameLayout ?: return null
-        val theme=UiTheme(a,ModuleSettingsStore.prefs(a))
+        val theme=audioTheme(a)
         val fg=theme.text
         val muted=theme.secondary
         val shape=theme.card(theme.cardRadius)
@@ -322,7 +367,8 @@ internal object InAppAudioBar {
         })
         timeRow.addView(duration,LinearLayout.LayoutParams(-2,-2))
         bar.addView(timeRow,FrameLayout.LayoutParams(-1,dp(a,23),Gravity.BOTTOM))
-        val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,previous,next,progress,elapsed,duration)
+        val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,previous,next,close,progress,elapsed,duration)
+        updateTheme(b,theme)
         cover.setOnClickListener { returnToPage(b) }
         labels.setOnClickListener { returnToPage(b) }
         play.setOnClickListener {
@@ -375,6 +421,10 @@ internal object InAppAudioBar {
         private val path=Path()
         private val size=dp(a,20).toFloat()
         init { isClickable=true; isFocusable=true; background=RippleDrawable(ColorStateList.valueOf(0x22666666),null,GradientDrawable().apply { setColor(Color.WHITE); shape=GradientDrawable.OVAL }) }
+        fun recolor(color:Int,dark:Boolean) {
+            if(paint.color!=color) { paint.color=color;invalidate() }
+            (background as? RippleDrawable)?.setColor(ColorStateList.valueOf(if(dark)0x24ffffff else 0x18000000))
+        }
         override fun getAccessibilityClassName():CharSequence="android.widget.Button"
         override fun onDraw(c:Canvas) {
             super.onDraw(c)
