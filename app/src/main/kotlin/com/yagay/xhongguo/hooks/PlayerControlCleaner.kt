@@ -44,9 +44,8 @@ internal object PlayerControlCleaner {
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
-    private data class Saved(var visibility: Int, val item: Item)
+    private data class Saved(val item: Item)
     private val saved = WeakHashMap<View, Saved>()
-    private var mutating = false
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
     fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
@@ -63,17 +62,7 @@ internal object PlayerControlCleaner {
     private fun entry(v: View): String = runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("")
     private fun matches(v: View, vararg labels: String): Boolean =
         ownText(v) in labels || desc(v) in labels
-    private fun children(root: View): List<View> {
-        val result = ArrayList<View>()
-        val queue = java.util.ArrayDeque<View>()
-        queue.add(root)
-        while (!queue.isEmpty() && result.size < 6000) {
-            val v = queue.removeFirst()
-            result.add(v)
-            if (v is ViewGroup) for (i in 0 until v.childCount) v.getChildAt(i)?.let(queue::addLast)
-        }
-        return result
-    }
+    private fun children(root:View):List<View> = UiTraversalEngine.collect(root)
     private fun inside(v: View, root: View): Boolean {
         var p: View? = v
         while (p != null) { if (p === root) return true; p = p.parent as? View }
@@ -97,15 +86,7 @@ internal object PlayerControlCleaner {
         }.getOrDefault("")
     private fun setVisibility(v: View, value: Int) {
         if (v.visibility == value) return
-        mutating = true
-        try { v.visibility = value } finally { mutating = false }
-    }
-    /** Called by the existing View.setVisibility hook; no duplicate framework hook. */
-    fun hostVisibility(v: View, value: Int): Int? {
-        if (mutating || Looper.myLooper() != Looper.getMainLooper()) return null
-        val old = saved[v] ?: return null
-        old.visibility = value
-        return ViewMutationRegistry.hostVisibility(v,value) ?: if (value == View.VISIBLE) View.GONE else value
+        v.visibility=value
     }
     fun restore() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
@@ -176,7 +157,9 @@ internal object PlayerControlCleaner {
         if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
             activity.isDestroyed || activity.isFinishing) { restore(); return }
         val decor = activity.window.decorView
-        val nodes = children(decor)
+        val traversal=UiTraversalEngine()
+        fun children(root:View)=traversal.children(root)
+        val nodes=children(decor)
         val rights = nodes.filter { type(it, RIGHT) }
         val headers = nodes.filter { type(it, HEADER) }
         val pugc = nodes.filter { type(it,PUGC_INFO) }
@@ -506,7 +489,7 @@ internal object PlayerControlCleaner {
             val old = saved.remove(v) ?: continue
             FeatureTrace.feature(PlayerControlPolicy.Option(scope,old.item).key,Stage.RESTORED,v.javaClass.name)
             ViewMutationRegistry.release(v,"player-control") { state ->
-                if (!legacyOwns(v)) setVisibility(v,state)
+                setVisibility(v,state)
             }
         }
         for(item in chosen) {
@@ -517,7 +500,7 @@ internal object PlayerControlCleaner {
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.feature(featureId,Stage.MATCHED,shape)
             if (v.visibility == View.VISIBLE) {
-                saved.putIfAbsent(v,Saved(v.visibility,item))
+                saved.putIfAbsent(v,Saved(item))
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
                 if(v.visibility!=View.VISIBLE)FeatureTrace.feature(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)

@@ -22,6 +22,25 @@ internal object ContractResolver {
                 !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) &&
                 !m.isBridge && !m.isSynthetic }.singleOrNull()
         } as? Method
+    /** Cached exact legacy names; match the original public no-arg lookup order.
+     * Typed native contracts continue to use method(), not this compatibility path. */
+    fun legacyNoArg(owner:Class<*>,name:String):Method? =
+        resolve(Key(owner,"legacy-noarg:"+name,emptyList())) {
+            owner.methods.firstOrNull { it.name==name && it.parameterCount==0 }
+        } as? Method
+    fun namedField(owner:Class<*>,name:String):Field? =
+        resolve(Key(owner,"named-field:"+name,emptyList())) {
+            var cursor:Class<*>?=owner
+            var found:Field?=null
+            while(cursor!=null && cursor!=Any::class.java) {
+                val current=cursor
+                try { found=current.getDeclaredField(name).apply { isAccessible=true };break }
+                catch(_:NoSuchFieldException) { cursor=current.superclass }
+            }
+            found
+        } as? Field
+    fun legacyValue(owner:Any?,name:String):Any? =
+        if(owner==null)null else runCatching { legacyNoArg(owner.javaClass,name)?.invoke(owner) }.getOrNull()
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =
         resolve(Key(owner,"enum-getter",listOf(enum.name))) {
             owner.declaredMethods.filter { m->m.returnType==enum && m.parameterCount==0 &&

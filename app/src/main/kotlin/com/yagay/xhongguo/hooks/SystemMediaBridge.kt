@@ -93,9 +93,9 @@ internal object SystemMediaBridge {
      * process importance confirms a genuine background transition. Never
      * suppress user-requested pause, foreground pause or a preload engine.
      */
-    fun shouldSuppressBackgroundEnginePause(candidate: Any?): Boolean {
+    fun shouldSuppressBackgroundEnginePause(candidate: Any?,stack:Array<StackTraceElement>?=null): Boolean {
         if (!enabled || candidate == null || userCommandInProgress ||
-            AudioFocusCoordinator.blocksPauseProtection() ||
+            AudioFocusCoordinator.blocksPauseProtection(stack) ||
             !requestedBackgroundPlayback || !knownPlaying ||
             backgroundPauseGuardEngine.get() !== candidate ||
             videoEngine.get() !== candidate ||
@@ -324,20 +324,14 @@ internal object SystemMediaBridge {
         handler.postDelayed(timelineTicker, delay)
     }
 
-    private fun reflectNumber(target: Any, name: String): Number? = try {
-        (target.javaClass.methods.firstOrNull {
-            it.name == name && it.parameterCount == 0
-        }?.invoke(target)) as? Number
-    } catch (_: Throwable) { null }
+    private fun reflectNumber(target:Any,name:String):Number?=ContractResolver.legacyValue(target,name) as? Number
 
     /** Always use the most recently *playing* engine, not preloaded decoders. */
     private fun readCurrentTimeline() {
         val engine = videoEngine.get() ?: return
         if (engine.javaClass.name != "com.ss.ttvideoengine.TTVideoEngine") return
         try {
-            val released = engine.javaClass.methods.firstOrNull {
-                it.name == "isReleased" && it.parameterCount == 0
-            }?.invoke(engine) as? Boolean
+            val released=ContractResolver.legacyValue(engine,"isReleased") as? Boolean
             if (released == true) return
 
             val confirmed=PlaybackTimelineProvider.read(engine)
@@ -872,6 +866,8 @@ internal object SystemMediaBridge {
         }
     }
 
+    private data class BackgroundEvidence(val owner:WeakReference<Activity>,val playerPage:Boolean,val wasPlaying:Boolean)
+    private var pendingBackground:BackgroundEvidence?=null
     fun onActivityPaused(activity: Activity?) {
         if (!enabled || activity == null) return
         if (activity.packageName != appContext?.packageName) return
@@ -889,18 +885,21 @@ internal object SystemMediaBridge {
         val wasPlayingBeforePause = knownPlaying || recentUserLeave
         LogUtil.info("系统媒体: Activity.onPause $name knownPlaying=$knownPlaying" +
             " recentUserLeave=$recentUserLeave")
-        handler.postDelayed({
-            if (!enabled || foregroundActivity.get() !== activity ||
-                AudioFocusCoordinator.interrupted()) return@postDelayed
-            val state = ActivityManager.RunningAppProcessInfo()
-            try { ActivityManager.getMyMemoryState(state) } catch (_: Throwable) {
-                return@postDelayed
-            }
-            val isBackground = state.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-            LogUtil.info("系统媒体: Activity 暂停后进程 importance=" +
-                state.importance + " background=$isBackground activity=$name")
-            if (isBackground) {
-                PlaybackCoordinator.onBackgroundConfirmed()
+        pendingBackground=BackgroundEvidence(WeakReference(activity),isPlayerPage,wasPlayingBeforePause)
+    }
+
+    /** Consume the coordinator's single, epoch-checked process observation. */
+    fun onConfirmedBackground(activity:Activity,importance:Int) {
+        val evidence=pendingBackground ?: return
+        if(evidence.owner.get()!==activity)return
+        pendingBackground=null
+        if(!enabled || foregroundActivity.get()!==activity || AudioFocusCoordinator.interrupted())return
+        val isPlayerPage=evidence.playerPage
+        val wasPlayingBeforePause=evidence.wasPlaying
+        val name=activity.javaClass.simpleName
+        val isBackground=true
+        LogUtil.info("系统媒体: 统一后台确认 importance=$importance activity=$name")
+        run {
                 val recentPause = SystemClock.uptimeMillis() - lastLifecyclePauseAt in 0L..1900L
                 val sameEngine = lastLifecyclePauseEngine.get() === videoEngine.get() &&
                     videoEngine.get() != null
@@ -933,8 +932,7 @@ internal object SystemMediaBridge {
                         " knownPlaying=$knownPlaying recentPause=$recentPause" +
                         " sameEngine=$sameEngine")
                 }
-            }
-        }, 500L)
+        }
     }
 
     fun onActivityStopped(activity: Activity?) {
@@ -1149,6 +1147,7 @@ internal object SystemMediaBridge {
         if (!enabled || activity == null ||
             !activity.javaClass.name.startsWith("com.dragon.read.")) return
         foregroundActivity = WeakReference(activity)
+        pendingBackground=null
         lastPlayerActivityPauseAt = 0L
         if (!preserveBackground) {
             lastUserLeaveAt = 0L
@@ -1196,9 +1195,9 @@ internal object SystemMediaBridge {
      * during the few seconds after the user pressed Home. Explicit media-card
      * pause is never blocked, nor is regular foreground/user pause.
      */
-    fun shouldSuppressLifecyclePause(candidate: Any?): Boolean {
+    fun shouldSuppressLifecyclePause(candidate: Any?,stack:Array<StackTraceElement>?=null): Boolean {
         if (!enabled || candidate == null || userCommandInProgress ||
-            AudioFocusCoordinator.blocksPauseProtection() ||
+            AudioFocusCoordinator.blocksPauseProtection(stack) ||
             !requestedBackgroundPlayback || !knownPlaying) return false
         val now = SystemClock.uptimeMillis()
         if (now - leaveAt !in 0L..BACKGROUND_PAUSE_GUARD_MS) return false
@@ -1550,6 +1549,7 @@ internal object SystemMediaBridge {
     }
 
     fun stop() {
+        pendingBackground=null
         pendingPresentation?.let(handler::removeCallbacks)
         pendingPresentation=null
         if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())

@@ -45,7 +45,7 @@ internal object HomeFeedMediaInfo {
 
     private fun call(target: Any?, name: String, vararg args: Any?): Any? =
         try {
-            target?.javaClass?.methods?.firstOrNull {
+            if(args.isEmpty())ContractResolver.legacyValue(target,name) else target?.javaClass?.methods?.firstOrNull {
                 it.name == name && it.parameterCount == args.size &&
                     it.parameterTypes.indices.all { n ->
                         args[n] == null || it.parameterTypes[n].isInstance(args[n]) ||

@@ -24,35 +24,29 @@ internal object NativeMineMenu {
     private var lastDrawer = ""
     private var lastShortcuts = ""
     @Volatile private var context: android.content.Context? = null
-    private var reportedLabels = emptySet<String>()
-    internal fun discover(labels: Set<String>) {
-        val ctx = context ?: return
-        val clean = labels.filter { MineMenuPolicy.isDynamicKey(MineMenuPolicy.dynamicKey(it)) }.toSet()
-        synchronized(this) {
-            if (reportedLabels.containsAll(clean)) return
-            val ok = runCatching {
-                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI, "mine_drawer_discovery", null,
-                    android.os.Bundle().apply { putStringArrayList("labels", ArrayList(clean)) })?.getBoolean("ok") == true
-            }.getOrDefault(false)
-            if (ok) {
-                reportedLabels = reportedLabels + clean
-                LogUtil.info("我的页面精简: 已识别右侧菜单 " + clean.sorted().joinToString(","))
-            }
-        }
+    private val discoveryWorker=java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task,"xh-mine-discovery").apply { isDaemon=true }
     }
-    private val shortcutDiscovery = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val reportedShortcuts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private fun discoverShortcuts(labels: Set<String>) {
-        val ctx = context ?: return
-        val fresh = labels.filter { MineMenuPolicy.isShortcutKey(MineMenuPolicy.shortcutKey(it)) }
-            .filter { reportedShortcuts.add(it) }
-        if (fresh.isEmpty()) return
-        shortcutDiscovery.execute {
-            val ok = runCatching {
-                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI, "mine_shortcut_discovery", null,
-                    android.os.Bundle().apply { putStringArrayList("labels", ArrayList(fresh)) })?.getBoolean("ok") == true
+    private val reportedLabels=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val reportedShortcuts=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    internal fun discover(labels:Set<String>)=discoverLabels(labels,true)
+    private fun discoverShortcuts(labels:Set<String>)=discoverLabels(labels,false)
+    private fun discoverLabels(labels:Set<String>,drawerMode:Boolean) {
+        val ctx=context ?: return
+        val reported=if(drawerMode)reportedLabels else reportedShortcuts
+        val fresh=labels.filter {
+            if(drawerMode)MineMenuPolicy.isDynamicKey(MineMenuPolicy.dynamicKey(it))
+            else MineMenuPolicy.isShortcutKey(MineMenuPolicy.shortcutKey(it))
+        }.filter { reported.add(it) }
+        if(fresh.isEmpty())return
+        discoveryWorker.execute {
+            val ok=runCatching {
+                val method=if(drawerMode)"mine_drawer_discovery" else "mine_shortcut_discovery"
+                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI,method,null,
+                    android.os.Bundle().apply { putStringArrayList("labels",ArrayList(fresh)) })?.getBoolean("ok")==true
             }.getOrDefault(false)
-            if (!ok) reportedShortcuts.removeAll(fresh.toSet())
+            if(!ok)reported.removeAll(fresh.toSet())
+            else LogUtil.info("我的页面精简: 已识别菜单 "+fresh.sorted().joinToString(","))
         }
     }
     fun configure(shortcutSelection: Set<String>, drawerSelection: Set<String>, ctx: android.content.Context) {

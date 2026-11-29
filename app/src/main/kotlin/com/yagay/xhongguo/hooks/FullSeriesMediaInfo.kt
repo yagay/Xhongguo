@@ -556,28 +556,9 @@ internal object FullSeriesMediaInfo {
         } catch (_: Throwable) { direct }
     }
 
-    private fun field(receiver: Any?, name: String): Any? {
-        if (receiver == null) return null
-        var cls: Class<*>? = receiver.javaClass
-        while (cls != null && cls != Any::class.java) {
-            try {
-                val declared = cls.getDeclaredField(name)
-                declared.isAccessible = true
-                return declared.get(receiver)
-            } catch (_: NoSuchFieldException) {
-                cls = cls.superclass
-            } catch (_: Throwable) {
-                return null
-            }
-        }
-        return null
-    }
-
-    private fun call(receiver: Any?, methodName: String): Any? = try {
-        receiver?.javaClass?.methods?.firstOrNull {
-            it.name == methodName && it.parameterCount == 0
-        }?.invoke(receiver)
-    } catch (_: Throwable) { null }
+    private fun field(receiver:Any?,name:String):Any? =
+        if(receiver==null)null else runCatching { ContractResolver.namedField(receiver.javaClass,name)?.get(receiver) }.getOrNull()
+    private fun call(receiver:Any?,methodName:String):Any?=ContractResolver.legacyValue(receiver,methodName)
 
     private fun str(value: Any?): String? {
         val text = (value as? CharSequence)?.toString()?.trim()

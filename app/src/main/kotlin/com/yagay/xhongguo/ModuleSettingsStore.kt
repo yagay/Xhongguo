@@ -70,9 +70,10 @@ object ModuleSettingsStore {
         val prefs = prefs(ctx)
         val edit = prefs.edit()
         if (values["in_app_mini_player"] == true && values["in_app_continuous_playback"] == true) return false
+        val booleanKeys=BOOLEANS
         for ((key, value) in values) {
             when {
-                key in BOOLEANS && value is Boolean -> edit.putBoolean(key, value)
+                key in booleanKeys && value is Boolean -> edit.putBoolean(key, value)
                 key in INTS && value is Int && validInt(key, value) -> edit.putInt(key, value)
                 key in FLOATS && value is Float && value.isFinite() && value in 0.75f..3f -> edit.putFloat(key, value)
                 else -> return false

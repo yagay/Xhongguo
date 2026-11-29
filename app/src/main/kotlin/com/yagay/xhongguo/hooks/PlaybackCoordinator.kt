@@ -114,8 +114,8 @@ internal object PlaybackCoordinator {
         // experimental stop suppression to the background backend.
         if(operation==PlaybackStopPolicy.Operation.PAUSE && FeatureFaultGuard.test("background-pause") {
             when(layer) {
-                PauseLayer.ENGINE,PauseLayer.WRAPPER -> engine!=null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine)
-                PauseLayer.VIDEO_CONTEXT,PauseLayer.CONTROLLER -> SystemMediaBridge.shouldSuppressLifecyclePause(candidate)
+                PauseLayer.ENGINE,PauseLayer.WRAPPER -> engine!=null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine,stack)
+                PauseLayer.VIDEO_CONTEXT,PauseLayer.CONTROLLER -> SystemMediaBridge.shouldSuppressLifecyclePause(candidate,stack)
             }
         }) {
             reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.BACKGROUND,true)
@@ -143,7 +143,12 @@ internal object PlaybackCoordinator {
                 android.app.ActivityManager.getMyMemoryState(info)
                 info.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
             }.getOrDefault(false)
-            if(confirmed)onBackgroundConfirmed()
+            if(confirmed) {
+                onBackgroundConfirmed()
+                FeatureFaultGuard.run("lifecycle-media-background") {
+                    SystemMediaBridge.onConfirmedBackground(activity,info.importance)
+                }
+            }
         }
         backgroundProbe=task
         main.postDelayed(task,500L)

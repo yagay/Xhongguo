@@ -52,8 +52,9 @@ internal object EpisodeNavigator {
     private var lastViewDiagnosticAt = 0L
 
     private fun playbackPosition(engine: Any): Long? {
+        // Navigation checks require fresh position, never a UI cached sample.
         for (name in arrayOf("getCurrentPlaybackTimeAsync", "getCurrentPlaybackTime")) {
-            val number = call(engine, name) as? Number
+            val number=ContractResolver.legacyValue(engine,name) as? Number
             if (number != null && number.toLong() >= 0L) return number.toLong()
         }
         return null

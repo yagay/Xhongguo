@@ -477,21 +477,6 @@ object Hooks {
     private fun defaultSpeedEnabledNow()=gMasterOn && gDefaultSpeedOn
     private fun scheduleDefaultSpeedApply(reason:String)=speedController.schedule(reason)
 
-    private fun saveDownloadLimitValues(episode: Int, series: Int, total: Int) {
-        gDownloadOneDayEpisode = episode
-        gDownloadOneDaySeries = series
-        gDownloadTotalSeries = total
-        gPrefs?.edit()
-            ?.putInt(DOWNLOAD_LIMIT_EPISODE_PREF, episode)
-            ?.putInt(DOWNLOAD_LIMIT_SERIES_PREF, series)
-            ?.putInt(DOWNLOAD_LIMIT_TOTAL_PREF, total)
-            ?.commit()
-        appCtx?.let {
-            ModuleSettingsStore.pushFromTarget(it, DOWNLOAD_LIMIT_EPISODE_PREF, episode)
-            ModuleSettingsStore.pushFromTarget(it, DOWNLOAD_LIMIT_SERIES_PREF, series)
-            ModuleSettingsStore.pushFromTarget(it, DOWNLOAD_LIMIT_TOTAL_PREF, total)
-        }
-    }
 
     private fun readBooleanPrefFromDisk(key: String, defaultValue: Boolean = false): Boolean {
         try {
@@ -733,9 +718,6 @@ object Hooks {
         } catch (_: Throwable) {}
     }
 
-    private fun scanTreeRefreshAccessory(v:View?) {
-        if(gMasterOn && gRefreshOff)scanLegacyRules(v,LegacyUiRules.REFRESH)
-    }
 
     private fun restoreRefreshAccessories() {
         val views = synchronized(gKnownRefreshAccessoryViews) {
@@ -847,22 +829,7 @@ object Hooks {
         } catch (_: Throwable) { false }
     }
 
-    private fun rememberNativeNavBarColor(act: Activity?) {
-        if (act == null) return
-        try {
-            synchronized(gSavedNativeNavBarColors) {
-                if (!gSavedNativeNavBarColors.containsKey(act)) {
-                    gSavedNativeNavBarColors[act] = act.window.navigationBarColor
-                }
-            }
-        } catch (_: Throwable) {}
-    }
 
-    private fun updateNativeNavBarRestoreColor(act: Activity?) {
-        if (act == null) return
-        try { synchronized(gSavedNativeNavBarColors) { gSavedNativeNavBarColors[act] = act.window.navigationBarColor } }
-        catch (_: Throwable) {}
-    }
 
     private fun restoreNativeBottomWindowColor(act: Activity?) {
         if (act == null || gNavBarOff) return
@@ -1110,152 +1077,7 @@ object Hooks {
     private fun isNear(value: Int, target: Int, tolerance: Int): Boolean =
         kotlin.math.abs(value - target) <= tolerance
 
-    private fun reclaimBottomSpaceFromAr9(marker: View) {
-        if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        try {
-            val dm = marker.resources.displayMetrics
-            val density = dm.density.coerceAtLeast(0.1f)
-            val markerLoc = IntArray(2)
-            marker.getLocationOnScreen(markerLoc)
-            val markerTop = markerLoc[1]
-            val markerHeight = (if (marker.height > 0) marker.height else marker.measuredHeight).coerceAtLeast(1)
-            val tol = (12f * density).toInt().coerceAtLeast(8)
-            val minLargeHeight = (dm.heightPixels * 0.28f).toInt()
 
-            val anchorIds = linkedSetOf<Int>()
-            var idNode: View? = marker
-            var idDepth = 0
-            while (idNode != null && idDepth++ < 8) {
-                if (idNode.id > 0) anchorIds.add(idNode.id)
-                idNode = idNode.parent as? View
-            }
-
-            fun reclaimLargeBranch(root: View?, depth: Int = 0) {
-                if (root == null || depth > 4) return
-                try {
-                    val w = if (root.width > 0) root.width else root.measuredWidth
-                    val h = if (root.height > 0) root.height else root.measuredHeight
-                    if (w > 0 && h > minLargeHeight &&
-                        w.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() >= 0.82f) {
-                        val lp = root.layoutParams
-                        val mlp = lp as? ViewGroup.MarginLayoutParams
-                        val bottomMargin = mlp?.bottomMargin ?: 0
-                        val padBottom = root.paddingBottom
-                        val barLikeMin = (markerHeight * 0.55f).toInt()
-                        val barLikeMax = (markerHeight * 1.75f).toInt()
-                        var changed = false
-                        if (padBottom in barLikeMin..barLikeMax && padBottom > 0) {
-                            rememberBottomLayoutState(root)
-                            root.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, 0)
-                            changed = true
-                        }
-                        if (mlp != null && bottomMargin in barLikeMin..barLikeMax && bottomMargin > 0) {
-                            rememberBottomLayoutState(root)
-                            mlp.bottomMargin = 0
-                            root.layoutParams = mlp
-                            changed = true
-                        }
-                        if (changed) {
-                            root.requestLayout()
-                            LogUtil.incr("bottomInsetReclaim")
-                        }
-                    }
-                } catch (_: Throwable) {}
-                if (root is ViewGroup) {
-                    for (i in 0 until root.childCount) reclaimLargeBranch(root.getChildAt(i), depth + 1)
-                }
-            }
-
-            var branch: View = marker
-            var parent = marker.parent as? ViewGroup
-            var depth = 0
-            while (parent != null && depth++ < 7) {
-                val parentChildren = parent.childCount
-                for (i in 0 until parentChildren) {
-                    val child = parent.getChildAt(i)
-                    if (child === branch) continue
-                    try {
-                        val lp = child.layoutParams
-                        var changed = false
-
-                        val btt = reflectIntField(lp, "bottomToTop")
-                        if (btt != null && btt >= 0 && anchorIds.contains(btt)) {
-                            rememberBottomLayoutState(child)
-                            setReflectIntField(lp, "bottomToTop", -1)
-                            setReflectIntField(lp, "bottomToBottom", 0)
-                            setReflectIntField(lp, "goneBottomMargin", 0)
-                            child.layoutParams = lp
-                            changed = true
-                            LogUtil.info("bottom constraint reclaimed: ${child.javaClass.name}, anchor=$btt")
-                            LogUtil.incr("bottomConstraintReclaim")
-                        }
-
-                        val loc = IntArray(2)
-                        child.getLocationOnScreen(loc)
-                        val w = if (child.width > 0) child.width else child.measuredWidth
-                        val h = if (child.height > 0) child.height else child.measuredHeight
-                        val childBottom = loc[1] + h
-                        val looksLikeMainContent = w > 0 && h > minLargeHeight &&
-                            w.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() >= 0.82f &&
-                            loc[1] < markerTop - markerHeight
-                        if (looksLikeMainContent && isNear(childBottom, markerTop, tol) && lp != null) {
-                            val parentLoc = IntArray(2)
-                            parent.getLocationOnScreen(parentLoc)
-                            val parentH = if (parent.height > 0) parent.height else parent.measuredHeight
-                            val desiredHeight = parentLoc[1] + parentH - loc[1]
-                            val growBy = desiredHeight - h
-                            val maxGrow = (markerHeight * 1.8f).toInt().coerceAtLeast(markerHeight + tol)
-                            if (growBy > tol && growBy <= maxGrow) {
-                                rememberBottomLayoutState(child)
-                                lp.height = desiredHeight
-                                child.layoutParams = lp
-                                changed = true
-                                LogUtil.info("bottom content extended: ${child.javaClass.name}, ${h}px -> ${desiredHeight}px")
-                                LogUtil.incr("bottomHeightReclaim")
-                            }
-                        }
-
-                        if (looksLikeMainContent) reclaimLargeBranch(child)
-
-                        if (changed) {
-                            child.requestLayout()
-                            parent.requestLayout()
-                        }
-                    } catch (_: Throwable) {}
-                }
-                branch = parent
-                parent = parent.parent as? ViewGroup
-            }
-
-            val decor = gCurrentActivity?.window?.decorView
-            reclaimLargeBranch(decor)
-        } catch (e: Throwable) {
-            LogUtil.warn("reclaim bottom space from ar9 failed: $e")
-        }
-    }
-
-    private fun bottomBackdropCollapseTarget(marker: View): View {
-        val dm = try { marker.resources.displayMetrics } catch (_: Throwable) { return marker }
-        val density = dm.density.coerceAtLeast(0.1f)
-        var target: View = marker
-        var cur: View = marker
-        repeat(4) {
-            val parent = cur.parent as? View ?: return@repeat
-            val w = if (parent.width > 0) parent.width else parent.measuredWidth
-            val h = if (parent.height > 0) parent.height else parent.measuredHeight
-            if (w <= 0 || h <= 0) return@repeat
-            val hDp = h / density
-            val loc = IntArray(2)
-            try { parent.getLocationOnScreen(loc) } catch (_: Throwable) { return@repeat }
-            val fullWidth = w.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() >= 0.92f
-            val compact = hDp in 48f..128f
-            val nearBottom = loc[1] + h >= dm.heightPixels * 0.92f
-            if (!fullWidth || !compact || !nearBottom) return@repeat
-            target = parent
-            cur = parent
-        }
-        return target
-    }
 
     private fun collapseHomeBottomBackdrop(marker: View?) {
         if (marker == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
@@ -1768,10 +1590,6 @@ object Hooks {
         } catch (_: Throwable) {}
     }
 
-    private fun scanTreePlayer(v:View?) {
-        if(gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused))
-            scanLegacyRules(v,LegacyUiRules.TOOLBAR)
-    }
 
     private fun scanTreePlayerRestore(v: View?) {
         if (v == null) return
@@ -1803,7 +1621,10 @@ object Hooks {
     }
 
     private fun setModuleVisibility(v: View, visibility: Int) {
-        internalViewMutation { v.visibility = visibility }
+        val saved=synchronized(gSavedViewStates) { gSavedViewStates[v] }
+        if(saved!=null && visibility!=View.VISIBLE)
+            ViewMutationRegistry.hide(v,"legacy-ui",visibility,saved.visibility) { state -> internalViewMutation { v.visibility=state } }
+        else if(v.visibility!=visibility)internalViewMutation { v.visibility=visibility }
     }
 
     private fun blindView(v: View?) {
@@ -1828,8 +1649,9 @@ object Hooks {
         val state = synchronized(gSavedViewStates) { gSavedViewStates.remove(v) } ?: return
         try {
             internalViewMutation {
-                v.alpha = state.alpha
-                v.visibility = if(ViewMutationRegistry.owns(v) && state.visibility==View.VISIBLE) View.GONE else state.visibility
+                if(v.alpha!=state.alpha)v.alpha=state.alpha
+                if(!ViewMutationRegistry.release(v,"legacy-ui") { v.visibility=it } && !ViewMutationRegistry.owns(v))
+                    v.visibility=state.visibility
             }
         } catch (_: Exception) {}
         try { v.requestLayout() } catch (_: Exception) {}
@@ -1847,8 +1669,9 @@ object Hooks {
         for ((v, state) in entries) {
             try {
                 internalViewMutation {
-                    v.alpha = state.alpha
-                    v.visibility = if(ViewMutationRegistry.owns(v) && state.visibility==View.VISIBLE) View.GONE else state.visibility
+                    if(v.alpha!=state.alpha)v.alpha=state.alpha
+                    if(!ViewMutationRegistry.release(v,"legacy-ui") { v.visibility=it } && !ViewMutationRegistry.owns(v))
+                        v.visibility=state.visibility
                 }
                 v.requestLayout()
                 (v.parent as? View)?.requestLayout()
@@ -2107,25 +1930,7 @@ object Hooks {
 
     private fun rightViewAgencyRoot(agency: Any): View? = findFieldValue(agency, "p") as? View
 
-    private fun isRightViewAgencyVisible(agency: Any): Boolean {
-        val rightView = rightViewAgencyRoot(agency) ?: return false
-        return try {
-            rightView.windowToken != null && rightView.width > 0 && rightView.height > 0
-        } catch (_: Throwable) { false }
-    }
 
-    private fun isAgencyInCurrentActivityWindow(agency: Any): Boolean {
-        val rightView = rightViewAgencyRoot(agency) ?: return false
-        val currentToken = try { gCurrentActivity?.window?.decorView?.windowToken } catch (_: Throwable) { null }
-
-        return try {
-            if (currentToken == null) {
-                rightView.windowToken != null && rightView.isAttachedToWindow
-            } else {
-                rightView.windowToken === currentToken && rightView.isAttachedToWindow
-            }
-        } catch (_: Throwable) { false }
-    }
 
     private fun registerShortSeriesFragment(fragment: Any?) {
         if (fragment == null) return
@@ -2568,9 +2373,6 @@ object Hooks {
         return loc[1] > dm.heightPixels * 0.50f &&
             loc[1] < dm.heightPixels * 0.96f
     }
-    private fun scanTreeProgress(v:View?) {
-        if(gMasterOn && gProgressOff)scanLegacyRules(v,LegacyUiRules.PROGRESS)
-    }
     private fun scanTreeProgressRestore(v: View?) {
         if (v == null) return
         if (isProgressBar(v) && !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) && ((gControlOn && quickMatch(v)) || (gPlayerOn && seriesToolbarKind(v)!=0)))) restoreView(v)
@@ -2607,12 +2409,12 @@ object Hooks {
         mineScanPending = true
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MINE_UI_SCAN,180L,mineCoalescedScan)
     }
-    private fun scanMineUiIfNeeded(force: Boolean = false) {
+    private fun scanMineUiIfNeeded(force: Boolean = false,roots:List<View>?=null) {
         if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity)) return
         val now = android.os.SystemClock.uptimeMillis()
         if (!force && now < gNextMineUiScanAt) return
         gNextMineUiScanAt = now + 750L
-        MineUiCleaner.scan(gCurrentActivity, collectAllWindows())
+        MineUiCleaner.scan(gCurrentActivity,roots ?: collectAllWindows())
     }
 
     private val dirtyRoots=DirtyRootQueue<View>(48)
@@ -2689,12 +2491,12 @@ object Hooks {
         try {
             if (gCurrentActivity == null) return
             scanShoppingTabIfNeeded(gCurrentActivity)
-            scanMineUiIfNeeded()
+            val allRoots=collectAllWindows()
+            scanMineUiIfNeeded(roots=allRoots)
             val decor = gCurrentActivity!!.window.decorView
             gNames.hideIdNames.forEach { resolveEntryId(it, decor) }
             gNames.progressIdNames.forEach { resolveEntryId(it, decor, gProgressIdSet, "进度条资源") }
             resolvePauseRestoreIds(decor)
-            val allRoots = collectAllWindows()
             if(gMasterOn && gPlayerOn)installSeriesToolbarGuardsInTree(decor)
             if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
             if(pauseUiPending) {
@@ -3117,39 +2919,6 @@ object Hooks {
         }
     }
 
-    private fun extendKnownBottomContentRoot(act: Activity?, expectedGapPx: Int) {
-        if (TargetNames.isUniversal(gNames) ||
-            act == null || expectedGapPx <= 0) return
-        try {
-            val id = act.resources.getIdentifier("hsw", "id", gPkg)
-            if (id == 0) return
-            val content = act.findViewById<View>(id) ?: return
-            val parent = content.parent as? View ?: return
-            val lp = content.layoutParams ?: return
-            val contentLoc = IntArray(2)
-            val parentLoc = IntArray(2)
-            content.getLocationOnScreen(contentLoc)
-            parent.getLocationOnScreen(parentLoc)
-            val contentH = if (content.height > 0) content.height else content.measuredHeight
-            val parentH = if (parent.height > 0) parent.height else parent.measuredHeight
-            if (contentH <= 0 || parentH <= 0) return
-            val desired = parentLoc[1] + parentH - contentLoc[1]
-            val gap = desired - contentH
-            val minGap = (expectedGapPx * 0.55f).toInt().coerceAtLeast(1)
-            val maxGap = (expectedGapPx * 1.8f).toInt().coerceAtLeast(expectedGapPx)
-            if (gap in minGap..maxGap && lp.height != desired) {
-                rememberBottomLayoutState(content)
-                lp.height = desired
-                content.layoutParams = lp
-                content.requestLayout()
-                (content.parent as? View)?.requestLayout()
-                LogUtil.info("hsw bottom extended: ${contentH}px -> ${desired}px, gap=${gap}px")
-                LogUtil.incr("bottomHswExtend")
-            }
-        } catch (e: Throwable) {
-            LogUtil.warn("extend hsw bottom failed: $e")
-        }
-    }
 
     private fun applyNavBar(act: Activity?) {
         if (act == null) return
@@ -3183,40 +2952,12 @@ object Hooks {
         }
     }
 
-    private fun resolutionRank(resolution: Any?): Int {
-        if (resolution == null) return Int.MIN_VALUE
-        val enumName = try { (resolution as? Enum<*>)?.name ?: "" } catch (_: Throwable) { "" }
-        val text = try { (enumName + " " + resolution.toString()).lowercase() } catch (_: Throwable) { enumName.lowercase() }
-        if ("auto" in text || "undefine" in text) return Int.MIN_VALUE
-
-        return when {
-            "eightk" in text || "8k" in text -> 8000
-            "fourk" in text || "4k" in text || "2160" in text -> 4000
-            "twok" in text || "2k" in text || "1440" in text -> 2000
-            "extremelyhighplus" in text || "1080p+" in text -> 1081
-            "extremelyhigh" in text || "1080" in text -> 1080
-            "superhigh" in text || "720" in text -> 720
-            "h_high" in text || "540" in text -> 540
-
-            enumName.equals("High", true) || " 480p" in " $text" -> 480
-            "l_standard" in text || "240" in text -> 240
-            "standard" in text || "360" in text -> 360
-            else -> {
-
-                try {
-                    val m = resolution.javaClass.methods.firstOrNull { it.name == "getIndex" && it.parameterCount == 0 }
-                    ((m?.invoke(resolution) as? Number)?.toInt() ?: 0) - 10000
-                } catch (_: Throwable) { -10000 }
-            }
-        }
-    }
+    private fun resolutionRank(resolution:Any?)=ResolutionPolicy.rankLegacy(resolution)
 
     private fun findHighestResolution(model: Any?): Any? {
         if (model == null) return null
         return try {
-            val getter = model.javaClass.methods.firstOrNull {
-                it.name == "getSupportResolutions" && it.parameterCount == 0
-            } ?: return null
+            val getter=ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") ?: return null
             val array = getter.invoke(model) ?: return null
             val count = java.lang.reflect.Array.getLength(array)
             var best: Any? = null
@@ -3405,14 +3146,6 @@ object Hooks {
         }
     }
 
-    private fun roundedBg(ctx: Context, color: Int, radiusDp: Float, strokeColor: Int? = null, strokeDp: Float = 0f): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(color)
-            cornerRadius = dp(ctx, radiusDp).toFloat()
-            if (strokeColor != null && strokeDp > 0f) setStroke(dp(ctx, strokeDp), strokeColor)
-        }
-    }
 
     private fun targetCompatLabel(ctx: Context): String {
         if (gPkg != TargetNames.CN_PACKAGE) return ""
@@ -5749,21 +5482,19 @@ object Hooks {
         try {
             val c = Class.forName("android.view.View", false, classLoader)
             ham(c, "setVisibility", "sv") { chain ->
-                if (gInternalViewMutation.get() == true) return@ham chain.proceed()
+                if (gInternalViewMutation.get() == true || ViewMutationRegistry.isMutating()) return@ham chain.proceed()
                 val view = chain.thisObject as? View
                 val targetVisibility = chain.getArg(0) as? Int
-                if (view != null && targetVisibility != null) {
-                    val replacement = PlayerControlCleaner.hostVisibility(view, targetVisibility)
-                        ?: ViewMutationRegistry.hostVisibility(view,targetVisibility)
-                    if (replacement != null && replacement != targetVisibility) {
-                        val args = chain.args.toTypedArray(); args[0] = replacement
-                        return@ham chain.proceed(args)
-                    }
-                }
-
                 val managedLegacy = if(view!=null && targetVisibility!=null) synchronized(gSavedViewStates) {
                     gSavedViewStates[view]?.let { it.visibility=targetVisibility;true } ?: false
                 } else false
+                if(view!=null && targetVisibility!=null) {
+                    val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
+                    if(replacement!=null && replacement!=targetVisibility) {
+                        val args=chain.args.toTypedArray();args[0]=replacement
+                        return@ham chain.proceed(args)
+                    }
+                }
 
                 if (isShoppingMallDisabled() && view != null && targetVisibility != null &&
                     isKnownShoppingTabView(view)) {
@@ -5831,6 +5562,7 @@ object Hooks {
                         }
                         if (replacement != null) {
                             rememberViewState(view, View.VISIBLE)
+                            ViewMutationRegistry.claim(view,"legacy-ui",replacement,View.VISIBLE)
                             val args = chain.args.toTypedArray()
                             args[0] = replacement
                             return@prepare args

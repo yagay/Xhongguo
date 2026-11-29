@@ -17,11 +17,7 @@ internal object NativePlayEntityInfo {
     private var matched = 0
     private var lastDebugAt = 0L
 
-    private fun invoke(obj: Any, name: String): Any? = try {
-        obj.javaClass.methods.firstOrNull {
-            it.name == name && it.parameterCount == 0
-        }?.invoke(obj)
-    } catch (_: Throwable) { null }
+    private fun invoke(obj:Any,name:String):Any?=ContractResolver.legacyValue(obj,name)
 
     private fun id(obj: Any, key: String): String? =
         invoke(obj, key)?.toString()?.trim()?.takeIf {

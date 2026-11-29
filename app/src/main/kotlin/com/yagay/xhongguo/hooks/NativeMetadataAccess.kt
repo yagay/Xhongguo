@@ -12,13 +12,18 @@ internal object NativeMetadataAccess {
     private val tracked = ArrayList<WeakReference<Any>>()
     private var lastReport = 0L
 
-    fun extendsType(type: Class<*>?, name: String): Boolean {
-        var c = type
-        while (c != null) {
-            if (c.name == name) return true
-            c = c.superclass
+    private data class TypeKey(val type:Class<*>,val name:String)
+    private val typeMatches=object:LinkedHashMap<TypeKey,Boolean>(128,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<TypeKey,Boolean>)=size>1024
+    }
+    @Synchronized fun extendsType(type:Class<*>?,name:String):Boolean {
+        if(type==null)return false
+        if(type.name==name)return true
+        return typeMatches.getOrPut(TypeKey(type,name)) {
+            var c=type.superclass
+            while(c!=null) { if(c.name==name)return@getOrPut true;c=c.superclass }
+            false
         }
-        return false
     }
 
     fun call(target: Any?, name: String): Any? = try {
