@@ -3,6 +3,22 @@ package com.yagay.xhongguo.hooks
 /** Coordinates are from the live video viewport and native progress host. */
 internal object TimelineBandGeometry {
     data class Band(val left:Int,val top:Int,val right:Int,val bottom:Int)
+    data class InlineLayout(val lineLeft:Int,val lineRight:Int)
+    fun inlineBand(videoLeft:Int,videoRight:Int,videoBottom:Int,
+                   hostLeft:Int,hostTop:Int,hostRight:Int,hostBottom:Int,density:Float):Band? {
+        val safe=resolve(videoLeft,videoRight,videoBottom,hostLeft,hostTop,hostRight,hostBottom,density) ?: return null
+        // Use the entire verified in-video height for the single line.
+        val bottom=minOf(videoBottom,hostBottom)
+        if(bottom-safe.top<density*8f) return null
+        return Band(safe.left,safe.top,safe.right,bottom)
+    }
+    fun inlineLayout(left:Int,right:Int,labelWidth:Float,density:Float):InlineLayout? {
+        if(!labelWidth.isFinite() || labelWidth<0 || !density.isFinite() || density<=0f) return null
+        val reserve=kotlin.math.ceil(labelWidth+6*density).toInt()
+        val l=left+reserve
+        val r=right-reserve
+        return if(r-l>=density*64 && r-l>=(right-left)*.35f) InlineLayout(l,r) else null
+    }
     fun resolve(videoLeft:Int,videoRight:Int,videoBottom:Int,
                 hostLeft:Int,hostTop:Int,hostRight:Int,hostBottom:Int,density:Float):Band? {
         if(!density.isFinite() || density<=0f || videoRight<=videoLeft || hostRight<=hostLeft) return null

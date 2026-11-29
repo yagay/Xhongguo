@@ -424,7 +424,7 @@ internal class SettingsSurface(
         SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","隐藏数字","全部隐藏")[actionMode(item.key)]
         SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${prefs.getFloat("default_speed_value",1f)}×" else "关闭"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
-        SettingsSchema.Kind.TIMELINE_STYLE -> arrayOf("右侧集中","左右分开","同一行（空间不足时上方显示）","滑块跟随")[int(item.key).coerceIn(0,3)]
+        SettingsSchema.Kind.TIMELINE_STYLE -> arrayOf("右侧集中","左右分开","进度条两侧（同一行）","滑块跟随")[int(item.key).coerceIn(0,3)]
         SettingsSchema.Kind.TIMELINE_VISIBILITY -> arrayOf("跟随进度条","仅拖动时","仅暂停时")[int(item.key).coerceIn(0,2)]
         SettingsSchema.Kind.TIMELINE_FONT -> "${int(item.key,12).coerceIn(9,18)}sp"
         SettingsSchema.Kind.MINI_RATIO -> arrayOf("自动适配","固定 9:16","裁剪填充")[int(item.key).coerceIn(0,2)]
@@ -534,7 +534,7 @@ internal class SettingsSurface(
                 val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - ModuleSettingsStore.externalResumeDelay(prefs)) } ?: 0
                 choices(item.title, options.map { "${it / 1000} 秒" }.toTypedArray(), selected) { i -> set(mapOf(item.key to options[i])) }
             }
-            SettingsSchema.Kind.TIMELINE_STYLE -> choices(item.title,arrayOf("右侧集中","左右分开","同一行（空间不足时上方显示）","滑块跟随"),int(item.key).coerceIn(0,3)) { set(mapOf(item.key to it)) }
+            SettingsSchema.Kind.TIMELINE_STYLE -> choices(item.title,arrayOf("右侧集中","左右分开","进度条两侧（同一行）","滑块跟随"),int(item.key).coerceIn(0,3)) { set(mapOf(item.key to it)) }
             SettingsSchema.Kind.TIMELINE_VISIBILITY -> choices(item.title,arrayOf("跟随进度条","仅拖动时","仅暂停时"),int(item.key).coerceIn(0,2)) { set(mapOf(item.key to it)) }
             SettingsSchema.Kind.TIMELINE_FONT -> choices(item.title,(9..18).map { "${it}sp" }.toTypedArray(),int(item.key,12).coerceIn(9,18)-9) { set(mapOf(item.key to it+9)) }
             SettingsSchema.Kind.MINI_RATIO -> choices(item.title,arrayOf("自动适配","固定 9:16","裁剪填充"),int(item.key).coerceIn(0,2)) { set(mapOf(item.key to it)) }

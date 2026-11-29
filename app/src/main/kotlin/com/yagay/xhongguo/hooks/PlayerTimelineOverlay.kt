@@ -21,7 +21,7 @@ import android.widget.SeekBar
 import java.lang.ref.WeakReference
 import com.yagay.xhongguo.LogUtil
 
-/** Visual-only decor overlay. Does not add children, change layout or consume touches. */
+/** Native progress host is reversibly transformed for inline mode; labels are visual only. */
 internal object PlayerTimelineOverlay {
     private data class Config(val enabled: Boolean = false, val home: Boolean = true,
         val series: Boolean = true, val preview: Boolean = true, val style: Int = 0,
@@ -41,6 +41,8 @@ internal object PlayerTimelineOverlay {
     private var lastReason = ""
     private var lastReasonAt = 0L
     private var nextDiscoveryAt = 0L
+    private var inlineMutation: InlineMutation? = null
+    private var inlineRow: Rect? = null
     private val ticker = Runnable { FeatureFaultGuard.run("timeline-render") { refresh() } }
     fun active() = config.enabled
     private fun report(reason:String) {
@@ -91,6 +93,7 @@ internal object PlayerTimelineOverlay {
         sample = null; drag = null; dragVideo = null; dragGeneration = -1L; lastEvent = null; nextDiscoveryAt = 0L
     }
     private fun detach() {
+        restoreInline()
         drawing?.let { host?.overlay?.remove(it) }
         drawing = null; host = null; anchor.clear()
         mappedFrame.clear(); mappedVideo.clear(); mappedBand.clear()
@@ -166,6 +169,66 @@ internal object PlayerTimelineOverlay {
             band.left,band.top,band.right,band.bottom,d) ?: return null
         return Rect(geometry.left,geometry.top,geometry.right,geometry.bottom)
     }
+    /** The native view retains its own rendering and dispatch. The original
+     * values are restored before rediscovery and whenever the feature hides. */
+    private class InlineMutation(val view:View, val scale:Float,val x:Float,val y:Float,
+                                 val appliedScale:Float,val appliedX:Float,val appliedY:Float) {
+        fun restore() {
+            if(view.scaleX==appliedScale) view.scaleX=scale
+            if(view.translationX==appliedX) view.translationX=x
+            if(view.translationY==appliedY) view.translationY=y
+        }
+    }
+    private fun restoreInline() {
+        inlineMutation?.restore()
+        inlineMutation=null
+        inlineRow=null
+    }
+    private fun prepareInline(bar:View,root:ViewGroup,s:PlaybackTimelineProvider.Sample):Rect? {
+        if(config.style!=2 || config.visibility==1 || (config.visibility==2 && s.playing)) return null
+        val d=root.resources.displayMetrics.density
+        val scaled=root.resources.displayMetrics.scaledDensity
+        val parts=if(isDragFrame(bar)) progressHost(bar) ?: return null else null
+        val target=if(parts!=null) parts.band.parent as? View ?: return null else bar
+        val original=rect(target,root) ?: return null
+        val video=parts?.let { rect(it.video,root) ?: return null }
+        val band=parts?.let { rect(it.band,root) ?: return null }
+        val row=if(video!=null && band!=null) {
+            val r=TimelineBandGeometry.inlineBand(video.left,video.right,video.bottom,
+                band.left,band.top,band.right,band.bottom,d) ?: return null
+            Rect(r.left,r.top,r.right,r.bottom)
+        } else Rect(original)
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize=config.font*scaled
+            typeface=Typeface.create("sans-serif",Typeface.NORMAL)
+            val h=descent()-ascent()
+            if(h>row.height()-2*d) textSize*=((row.height()-2*d).coerceAtLeast(1f)/h)
+        }
+        if(paint.textSize<6*d) return null
+        val longest=PlaybackTimelineProvider.format(s.duration)
+        val label=paint.measureText(longest)
+        val layout=TimelineBandGeometry.inlineLayout(row.left,row.right,label,d) ?: return null
+        val scale=target.scaleX
+        if(scale<=0f || target.width<=0 || original.width()<=0) return null
+        // Preserve the native track's own inner padding. Transform the whole
+        // verified progress host, not the full-player gesture frame.
+        val factor=(layout.lineRight-layout.lineLeft).toFloat()/original.width()
+        if(factor !in .35f..1f) return null
+        val nextScale=scale*factor
+        val oldX=target.translationX
+        val oldY=target.translationY
+        val centerShift=(layout.lineLeft+layout.lineRight)/2f-original.exactCenterX()
+        val nextX=oldX+centerShift-(target.width/2f-target.pivotX)*(nextScale-scale)
+        // Screenshot + diagnostic: the native line is at the video bottom
+        // minus ~3dp. Keep the labels and line inside the verified host band.
+        val nativeY=if(video!=null) video.bottom-3*d else original.exactCenterY()
+        val nextY=oldY+row.exactCenterY()-nativeY
+        val change=InlineMutation(target,scale,oldX,oldY,nextScale,nextX,nextY)
+        inlineMutation=change
+        target.scaleX=nextScale; target.translationX=nextX; target.translationY=nextY
+        inlineRow=Rect(row)
+        return row
+    }
     private data class Candidate(val view:View,val rect:Rect,val score:Int)
     private fun find(root: ViewGroup): View? {
         val found = ArrayList<Candidate>()
@@ -232,6 +295,7 @@ internal object PlayerTimelineOverlay {
     }
     private fun refresh() {
         main.removeCallbacks(ticker)
+        restoreInline()
         val a = activity.get() ?: run { clear(); return }
         if (!config.enabled || a.isDestroyed || a.isFinishing) { clear(); return }
         try {
@@ -272,11 +336,14 @@ internal object PlayerTimelineOverlay {
                 LogUtil.incr("timelineOverlayAttached")
                 report("已绑定 page=$page view=${bar.javaClass.name} rect=$bounds durationMs=${now.duration} positionMs=${now.position}")
             }
+            val row=prepareInline(bar,root,now)
+            if(config.style==2 && config.visibility!=1 && (config.visibility!=2 || !now.playing) && row==null)
+                report("同一行空间或宿主不足 page=$page rect=$bounds")
             drawing?.apply {
                 setBounds(0,0,root.width,root.height)
                 val density = root.resources.displayMetrics.density
                 val scaled = root.resources.displayMetrics.scaledDensity
-                update(bounds, now, density, scaled, config, drag, isDragFrame(bar))
+                update(row ?: bounds, now, density, scaled, config, drag, isDragFrame(bar), row!=null)
                 root.invalidate()
             }
         } finally {
@@ -292,7 +359,9 @@ internal object PlayerTimelineOverlay {
         val root = host ?: return
         val bar = anchor.get() ?: return
         val s = sample ?: return
-        val bounds = displayBounds(bar,root) ?: return
+        val bounds = if(config.style==2 && inlineRow!=null && !isDragFrame(bar)) rect(bar,root) ?: return
+            else if(config.style==2 && inlineRow!=null) return
+            else displayBounds(bar,root) ?: return
         // A fallback frame has no verified seek geometry. Never guess a target time from the entire screen.
         if (isDragFrame(bar)) return
         val screen = IntArray(2); root.getLocationOnScreen(screen)
@@ -308,7 +377,7 @@ internal object PlayerTimelineOverlay {
             MotionEvent.ACTION_MOVE -> if (drag != null && dragGeneration == s.generation && dragVideo == s.videoId) drag = fraction()
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> drag = null
         }
-        drawing?.update(bounds,s,root.resources.displayMetrics.density,root.resources.displayMetrics.scaledDensity,config,drag,false)
+        drawing?.update(inlineRow ?: bounds,s,root.resources.displayMetrics.density,root.resources.displayMetrics.scaledDensity,config,drag,false,inlineRow!=null)
     }
 
     private class TimelineDrawable : Drawable() {
@@ -321,8 +390,9 @@ internal object PlayerTimelineOverlay {
         private var cfg = Config()
         private var fraction: Float? = null
         private var estimated = false
-        fun update(r: Rect, s: PlaybackTimelineProvider.Sample, d: Float, scaled: Float, c: Config, f: Float?, fallback: Boolean) {
-            bar = Rect(r); current = s; density = d; cfg = c; fraction = f; estimated = fallback
+        private var inline = false
+        fun update(r: Rect, s: PlaybackTimelineProvider.Sample, d: Float, scaled: Float, c: Config, f: Float?, fallback: Boolean, inlineReady: Boolean) {
+            bar = Rect(r); current = s; density = d; cfg = c; fraction = f; estimated = fallback; inline = inlineReady
             paint.textSize = c.font * scaled
             paint.setShadowLayer(2f*d,0f,d,Color.BLACK)
             invalidateSelf()
@@ -342,6 +412,23 @@ internal object PlayerTimelineOverlay {
             val y = bar.top - gap - paint.descent() - if(estimated) 3f*density else 0f
             fun text(t:String,x:Float,baseline:Float,align:Paint.Align) {
                 paint.textAlign = align; canvas.drawText(t,x,baseline,paint)
+            }
+            if (cfg.style == 2) {
+                // No above-bar fallback: either a verified inline row exists,
+                // or leave the original progress control alone.
+                if(!inline) return
+                val savedSize=paint.textSize
+                val usable=(bar.height()-2*density).coerceAtLeast(1f)
+                val h=paint.descent()-paint.ascent()
+                if(h>usable) paint.textSize=savedSize*usable/h
+                val baseline=bar.exactCenterY()-(paint.ascent()+paint.descent())/2
+                val save=canvas.save()
+                canvas.clipRect(bar)
+                text(now,bar.left.toFloat(),baseline,Paint.Align.LEFT)
+                text(total,bar.right.toFloat(),baseline,Paint.Align.RIGHT)
+                canvas.restoreToCount(save)
+                paint.textSize=savedSize
+                return
             }
             if (estimated) {
                 // Entire label must fit in the observed progress band above
