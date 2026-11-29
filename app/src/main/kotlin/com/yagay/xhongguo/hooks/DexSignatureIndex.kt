@@ -534,27 +534,14 @@ internal object DexSignatureIndex {
                 val registers=u16(code);val incoming=u16(code+2);val size=u32(code+12)
                 if(incoming!=2 || registers !in 2..16 || size !in 1..2048)continue
                 val self=registers-incoming
-                range(code+16,size,2);val end=code+16+size*2
-                var at=code+16
                 var exactWrites=0;var otherWrite=false;var hasMarker=false;var hasLog=false
-                var valid=true
-                while(at<end) {
-                    val word=u16(at);val op=word and 255
-                    val width=instructionWidth(word,at,size,end)
-                    if(width==null) { valid=false;break }
+                val valid=walkCode(code,2048) { at,word,op->
                     if(op==0x5b && u16(at+2)==field) {
                         val src=(word ushr 8) and 15;val dst=(word ushr 12) and 15
                         if(src==self+1 && dst==self)exactWrites++ else otherWrite=true
                     }
-                    if(op==0x1a || op==0x1b) {
-                        val id=if(op==0x1a)u16(at+2) else u32(at+2)
-                        if(id==marker)hasMarker=true
-                    }
-                    if(op in 0x6e..0x72 || op in 0x74..0x78) {
-                        val target=call(u16(at+2))
-                        if(target.owner=="Lcom/dragon/read/base/util/LogHelper;")hasLog=true
-                    }
-                    at+=width*2
+                    if(stringOperand(at,op)==marker)hasMarker=true
+                    if(invokeOperand(at,op)?.owner=="Lcom/dragon/read/base/util/LogHelper;")hasLog=true
                 }
                 if(valid && hasMarker && hasLog && exactWrites==1 && !otherWrite)
                     output.add(NativeModelBinding.Match(ownerName,c.name,ascii(u32(fieldOff+8*field+4))))
@@ -577,24 +564,15 @@ internal object DexSignatureIndex {
                 fun descriptorMatches():Boolean {
                     val code=init.code;range(code,1,16)
                     val size=u32(code+12);if(size !in 1..512)return false
-                    range(code+16,size,2);val end=code+16+size*2
-                    var at=code+16
                     val found=ArrayList<Int>()
                     var elements=0
-                    while(at<end) {
-                        val word=u16(at);val op=word and 255
-                        val width=instructionWidth(word,at,size,end) ?: return false
-                        if(op==0x1a || op==0x1b) {
-                            val index=if(op==0x1a)u16(at+2) else u32(at+2)
-                            if(index in markerSet)found.add(index)
-                        }
-                        if(op in 0x6e..0x72 || op in 0x74..0x78) {
-                            val c=call(u16(at+2))
+                    if(!walkCode(code,512) { at,_,op->
+                        stringOperand(at,op)?.takeIf { it in markerSet }?.let(found::add)
+                        invokeOperand(at,op)?.let { c->
                             if(c.owner=="Lkotlinx/serialization/internal/PluginGeneratedSerialDescriptor;" &&
                                 c.name=="addElement" && c.args==listOf("Ljava/lang/String;","Z"))elements++
                         }
-                        at+=width*2
-                    }
+                    })return false
                     return found==markerIds && elements==6
                 }
                 if(!descriptorMatches())continue
@@ -605,16 +583,12 @@ internal object DexSignatureIndex {
                 } ?: continue
                 val code=writer.code;range(code,1,16);val size=u32(code+12)
                 if(size !in 1..2048)continue
-                range(code+16,size,2);val end=code+16+size*2
                 val constants=HashMap<Int,Int>()
                 val reads=ArrayList<Pair<Int,Int>>()
-                var at=code+16
                 var previous:Pair<Int,Int>?=null
                 var valid=true
-                while(at<end && valid) {
-                    val word=u16(at);val op=word and 255
-                    val width=instructionWidth(word,at,size,end)
-                    if(width==null) { valid=false;break }
+                val decoded=walkCode(code,2048) { at,word,op->
+                    if(!valid)return@walkCode
                     var next:Pair<Int,Int>?=null
                     when(op) {
                         0x12->constants[(word ushr 8) and 15]=(word.toShort().toInt() shr 12)
@@ -643,9 +617,9 @@ internal object DexSignatureIndex {
                         0x0e,0x28,0x38,0x39,0x71->Unit
                         else->valid=false
                     }
-                    previous=next;at+=width*2
+                    previous=next
                 }
-                if(!valid || reads.size!=6)continue
+                if(!decoded || !valid || reads.size!=6)continue
                 val indices=reads.map { it.second }
                 if(indices.distinct().size!=6)continue
                 val ownerIds=indices.map { u16(fieldOff+8*it) }.distinct()
@@ -694,16 +668,13 @@ internal object DexSignatureIndex {
             val registers=u16(code);val incoming=u16(code+2);val tries=u16(code+6)
             val size=u32(code+12)
             if(incoming!=7 || registers<incoming || registers>16 || tries!=0 || size !in 13..256)return emptyList()
-            val start=code+16;range(start,size,2)
             val self=registers-incoming
             val names=arrayOfNulls<String>(6)
             val assigned=HashSet<Int>()
-            val end=start+2*size
-            var at=start
+            val end=code+16+2*size
             var returned=false
-            while(at<end) {
-                val word=u16(at);val op=word and 255
-                val width=instructionWidth(word,at,size,end) ?: return emptyList()
+            val args=call(ctor.index).args
+            if(!walkCode(code,256) { at,word,op->
                 when(op) {
                     0x5b->{
                         val value=(word ushr 8) and 15;val receiver=(word ushr 12) and 15
@@ -712,17 +683,25 @@ internal object DexSignatureIndex {
                         val index=u16(at+2)
                         if(index !in members.instanceFields || !assigned.add(index))return emptyList()
                         val field=fieldOff+8*index
-                        if(u16(field)!=owner || descriptor(u16(field+2))!=call(ctor.index).args[arg])return emptyList()
+                        if(u16(field)!=owner || descriptor(u16(field+2))!=args[arg])return emptyList()
                         names[arg]=ascii(u32(field+4))
                     }
-                    // Invocations do not write input registers; reject move-result,
-                    // branching and all other instructions for this narrow proof.
-                    0x70,0x71,0x76,0x77->if(assigned.isNotEmpty())return emptyList()
+                    // Both APKs use CheckNpeV2 then Object.<init>. Do not
+                    // authorize arbitrary constructor-side effects as a copy.
+                    0x70,0x71,0x76,0x77->{
+                        if(assigned.isNotEmpty())return emptyList()
+                        val target=invokeOperand(at,op) ?: return emptyList()
+                        val parent=target.owner=="Ljava/lang/Object;" && target.name=="<init>" &&
+                            target.result=="V" && target.args.isEmpty() && op in setOf(0x70,0x76)
+                        val check=target.owner=="Lcom/ss/android/ugc/bytex/kt_intermediate/lib/CheckNpeV2;" &&
+                            target.result=="V" && target.args.size in 1..6 &&
+                            target.args.all { it=="Ljava/lang/Object;" } && op in setOf(0x71,0x77)
+                        if(!parent && !check)return emptyList()
+                    }
                     0x0e->{ if(at+2!=end)return emptyList();returned=true }
                     else->return emptyList()
                 }
-                at+=width*2
-            }
+            })return emptyList()
             return if(returned && names.all { it!=null })names.filterNotNull() else emptyList()
         }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {

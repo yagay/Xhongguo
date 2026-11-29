@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v14"
+    private const val CACHE_SCHEMA="native-contract-roles-v15"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -132,15 +132,19 @@ internal object DexContractDiscovery {
             "DEX role cache hit; revalidated="+reused.size,menuOwner==null || hostOwner==null)
         val done=reused.toMutableSet()
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
-        val owners=linkedSetOf<String>()
-        val popups=linkedSetOf<DexSignatureIndex.Popup>()
-        val qualities=linkedSetOf<DexSignatureIndex.QualitySelector>()
-        val controllers=linkedSetOf<DexSignatureIndex.QualityController>()
-        val preparedOwners=linkedSetOf<String>()
-        val menuLayouts=linkedSetOf<List<String>>()
-        val liveRoutes=linkedSetOf<LiveFeedRoutes.Match>()
-        val sidebarModels=linkedSetOf<SidebarModelContract.Match>()
-        val modelBindings=linkedSetOf<NativeModelBinding.Match>()
+        val owners=DexCandidatePool("gesture",24) { inventory->
+            inventory.gestures.filter { NativeDoubleTapContract.matchesShape(it,base) }.map { it.name }
+        }
+        val popups=DexCandidatePool("popup",8) { it.popups }
+        val qualities=DexCandidatePool("selector",8) { it.selectors }
+        val controllers=DexCandidatePool("controller",8) { it.controllers }
+        val preparedOwners=DexCandidatePool("prepared",24) { it.prepared }
+        val menuLayouts=DexCandidatePool("menu-layout",8) { listOf(it.menuFields).filter { fields->fields.isNotEmpty() } }
+        val liveRoutes=DexCandidatePool("live-feed",24) { it.liveRoutes }
+        val sidebarModels=DexCandidatePool("sidebar",8) { it.sidebarModels }
+        val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
+        val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
+            menuLayouts,liveRoutes,sidebarModels,modelBindings)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -159,22 +163,7 @@ internal object DexContractDiscovery {
                     val inventory=runCatching { DexSignatureIndex.inventory(data,menuOwner,active,hostOwner) }.getOrNull()
                     if(inventory==null) { failed.addAll(active);continue }
                     failed.addAll(inventory.failed)
-                    for(shape in inventory.gestures)if(NativeDoubleTapContract.matchesShape(shape,base))owners.add(shape.name)
-                    popups.addAll(inventory.popups);qualities.addAll(inventory.selectors)
-                    controllers.addAll(inventory.controllers);preparedOwners.addAll(inventory.prepared)
-                    if(inventory.menuFields.isNotEmpty())menuLayouts.add(inventory.menuFields)
-                    liveRoutes.addAll(inventory.liveRoutes)
-                    sidebarModels.addAll(inventory.sidebarModels)
-                    modelBindings.addAll(inventory.modelBindings)
-                    if(modelBindings.size>8) { failed.add("model-binding");modelBindings.clear() }
-                    if(sidebarModels.size>8) { failed.add("sidebar");sidebarModels.clear() }
-                    if(owners.size>24) { failed.add("gesture");owners.clear() }
-                    if(popups.size>8) { failed.add("popup");popups.clear() }
-                    if(qualities.size>8) { failed.add("selector");qualities.clear() }
-                    if(controllers.size>8) { failed.add("controller");controllers.clear() }
-                    if(preparedOwners.size>24) { failed.add("prepared");preparedOwners.clear() }
-                    if(menuLayouts.size>8) { failed.add("menu-layout");menuLayouts.clear() }
-                    if(liveRoutes.size>24) { failed.add("live-feed");liveRoutes.clear() }
+                    for(pool in pools)if(pool.id in active)pool.collect(inventory,failed)
                 }
             }
         }.onFailure { failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
@@ -190,47 +179,47 @@ internal object DexContractDiscovery {
             if(outcome.terminal)done.add(role)
         }
         if("gesture" in requested) {
-            verified=if("gesture" in failed)emptyList() else validate(owners)
-            complete("gesture",base!=null && verified.size==owners.size,if(owners.isEmpty())0 else 1,verified.isNotEmpty())
+            verified=if("gesture" in failed)emptyList() else validate(owners.values())
+            complete("gesture",base!=null && verified.size==owners.size(),if(owners.size()==0)0 else 1,verified.isNotEmpty())
         }
         if("popup" in requested) {
-            popup=popups.singleOrNull()?.takeIf { "popup" !in failed && DanmakuMenuCleaner.validate(loader,it) }
-            complete("popup",popups.size!=1 || popup!=null,popups.size,popup!=null)
+            popup=popups.unique(failed) { DanmakuMenuCleaner.validate(loader,it) }
+            complete("popup",popups.size()!=1 || popup!=null,popups.size(),popup!=null)
         }
         if("selector" in requested) {
-            quality=qualities.singleOrNull()?.takeIf { "selector" !in failed && NativePlaybackQuality.validate(loader,it) }
-            complete("selector",qualities.size!=1 || quality!=null,qualities.size,quality!=null)
+            quality=qualities.unique(failed) { NativePlaybackQuality.validate(loader,it) }
+            complete("selector",qualities.size()!=1 || quality!=null,qualities.size(),quality!=null)
         }
         if("controller" in requested) {
-            controller=controllers.singleOrNull()?.takeIf { c->
-                "controller" !in failed && quality?.let { NativePlaybackQuality.validateController(loader,c,it) }==true
+            controller=controllers.unique(failed) { c->
+                quality?.let { NativePlaybackQuality.validateController(loader,c,it) }==true
             }
-            complete("controller","selector" in done && (controllers.size!=1 || controller!=null || quality==null),
-                if(quality==null)0 else controllers.size,controller!=null)
+            complete("controller","selector" in done && (controllers.size()!=1 || controller!=null || quality==null),
+                if(quality==null)0 else controllers.size(),controller!=null)
         }
         if("prepared" in requested) {
-            prepared=if("prepared" in failed)emptyList() else preparedOwners.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
-            complete("prepared",prepared.size==preparedOwners.size,if(preparedOwners.isEmpty())0 else 1,prepared.isNotEmpty())
+            prepared=if("prepared" in failed)emptyList() else preparedOwners.values().sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
+            complete("prepared",prepared.size==preparedOwners.size(),if(preparedOwners.size()==0)0 else 1,prepared.isNotEmpty())
         }
         if("menu-layout" in requested) {
-            menu=menuLayouts.singleOrNull()?.takeIf { "menu-layout" !in failed && MoreMenuContract.acceptOrder(loader,it) }
-            complete("menu-layout",menuLayouts.size!=1 || menu!=null,menuLayouts.size,menu!=null)
+            menu=menuLayouts.unique(failed) { MoreMenuContract.acceptOrder(loader,it) }
+            complete("menu-layout",menuLayouts.size()!=1 || menu!=null,menuLayouts.size(),menu!=null)
             FeatureTrace.route("video-menu-cleaner",if(menu!=null)Stage.MATCHED else Stage.MISSING,"constructor field order DEX")
         }
         if("live-feed" in requested) {
-            val unique=LiveFeedRoutes.unique(liveRoutes)
+            val unique=LiveFeedRoutes.unique(liveRoutes.values())
             live=if("live-feed" in failed)emptyList() else unique.filter { LiveFeedCleaner.resolve(loader,it)!=null }
             complete("live-feed",live.size==unique.size,
-                if(liveRoutes.isEmpty())0 else if(unique.isEmpty())2 else 1,live.isNotEmpty())
+                if(liveRoutes.size()==0)0 else if(unique.isEmpty())2 else 1,live.isNotEmpty())
         }
         if("sidebar" in requested) {
-            sidebar=sidebarModels.singleOrNull()?.takeIf { "sidebar" !in failed && SidebarModelContract.accept(loader,it) }
-            complete("sidebar",sidebarModels.size!=1 || sidebar!=null,sidebarModels.size,sidebar!=null)
+            sidebar=sidebarModels.unique(failed) { SidebarModelContract.accept(loader,it) }
+            complete("sidebar",sidebarModels.size()!=1 || sidebar!=null,sidebarModels.size(),sidebar!=null)
             FeatureTrace.route("mine-native-drawer",if(sidebar!=null)Stage.MATCHED else Stage.MISSING,"serializer field roles DEX")
         }
         if("model-binding" in requested) {
-            binding=modelBindings.singleOrNull()?.takeIf { "model-binding" !in failed && NativeModelBinding.accept(loader,it) }
-            complete("model-binding",modelBindings.size!=1 || binding!=null,modelBindings.size,binding!=null)
+            binding=modelBindings.unique(failed) { NativeModelBinding.accept(loader,it) }
+            complete("model-binding",modelBindings.size()!=1 || binding!=null,modelBindings.size(),binding!=null)
             FeatureTrace.route("media-native-model-change",if(binding!=null)Stage.MATCHED else Stage.MISSING,"bindVideoData DEX")
         }
         val editor=prefs.edit()
