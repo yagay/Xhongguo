@@ -15,7 +15,7 @@ import java.lang.reflect.Proxy
 
 /** A single 24dp row, shared by feed and series. No native-view scaling,
  * second player, or alternate floating label. Only the middle track seeks. */
-internal class NativeTimelineRow(context:Context,private val font:Int,private val thickness:Int,
+internal class NativeTimelineRow(context:Context,private var font:Int,private var thickness:Int,
     private val onSeek:(Float)->Boolean):View(context) {
     private val density=resources.displayMetrics.density
     private val scaled=resources.displayMetrics.scaledDensity
@@ -37,6 +37,12 @@ internal class NativeTimelineRow(context:Context,private val font:Int,private va
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES
         elevation=4*density
         setLayerType(LAYER_TYPE_SOFTWARE,null)
+    }
+    /** Shared preview and player use exactly the same drawing code. */
+    fun configureAppearance(fontSp:Int, thicknessDp:Int) {
+        font=fontSp.coerceIn(9,18)
+        thickness=thicknessDp.coerceIn(1,5)
+        invalidate()
     }
     fun update(s:PlaybackTimelineProvider.Sample) {
         if(sample?.generation!=s.generation || sample?.videoId!=s.videoId) {
