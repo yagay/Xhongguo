@@ -1028,7 +1028,12 @@ internal object SystemMediaBridge {
 
     fun onActivityDestroyed(activity: Activity?) {
         if (activity == null || !enabled) return
-        if (activity.isFinishing && requestedBackgroundPlayback &&
+        if(pendingBackground?.owner?.get()===activity)pendingBackground=null
+        val ownsPlayback=NativePlaybackSession.owner()===activity
+        if(foregroundActivity.get()===activity)foregroundActivity.clear()
+        // A retired Activity may be destroyed after its decoder has already
+        // moved to the native manager or to another page. Do not end that session.
+        if (ownsPlayback && activity.isFinishing && requestedBackgroundPlayback &&
             activity.javaClass.name.contains("ShortSeries")) {
             background.end()
             nativeAllowance.restore()

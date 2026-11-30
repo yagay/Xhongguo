@@ -60,50 +60,66 @@ internal object PlaybackEventHub {
             " engine="+System.identityHashCode(event.engine)+" action="+event.action+" owner="+NativePlaybackSession.ownership())
         router.dispatch(event,ports)
     }
-    fun resumed(a:Activity,preserveBackground:Boolean) {
-        EpisodeNavigator.invalidateControls()
-        PlaybackDisplaySnapshot.invalidate()
-        FeatureFaultGuard.run("timeline-resume") { PlayerTimelineOverlay.resume(a) }
-        FeatureFaultGuard.run("series-episode-label-resume") { SeriesEpisodeLabel.resume(a) }
-        FeatureFaultGuard.run("lifecycle-process-resume") { PlaybackCoordinator.onActivityResumed(preserveBackground) }
-        FeatureFaultGuard.run("lifecycle-media-resume") { SystemMediaBridge.onActivityResumed(a,preserveBackground) }
-        if(!preserveBackground) {
-            FeatureFaultGuard.run("lifecycle-continuity-resume") { InAppPlaybackContinuity.onResumed(a) }
-            FeatureFaultGuard.run("lifecycle-manager-resume") { NativeSeriesMiniBridge.onResumed(a) }
-            FeatureFaultGuard.run("audio-bar-resume") { InAppAudioBar.onResumed(a) }
-        }
+    private data class Lifecycle(val owner:Activity?,val preserveBackground:Boolean=false)
+    private fun lifecyclePort(id:String,scoped:Boolean=false,effect:(Lifecycle)->Unit)=
+        LifecyclePortRouter.Port(id,scoped,effect)
+    private val lifecycleResume=listOf(
+        lifecyclePort("lifecycle-resume-invalidate") {
+            EpisodeNavigator.invalidateControls();PlaybackDisplaySnapshot.invalidate()
+        },
+        lifecyclePort("timeline-resume") { PlayerTimelineOverlay.resume(requireNotNull(it.owner)) },
+        lifecyclePort("series-episode-label-resume") { SeriesEpisodeLabel.resume(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-process-resume") { PlaybackCoordinator.onActivityResumed(it.preserveBackground) },
+        lifecyclePort("lifecycle-media-resume") { SystemMediaBridge.onActivityResumed(it.owner,it.preserveBackground) },
+        lifecyclePort("lifecycle-continuity-resume") { if(!it.preserveBackground)InAppPlaybackContinuity.onResumed(it.owner) },
+        lifecyclePort("lifecycle-manager-resume") { if(!it.preserveBackground)NativeSeriesMiniBridge.onResumed(requireNotNull(it.owner)) },
+        lifecyclePort("audio-bar-resume") { if(!it.preserveBackground)InAppAudioBar.onResumed(requireNotNull(it.owner)) }
+    )
+    private val lifecyclePause=listOf(
+        lifecyclePort("timeline-pause",scoped=true) { PlayerTimelineOverlay.leave(it.owner) },
+        lifecyclePort("series-episode-label-pause",scoped=true) { SeriesEpisodeLabel.leave(it.owner) },
+        lifecyclePort("lifecycle-continuity-pause") { InAppPlaybackContinuity.beforeActivityPause(it.owner) },
+        lifecyclePort("lifecycle-process-pause") { PlaybackCoordinator.onActivityPaused(it.owner) },
+        lifecyclePort("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(it.owner) },
+        lifecyclePort("lifecycle-background-pause") { BackgroundSeriesTransitionGuard.onActivityPaused(it.owner) }
+    )
+    private val lifecycleStopping=listOf(
+        lifecyclePort("lifecycle-media-stop") { SystemMediaBridge.onActivityStopped(it.owner) },
+        lifecyclePort("audio-bar-stop",scoped=true) { InAppAudioBar.onStopped(it.owner) }
+    )
+    private val lifecycleStopped=listOf(
+        lifecyclePort("lifecycle-background-stop") { BackgroundSeriesTransitionGuard.onActivityStopped(it.owner) }
+    )
+    private val lifecycleLeave=listOf(
+        lifecyclePort("audio-bar-leave") { InAppAudioBar.hideWindow() },
+        lifecyclePort("lifecycle-continuity-leave") { InAppPlaybackContinuity.onUserLeave(it.owner) },
+        lifecyclePort("lifecycle-background-leave") { BackgroundSeriesTransitionGuard.onUserLeaveHint(it.owner) },
+        lifecyclePort("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(it.owner) }
+    )
+    private val lifecycleDestroy=listOf(
+        lifecyclePort("episode-navigation-destroy",true) { EpisodeNavigator.onActivityDestroyed(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-ui-refresh-destroy",true) {
+            if(pendingUi?.owner?.get()===it.owner) {
+                RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_LABEL);pendingUi=null
+            }
+        },
+        lifecyclePort("timeline-destroy",true) { PlayerTimelineOverlay.leave(it.owner) },
+        lifecyclePort("series-episode-label-destroy",true) { SeriesEpisodeLabel.leave(it.owner) },
+        lifecyclePort("lifecycle-manager-destroy",true) { NativeSeriesMiniBridge.onDestroyed(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-continuity-destroy",true) { InAppPlaybackContinuity.onDestroyed(it.owner) },
+        lifecyclePort("lifecycle-overlay-destroy",true) { InAppMiniPlayer.onActivityClosed(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-media-destroy",true) { SystemMediaBridge.onActivityDestroyed(it.owner) },
+        lifecyclePort("lifecycle-background-destroy",true) { BackgroundSeriesTransitionGuard.onDestroyed(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-session-destroy",true) { NativePlaybackSession.onDestroyed(it.owner) }
+    )
+    private fun route(a:Activity?,ports:List<LifecyclePortRouter.Port<Lifecycle>>,valid:()->Boolean,preserve:Boolean=false) {
+        if(a==null)return
+        LifecyclePortRouter.dispatch(Lifecycle(a,preserve),ports,valid,::timed)
     }
-    fun pausing(a:Activity?) {
-        FeatureFaultGuard.run("timeline-pause") { PlayerTimelineOverlay.leave(a) }
-        FeatureFaultGuard.run("series-episode-label-pause") { SeriesEpisodeLabel.leave(a) }
-        FeatureFaultGuard.run("lifecycle-continuity-pause") { InAppPlaybackContinuity.beforeActivityPause(a) }
-        FeatureFaultGuard.run("lifecycle-process-pause") { PlaybackCoordinator.onActivityPaused(a) }
-        FeatureFaultGuard.run("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(a) }
-        FeatureFaultGuard.run("lifecycle-background-pause") { BackgroundSeriesTransitionGuard.onActivityPaused(a) }
-    }
-    fun stopping(a:Activity?) {
-        FeatureFaultGuard.run("lifecycle-media-stop") { SystemMediaBridge.onActivityStopped(a) }
-        FeatureFaultGuard.run("audio-bar-stop") { InAppAudioBar.onStopped(a) }
-    }
-    fun stopped(a:Activity?) {
-        FeatureFaultGuard.run("lifecycle-background-stop") { BackgroundSeriesTransitionGuard.onActivityStopped(a) }
-    }
-    fun userLeave(a:Activity?) {
-        FeatureFaultGuard.run("audio-bar-leave") { InAppAudioBar.hideWindow() }
-        FeatureFaultGuard.run("lifecycle-continuity-leave") { InAppPlaybackContinuity.onUserLeave(a) }
-        FeatureFaultGuard.run("lifecycle-background-leave") { BackgroundSeriesTransitionGuard.onUserLeaveHint(a) }
-        FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
-    }
-    fun destroyed(a:Activity) {
-        FeatureFaultGuard.run("episode-navigation-destroy") { EpisodeNavigator.onActivityDestroyed(a) }
-        if(pendingUi?.owner?.get()===a) { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_LABEL);pendingUi=null }
-        FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
-        FeatureFaultGuard.run("series-episode-label-destroy") { SeriesEpisodeLabel.leave(a) }
-        FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }
-        FeatureFaultGuard.run("lifecycle-continuity-destroy") { InAppPlaybackContinuity.onDestroyed(a) }
-        FeatureFaultGuard.run("lifecycle-overlay-destroy") { InAppMiniPlayer.onActivityClosed(a) }
-        FeatureFaultGuard.run("lifecycle-media-destroy") { SystemMediaBridge.onActivityDestroyed(a) }
-        FeatureFaultGuard.run("lifecycle-background-destroy") { BackgroundSeriesTransitionGuard.onDestroyed(a) }
-        FeatureFaultGuard.run("lifecycle-session-destroy") { NativePlaybackSession.onDestroyed(a) }
-    }
+    fun resumed(a:Activity,preserveBackground:Boolean,valid:()->Boolean)=route(a,lifecycleResume,valid,preserveBackground)
+    fun pausing(a:Activity?,valid:()->Boolean)=route(a,lifecyclePause,valid)
+    fun stopping(a:Activity?,valid:()->Boolean)=route(a,lifecycleStopping,valid)
+    fun stopped(a:Activity?,valid:()->Boolean)=route(a,lifecycleStopped,valid)
+    fun userLeave(a:Activity?,valid:()->Boolean)=route(a,lifecycleLeave,valid)
+    fun destroyed(a:Activity)=route(a,lifecycleDestroy,{false})
 }

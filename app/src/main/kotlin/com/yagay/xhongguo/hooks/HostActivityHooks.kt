@@ -22,6 +22,7 @@ internal object HostActivityHooks {
         var resumeInstalled=false
         val resumeTasks=EpochTaskGroup(mainHandler)
         val pauseTasks=EpochTaskGroup(mainHandler)
+        val lifecycle=ActivityLifecycleCore<Activity>()
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"oc",Hooker { chain ->
@@ -50,7 +51,10 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onResume"),"or",Hooker { chain ->
                 LogUtil.incr("onResume")
                 val a = chain.thisObject as? Activity
+                val revision=a?.let(lifecycle::resume)
                 foreground(a)
+                resumeTasks.cancel()
+                pauseTasks.cancel()
                 if(a!=null)UiWorkBudget.navigation("activity-resume")
 
                 settingsEntry.scheduleSettingsEntryInjection(a)
@@ -67,49 +71,57 @@ internal object HostActivityHooks {
                     }
                 } catch (_: Exception) {}
                 val result = chain.proceed()
+                if(a==null || revision==null || !lifecycle.valid(revision,current()) || a.isDestroyed || a.isFinishing)
+                    return@Hooker result
                 try {
                     if (a != null) {
                         val preserveBackground =
                             BackgroundSeriesTransitionGuard.onActivityResumed(a)
-                        PlaybackEventHub.resumed(a,preserveBackground)
-                        entered(a,false)
+                        PlaybackEventHub.resumed(a,preserveBackground) { lifecycle.valid(revision,current()) }
+                        if(lifecycle.valid(revision,current()))entered(a,false)
                     }
                 } catch (_: Exception) {}
-                resumeTasks.cancel()
-                pauseTasks.cancel()
+                if(!lifecycle.valid(revision,current()))return@Hooker result
                 val owner=java.lang.ref.WeakReference(a)
                 resumeTasks.postDelayed({
                     val activity=owner.get() ?: return@postDelayed
-                    if(current()!==activity || activity.isDestroyed || activity.isFinishing ||
+                    if(!lifecycle.valid(revision,current()) || current()!==activity || activity.isDestroyed || activity.isFinishing ||
                         !activity.hasWindowFocus())return@postDelayed
                     refreshUi(activity)
                 },400L)
                 startPeriodicScan()
-                resumeTasks.postDelayed({ LogUtil.diagDump(false) },1200L)
+                resumeTasks.postDelayed({ if(lifecycle.valid(revision,current()))LogUtil.diagDump(false) },1200L)
                 result
             })
             resumeInstalled=true
             LogUtil.info("  ✓ onResume")
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
                 val a = chain.thisObject as? Activity
-                PlaybackEventHub.pausing(a)
-                if(current()===a) { resumeTasks.cancel();stopPeriodicScan() }
-                val result = chain.proceed()
-                pauseTasks.cancel()
-                val owner=java.lang.ref.WeakReference(a)
-                pauseTasks.postDelayed({
-                    val activity=owner.get() ?: return@postDelayed
-                    if(current()===activity && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
-                        FeatureFaultGuard.run("activity-pause-refresh") { refreshPause("activity-onPause") }
-                },120L)
+                val revision=a?.let { lifecycle.pause(it,current()) }
+                PlaybackEventHub.pausing(a) { revision!=null && lifecycle.valid(revision,current()) }
+                if(revision!=null && lifecycle.valid(revision,current())) {
+                    resumeTasks.cancel();pauseTasks.cancel();stopPeriodicScan()
+                }
+                val result=chain.proceed()
+                if(revision!=null && lifecycle.valid(revision,current())) {
+                    val owner=java.lang.ref.WeakReference(a)
+                    pauseTasks.postDelayed({
+                        val activity=owner.get() ?: return@postDelayed
+                        if(lifecycle.valid(revision,current()) && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
+                            FeatureFaultGuard.run("activity-pause-refresh") { refreshPause("activity-onPause") }
+                    },120L)
+                }
                 result
             })
             LogUtil.info("  ✓ onPause")
             try {
                 NativeHookRegistrar.install(module,c.getDeclaredMethod("onStop"),"xhSystemMediaActivityStop",Hooker { chain ->
-                        PlaybackEventHub.stopping(chain.thisObject as? Activity)
-                        val result = chain.proceed()
-                        PlaybackEventHub.stopped(chain.thisObject as? Activity)
+                        val a=chain.thisObject as? Activity
+                        val revision=a?.let { lifecycle.capture(it,current()) }
+                        val valid={ revision!=null && lifecycle.valid(revision,current()) }
+                        PlaybackEventHub.stopping(a,valid)
+                        val result=chain.proceed()
+                        PlaybackEventHub.stopped(a,valid)
                         result
                     })
                 LogUtil.info("  ✓ system media Activity.onStop observer")
@@ -120,7 +132,8 @@ internal object HostActivityHooks {
                 NativeHookRegistrar.install(module,c.getDeclaredMethod("onUserLeaveHint"),"systemMediaUserLeave",Hooker { chain ->
                         try {
                             val activity = chain.thisObject as? Activity
-                            PlaybackEventHub.userLeave(activity)
+                            val revision=activity?.let { lifecycle.capture(it,current()) }
+                            PlaybackEventHub.userLeave(activity) { revision!=null && lifecycle.valid(revision,current()) }
                         } catch (e: Throwable) {
                             LogUtil.warn("系统媒体后台离开检测异常: " + e.message)
                         }
@@ -133,8 +146,9 @@ internal object HostActivityHooks {
             try {
                 NativeHookRegistrar.install(module,c.getDeclaredMethod("onDestroy"),"inAppMiniActivityDestroy",Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
-                            NativeNavigationIndex.clear(activity)
-                            settingsEntry.onDestroyed(activity)
+                            lifecycle.destroy(activity)
+                            FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
+                            FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }
                             PlaybackEventHub.destroyed(activity)
                             if(current()===activity) {
                                 resumeTasks.cancel();pauseTasks.cancel()
