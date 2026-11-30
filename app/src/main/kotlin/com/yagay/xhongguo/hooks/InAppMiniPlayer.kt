@@ -51,10 +51,10 @@ internal object InAppMiniPlayer {
         var info:android.widget.TextView?=null,
         var controlsRefresh:Runnable?=null,var controlsHide:Runnable?=null
     )
-    @Volatile private var session: Session? = null
-    private val mountGuard=PresentationMountGuard()
-    fun mayMount(owner:Any)=VideoPresentationCoordinator.canReplace(session?.leaseOwner,owner)
-    fun binding(owner:Any,engine:Any)=mountGuard.owns(owner,engine)
+    private val displayLease=DisplayLeaseCore<Session>({it.leaseOwner},{it.engine})
+    private val session get()=displayLease.active
+    fun mayMount(owner:Any)=displayLease.mayReserve(owner)
+    fun binding(owner:Any,engine:Any)=displayLease.binding(owner,engine)
     private fun dp(a: Activity, n: Float) = (a.resources.displayMetrics.density * n + 0.5f).toInt()
     private fun shape(color: Int, radius: Float) = GradientDrawable().apply {
         setColor(color)
@@ -128,11 +128,11 @@ internal object InAppMiniPlayer {
                          bind: (FrameLayout) -> Boolean): Boolean {
         if(!displayEnabled || !onMain() || !isAlive(activity))return false
         if(PlaybackTransport.authoritative() && NativePlaybackSession.identity(engine)==null)return false
-        if(!mountGuard.enter(session?.leaseOwner,leaseOwner,engine))return false
-        try { return mountReserved(activity,engine,leaseOwner,actions,fixedSize,rollback,bind) }
-        finally { mountGuard.exit(leaseOwner,engine) }
+        val ticket=displayLease.reserve(leaseOwner,engine) ?: return false
+        try { return mountReserved(ticket,activity,engine,leaseOwner,actions,fixedSize,rollback,bind) }
+        finally { displayLease.finish(ticket) }
     }
-    private fun mountReserved(activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?,
+    private fun mountReserved(ticket:DisplayLeaseCore.Reservation,activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?,
                               fixedSize:FixedHostGeometry.Size?,rollback:((FrameLayout)->Boolean)?,
                               bind:(FrameLayout)->Boolean):Boolean {
         val old=session
@@ -160,8 +160,7 @@ internal object InAppMiniPlayer {
             else {
                 // A partially bound decoder must not lose its Surface before
                 // the owning adapter can restore the original native host.
-                session=next
-                if(old!=null)detach(old)
+                displayLease.publish(ticket,next)?.let(::detach)
                 overlay.bringToFront()
                 root.post { if(session===next)layout(next) }
                 LogUtil.warn("小窗回滚未确认，保留候选宿主直至原生恢复")
@@ -176,8 +175,7 @@ internal object InAppMiniPlayer {
             if (!bind(source)) {
                 rollbackCandidate()
             } else {
-                session = next
-                if(old!=null)detach(old)
+                displayLease.publish(ticket,next)?.let(::detach)
                 overlay.bringToFront()
                 root.post { if (session === next) layout(next) }
                 LogUtil.incr("seriesMiniHostAttached")
@@ -227,9 +225,7 @@ internal object InAppMiniPlayer {
         (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
     }
     fun unmountTransferred(engine:Any?,leaseOwner:Any) {
-        val old=session?.takeIf { it.leaseOwner===leaseOwner && (engine==null || it.engine===engine) } ?: return
-        session=null
-        detach(old)
+        displayLease.remove(leaseOwner,engine)?.let(::detach)
     }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
     private fun bounds(s: Session, root: FrameLayout, w: Int, h: Int): Bounds {
