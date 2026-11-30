@@ -35,6 +35,10 @@ internal object FeatureTraceCatalog {
         }
     }
     fun routeFeatures(route:String):Set<String> = when {
+        route.startsWith("runtime-settings:")->runCatching {
+            val feature=com.yagay.xhongguo.hooks.RuntimeSettingsDelta.Feature.valueOf(route.substringAfter(':'))
+            SettingsRegistry.allKeys.filterTo(linkedSetOf()) { feature.affected(it) }
+        }.getOrDefault(emptySet())
         route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
         route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
         route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")

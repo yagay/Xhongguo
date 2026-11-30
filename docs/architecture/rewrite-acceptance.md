@@ -42,3 +42,6 @@ The rewrite display lease now permits exactly one publication per reservation. U
 
 ## Settings execution migration
 The settings executor now owns ordered subscribers, isolates module-owned configuration exceptions, and retains unsuccessful subscribers for a later settings/lifecycle pass. Mine cleanup waits for its ad-category dependency. Unknown compatibility keys request full configuration instead of only full UI reconciliation. Persisted keys, defaults and backup remain unchanged. No device-level effects are inferred from successful configuration.
+
+## Identity-based UI and renderer state migration
+The visibility ledger, owner membership, player control reconciliation, observed native wrapper/engine/host records and renderer measurements now use a shared weak identity store with a reference queue and identity-hash lookup. Equal but distinct native objects cannot share claims or host snapshots; releasing one identity does not release another. Regression tests cover equal-but-distinct keys and independent visibility restoration. Runtime settings failure routes map back to persisted consumer keys. Feature-specific native detection and device UI regression gates remain open.

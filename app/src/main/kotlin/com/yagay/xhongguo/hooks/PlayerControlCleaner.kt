@@ -45,7 +45,7 @@ internal object PlayerControlCleaner {
     private data class Saved(val scope:Scope,val item: Item) {
         val owner get()="player-control:"+PlayerControlPolicy.Option(scope,item).key
     }
-    private val saved = WeakHashMap<View, Saved>()
+    private val saved = WeakIdentityStore<View, Saved>()
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
     fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
@@ -92,7 +92,7 @@ internal object PlayerControlCleaner {
         RightControlPacking.restoreAll()
         AuthorControlGroup.clear()
         PlaybackTextCleanup.restoreAll()
-        val previous = saved.entries.map { it.key to it.value }
+        val previous = saved.snapshot()
         saved.clear()
         for ((v, old) in previous) runCatching {
             release(v,old)
@@ -512,7 +512,7 @@ internal object PlayerControlCleaner {
         RightControlPacking.update(rights,targets.filterValues { it in packedItems }.keys,scoped=scoped)
     }
     private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,affected:(View)->Boolean={true}) {
-        val stale = saved.keys.filter { affected(it) && it !in targets }
+        val stale = saved.keys().filter { affected(it) && targets.keys.none { target->target===it } }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
             release(v,old)

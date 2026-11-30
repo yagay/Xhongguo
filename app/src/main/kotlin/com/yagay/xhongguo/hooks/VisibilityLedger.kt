@@ -1,14 +1,12 @@
 package com.yagay.xhongguo.hooks
 
-import java.util.WeakHashMap
-
 /** One state machine for all reversible visibility claims, independent of
  * Android widgets. Main-thread confinement is enforced at the UI port. */
 internal class VisibilityLedger<V:Any>(private val visible:Int,
     private val resolve:(Int,Collection<Int>)->Int) {
     private data class Record(val desired:Int,val claims:Map<String,Int>)
     data class Released(val restore:Int?)
-    private val records=WeakHashMap<V,Record>()
+    private val records=WeakIdentityStore<V,Record>()
     private val membership=WeakOwnerIndex<V>()
     fun owns(view:V)=records[view]?.claims?.isNotEmpty()==true
     fun owns(view:V,owner:String)=records[view]?.claims?.containsKey(owner)==true

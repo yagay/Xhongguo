@@ -17,7 +17,6 @@ import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.util.WeakHashMap
 
 /** One verified native host transaction for both page and manager ownership.
  * Never invent a decoder, reuse a stale Surface holder, or mutate page layout. */
@@ -32,7 +31,7 @@ internal object NativeVideoHostBridge {
     private var contract: Contract? = null
     private data class Args(val host: WeakReference<FrameLayout>,val first: Boolean,
         val second: Boolean,val delayed: Boolean,val mode: Int?,val engine:WeakReference<Any>?=null)
-    private val observed = WeakHashMap<Any,Args>()
+    private val observed = WeakIdentityStore<Any,Args>()
     // One latest host observation per wrapper; shared binding and normal
     // attach are alternative native evidence, never competing caches.
     private val internal = ThreadLocal<Boolean>()
@@ -49,9 +48,9 @@ internal object NativeVideoHostBridge {
     fun cancelVerification(engine:Any)=verification.cancel(engine)
     private var frameHook=false
     private data class Measure(val parent:WeakReference<View>,val width:Int,val height:Int)
-    private val measures=WeakHashMap<View,Measure>()
+    private val measures=WeakIdentityStore<View,Measure>()
     private data class NormalGeometry(val id:String?,val generation:Long,val snapshot:RendererSnapshot)
-    private val normalGeometry=WeakHashMap<Any,NormalGeometry>()
+    private val normalGeometry=WeakIdentityStore<Any,NormalGeometry>()
     private fun log(s: String) = LogUtil.info("V3 统一视频宿主: $s")
     fun install(module: MainHook,loader: ClassLoader,pkg: String,version: String?,audit: HookBindingAudit) {
         if (pkg != TargetNames.CN_PACKAGE) return

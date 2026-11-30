@@ -2,7 +2,6 @@ package com.yagay.xhongguo.hooks
 
 import android.view.View
 import android.os.Looper
-import java.util.WeakHashMap
 
 /** A single host-requested visibility, independently owned module constraints.
  * Layout and text restoration remain with the feature that changed them. */
@@ -58,13 +57,13 @@ internal object VisibilityConstraints {
 
 /** An owner-local weak index; removing one constraint cannot remove another. */
 internal class WeakOwnerIndex<T:Any> {
-    private val owners=HashMap<String,WeakHashMap<T,Unit>>()
-    fun add(owner:String,value:T) { owners.getOrPut(owner) { WeakHashMap() }[value]=Unit }
+    private val owners=HashMap<String,WeakIdentityStore<T,Unit>>()
+    fun add(owner:String,value:T) { owners.getOrPut(owner) { WeakIdentityStore() }[value]=Unit }
     fun remove(owner:String,value:T) {
         val values=owners[owner] ?: return
         values.remove(value)
         if(values.isEmpty())owners.remove(owner)
     }
     fun active(owner:String)=owners[owner]?.isNotEmpty()==true
-    fun snapshot(owner:String):List<T> = owners[owner]?.keys?.toList().orEmpty()
+    fun snapshot(owner:String):List<T> = owners[owner]?.keys().orEmpty()
 }

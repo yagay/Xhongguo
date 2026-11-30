@@ -76,7 +76,7 @@ internal object NativeHostContractResolver {
         val host:WeakReference<FrameLayout>,val videoId:String?)
     // Preloading can bind several wrappers before the actual video renders.
     // Keep weak records per decoder instead of a global last-bound wrapper.
-    private val observed=java.util.WeakHashMap<Any,Observed>()
+    private val observed=WeakIdentityStore<Any,Observed>()
     private val main=android.os.Handler(Looper.getMainLooper())
     private fun remember(c:Contract,wrapper:Any,expected:Any?=null) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
