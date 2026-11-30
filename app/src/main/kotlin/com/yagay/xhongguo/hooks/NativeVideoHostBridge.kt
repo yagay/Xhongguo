@@ -33,8 +33,8 @@ internal object NativeVideoHostBridge {
     private data class Args(val host: WeakReference<FrameLayout>,val first: Boolean,
         val second: Boolean,val delayed: Boolean,val mode: Int?,val engine:WeakReference<Any>?=null)
     private val observed = WeakHashMap<Any,Args>()
-    private data class AttachMode(val host:WeakReference<FrameLayout>,val engine:WeakReference<Any>,val mode:Int)
-    private val modernAttach=WeakHashMap<Any,AttachMode>()
+    // One latest host observation per wrapper; shared binding and normal
+    // attach are alternative native evidence, never competing caches.
     private val internal = ThreadLocal<Boolean>()
     data class RenderConfig(val mode:Int,val extra:Int?,val ratio:Float)
     data class RendererSnapshot(val type:Class<*>,val hostWidth:Int,val hostHeight:Int,
@@ -45,18 +45,12 @@ internal object NativeVideoHostBridge {
     data class Snapshot(val host: FrameLayout,val mode: Int?,val first: Boolean,
         val second: Boolean,val delayed: Boolean,val observedArgs: Boolean,
         val renderer:RendererSnapshot?)
-    private class FrameWatch(var count:Int=0)
-    private val frameWatches=WeakHashMap<View,FrameWatch>()
-    private val verifications=java.util.IdentityHashMap<Any,()->Unit>()
-    fun cancelVerification(engine:Any) {
-        val cancel=synchronized(verifications) { verifications.remove(engine) } ?: return
-        if(Looper.myLooper()==Looper.getMainLooper())cancel()
-        else main.post { cancel() }
-    }
+    private val verification=RenderVerificationController(main)
+    fun cancelVerification(engine:Any)=verification.cancel(engine)
     private var frameHook=false
     private data class Measure(val parent:WeakReference<View>,val width:Int,val height:Int)
     private val measures=WeakHashMap<View,Measure>()
-    private data class NormalGeometry(val id:String?,val snapshot:RendererSnapshot)
+    private data class NormalGeometry(val id:String?,val generation:Long,val snapshot:RendererSnapshot)
     private val normalGeometry=WeakHashMap<Any,NormalGeometry>()
     private fun log(s: String) = LogUtil.info("V3 统一视频宿主: $s")
     fun install(module: MainHook,loader: ClassLoader,pkg: String,version: String?,audit: HookBindingAudit) {
@@ -114,8 +108,8 @@ internal object NativeVideoHostBridge {
                     frameHook=audit.attempt("native-mini-frame-observe",updated.toGenericString()) {
                         NativeHookRegistrar.install(module,updated,"native-mini-frame-observe",Hooker { chain ->
                                 val result=chain.proceed()
-                                if (Looper.myLooper()==Looper.getMainLooper() && frameWatches.isNotEmpty())
-                                    runCatching { (render.get(chain.thisObject) as? View)?.let { frameWatches[it]?.let { watch -> watch.count++ } } }
+                                if (Looper.myLooper()==Looper.getMainLooper() && verification.watching())
+                                    runCatching { (render.get(chain.thisObject) as? View)?.let(verification::frame) }
                                 result
                             })
                     }
@@ -163,8 +157,7 @@ internal object NativeVideoHostBridge {
                             val live=c.engine.invoke(w)
                             if(c.host.invoke(w)===target && live!=null) {
                                 observed[w]=Args(WeakReference(target),first,second,delayed,mode,WeakReference(live))
-                                modernAttach.remove(w)
-                                log("74767 原生共享宿主参数已采集 mode=$mode")
+                                 log("74767 原生共享宿主参数已采集 mode=$mode")
                             }
                         }
                         Unit
@@ -197,8 +190,8 @@ internal object NativeVideoHostBridge {
                     frameHook=audit.attempt("modern-mini-frame-observe",updated.toGenericString()) {
                         NativeHookRegistrar.install(module,updated,"xh_modern_mini_frame_observe",Hooker { chain ->
                                 val result=chain.proceed()
-                                if(Looper.myLooper()==Looper.getMainLooper() && frameWatches.isNotEmpty())runCatching {
-                                    (render.get(chain.thisObject) as? View)?.let { frameWatches[it]?.let { watch->watch.count++ } }
+                                if(Looper.myLooper()==Looper.getMainLooper() && verification.watching())runCatching {
+                                    (render.get(chain.thisObject) as? View)?.let(verification::frame)
                                 }
                                 result
                             })
@@ -218,7 +211,7 @@ internal object NativeVideoHostBridge {
                     if(!within(view,host))return
                     val shared=observed[w]
                     if(shared?.host?.get()===host && shared?.engine?.get()===e)return
-                    modernAttach[w]=AttachMode(WeakReference(host),WeakReference(e),mode)
+                    observed[w]=Args(WeakReference(host),false,false,false,mode,WeakReference(e))
                     log("74767 正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
                 }
                 val attached=audit.attempt("unified-native-host-normal-attach",attach.toGenericString()) {
@@ -381,20 +374,18 @@ internal object NativeVideoHostBridge {
         restoreRenderer(c,w,engine,original)
     }.onFailure { LogUtil.error("恢复原生渲染测量失败",it) }.getOrDefault(false)
     fun priorNormalSize(engine:Any):FixedHostGeometry.Size? {
-        val r=normalGeometry[engine]?.takeIf { it.id==NativePlaybackSession.videoId(engine) }?.snapshot ?: return null
+        val identity=NativePlaybackSession.identity(engine) ?: return null
+        val r=normalGeometry[engine]?.takeIf { it.id==identity.videoId && it.generation==identity.generation }?.snapshot ?: return null
         return FixedHostGeometry.size(r.hostWidth,r.hostHeight)
     }
     fun snapshot(w:Any,engine:Any,expected:FrameLayout):Snapshot? {
         val c=contract ?: return null
         return runCatching {
             if(c.engine.invoke(w)!==engine || c.host.invoke(w)!==expected) return@runCatching null
-            val shared=observed[w]?.takeIf { it.host.get()===expected &&
+            val args=observed[w]?.takeIf { it.host.get()===expected &&
                 (!c.modern || it.engine?.get()===engine) }
-            val normal=if(c.modern)modernAttach[w]?.takeIf { it.host.get()===expected && it.engine.get()===engine } else null
-            // With an explicit mode e() bypasses the first/second boolean
-            // mode calculation. false delayed avoids global old-Surface
-            // bookkeeping; the native command binds the new holder.
-            val args=shared ?: normal?.let { Args(it.host,false,false,false,it.mode) }
+            // A normal attach stores explicit mode and false booleans. The
+            // native command still manages the holder and Surface lifetime.
             val actual=if(c.modern)args?.mode ?: mode(c,w) else mode(c,w) ?: args?.mode
             if((c.modern && args==null) || (actual==null && args==null)) {
                 log("原生显示参数尚未验证，跳过小窗 engine="+System.identityHashCode(engine))
@@ -404,7 +395,9 @@ internal object NativeVideoHostBridge {
             val render=capture(c,w,engine,expected)
             if(render!=null && render.hostWidth>0 && render.hostHeight>0 &&
                 render.width>0 && render.height>0 && !InAppMiniPlayer.isMiniHost(expected))
-                normalGeometry[engine]=NormalGeometry(render.videoId,render)
+                NativePlaybackSession.identity(engine)?.let {
+                    normalGeometry[engine]=NormalGeometry(render.videoId,it.generation,render)
+                }
             log("原生渲染快照 renderer="+render?.type?.simpleName+" size="+render?.width+"x"+render?.height+
                 " video="+render?.videoSize+" config="+render?.config)
             Snapshot(expected,actual,args?.first?:false,args?.second?:false,args?.delayed?:false,args!=null,render)
@@ -461,7 +454,6 @@ internal object NativeVideoHostBridge {
         }
         if(backend.modern) {
             val args=observed[w]?.takeIf { it.engine?.get()===engine }
-                ?: modernAttach[w]?.takeIf { it.engine.get()===engine }?.let { Args(it.host,false,false,false,it.mode) }
                 ?: return false
             if(!transfer(w,engine,from,target,args.first,args.second,false,args.mode))return false
             // A native holder factory can choose a different renderer on
@@ -517,26 +509,12 @@ internal object NativeVideoHostBridge {
     fun verify(w:Any,engine:Any,host:FrameLayout,label:String,stillCurrent:()->Boolean,
                done:(Boolean)->Unit,original:Snapshot?=null,
                fixedOriginal:Snapshot?=null,expectedFixed:FixedHostGeometry.Size?=null) {
-        cancelVerification(engine)
-        val watch=FrameWatch()
-        var watched:View?=null
-        val tasks=EpochTaskGroup(main)
-        fun stopWatch() {
-            watched?.let { if(frameWatches[it]===watch) frameWatches.remove(it) }
-        }
-        val cancel:()->Unit={
-            tasks.cancel()
-            stopWatch()
-        }
-        synchronized(verifications) { verifications[engine]=cancel }
-        fun finish() {
-            synchronized(verifications) { if(verifications[engine]===cancel)verifications.remove(engine) }
-            cancel()
-        }
-        fun inspect(attempt:Int) {
-            tasks.postDelayed({
-                if(!synchronized(verifications) { verifications[engine]===cancel } ||
-                    !runCatching(stillCurrent).getOrDefault(false)) { finish();return@postDelayed }
+        val session=verification.begin(engine)
+        fun inspect(attempt:Int,waitingForFrame:Boolean=false) {
+            session.schedule(if(attempt==0)100L else 250L,waitingForFrame) {
+                if(!session.current() || !runCatching(stillCurrent).getOrDefault(false)) {
+                    session.finish();return@schedule
+                }
                 val c=contract
                 var detail="unbound"
                 var geometry=false
@@ -547,12 +525,7 @@ internal object NativeVideoHostBridge {
                     val holder=c.holder.get(w) ?: return@runCatching false
                     val view=c.getView.invoke(holder) as? View ?: return@runCatching false
                     if(!within(view,host)) return@runCatching false
-                    if(watched!==view) {
-                        stopWatch()
-                        watched=view
-                        watch.count=0
-                        if(frameHook && view is TextureView) frameWatches[view]=watch
-                    }
+                    session.watch(view,frameHook && view is TextureView)
                     val bounds=Rect(); val visible=view.getGlobalVisibleRect(bounds)
                     val hostBounds=Rect(); val hostVisible=host.getGlobalVisibleRect(hostBounds)
                     val baseline=(original ?: fixedOriginal)?.renderer
@@ -576,16 +549,16 @@ internal object NativeVideoHostBridge {
                         (expectedMatrix==null || matrix==expectedMatrix)
                     surface=c.available.invoke(holder)==true
                     val needsFrame=frameHook && view is TextureView && NativePlaybackSession.playing(engine)
-                    frameReady=!needsFrame || watch.count>0
+                    frameReady=!needsFrame || session.frames>0
                     detail="renderer="+view.javaClass.simpleName+" size="+view.width+"x"+view.height+
                         " expected="+expectedW+"x"+expectedH+" measured="+measured+" parent="+parentSize+
                         " bounds="+bounds.toShortString()+" hostBounds="+hostBounds.toShortString()+
-                        " matrix="+matrix+" config="+configuration(c,view)+" frames="+watch.count+
+                        " matrix="+matrix+" config="+configuration(c,view)+" frames="+session.frames+
                         " frameRequired="+needsFrame+" fixed="+fixed+" stableSize="+stableSize+" normalCoverage="+normalCoverage
                     geometry && surface && frameReady
                 }.onFailure { detail+=" error="+it.javaClass.simpleName }.getOrDefault(false)
                 if(ready || attempt>=7) {
-                    finish()
+                    session.finish()
                     log("宿主渲染验证 label=$label ready=$ready geometry=$geometry surface=$surface frame=$frameReady "+
                         "host="+host.width+"x"+host.height+" "+detail)
                     done(ready)
@@ -594,9 +567,9 @@ internal object NativeVideoHostBridge {
                     // bound renderer when geometry is wrong, at most twice.
                     if(original!=null && !geometry && attempt in setOf(1,3,5) && c!=null && bound(w,engine,host))
                         runCatching { restoreRenderer(c,w,engine,original) }
-                    inspect(attempt+1)
+                    inspect(attempt+1,geometry && surface && !frameReady)
                 }
-            },if(attempt==0)100L else 250L)
+            }
         }
         inspect(0)
     }
