@@ -576,8 +576,8 @@ internal class LegacyUiController(
         isKnownBottomBackdrop(v) || isKnownMainBottomNav(v) || isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
         else->null
     }
-    private fun applyQuickRule(v:View):Boolean {
-        when(quickRule(v)) {
+    private fun applyQuickRule(v:View,rule:QuickRule?):Boolean {
+        when(rule) {
             QuickRule.NATIVE_NAV->collapseNativeMainBottomFrame(v)
             QuickRule.NATIVE_MASK->collapseNativeVideoFeedBottomMask(v)
             QuickRule.BACKDROP->collapseHomeBottomBackdrop(v)
@@ -586,18 +586,26 @@ internal class LegacyUiController(
         }
         return true
     }
+    private data class RuleMatch(val quick:QuickRule?,val maskKnown:Boolean,val refresh:Boolean,
+        val toolbar:Int,val progress:Boolean)
+    private fun matchRules(view:View,mask:Int):RuleMatch {
+        val quick=mask and LegacyUiRules.QUICK!=0
+        return RuleMatch(if(quick)quickRule(view) else null,quick && masks.known(view),
+            mask and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(view),
+            if(mask and LegacyUiRules.TOOLBAR!=0)seriesToolbar.kind(view) else 0,
+            mask and LegacyUiRules.PROGRESS!=0 && isProgressBar(view))
+    }
     /** Before-proceed path shares classification with settled scans, but only
      * claims constraints: it never recursively invokes the native setter. */
-    private fun claimLegacyVisibility(view:View):Int? {
-        val mask=activeLegacyMask()
+    private fun claimLegacyVisibility(view:View,mask:Int):Int? {
+        val match=matchRules(view,mask)
         var effective:Int?=null
         fun claim(role:LegacyVisibilityRole,visibility:Int) {
             effective=legacyViews.claim(view,role,visibility,View.VISIBLE) ?: effective
         }
         if(mask and LegacyUiRules.QUICK!=0) {
-            if(masks.known(view))
-                claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
-            when(quickRule(view)) {
+            if(match.maskKnown)claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
+            when(match.quick) {
                 QuickRule.NATIVE_NAV->{
                     synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[view]=true }
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
@@ -617,18 +625,15 @@ internal class LegacyUiController(
                 null->Unit
             }
         }
-        if(mask and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(view)) {
+        if(match.refresh) {
             refreshCleaner.remember(view)
             claim(LegacyVisibilityRole.REFRESH,View.GONE)
         }
-        if(mask and LegacyUiRules.TOOLBAR!=0) {
-            val kind=seriesToolbar.kind(view)
-            if(kind!=0) {
-                seriesToolbar.remember(view,kind)
-                claim(LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
-            }
+        if(match.toolbar!=0) {
+            seriesToolbar.remember(view,match.toolbar)
+            claim(LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
         }
-        if(mask and LegacyUiRules.PROGRESS!=0 && isProgressBar(view))
+        if(match.progress)
             claim(LegacyVisibilityRole.PROGRESS,View.GONE)
         return effective
     }
@@ -645,17 +650,18 @@ internal class LegacyUiController(
             // Unlike a hide rule, guard registration must descend even if a
             // parent matched a separate cleanup rule.
             if(active and LegacyUiRules.TOOLBAR_GUARD!=0)seriesToolbar.installGuard(node)
-            if(active and LegacyUiRules.QUICK!=0 && applyQuickRule(node))matched=matched or LegacyUiRules.QUICK
-            if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbar.hide(node)) {
+            val match=matchRules(node,active)
+            if(applyQuickRule(node,match.quick))matched=matched or LegacyUiRules.QUICK
+            if(match.toolbar!=0 && seriesToolbar.hideMatched(node,match.toolbar)) {
                 matched=matched or LegacyUiRules.TOOLBAR
             }
-            if(active and LegacyUiRules.PROGRESS!=0 && isProgressBar(node)) {
+            if(match.progress) {
                 if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
                     setModuleVisibility(node,View.GONE,LegacyVisibilityRole.PROGRESS);LogUtil.incr("progressHide")
                 }
                 matched=matched or LegacyUiRules.PROGRESS
             }
-            if(active and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(node)) {
+            if(match.refresh) {
                 refreshCleaner.hide(node);matched=matched or LegacyUiRules.REFRESH
             }
             return matched
@@ -1670,10 +1676,11 @@ internal class LegacyUiController(
                     }
                     return@ham chain.proceed()
                 }
-                if(activeLegacyMask()==0)return@ham chain.proceed()
+                val mask=activeLegacyMask()
+                if(mask==0)return@ham chain.proceed()
                 val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
                     LogUtil.incr("setVis")
-                    val effective=claimLegacyVisibility(view) ?: return@prepare null
+                    val effective=claimLegacyVisibility(view,mask) ?: return@prepare null
                     chain.args.toTypedArray().apply { this[0]=effective }
                 }
                 NativeHookRegistrar.proceed(chain,changedArgs)
@@ -1710,6 +1717,7 @@ internal class LegacyUiController(
                 val result = chain.proceed()
                 try {
                     if(v!=null) {
+                        UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)
                         if(gMasterOn && UiWorkBudget.fastInteractive()) {
                             UiWorkBudget.deferHotPath(1);requestDirtyRoot(v);return@ham result
                         }
@@ -1724,6 +1732,18 @@ internal class LegacyUiController(
                         applyLegacyNode(v,activeLegacyMask())
                     }
                 } catch (_: Exception) {}
+                result
+            }
+            // Structure can also change synchronously during a scan. Only
+            // invalidate a scan-local index, never schedule work for removals.
+            ham(c,"removeView","legacy-structure-remove") { chain->
+                val result=chain.proceed()
+                UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)
+                result
+            }
+            ham(c,"removeAllViews","legacy-structure-remove-all") { chain->
+                val result=chain.proceed()
+                UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)
                 result
             }
             LogUtil.info("  ✓ addView")

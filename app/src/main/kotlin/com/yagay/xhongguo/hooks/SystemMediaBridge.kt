@@ -147,7 +147,8 @@ internal object SystemMediaBridge {
     private var currentSeriesIdentity: String? = null
     private var currentMetadataPage: String? = null
     private val artwork=MediaArtworkBinding({ appContext },{ enabled },{ videoEngine.get() },
-        { updateSessionMetadata();updateMediaNotification(knownPlaying) })
+        { if(reportedCard || notificationRequested)updateMediaNotification(knownPlaying)
+          else updateSessionMetadata() })
     private val coverArt:Bitmap? get()=artwork.bitmap
     private var collectingPresentation=false
     private var publishingPresentation=false
@@ -446,8 +447,8 @@ internal object SystemMediaBridge {
                 " source=$source title=" + (title != null) +
                 " episode=" + (episode != null))
             if(!collectingPresentation) {
-                updateSessionMetadata()
-                if (reportedCard) updateMediaNotification(knownPlaying)
+                if(reportedCard || notificationRequested)updateMediaNotification(knownPlaying)
+                else updateSessionMetadata()
             }
         }
     }
@@ -933,10 +934,13 @@ internal object SystemMediaBridge {
             // playback. The callback is the live player, not a new session.
             if (stateChanged || !reportedCard) updateMediaNotification(true)
         } else {
-            if(!deferPresentation()) {
+            val deferred=deferPresentation()
+            if(!deferred) {
                 readCurrentTimeline()
-                updateSessionMetadata()
-                updateSessionState(false)
+                if(!stateChanged && !reportedCard) {
+                    updateSessionMetadata()
+                    updateSessionState(false)
+                }
             }
             if(!AudioFocusCoordinator.interrupted() && !userCommandInProgress &&
                 background.scheduleRecovery(videoEngine.get()) {

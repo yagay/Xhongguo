@@ -127,10 +127,8 @@ internal class SeriesToolbarController(private val names:()->TargetNames.Names,
         }
     }
 
-    fun hide(v: View?):Boolean {
-        if (v == null || !enabled()) return false
-        val kind = kind(v)
-        if (kind == 0) return false
+    fun hideMatched(v:View,kind:Int):Boolean {
+        if(!enabled() || kind==0)return false
         remember(v, kind)
         try {
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
