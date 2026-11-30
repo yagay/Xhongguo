@@ -93,9 +93,9 @@ internal class LegacyUiController(
         java.util.WeakHashMap<View, Boolean>()
     )
 
-    private val gInsideFeedBottomMarginWrite = object : ThreadLocal<Boolean>() {
-        override fun initialValue(): Boolean = false
-    }
+    private val viewport=PlayerViewportController(mainHandler,{gCurrentActivity},{gPkg},
+        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()})
+    private val seriesLayoutTasks=EpochTaskGroup(mainHandler)
 
     private val gSeriesGuardedViews = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Boolean>()
@@ -121,16 +121,6 @@ internal class LegacyUiController(
         java.util.WeakHashMap<View, Boolean>()
     )
 
-    private val gSavedNativeNavBarColors = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Activity, Int>()
-    )
-
-    private val gFeedViewportNativeBottomMargins = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Int>()
-    )
-    private val gKnownFeedViewportViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
 
     private val gVideoToolbarLayers=WeakNativeRegistry<Unit>()
     private val gToolbarBaseLayers=WeakNativeRegistry<Unit>()
@@ -365,7 +355,7 @@ internal class LegacyUiController(
         return loc[1] + height >= dm.heightPixels * 0.94f
     }
 
-    private fun isKnownBottomBackdrop(v: View?): Boolean = if (v == null) false else
+    private fun isKnownBottomBackdrop(v: View?): Boolean = if (v == null || keepNativeNavigation()) false else
         synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews.containsKey(v) }
 
     private fun isNativeMainBottomFrame(v: View?): Boolean {
@@ -395,15 +385,6 @@ internal class LegacyUiController(
 
 
 
-    fun restoreNativeBottomWindowColor(act: Activity?) {
-        if (act == null || gNavBarOff) return
-        val color = synchronized(gSavedNativeNavBarColors) { gSavedNativeNavBarColors.remove(act) } ?: return
-        try {
-            act.window.navigationBarColor = color
-            act.window.decorView.requestApplyInsets()
-        } catch (_: Throwable) {}
-    }
-
     private fun collapseNativeMainBottomFrame(v: View?) {
         if (keepNativeNavigation()) return
         if (v == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
@@ -412,7 +393,7 @@ internal class LegacyUiController(
             synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
             if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
-                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.CONTROLS)
+                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.NAVIGATION)
                 LogUtil.info("底部原生栏已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
             }
             v.requestLayout()
@@ -431,7 +412,7 @@ internal class LegacyUiController(
             synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[v] = true }
             if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
-                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.CONTROLS)
+                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.NAVIGATION)
                 LogUtil.info("短视频底部 mask 已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
             }
             v.requestLayout()
@@ -486,73 +467,8 @@ internal class LegacyUiController(
         collapseNativeMainBottomFrame(findNativeMainBottomFrame(act))
     }
 
-    private fun findFeedViewport(root: View?): View? {
-        if (root == null) return null
-        try {
-            if (root.javaClass.name == "androidx.viewpager2.widget.ViewPager2") return root
-            val idName = viewEntryName(root)
-
-            if (idName == "kkk" || idName == "kij" || idName == "view_pager_container") return root
-        } catch (_: Throwable) {}
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                val hit = findFeedViewport(root.getChildAt(i))
-                if (hit != null) return hit
-            }
-        }
-        return null
-    }
-
-    private fun reclaimFeedViewportBottomMargin(root: View?) {
-        if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        val pager = findFeedViewport(root) ?: return
-        try {
-            synchronized(gKnownFeedViewportViews) { gKnownFeedViewportViews[pager] = true }
-            val lp = pager.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-            val nativeBottom = lp.bottomMargin
-            if (nativeBottom > 0) {
-
-                synchronized(gFeedViewportNativeBottomMargins) {
-                    gFeedViewportNativeBottomMargins[pager] = nativeBottom
-                }
-                lp.bottomMargin = 0
-                pager.layoutParams = lp
-                pager.requestLayout()
-                (pager.parent as? View)?.requestLayout()
-                LogUtil.info("首页视频底部占位已回收 | pkg=$gPkg | id=${viewEntryName(pager)} | ${nativeBottom}px -> 0")
-                LogUtil.incr("feedViewportBottomMarginReclaim")
-            }
-        } catch (e: Throwable) {
-            LogUtil.warn("reclaim feed viewport bottom margin failed: $e")
-        }
-    }
-
-    private fun enforceKnownFeedViewportBottomMargin() {
-        if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        val views = synchronized(gKnownFeedViewportViews) { gKnownFeedViewportViews.keys.toList() }
-        for (pager in views) reclaimFeedViewportBottomMargin(pager)
-    }
-
-    private fun restoreFeedViewportBottomMargins(clear: Boolean = true) {
-        val entries = synchronized(gFeedViewportNativeBottomMargins) {
-            gFeedViewportNativeBottomMargins.entries.map { it.key to it.value }.also {
-                if (clear) gFeedViewportNativeBottomMargins.clear()
-            }
-        }
-        for ((pager, bottom) in entries) {
-            try {
-                val lp = pager.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
-                if (lp.bottomMargin != bottom) {
-                    lp.bottomMargin = bottom
-                    pager.layoutParams = lp
-                    pager.requestLayout()
-                    (pager.parent as? View)?.requestLayout()
-                }
-            } catch (_: Throwable) {}
-        }
-        if (clear) synchronized(gKnownFeedViewportViews) { gKnownFeedViewportViews.clear() }
-        if (entries.isNotEmpty()) LogUtil.info("首页视频底部占位已恢复 | count=${entries.size}")
-    }
+    private fun enforceKnownFeedViewportBottomMargin()=viewport.reconcile()
+    private fun restoreFeedViewportBottomMargins(clear:Boolean=true)=viewport.restore(clear)
 
     private fun collapseHomeBottomBackdrop(marker: View?) {
         if (marker == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
@@ -619,7 +535,7 @@ internal class LegacyUiController(
         return true
     }
 
-    private fun isKnownMainBottomNav(v: View?): Boolean = if (v == null) false else
+    private fun isKnownMainBottomNav(v: View?): Boolean = if (v == null || keepNativeNavigation()) false else
         synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews.containsKey(v) }
 
     private fun shouldCollapseControl(v: View?): Boolean {
@@ -768,7 +684,9 @@ internal class LegacyUiController(
             val before=v.visibility
 
             val collapse=shouldCollapseControl(v)
-            setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE,LegacyVisibilityRole.CONTROLS)
+            val role=if(isKnownMainBottomNav(v) || isKnownBottomBackdrop(v) ||
+                isNativeMainBottomFrame(v) || isNativeVideoFeedBottomMask(v))LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS
+            setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE,role)
             if(before!=v.visibility) {
                 if(collapse) {
                     ViewLayoutMutation.ensureLayout(v,true)
@@ -913,18 +831,20 @@ internal class LegacyUiController(
             when(quickRule(view)) {
                 QuickRule.NATIVE_NAV->{
                     synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[view]=true }
-                    claim(LegacyVisibilityRole.CONTROLS,View.GONE)
+                    claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
                 QuickRule.NATIVE_MASK->{
                     synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[view]=true }
                     requestFullScan()
-                    claim(LegacyVisibilityRole.CONTROLS,View.GONE)
+                    claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
                 QuickRule.BACKDROP->{
                     requestFullScan()
-                    claim(LegacyVisibilityRole.CONTROLS,View.GONE)
+                    claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
-                QuickRule.CONTROL->claim(LegacyVisibilityRole.CONTROLS,if(shouldCollapseControl(view))View.GONE else View.INVISIBLE)
+                QuickRule.CONTROL->claim(if(isKnownMainBottomNav(view) || isKnownBottomBackdrop(view))
+                    LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS,
+                    if(shouldCollapseControl(view))View.GONE else View.INVISIBLE)
                 null->Unit
             }
         }
@@ -1301,7 +1221,6 @@ internal class LegacyUiController(
         pauseUiPending=false
         if (paused) {
             restoreAllControls()
-            restoreNativeBottomWindowColor(gCurrentActivity)
             setVideoToolbarsVisible(true)
             forcePauseRestoreControls()
 
@@ -1345,6 +1264,7 @@ internal class LegacyUiController(
             synchronized(gCleanMaskViews) { gCleanMaskViews.clear() }
             synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.clear() }
         }
+        if(!clean || !gControlOn || keepNativeNavigation())legacyViews.restore(LegacyVisibilityRole.NAVIGATION)
         if(!clean || !gPlayerOn)legacyViews.restore(LegacyVisibilityRole.TOOLBAR)
         if(!clean || !gProgressOff)legacyViews.restore(LegacyVisibilityRole.PROGRESS)
         if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
@@ -1475,8 +1395,7 @@ internal class LegacyUiController(
                         restoreFeedViewportBottomMargins(clear=false)
                         restoreShortVideoNativeControls()
                         restoreKnownLegacyViews(false)
-                        restoreNativeBottomWindowColor(gCurrentActivity)
-                        setVideoToolbarsVisible(true)
+                                    setVideoToolbarsVisible(true)
                         forcePauseRestoreControls()
                     } else {
                         restorePauseForcedViews()
@@ -1499,10 +1418,9 @@ internal class LegacyUiController(
             }
             syncShortVideoMasks()
             syncCnHomeFragmentMasks()
-            if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
+            if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
                 enforceNativeMainBottomHidden(gCurrentActivity)
-                enforceKnownFeedViewportBottomMargin()
-            }
+            enforceKnownFeedViewportBottomMargin()
         } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) } finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
     }
 
@@ -1526,6 +1444,8 @@ internal class LegacyUiController(
     fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
     fun stopPeriodicScan() {
         uiScanScheduler.stop()
+        viewport.cancel()
+        seriesLayoutTasks.cancel()
         cleanupCoordinator.cancel()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN)
         mineScanPending=false
@@ -1581,9 +1501,12 @@ internal class LegacyUiController(
     ) {
         val act = owner as? Activity ?: activityFromFragment(owner) ?: return
         reapplyAfterWindowModeChange(act, reason, refreshLayout)
-        mainHandler.postDelayed({
-            if (act.isFinishing || act.isDestroyed || gCurrentActivity!==act) return@postDelayed
-            if (refreshLayout && !UiWorkBudget.busy()) refreshShortVideoWindowLayout(act)
+        seriesLayoutTasks.cancel()
+        val ref=java.lang.ref.WeakReference(act)
+        seriesLayoutTasks.postDelayed({
+            val ownerActivity=ref.get() ?: return@postDelayed
+            if(ownerActivity.isFinishing || ownerActivity.isDestroyed || gCurrentActivity!==ownerActivity)return@postDelayed
+            if(refreshLayout && !UiWorkBudget.busy())refreshShortVideoWindowLayout(ownerActivity)
             if (gRestoreControlsOnPause) {
                 refreshVideoPauseState("series-window:$reason")
             }
@@ -1719,25 +1642,10 @@ internal class LegacyUiController(
                     val root = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
                     val exactOldFeed = pkg == TargetNames.CN_PACKAGE &&
                         (gNames.profileId == "CN-7.3.1.32" || gNames.profileId == "CN-7.3.2.32")
-                    val oldMarker = gInsideFeedBottomMarginWrite.get() == true
-                    if (exactOldFeed) gInsideFeedBottomMarginWrite.set(true)
-                    val result = try { chain.proceed() } finally {
-                        if (exactOldFeed) gInsideFeedBottomMarginWrite.set(oldMarker)
-                    }
+                    val result=viewport.nativeWrite(exactOldFeed) { chain.proceed() }
                     if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
 
-                        if (gNames.profileId == "CN-7.3.2.32" || gNames.profileId == "CN-7.3.1.32") {
-                            for (delay in longArrayOf(0L, 32L, 120L)) {
-                                mainHandler.postDelayed({
-                                    if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                                        reclaimFeedViewportBottomMargin(root)
-                                        enforceKnownFeedViewportBottomMargin()
-                                    }
-                                }, delay)
-                            }
-                        } else {
-                            mainHandler.post { reclaimFeedViewportBottomMargin(root) }
-                        }
+                        viewport.schedule(root,if(exactOldFeed)longArrayOf(0L,32L,120L) else longArrayOf(0L))
                     }
                     result
                 }
@@ -1746,14 +1654,7 @@ internal class LegacyUiController(
                     val result = chain.proceed()
                     if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
                         val root = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null }
-                        for (delay in longArrayOf(0L, 24L, 90L, 180L)) {
-                            mainHandler.postDelayed({
-                                if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                                    reclaimFeedViewportBottomMargin(root)
-                                    enforceKnownFeedViewportBottomMargin()
-                                }
-                            }, delay)
-                        }
+                        viewport.schedule(root,longArrayOf(0L,24L,90L,180L))
                     }
                     result
                 }
@@ -1776,14 +1677,12 @@ internal class LegacyUiController(
                     )
                     NativeHookRegistrar.install(module,updateMargin,"oldFeedBottomMarginWrite_${pkg.hashCode()}",Hooker { chain ->
                             var replacementArgs: Array<Any?>? = null
-                            if (gInsideFeedBottomMarginWrite.get() == true &&
-                                gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
+                            if(viewport.intercepting()) {
                                 val view = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
                                 val bottom = try { chain.getArg(4) as? Int } catch (_: Throwable) { null }
                                 if (view != null && bottom != null && bottom > 0) {
                                     replacementArgs = chain.args.toTypedArray().also { it[4] = 0 }
-                                    synchronized(gKnownFeedViewportViews) { gKnownFeedViewportViews[view] = true }
-                                    synchronized(gFeedViewportNativeBottomMargins) { gFeedViewportNativeBottomMargins[view] = bottom }
+                                    viewport.rememberNativeWrite(view,bottom)
                                     LogUtil.info("旧版首页 bottomMargin 写入已拦截 | profile=${gNames.profileId} | id=${viewEntryName(view)} | ${bottom}px -> 0")
                                     LogUtil.incr("oldFeedBottomMarginWriteBlock")
                                 }

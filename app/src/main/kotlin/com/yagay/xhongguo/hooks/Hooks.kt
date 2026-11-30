@@ -174,7 +174,6 @@ object Hooks {
                 legacyUi.restoreAllSavedViews()
                 legacyUi.restoreShortVideoNativeControls()
                 legacyUi.setVideoToolbarsVisible(true)
-                legacyUi.restoreNativeBottomWindowColor(gCurrentActivity)
             } else if(wasPlayer && !gPlayerOn) {
                 legacyUi.restoreShortVideoNativeControls()
                 legacyUi.setVideoToolbarsVisible(true)

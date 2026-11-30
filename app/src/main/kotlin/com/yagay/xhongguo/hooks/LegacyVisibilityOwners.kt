@@ -5,7 +5,7 @@ import android.view.View
 /** Independent legacy feature constraints. The shared registry remains the
  * only holder of host-requested visibility and weak membership. */
 internal enum class LegacyVisibilityRole(val id:String) {
-    CONTROLS("legacy-controls"), TOOLBAR("legacy-toolbar"), PROGRESS("legacy-progress"),
+    CONTROLS("legacy-controls"), NAVIGATION("legacy-navigation"), TOOLBAR("legacy-toolbar"), PROGRESS("legacy-progress"),
     REFRESH("legacy-refresh"), MASK("legacy-mask")
 }
 internal class LegacyVisibilityOwners {
