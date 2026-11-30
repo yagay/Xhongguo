@@ -85,7 +85,7 @@ internal class LegacyUiController(
         java.util.WeakHashMap<View, Boolean>()
     )
 
-    private val legacyViews=UiVisibilityOwner("legacy-ui")
+    private val legacyViews=LegacyVisibilityOwners()
 
     private val pauseRestore=PauseControlRestoreLease()
 
@@ -287,7 +287,7 @@ internal class LegacyUiController(
             synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[v] = true }
             if(v.visibility!=View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
 
-                setModuleVisibility(v,View.GONE)
+                setModuleVisibility(v,View.GONE,LegacyVisibilityRole.REFRESH)
                 v.requestLayout()
                 (v.parent as? View)?.requestLayout()
                 LogUtil.incr("refreshAccessoryHide")
@@ -297,16 +297,9 @@ internal class LegacyUiController(
 
 
     private fun restoreRefreshAccessories() {
-        val views = synchronized(gKnownRefreshAccessoryViews) {
-            gKnownRefreshAccessoryViews.keys.toList().also { gKnownRefreshAccessoryViews.clear() }
-        }
-        val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
-        for(v in views) {
-            if(clean && ((gControlOn && (quickMatch(v)||isKnownMainBottomNav(v)||isKnownFullSeriesEntry(v)||isKnownBottomBackdrop(v))) ||
-                (gPlayerOn && seriesToolbarKind(v)!=0) || (gProgressOff && isProgressBar(v))))continue
-            restoreView(v)
-        }
-        if (views.isNotEmpty()) LogUtil.info("restore refresh accessories: ${views.size}")
+        synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews.clear() }
+        val count=legacyViews.restore(LegacyVisibilityRole.REFRESH)
+        if(count>0)LogUtil.info("restore refresh accessories: $count")
     }
 
     private fun isHomeFullSeriesEntry(v: View?): Boolean {
@@ -423,10 +416,9 @@ internal class LegacyUiController(
         if (!isNativeMainBottomFrame(v)) return
         try {
             synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
-            if (v.visibility != View.GONE) {
-
+            if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
-                setModuleVisibility(v, View.GONE)
+                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.CONTROLS)
                 LogUtil.info("底部原生栏已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
             }
             v.requestLayout()
@@ -443,10 +435,9 @@ internal class LegacyUiController(
         if (!isNativeVideoFeedBottomMask(v)) return
         try {
             synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[v] = true }
-            if (v.visibility != View.GONE) {
-
+            if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
-                setModuleVisibility(v, View.GONE)
+                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.CONTROLS)
                 LogUtil.info("短视频底部 mask 已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
             }
             v.requestLayout()
@@ -663,7 +654,7 @@ internal class LegacyUiController(
                 if (kind != 0) rememberSeriesToolbar(view, kind)
                 if (kind != 0 && view.visibility == View.VISIBLE) {
 
-                    setModuleVisibility(view, View.INVISIBLE)
+                    setModuleVisibility(view, View.INVISIBLE,LegacyVisibilityRole.TOOLBAR)
                     LogUtil.incr("seriesLayoutGuardHide")
                 }
             }
@@ -764,15 +755,15 @@ internal class LegacyUiController(
         try {
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
 
-                setModuleVisibility(v,View.INVISIBLE)
+                setModuleVisibility(v,View.INVISIBLE,LegacyVisibilityRole.TOOLBAR)
                 LogUtil.incr(if (kind == 1) "seriesTopHide" else "seriesBottomHide")
             }
         } catch (_: Throwable) {}
     }
 
 
-    private fun setModuleVisibility(v:View,visibility:Int) {
-        legacyViews.hide(v,visibility)
+    private fun setModuleVisibility(v:View,visibility:Int,role:LegacyVisibilityRole) {
+        legacyViews.hide(v,role,visibility)
     }
 
     private fun blindView(v: View?) {
@@ -783,7 +774,7 @@ internal class LegacyUiController(
             val before=v.visibility
 
             val collapse=shouldCollapseControl(v)
-            setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE)
+            setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE,LegacyVisibilityRole.CONTROLS)
             if(before!=v.visibility) {
                 if(collapse) {
                     ViewLayoutMutation.ensureLayout(v,true)
@@ -794,7 +785,7 @@ internal class LegacyUiController(
         } catch (_: Exception) {}
     }
 
-    private fun restoreView(v:View?) { if(v!=null)legacyViews.restore(v) }
+    private fun restoreView(v:View?,role:LegacyVisibilityRole) { if(v!=null)legacyViews.restore(v,role) }
 
     fun restoreAllSavedViews() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { restoreAllSavedViews() };return }
@@ -893,12 +884,6 @@ internal class LegacyUiController(
         if(count>0)LogUtil.info("pause restore temporary states restored: $count")
     }
 
-    private fun isRedGuoAd(v: View?): Boolean {
-        if (v == null) return false
-        try { if (v is TextView && (v.text?.toString() ?: "").contains("红果")) return true } catch (_: Exception) {}
-        if (v is ViewGroup) for (i in 0 until v.childCount) if (isRedGuoAd(v.getChildAt(i))) return true
-        return false
-    }
     private fun applyQuickRule(v:View):Boolean {
         if(isNativeMainBottomFrame(v))collapseNativeMainBottomFrame(v)
         else if(isNativeVideoFeedBottomMask(v))collapseNativeVideoFeedBottomMask(v)
@@ -928,7 +913,7 @@ internal class LegacyUiController(
             }
             if(active and LegacyUiRules.PROGRESS!=0 && isProgressBar(node)) {
                 if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
-                    setModuleVisibility(node,View.GONE);LogUtil.incr("progressHide")
+                    setModuleVisibility(node,View.GONE,LegacyVisibilityRole.PROGRESS);LogUtil.incr("progressHide")
                 }
                 matched=matched or LegacyUiRules.PROGRESS
             }
@@ -947,13 +932,9 @@ internal class LegacyUiController(
             scanLegacyRules(v,LegacyUiRules.QUICK)
     }
     private fun restoreAllControls() {
-        mainHandler.post {
-            restoreFeedViewportBottomMargins(clear = false)
-            restoreShortVideoNativeControls()
-            restoreKnownLegacyViews(false)
-
-            if (gRestoreControlsOnPause && gVideoPaused) forcePauseRestoreControls()
-        }
+        restoreFeedViewportBottomMargins(clear = false)
+        restoreShortVideoNativeControls()
+        restoreKnownLegacyViews(false)
     }
 
     private fun registerShortVideoHolder(holder:Any?,playbackState:Int?=null) {
@@ -1026,7 +1007,7 @@ internal class LegacyUiController(
             }
 
             synchronized(gCleanMaskViews) { gCleanMaskViews[mask] = true }
-            setModuleVisibility(mask, View.INVISIBLE)
+            setModuleVisibility(mask, View.INVISIBLE,LegacyVisibilityRole.MASK)
             LogUtil.incr("shortMaskDirectFallback")
         } catch (e: Throwable) {
             LogUtil.warn("force short-video mask invisible failed: ${holder.javaClass.name}: $e")
@@ -1039,7 +1020,7 @@ internal class LegacyUiController(
             val owned=synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.remove(mask) }==true
             if(!owned)return
             synchronized(gCleanMaskViews) { gCleanMaskViews.remove(mask) }
-            restoreView(mask)
+            restoreView(mask,LegacyVisibilityRole.MASK)
             LogUtil.incr("shortMaskDirectRestore")
         } catch (e: Throwable) {
             LogUtil.warn("restore short-video mask failed: ${holder.javaClass.name}: $e")
@@ -1091,7 +1072,7 @@ internal class LegacyUiController(
             if (mask.visibility != View.VISIBLE) return
 
             synchronized(gCleanMaskViews) { gCleanMaskViews[mask] = true }
-            setModuleVisibility(mask, View.INVISIBLE)
+            setModuleVisibility(mask, View.INVISIBLE,LegacyVisibilityRole.MASK)
             LogUtil.incr("homeFragmentMaskHide")
         } catch (e: Throwable) {
             LogUtil.warn("home fragment mask hide failed: $e")
@@ -1305,29 +1286,22 @@ internal class LegacyUiController(
         } else setVideoPaused(gVideoPaused,"settings-reconcile",force=true)
     }
     private fun restoreKnownLegacyViews(clean:Boolean) {
-        val views=legacyViews.snapshot()
-        for(v in views) {
-            if(!v.isAttachedToWindow)continue
-            val toolbar=seriesToolbarKind(v)!=0
-            val progress=isProgressBar(v)
-            // Do not steal views still owned by another active cleanup role.
-            val controls=quickMatch(v) || isKnownMainBottomNav(v) || isKnownFullSeriesEntry(v) || isKnownBottomBackdrop(v)
-            if(gMasterOn && gRefreshOff && synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews.containsKey(v) })continue
-            if(clean && ((gControlOn && controls) || (gPlayerOn && toolbar) || (gProgressOff && progress)))continue
-            if((controls && !isRedGuoAd(v)) || toolbar || progress)restoreView(v)
+        if(!clean || !gControlOn) {
+            legacyViews.restore(LegacyVisibilityRole.CONTROLS)
+            legacyViews.restore(LegacyVisibilityRole.MASK)
+            synchronized(gCleanMaskViews) { gCleanMaskViews.clear() }
+            synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.clear() }
         }
+        if(!clean || !gPlayerOn)legacyViews.restore(LegacyVisibilityRole.TOOLBAR)
+        if(!clean || !gProgressOff)legacyViews.restore(LegacyVisibilityRole.PROGRESS)
+        if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
     }
     private fun scanTreeRestore(v:View?) {
         if(v==null)return
-        // Restore only owned views, not every descendant of a recycled cell.
-        val views=legacyViews.snapshot()
-        for(node in views) {
+        for(node in legacyViews.snapshot(LegacyVisibilityRole.CONTROLS)) {
             var cursor:View?=node
             while(cursor!=null && cursor!==v)cursor=cursor.parent as? View
-            if(cursor!==v)continue
-            if((quickMatch(node) || isKnownMainBottomNav(node) || isKnownFullSeriesEntry(node) || isKnownBottomBackdrop(node)) &&
-                !isRedGuoAd(node) && !(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused) &&
-                    ((gPlayerOn && seriesToolbarKind(node)!=0) || (gProgressOff && isProgressBar(node)))))restoreView(node)
+            if(cursor===v)restoreView(node,LegacyVisibilityRole.CONTROLS)
         }
     }
 
@@ -1463,6 +1437,7 @@ internal class LegacyUiController(
                     if(gVideoPaused) {
                         restoreFeedViewportBottomMargins(clear=false)
                         restoreShortVideoNativeControls()
+                        restoreKnownLegacyViews(false)
                         restoreNativeBottomWindowColor(gCurrentActivity)
                         setVideoToolbarsVisible(true)
                         forcePauseRestoreControls()
@@ -2092,36 +2067,36 @@ internal class LegacyUiController(
                 val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
                     LogUtil.incr("setVis")
                     if (targetVisibility == View.VISIBLE && view != null) {
-                        val replacement = when {
-                            shouldForceShortVideoCleanMask() && synchronized(gCleanMaskViews) { gCleanMaskViews.containsKey(view) } -> View.INVISIBLE
+                        val rule = when {
+                            shouldForceShortVideoCleanMask() && synchronized(gCleanMaskViews) { gCleanMaskViews.containsKey(view) } -> LegacyVisibilityRole.MASK to View.INVISIBLE
                             gRefreshOff && (synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews.containsKey(view) } || isRefreshAccessoryContainer(view)) -> {
                                 synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[view] = true }
-                                View.GONE
+                                LegacyVisibilityRole.REFRESH to View.GONE
                             }
                             gControlOn && isNativeMainBottomFrame(view) -> {
                                 synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[view] = true }
-                                View.GONE
+                                LegacyVisibilityRole.CONTROLS to View.GONE
                             }
                             gControlOn && isNativeVideoFeedBottomMask(view) -> {
                                 synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[view] = true }
                                 mainHandler.post { enforceNativeMainBottomHidden(gCurrentActivity) }
-                                View.GONE
+                                LegacyVisibilityRole.CONTROLS to View.GONE
                             }
                             gControlOn && isHomeBottomBackdropMarker(view) -> {
                                 mainHandler.post { collapseHomeBottomBackdrop(view) }
-                                View.GONE
+                                LegacyVisibilityRole.CONTROLS to View.GONE
                             }
                             gControlOn && (quickMatch(view) || isKnownMainBottomNav(view) || isMainBottomNavContainer(view) || isKnownBottomBackdrop(view)) ->
-                                if (shouldCollapseControl(view)) View.GONE else View.INVISIBLE
+                                LegacyVisibilityRole.CONTROLS to (if (shouldCollapseControl(view)) View.GONE else View.INVISIBLE)
                             gPlayerOn && seriesToolbarKind(view) != 0 -> {
                                 rememberSeriesToolbar(view, seriesToolbarKind(view))
-                                View.INVISIBLE
+                                LegacyVisibilityRole.TOOLBAR to View.INVISIBLE
                             }
-                            gProgressOff && isProgressBar(view) -> View.GONE
+                            gProgressOff && isProgressBar(view) -> LegacyVisibilityRole.PROGRESS to View.GONE
                             else -> null
                         }
-                        if (replacement != null) {
-                            val effective=legacyViews.claim(view,replacement,View.VISIBLE) ?: return@prepare null
+                        if (rule != null) {
+                            val effective=legacyViews.claim(view,rule.first,rule.second,View.VISIBLE) ?: return@prepare null
                             val args = chain.args.toTypedArray()
                             args[0] = effective
                             return@prepare args
@@ -2181,7 +2156,7 @@ internal class LegacyUiController(
                         if (gPlayerOn) hideSeriesToolbarView(v)
                         if (gProgressOff && isProgressBar(v) && v.visibility == View.VISIBLE) {
 
-                            setModuleVisibility(v, View.GONE)
+                            setModuleVisibility(v, View.GONE,LegacyVisibilityRole.PROGRESS)
                         }
                     }
                 } catch (_: Exception) {}
