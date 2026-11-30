@@ -278,15 +278,9 @@ internal object MediaMetadataRepository {
 
     fun seriesId(activity:Activity?,engine:Any):String? {
         sharedNative(activity,engine)?.seriesId?.let { return it }
-        val direct=nativeInfo(engine)?.second?.seriesId
-        if(direct!=null)return direct
-        val cached = FullSeriesMediaInfo.observedForEngine(engine).seriesId
-        if (!cached.isNullOrBlank()) return cached
-        return when (NativeBusinessResolver.page(activity,engine)) {
-            NativeBusinessResolver.Page.FEED -> HomeFeedMediaInfo.read(activity,engine).seriesId
-            NativeBusinessResolver.Page.SERIES -> FullSeriesMediaInfo.read(activity,engine).seriesId
-            else -> null
-        }
+        // A lightweight series lookup must follow the same model-transition
+        // and manager-ownership rules as the actual display resolver.
+        return read(activity,engine,false,null,null,null).seriesId
     }
     fun read(activity:Activity?,engine:Any,includeUi:Boolean,context:Any?,controller:Any?,layer:Any?):Snapshot {
         sharedNative(activity,engine)?.let { return it }

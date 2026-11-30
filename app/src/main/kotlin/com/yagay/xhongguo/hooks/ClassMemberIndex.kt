@@ -10,6 +10,7 @@ internal object ClassMemberIndex {
         val publicMethods:List<Method> by lazy { type.methods.toList() }
         val declaredMethods:List<Method> by lazy { type.declaredMethods.toList() }
         val fields:List<Field> by lazy { type.declaredFields.toList() }
+        val publicFields:Map<String,Field> by lazy { type.fields.associateBy { it.name } }
     }
     private val classes=object:LinkedHashMap<Class<*>,Members>(64,.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Members>)=size>192
@@ -18,4 +19,5 @@ internal object ClassMemberIndex {
     fun publicMethods(type:Class<*>)=members(type).publicMethods
     fun declaredMethods(type:Class<*>)=members(type).declaredMethods
     fun fields(type:Class<*>)=members(type).fields
+    fun publicField(type:Class<*>,name:String)=members(type).publicFields[name]
 }

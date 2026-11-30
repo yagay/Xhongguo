@@ -1717,7 +1717,6 @@ internal class LegacyUiController(
                 if (ViewMutationRegistry.isMutating()) return@ham chain.proceed()
                 val view = chain.thisObject as? View
                 val targetVisibility = chain.getArg(0) as? Int
-                val managedLegacy=view!=null && legacyViews.owns(view)
                 if(view!=null && targetVisibility!=null) {
                     val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
                     if(replacement!=null && replacement!=targetVisibility) {
@@ -1726,8 +1725,9 @@ internal class LegacyUiController(
                     }
                 }
 
-                if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham chain.proceed()
+                if (!gMasterOn) return@ham chain.proceed()
                 if(targetVisibility!=View.VISIBLE || view==null)return@ham chain.proceed()
+                if(activeLegacyMask()==0)return@ham chain.proceed()
                 if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
                     !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
                     !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
@@ -1739,7 +1739,7 @@ internal class LegacyUiController(
                     if(targetVisibility==View.VISIBLE && view!=null) {
                         UiWorkBudget.deferHotPath(0)
                         requestDirtyRoot(view)
-                        if(managedLegacy && view.visibility!=View.VISIBLE &&
+                        if(legacyViews.owns(view) && view.visibility!=View.VISIBLE &&
                             (gControlOn || gPlayerOn || gProgressOff || gRefreshOff)) {
                             val args=chain.args.toTypedArray()
                             args[0]=view.visibility
@@ -1795,7 +1795,7 @@ internal class LegacyUiController(
                         if(gMasterOn && gPlayerOn)seriesToolbar.installGuard(v)
                         requestMineWindowScan()
                     }
-                    if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham result
+                    if (!gMasterOn || activeLegacyMask()==0) return@ham result
                     LogUtil.incr("addView")
                     if (v != null) {
                         applyLegacyNode(v,activeLegacyMask())
@@ -1815,29 +1815,31 @@ internal class LegacyUiController(
                             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
                                 MineUiCleaner.hasOwnedRows()) {
                                 val mineItem=runCatching {
-                                    chain.thisObject?.javaClass?.getField("itemView")?.get(chain.thisObject) as? View
+                                    chain.thisObject?.let { ClassMemberIndex.publicField(it.javaClass,"itemView")?.get(it) as? View }
                                 }.getOrNull()
                                 MineUiCleaner.beforeBind(mineItem)
                             }
                             val result = chain.proceed()
+                            val item=runCatching {
+                                chain.thisObject?.let { ClassMemberIndex.publicField(it.javaClass,"itemView")?.get(it) as? View }
+                            }.getOrNull()
                             if(gMasterOn && UiWorkBudget.fastInteractive()) {
-                                UiWorkBudget.deferHotPath(3);requestFullScan();return@Hooker result
+                                UiWorkBudget.deferHotPath(3);requestDirtyRoot(item);return@Hooker result
                             }
                             requestMineWindowScan()
                             if(UiWorkBudget.busy()) {
-                                requestFullScan()
+                                requestDirtyRoot(item)
                                 return@Hooker result
                             }
                             FeatureFaultGuard.run("native-recycler-bind") {
                                 val activity = gCurrentActivity
                                 if (gMasterOn && activity?.hasWindowFocus() == true) {
-                                    val view = chain.thisObject?.javaClass?.getField("itemView")
-                                        ?.get(chain.thisObject) as? View
+                                    val view = item
                                     if (view != null && view.isAttachedToWindow &&
                                         isInsideCurrentActivityDecor(view)) {
-                                        if (gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
-                                            scanTreeQuick(view)
-                                        else scanTreeRestore(view)
+                                        if(activeLegacyMask()!=0) {
+                                            if(!scanLegacyRules(view,activeLegacyMask(),128))requestDirtyRoot(view)
+                                        } else scanTreeRestore(view)
                                         uiScanScheduler.request()
                                     }
                                 }

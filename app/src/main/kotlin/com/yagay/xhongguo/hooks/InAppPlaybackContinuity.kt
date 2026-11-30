@@ -30,7 +30,9 @@ internal object InAppPlaybackContinuity {
     private var wrapperRef = WeakReference<Any>(null)
     private var foreground = WeakReference<Activity>(null)
     private data class Hold(val engine: Any, val owner: Activity, val reason: String,
-        val began: Long, val generation:Long, var wrapper: Any? = null, var previous: Boolean? = null)
+        val began: Long, val generation:Long, val surface:ReversibleSurfaceLease=ReversibleSurfaceLease()) {
+        val wrapper get()=surface.wrapper
+    }
     @Volatile private var held: Hold? = null
     private var playerNavigationUntil = 0L
     private var internalUntil = 0L
@@ -278,14 +280,19 @@ internal object InAppPlaybackContinuity {
     private fun bindWrapper(h: Hold, w: Any?) {
         val c = contract ?: return
         if (w == null || h.wrapper === w || c.engine.invoke(w) !== h.engine) return
-        // Set W only after identity and the original flag are verified.
-        val old = c.flag.getBoolean(w)
-        c.set.invoke(w,true)
-        h.wrapper = w
-        h.previous = old
-        LogUtil.incr("continuityWithoutSurface")
-        log("已开启原生无 Surface 播放 reason=" + h.reason + " previous=$old")
+        // Restore an old wrapper before replacing its reversible lease.
+        // If ownership changed or release has occurred, never write its flag.
+        val applied=h.surface.bind(w,{ target->c.flag.getBoolean(target) },
+            { target,value->c.set.invoke(target,value) },
+            { target->surfaceOwned(h,c,target) })
+        if(applied) {
+            LogUtil.incr("continuityWithoutSurface")
+            log("已开启原生无 Surface 播放 reason=" + h.reason)
+        }
     }
+    private fun surfaceOwned(h:Hold,c:Contract,w:Any):Boolean =
+        c.engine.invoke(w)===h.engine && NativeMetadataAccess.call(h.engine,"isReleased")!=true &&
+            !NativeSeriesMiniBridge.ownsEngine(h.engine)
     private fun clear(reason: String) {
         wrapperTasks.cancel()
         if(reason!="native-pause" && reason!="audio-interruption")PlayerVisibilityController.cancel()
@@ -296,13 +303,9 @@ internal object InAppPlaybackContinuity {
         if (reason != "native-pause" && reason != "audio-interruption")
             PageMiniPresentation.hide(reason,h.engine)
         safely("restore-without-surface") {
-            val w = h.wrapper
-            val c = contract
-            val previous = h.previous
-            if (w != null && c != null && previous != null &&
-                c.engine.invoke(w) === h.engine &&
-                NativeMetadataAccess.call(h.engine,"isReleased") != true &&
-                !NativeSeriesMiniBridge.ownsEngine(h.engine)) c.set.invoke(w,previous)
+            val c=contract
+            if(c!=null)h.surface.restore({ target,value->c.set.invoke(target,value) },
+                { target->surfaceOwned(h,c,target) })
         }
         log("结束导航保护 reason=$reason previous=" + h.reason)
     }
