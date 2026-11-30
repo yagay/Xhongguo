@@ -118,12 +118,12 @@ internal object DexContractDiscovery {
         var menu=encoded("menu_fields","menu-layout")?.split("|")
         if("menu-layout" in completed && (menuOwner==null || prefs.getString("menu_owner",null)!=menuOwner ||
             (menu!=null && !MoreMenuContract.acceptOrder(loader,menu))))invalid.add("menu-layout")
-        val entryCached=encoded("menu_entry","menu-entry")
-        var menuEntry=entryCached?.let(MoreMenuEntryRoles.Match::decode)?.takeIf {
+        val menuEntryCached=encoded("menu_entry","menu-entry")
+        var menuEntry=menuEntryCached?.let(MoreMenuEntryRoles.Match::decode)?.takeIf {
             menuOwner!=null && prefs.getString("menu_owner",null)==menuOwner && NativeVideoMenuEntry.accept(loader,it)
         }
         if("menu-entry" in completed && (menuOwner==null || prefs.getString("menu_owner",null)!=menuOwner ||
-            (entryCached!=null && menuEntry==null)))invalid.add("menu-entry")
+            (menuEntryCached!=null && menuEntry==null)))invalid.add("menu-entry")
         val liveCached=values("live_routes","live-feed")
         var live=liveCached.mapNotNull(LiveFeedRoutes.Match::decode).filter { LiveFeedCleaner.resolve(loader,it)!=null }
         if(live.size!=liveCached.size || LiveFeedRoutes.unique(live).size!=live.size)invalid.add("live-feed")

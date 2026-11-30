@@ -95,14 +95,15 @@ internal class NativePauseControls(
                 root.width<=0 || root.height<=0)return@filter false
             val bounds=Rect()
             if(!root.getGlobalVisibleRect(bounds) || !bounds.intersect(window))return@filter false
-            bounds.width().toLong()*bounds.height()*2L>=root.width.toLong()*root.height()
+            bounds.width().toLong()*bounds.height()*2L>=root.width.toLong()*root.height
         }.singleOrNull()
     }
 
     fun reveal(owner:Activity,player:Boolean,controls:Boolean,stillCurrent:()->Boolean) {
         if (player) {
-            for ((toolbar, _) in seriesToolbar.snapshot()) {
+            for (entry in seriesToolbar.snapshot()) {
                 if(!stillCurrent())return
+                val toolbar=entry.first
                 if (insideDecor(toolbar)) forceOnePauseRestoreView(toolbar)
             }
             if(universal()) {

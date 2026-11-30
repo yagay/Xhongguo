@@ -798,7 +798,7 @@ internal class HostSettingsEntryController(
                     staging?.takeIf { original.parent===it }?.removeView(original)
                     LogUtil.error("设置页 Compose 宿主准备失败",it)
                 }.getOrNull()
-                if(replacement==null)chain.proceed() else chain.proceed(listOf(replacement))
+                if(replacement==null)chain.proceed() else chain.proceed(arrayOf(replacement))
             })
         }.onFailure { LogUtil.warn("设置页 Compose 宿主未绑定 "+it.javaClass.simpleName) }
         var nativeSettingsListHookCount = 0
