@@ -23,9 +23,7 @@ internal object FeedAdCleaner {
                     !Modifier.isAbstract(method.modifiers)) { "signature mismatch" }
                 method.isAccessible = true
                 val bound = audit.attempt(id, method.toGenericString()) {
-                    module.hook(method).setId("xh_" + id)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,method,"xh_" + id,Hooker { chain ->
                             if (!enabled()) return@Hooker chain.proceed()
                             if (consumeExisting) {
                                 // Preserve native poll/expiry handling. Count only a

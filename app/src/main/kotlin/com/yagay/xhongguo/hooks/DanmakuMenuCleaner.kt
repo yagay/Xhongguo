@@ -53,7 +53,7 @@ internal object DanmakuMenuCleaner {
             }
             val logged=mutableSetOf<String>()
             val primary=audit.attempt("danmaku-click-menu",show.toGenericString()) {
-                module.hook(show).setId("xh_danmaku_click_menu").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                NativeHookRegistrar.install(module,show,"xh_danmaku_click_menu",Hooker { chain->
                     val c=config
                     FeatureTrace.route("danmaku-click-menu",Stage.TRIGGERED)
                     if(c.disable) {
@@ -85,7 +85,7 @@ internal object DanmakuMenuCleaner {
                 })
             }
             val secondary=audit.attempt("danmaku-click-menu-alternate",alternate.toGenericString()) {
-                module.hook(alternate).setId("xh_danmaku_click_menu_alternate").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                NativeHookRegistrar.install(module,alternate,"xh_danmaku_click_menu_alternate",Hooker { chain->
                     FeatureTrace.route("danmaku-click-menu-alternate",Stage.TRIGGERED)
                     if(config.disable) {
                         FeatureTrace.feature(DanmakuMenuPolicy.DISABLE,Stage.APPLIED,"alternate popup suppressed","danmaku-click-menu-alternate");null

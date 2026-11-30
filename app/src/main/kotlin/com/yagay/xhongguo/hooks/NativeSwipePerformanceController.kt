@@ -57,7 +57,7 @@ internal object NativeSwipePerformanceController {
             require(!Modifier.isAbstract(m.modifiers) && !Modifier.isStatic(m.modifiers))
             m.isAccessible=true
             return audit.attempt(id,m.toGenericString()) {
-                module.hook(m).setId(id).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(body)
+                NativeHookRegistrar.install(module,m,id,body)
             }
         }
         try {

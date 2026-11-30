@@ -24,9 +24,7 @@ internal object LiveFeedCleaner {
                     it.parameterTypes.toList()==listOf(List::class.java) && !it.isSynthetic && !it.isBridge
             }
             if (audit.attempt("liveRawData", method.toGenericString()) {
-                module.hook(method).setId("xh_liveRawData")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xh_liveRawData",Hooker { chain ->
                         if (!enabled()) return@Hooker chain.proceed()
                         val items = chain.getArg(0) as? List<*> ?: return@Hooker chain.proceed()
                         val result = LiveFeedPolicy.filter(items, null) { raw.isInstance(it) }
@@ -83,9 +81,7 @@ internal object LiveFeedCleaner {
                     val method=resolve(loader,match) ?: error("live route signature")
                     if(audit.hasEquivalent(method.toGenericString(),setOf(id)))return
                     if (audit.attempt(id, method.toGenericString()) {
-                        module.hook(method).setId("xh_" + id)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,method,"xh_" + id,Hooker { chain ->
                                 if (!enabled()) return@Hooker chain.proceed()
                                 val items = chain.getArg(listArg) as? List<*> ?: return@Hooker chain.proceed()
                                 val selected = selectedArg?.let { chain.getArg(it) as? Int }

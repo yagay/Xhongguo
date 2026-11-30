@@ -115,8 +115,7 @@ internal object InAppPlaybackContinuity {
             }.getOrNull()
             fun hook(m: Method,name: String,block: (XposedInterface.Chain)->Any?) =
                 audit.attempt(name,m.toGenericString()) {
-                    module.hook(m).setId(name).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> block(chain) })
+                    NativeHookRegistrar.install(module,m,name,Hooker { chain -> block(chain) })
                 }
             var ready = false
             val e = hook(entry,"continuity-native-series-entry") { chain ->
@@ -659,9 +658,7 @@ internal object InAppPlaybackContinuity {
         val closed=callback("onDrawerClosed")
         var ready=false
         val openBound=audit.attempt("continuity-main-drawer-open-74767",opened.toGenericString()) {
-            module.hook(opened).setId("xh_continuity_main_drawer_open_74767")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,opened,"xh_continuity_main_drawer_open_74767",Hooker { chain ->
                     val obj=chain.thisObject
                     val a=runCatching { owner.get(obj) as? Activity }.getOrNull()
                     val e=currentEngine(a)
@@ -696,9 +693,7 @@ internal object InAppPlaybackContinuity {
                 })
         }
         val closeBound=audit.attempt("continuity-main-drawer-close-74767",closed.toGenericString()) {
-            module.hook(closed).setId("xh_continuity_main_drawer_close_74767")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,closed,"xh_continuity_main_drawer_close_74767",Hooker { chain ->
                     val a=runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
                     val selected=ready && onMain() && a!=null && drawerOwner.get()===a
                     try { chain.proceed() }finally {
@@ -743,9 +738,7 @@ internal object InAppPlaybackContinuity {
             Contract(read,set,flag)
         }.getOrNull() else null
         val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
-            module.hook(pause).setId("xh_continuity_dynamic_wrapper_pause")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,pause,"xh_continuity_dynamic_wrapper_pause",Hooker { chain ->
                     val obj=chain.thisObject
                     val engine=if(enabled && onMain() && obj!=null && c.wrapper.isInstance(obj))
                         runCatching { c.engine.get(obj) }.getOrNull() else null
@@ -779,8 +772,7 @@ internal object InAppPlaybackContinuity {
                 }
             }.getOrNull() ?: return
             audit.attempt(route,m.toGenericString()) {
-                module.hook(m).setId(route).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,m,route,Hooker { chain ->
                         val a=NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
                         val can=enabled && onMain() && a!=null && !userLeaving &&
                             NativePlaybackSession.currentFor(a)!=null
@@ -830,8 +822,7 @@ internal object InAppPlaybackContinuity {
             val parent=ContractResolver.typedField(pager,controller) ?: error("outer pager owner")
             val method=pager.getDeclaredMethod("onPageSelected",Integer.TYPE).apply { require(returnType==Void.TYPE) }
             audit.attempt("visibility-outer-series-selected",method.toGenericString()) {
-                module.hook(method).setId("xh_visibility_outer_series_selected")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xh_visibility_outer_series_selected",Hooker { chain ->
                         val result=chain.proceed()
                         if(onMain())safely("outer-page-selected") {
                             UiWorkBudget.navigation("series-outer-page")
@@ -871,8 +862,7 @@ internal object InAppPlaybackContinuity {
             val seriesFragment = series.getDeclaredField("c").apply { require(type == fragment); isAccessible = true }
             fun hook(m: Method, name: String, block: (XposedInterface.Chain) -> Any?) =
                 audit.attempt(name,m.toGenericString()) {
-                    module.hook(m).setId(name).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> block(chain) })
+                    NativeHookRegistrar.install(module,m,name,Hooker { chain -> block(chain) })
                 }
             val pause = hook(method(w,"pause",Void.TYPE),"continuity-wrapper-pause") { chain ->
                 val obj = chain.thisObject

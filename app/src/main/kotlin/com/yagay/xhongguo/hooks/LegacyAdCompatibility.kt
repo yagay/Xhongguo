@@ -45,9 +45,7 @@ internal object LegacyAdCompatibility {
                 }
                 if(equivalent!=null && audit.hasEquivalent(m.toGenericString(),setOf(equivalent)))return
                 if (audit.attempt(id, m.toGenericString()) {
-                    module.hook(m).setId("xh_" + id)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> handler(chain) })
+                    NativeHookRegistrar.install(module,m,"xh_" + id,Hooker { chain -> handler(chain) })
                 }) LogUtil.info("旧版广告兼容: $id 已注册 " + m.toGenericString())
             } catch (e: Throwable) {
                 LogUtil.warn("旧版广告兼容: $id " + e.javaClass.simpleName)

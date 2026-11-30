@@ -14,10 +14,7 @@ internal object HostPopupHooks {
         // Hook native popup presentation rather than replacing the video's
         // long-press listener. The original menu and gesture always proceed.
         try {
-            module.hook(Dialog::class.java.getDeclaredMethod("show"))
-                .setId("xh_video_longpress_dialog")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,Dialog::class.java.getDeclaredMethod("show"),"xh_video_longpress_dialog",Hooker { chain ->
                     val result = chain.proceed()
                     try {
                         val dialog = chain.thisObject as? Dialog

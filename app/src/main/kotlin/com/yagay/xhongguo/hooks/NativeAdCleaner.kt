@@ -14,8 +14,7 @@ internal object NativeAdCleaner {
         fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category) {
             require(!java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isSynthetic && !m.isBridge)
             audit.attempt(id,m.toGenericString()) {
-                    module.hook(m).setId("xh_ad_" + id).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,m,"xh_ad_" + id,Hooker { chain ->
                             if (!enabled(category)) chain.proceed() else {
                                 FeatureTrace.feature(category.key,Stage.APPLIED,m.declaringClass.name+"#"+m.name,id)
                                 AdRuntimeEvidence.record(id)
@@ -84,8 +83,7 @@ internal object NativeAdCleaner {
             val m = c.getDeclaredMethod("handleVideoEvent", event)
             require(getType.returnType == Integer.TYPE && m.returnType == bool)
             audit.attempt("adEndEventBlocked", m.toGenericString()) {
-                module.hook(m).setId("xh_ad_end_event").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,m,"xh_ad_end_event",Hooker { chain ->
                         val isAdEnd = enabled(Category.END) && runCatching { getType.invoke(chain.getArg(0)) == 102 }.getOrDefault(false)
                         if (isAdEnd) {
                             AdRuntimeEvidence.record("adEndEventBlocked")
@@ -104,8 +102,7 @@ internal object NativeAdCleaner {
             val m = c.getDeclaredMethod("insertStoryAdView", android.view.View::class.java, String::class.java, Integer.TYPE)
             require(m.returnType == bool)
             audit.attempt("adStoryInsertBlocked", m.toGenericString()) {
-                module.hook(m).setId("xh_ad_story_insert").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,m,"xh_ad_story_insert",Hooker { chain ->
                         if (!enabled(Category.STORY)) chain.proceed() else {
                             AdRuntimeEvidence.record("adStoryInsertBlocked")
                             false
@@ -125,8 +122,7 @@ internal object NativeAdCleaner {
                 for (m in listOf(c.getDeclaredMethod("onCreateView", android.content.Context::class.java,
                         android.view.LayoutInflater::class.java))) {
                     audit.attempt(id, m.toGenericString()) {
-                        module.hook(m).setId("xh_${id}_${m.name}").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,m,"xh_${id}_${m.name}",Hooker { chain ->
                                 val original = chain.proceed()
                                 if (enabled(if (id == "adIcon") Category.ICON else Category.END)) runCatching {
                                     val view = field.get(chain.thisObject) as? android.view.View

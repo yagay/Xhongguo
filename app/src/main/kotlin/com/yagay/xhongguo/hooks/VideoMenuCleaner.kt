@@ -117,8 +117,7 @@ internal object VideoMenuCleaner {
             // before CompositionLocalProvider renders it. This route was hit on device.
             // The public composable signature differs from the capture constructor.
             val captureInstalled = audit.attempt("video-menu-cleaner", ctor.toGenericString()) {
-                module.hook(ctor).setId("xh_video_menu_presentation").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
+                NativeHookRegistrar.install(module,ctor,"xh_video_menu_presentation",Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
             }
             nativeCaptureBound=captureInstalled
             if (captureInstalled) {
@@ -135,8 +134,7 @@ internal object VideoMenuCleaner {
                         isAccessible = true
                     }
                     audit.attempt("video-menu-settings-row-observer", row.toGenericString()) {
-                        module.hook(row).setId("xh_video_menu_settings_row").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,row,"xh_video_menu_settings_row",Hooker { chain ->
                                 val ours = runCatching { settings?.isOurItem(chain.getArg(0)) == true }.getOrDefault(false)
                                 val result = chain.proceed()
                                 if (ours) {

@@ -132,11 +132,7 @@ internal class PlayerSpeedController(
             try {
                 val paramsClass = Class.forName(
                     "com.ss.ttm.player.PlaybackParams", false, classLoader)
-                module.hook(paramsClass.getDeclaredMethod(
-                    "setSpeed", java.lang.Float.TYPE))
-                    .setId("universalPlaybackParamsSpeed")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,paramsClass.getDeclaredMethod("setSpeed", java.lang.Float.TYPE),"universalPlaybackParamsSpeed",Hooker { chain ->
                         if (!enabled()) return@Hooker chain.proceed()
                         val requested = chain.getArg(0) as? Float
                         if (requested == null ||
@@ -185,9 +181,7 @@ internal class PlayerSpeedController(
                 result
             }
             val setPlaySpeed = playerClass.getDeclaredMethod("setPlaySpeed", Integer.TYPE)
-            module.hook(setPlaySpeed).setId("defaultSpeedPercentPlayer")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,setPlaySpeed,"defaultSpeedPercentPlayer",Hooker { chain ->
                     try { register(chain.thisObject,true) } catch (_: Throwable) {}
                     if (!enabled()) return@Hooker chain.proceed()
                     val wanted = percent(speed())
@@ -206,9 +200,7 @@ internal class PlayerSpeedController(
                 java.lang.Float.TYPE,
                 Boolean::class.javaPrimitiveType,
             )
-            module.hook(controllerSetter).setId("defaultSpeedControllerSet")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,controllerSetter,"defaultSpeedControllerSet",Hooker { chain ->
                     if (!enabled()) return@Hooker chain.proceed()
                     val args = chain.args.toTypedArray()
                     args[1] = speed()
@@ -216,15 +208,11 @@ internal class PlayerSpeedController(
                     chain.proceed(args)
                 })
             val cacheGetter = controllerClass.getDeclaredMethod(controllerCacheMethod, String::class.java)
-            module.hook(cacheGetter).setId("defaultSpeedCacheGetter")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,cacheGetter,"defaultSpeedCacheGetter",Hooker { chain ->
                     if (enabled()) speed() else chain.proceed()
                 })
             val currentGetter = controllerClass.getDeclaredMethod("getCurrentPlaySpeed")
-            module.hook(currentGetter).setId("defaultSpeedCurrentGetter")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,currentGetter,"defaultSpeedCurrentGetter",Hooker { chain ->
                     if (enabled()) percent(speed()) else chain.proceed()
                 })
 
@@ -237,9 +225,7 @@ internal class PlayerSpeedController(
                 result
             }
             val autoSetSpeed = autoplayClass.getDeclaredMethod("setSpeed", java.lang.Float.TYPE)
-            module.hook(autoSetSpeed).setId("defaultSpeedFloatPlayer")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,autoSetSpeed,"defaultSpeedFloatPlayer",Hooker { chain ->
                     try { register(chain.thisObject,false) } catch (_: Throwable) {}
                     if (!enabled()) return@Hooker chain.proceed()
                     val requested = try { chain.getArg(0) as? Float } catch (_: Throwable) { null }
