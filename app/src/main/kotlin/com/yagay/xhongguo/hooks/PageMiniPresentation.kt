@@ -148,13 +148,14 @@ internal object PageMiniPresentation {
         }
         val ticket = mountTicket.next()
         pendingOwner = java.lang.ref.WeakReference(owner)
-        val gen = NativePlaybackSession.generation()
+        val gen=NativePlaybackSession.generation()
+        val vid=NativePlaybackSession.identity(engine)?.videoId ?: return
         mountTicket.postDelayed(ticket,{
             if (!mountTicket.valid(ticket)) return@postDelayed
             pendingOwner.clear()
             if (!InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground() || !current() ||
-                NativePlaybackSession.generation() != gen ||
+                !NativePlaybackSession.matches(engine,engine,vid,gen) ||
                 !NativePlaybackSession.confirmedPlaying(engine)) return@postDelayed
             val target = front() ?: return@postDelayed
             if (!alive(target) || target.packageName != owner.packageName || target.taskId != owner.taskId ||
@@ -191,7 +192,14 @@ internal object PageMiniPresentation {
                 if(snapshot==null) { InAppAudioBar.fallback(owner,engine,reason);return }
                 Lease(owner,engine,wrapper,original,gen,reason,snapshot).also { lease = it }
             }
-            if (active.returning || returningOwner.get() === owner) return
+            if(active.returning || returningOwner.get()===owner)return
+            if(!InAppMiniPlayer.mayMount(active)) {
+                // Do not prepare an extra renderer or mutate a host while
+                // another adapter still owns the display.
+                lease=null
+                InAppAudioBar.fallback(owner,engine,"display-owned")
+                return
+            }
             if (!valid(c,active)) { hide("owner-invalid"); return }
             if(active.extra!=null) {
                 if(active.display===target && active.mini?.isAttachedToWindow==true) return
@@ -284,7 +292,7 @@ internal object PageMiniPresentation {
                     }
                 }) { host ->
                 val previous = active.mini ?: active.original
-                val ok=VideoRenderController.mount(wrapper,engine,previous,host,active.snapshot,plan)
+                val ok=VideoRenderController.mount(active,wrapper,engine,previous,host,active.snapshot,plan)
                 if (ok || NativeVideoHostBridge.bound(wrapper,engine,host)) {
                     active.mini = host
                     active.display = target

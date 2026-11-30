@@ -592,8 +592,18 @@ internal object NativeSeriesMiniBridge {
                     else if (a.audioOnly) hideDisplay("no-live-engine") else close("no-live-engine")
                     return@guarded
                 }
-                a.engine = actual
-                a.display = WeakReference(activity)
+                if(PlaybackTransport.authoritative() && NativePlaybackSession.identity(actual)==null) {
+                    if(attempt<4)scheduleMount(a,attempt+1)
+                    else InAppAudioBar.fallback(null,actual,"manager-session-unconfirmed")
+                    return@guarded
+                }
+                if(!InAppMiniPlayer.mayMount(a)) {
+                    if(attempt<4)scheduleMount(a,attempt+1)
+                    else InAppAudioBar.fallback(null,actual,"display-owned")
+                    return@guarded
+                }
+                a.engine=actual
+                a.display=WeakReference(activity)
                 if (foreground.get() !== activity || !activity.hasWindowFocus()) {
                     if (attempt < 4) scheduleMount(a,attempt+1)
                     return@guarded
@@ -628,7 +638,7 @@ internal object NativeSeriesMiniBridge {
                         // an Activity-owned visible host. Native code manages Surface lifetime.
                         c.withoutSurface.invoke(a.wrapper,true)
                         val previous = a.visibleHost ?: hidden
-                        val mounted = VideoRenderController.mount(a.wrapper,actual,previous,host,snapshot,plan)
+                        val mounted = VideoRenderController.mount(a,a.wrapper,actual,previous,host,snapshot,plan)
                         if (mounted || NativeVideoHostBridge.bound(a.wrapper,actual,host)) a.visibleHost = host
                         require(mounted)
                         c.audioMode.invoke(a.wrapper,false)

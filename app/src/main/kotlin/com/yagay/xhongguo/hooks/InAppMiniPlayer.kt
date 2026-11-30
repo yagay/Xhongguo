@@ -52,6 +52,9 @@ internal object InAppMiniPlayer {
         var controlsRefresh:Runnable?=null,var controlsHide:Runnable?=null
     )
     @Volatile private var session: Session? = null
+    private val mountGuard=PresentationMountGuard()
+    fun mayMount(owner:Any)=VideoPresentationCoordinator.canReplace(session?.leaseOwner,owner)
+    fun binding(owner:Any,engine:Any)=mountGuard.owns(owner,engine)
     private fun dp(a: Activity, n: Float) = (a.resources.displayMetrics.density * n + 0.5f).toInt()
     private fun shape(color: Int, radius: Float) = GradientDrawable().apply {
         setColor(color)
@@ -123,11 +126,16 @@ internal object InAppMiniPlayer {
                          fixedSize:FixedHostGeometry.Size?=null,
                          rollback:((FrameLayout)->Boolean)?=null,
                          bind: (FrameLayout) -> Boolean): Boolean {
-        if (!displayEnabled || !onMain() || !isAlive(activity)) return false
+        if(!displayEnabled || !onMain() || !isAlive(activity))return false
+        if(PlaybackTransport.authoritative() && NativePlaybackSession.identity(engine)==null)return false
+        if(!mountGuard.enter(session?.leaseOwner,leaseOwner,engine))return false
+        try { return mountReserved(activity,engine,leaseOwner,actions,fixedSize,rollback,bind) }
+        finally { mountGuard.exit(leaseOwner,engine) }
+    }
+    private fun mountReserved(activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?,
+                              fixedSize:FixedHostGeometry.Size?,rollback:((FrameLayout)->Boolean)?,
+                              bind:(FrameLayout)->Boolean):Boolean {
         val old=session
-        // The page and native manager cannot evict each other's Surface.
-        // Only the adapter that acquired the display lease may replace it.
-        if(!VideoPresentationCoordinator.canReplace(old?.leaseOwner,leaseOwner))return false
         if (old != null && old.display === activity && old.engine === engine &&
             old.fixedSize==fixedSize && old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) {
             val existing=old.source as? FrameLayout ?: return false

@@ -46,3 +46,18 @@ internal object RendererGeometry {
             (expectedW<=0 || width.toLong()*100 >= expectedW.toLong()*80 && width.toLong()*100 <= expectedW.toLong()*125) &&
             (expectedH<=0 || height.toLong()*100 >= expectedH.toLong()*80 && height.toLong()*100 <= expectedH.toLong()*125)
 }
+
+/** Main-thread reservation of the native display mount, including callbacks
+ * before the overlay is published. Identity, not native equals(), is used. */
+internal class PresentationMountGuard {
+    private var owner:Any?=null
+    private var engine:Any?=null
+    fun enter(existingOwner:Any?,requestedOwner:Any,requestedEngine:Any):Boolean {
+        if(owner!=null || !VideoPresentationCoordinator.canReplace(existingOwner,requestedOwner))return false
+        owner=requestedOwner;engine=requestedEngine;return true
+    }
+    fun owns(requestedOwner:Any,requestedEngine:Any)=owner===requestedOwner && engine===requestedEngine
+    fun exit(requestedOwner:Any,requestedEngine:Any) {
+        if(owns(requestedOwner,requestedEngine)) { owner=null;engine=null }
+    }
+}

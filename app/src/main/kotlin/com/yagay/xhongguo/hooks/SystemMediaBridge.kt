@@ -125,18 +125,8 @@ internal object SystemMediaBridge {
     // The native VideoShop API (confirmed in 7.3.5.32) exposes
     // VideoContext.play/pause/isPlaying and LayerHostMediaLayout.setCanPlayBackground.
     private var lastNativeEventAt = 0L
-    private var backgroundFlagApplied = false
-    private var originalBackgroundFlag: Boolean? = null
-    private var originalBackgroundHost = WeakReference<Any>(null)
-    @Volatile private var settingBackgroundInternally = false
-
-    fun rememberOriginalBackgroundSetting(candidate: Any?, value: Boolean?) {
-        if (candidate == null || value == null || settingBackgroundInternally) return
-        if (originalBackgroundHost.get() !== candidate) {
-            originalBackgroundHost = WeakReference(candidate)
-        }
-        originalBackgroundFlag = value
-    }
+    private val nativeAllowance=NativeBackgroundAllowance()
+    fun rememberOriginalBackgroundSetting(candidate:Any?,value:Boolean?)=nativeAllowance.observe(candidate,value)
 
     @Volatile private var knownPlaying = false
     @Volatile private var userCommandInProgress=false
@@ -547,7 +537,7 @@ internal object SystemMediaBridge {
             catch (_: Throwable) { true }
         val next = requested && validTarget && mainProcess
         if(!next) {
-            if(enabled || session!=null || backgroundFlagApplied) {
+            if(enabled || session!=null || nativeAllowance.applied) {
                 enabled=false
                 stop()
             }
@@ -637,11 +627,11 @@ internal object SystemMediaBridge {
                 lastVisibleInfoSource = ""
                 currentEngineVideoIdentity = null
                 lastNativeMetaProbeAt = 0L
-                background.onEngineChanged(candidate)
                 LogUtil.info("系统媒体: 原生播放器实例切换" +
                     " sameSeries=$sameSeries posterRetained=" + (coverArt != null))
             }
             videoEngine = WeakReference(candidate)
+            background.onConfirmedPlay(candidate,PlaybackCoordinator.isAppBackground())
             lastNativeEngineAt = SystemClock.uptimeMillis()
         } else if (videoEngine.get() !== candidate) {
             // Preloading / old video engines may be torn down in parallel.
@@ -914,27 +904,15 @@ internal object SystemMediaBridge {
         return videoContext.get() ?: controller.get() ?: layer.get() ?: videoEngine.get()
     }
 
-    private fun setNativeBackgroundAllowance(allow: Boolean) {
-        val host = layer.get() ?: try {
-            videoContext.get()?.javaClass?.getMethod("getLayerHostMediaLayout")
-                ?.invoke(videoContext.get())
-        } catch (_: Throwable) { null } ?: return
-        try {
-            val method = host.javaClass.getMethod("setCanPlayBackground",
-                Boolean::class.javaPrimitiveType)
-            settingBackgroundInternally = true
-            try {
-                method.invoke(host, allow)
-            } finally { settingBackgroundInternally = false }
-            backgroundFlagApplied = allow
-            LogUtil.info("系统媒体: 原生 setCanPlayBackground($allow) 已调用" +
-                " original=" + (originalBackgroundFlag?.toString() ?: "not observed"))
-            LogUtil.incr("systemMediaNativeBackgroundFlag")
-        } catch (e: Throwable) {
-            settingBackgroundInternally = false
-            LogUtil.warn("系统媒体: 原生后台播放开关不可用: " +
-                e.javaClass.simpleName + ": " + e.message)
-        }
+    private fun setNativeBackgroundAllowance(allow:Boolean) {
+        if(!allow) { nativeAllowance.restore();return }
+        val host=layer.get() ?: videoContext.get()?.let {
+            ContractResolver.legacyValue(it,"getLayerHostMediaLayout")
+        } ?: return
+        val engine=videoEngine.get()
+        if(PlaybackTransport.authoritative() &&
+            (engine==null || NativePlaybackSession.boundEngine(host)!==engine))return
+        nativeAllowance.apply(host)
     }
 
     fun onNativePlayback(playing: Boolean, source: String, candidate: Any? = null) {
@@ -1054,9 +1032,7 @@ internal object SystemMediaBridge {
         if (requestedBackgroundPlayback && !preserveBackground) {
             LogUtil.info("系统媒体: 返回红果，结束后台暂停保护")
             background.end()
-            if (backgroundFlagApplied && originalBackgroundFlag != null)
-                setNativeBackgroundAllowance(originalBackgroundFlag == true)
-            backgroundFlagApplied = false
+            nativeAllowance.restore()
         }
     }
 
@@ -1151,6 +1127,7 @@ internal object SystemMediaBridge {
     internal fun onAudioInterruption(reason: String) {
         if (!enabled) return
         background.end()
+        nativeAllowance.restore()
         background.clearPause()
         background.clearLeave()
         EpisodeNavigator.reset()
@@ -1171,8 +1148,9 @@ internal object SystemMediaBridge {
         if (!enabled) return
         val explicit = reason.startsWith("system") || reason == "notification-action"
         val target = PlaybackTransport.current() ?: return
-        if (!play && explicit) {
+        if(!play && explicit) {
             background.end()
+            nativeAllowance.restore()
         }
         userCommandInProgress = true
         try {
@@ -1269,10 +1247,7 @@ internal object SystemMediaBridge {
             RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION)
         presentationQueued=false
         presentationEpoch++;presentationPhase=0;capturedEpoch=-1L
-        if (backgroundFlagApplied && originalBackgroundFlag != null) {
-            setNativeBackgroundAllowance(originalBackgroundFlag == true)
-        }
-        backgroundFlagApplied = false
+        nativeAllowance.restore()
         background.end()
         knownPlaying = false
         reportedCard = false
@@ -1328,7 +1303,6 @@ internal object SystemMediaBridge {
         videoEngine.clear()
         foregroundActivity.clear()
         HomeFeedMediaInfo.clearSnapshot()
-        originalBackgroundFlag = null
-        originalBackgroundHost.clear()
+        nativeAllowance.clearEvidence()
     }
 }

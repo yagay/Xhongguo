@@ -15,7 +15,7 @@ internal class BackgroundPlaybackLease(main:Handler) {
     private var protectUntil=0L
     private var suppressionCount=0
     private var budget=0
-    val active:Boolean get()=ticket!=null
+    val active:Boolean get()=ticket?.userEpoch==PlaybackCoordinator.gate.epoch()
     private fun evidence(engine:Any?):Evidence?=PlaybackTransport.ticket(engine)?.let { Evidence(it,SystemClock.uptimeMillis()) }
     private fun recent(e:Evidence?,engine:Any?,window:Long):Boolean=
         e!=null && e.ticket.engine.get()===engine && PlaybackTransport.valid(e.ticket) &&
@@ -40,8 +40,17 @@ internal class BackgroundPlaybackLease(main:Handler) {
     fun end() {
         tasks.cancel();ticket=null;started=0L;protectUntil=0L;suppressionCount=0;budget=0
     }
-    fun onEngineChanged(engine:Any) {
-        if(ticket?.engine?.get()!==engine)end()
+    fun onConfirmedPlay(engine:Any,processBackground:Boolean) {
+        val old=ticket ?: return
+        if(valid(engine))return
+        // Native automatic next may replace the decoder or VID. Continue the
+        // *existing* background intent only, never its old pause protection
+        // or a fresh resume budget. Explicit user input invalidates the lease.
+        if(!processBackground || old.userEpoch!=PlaybackCoordinator.gate.epoch()) { end();return }
+        val next=PlaybackTransport.ticket(engine) ?: run { end();return }
+        tasks.cancel();ticket=next;protectUntil=0L;suppressionCount=0
+        budget=0
+        clearPause();clearLeave()
     }
     private fun valid(engine:Any?):Boolean=ticket?.engine?.get()===engine &&
         engine!=null && PlaybackTransport.valid(ticket)

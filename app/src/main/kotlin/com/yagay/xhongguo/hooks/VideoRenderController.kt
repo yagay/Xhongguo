@@ -43,9 +43,9 @@ internal object VideoRenderController {
         LogUtil.info("统一渲染控制: texture fixed="+size)
         return Plan(true,size)
     }
-    fun mount(wrapper:Any,engine:Any,from:FrameLayout?,host:FrameLayout,
+    fun mount(owner:Any,wrapper:Any,engine:Any,from:FrameLayout?,host:FrameLayout,
               snapshot:NativeVideoHostBridge.Snapshot,plan:Plan):Boolean {
-        if(plan.requiresFixed && plan.fixedSize==null)return false
+        if(!InAppMiniPlayer.binding(owner,engine) || (plan.requiresFixed && plan.fixedSize==null))return false
         return mutate(engine) { NativeVideoHostBridge.mount(wrapper,engine,from,host,
             fixedOriginal=snapshot.takeIf { plan.requiresFixed }) }
     }

@@ -111,6 +111,7 @@ internal object ExtraSurfaceMiniBackend {
         private var lastFrame=0L
         private var failureSent=false
         private var watchdog:Runnable?=null
+        private val afterClose=ArrayList<()->Unit>()
         fun disable() { c0.option.invoke(renderer,EXTRA_OPTION,0) }
         fun mount(host:FrameLayout):Boolean {
             if(closed || view!=null)return false
@@ -173,7 +174,9 @@ internal object ExtraSurfaceMiniBackend {
         /** Disable first; keep the SurfaceTexture until the render handler
          * processes the disable command. No primary Surface is changed. */
         fun close(after:()->Unit={}) {
-            if(closed) { after();return }
+            if(finished) { after();return }
+            afterClose.add(after)
+            if(closed)return
             closed=true
             watchdog?.let { main.removeCallbacks(it) }
             synchronized(lock) {
@@ -191,7 +194,8 @@ internal object ExtraSurfaceMiniBackend {
                     surface?.release();surface=null
                     retained?.release();retained=null
                     LogUtil.info("额外渲染已关闭 displaced=$displaced")
-                    after()
+                    val callbacks=afterClose.toList();afterClose.clear()
+                    for(callback in callbacks)runCatching { callback() }
                 }
             }
             if(!render.post { main.post(finish) })main.post(finish)
