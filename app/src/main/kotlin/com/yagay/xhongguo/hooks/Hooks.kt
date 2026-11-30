@@ -2245,6 +2245,32 @@ object Hooks {
     }
 
     private val installedScopes = java.util.WeakHashMap<ClassLoader, MutableSet<String>>()
+    private fun beforeHostEnter(a:Activity,created:Boolean) {
+        if(created) {
+            gCurrentActivity=a
+            appCtx=a.applicationContext
+            refreshTargetVersionFromActivity(a)
+        } else systemBars.invalidateNavigation()
+        initPrefs(a.applicationContext)
+        appCtx=a.applicationContext
+        ensureReceiver(a.applicationContext)
+    }
+    private fun applyHostBars(a:Activity) {
+        if(gMasterOn && gStatusOn)applyCleanTop(a) else showStatusBar(a)
+        if(gMasterOn && gNavBarOff)applyNavBar(a) else showNavBar(a)
+    }
+    private fun afterHostEnter(a:Activity,created:Boolean) {
+        if(isShoppingMallDisabled() && a.javaClass.name==SHOP_ACTIVITY) {
+            a.finish()
+            if(created) { LogUtil.info("商城入口已禁用: "+a.javaClass.name);LogUtil.incr("shoppingActivityBlocked") }
+        }
+        applyHostBars(a)
+        if(a.javaClass.name==MAIN_TAB_ACTIVITY)mainHandler.postDelayed({
+            if(gCurrentActivity===a && !a.isDestroyed)scanShoppingTabIfNeeded(a,force=true)
+        },if(created)200L else 0L)
+        createNotification(a)
+    }
+
     fun installBusinessHooks(module: MainHook, classLoader: ClassLoader, pkg: String) {
         val first = synchronized(installedScopes) {
             installedScopes.getOrPut(classLoader) { mutableSetOf() }.add(pkg)
@@ -3765,192 +3791,12 @@ object Hooks {
             LogUtil.warn("全集长按监听初始化失败: " + e.message)
         }
 
-        try {
-            val c = Class.forName("android.app.Activity", false, classLoader)
-            module.hook(c.getDeclaredMethod("onCreate", android.os.Bundle::class.java)).setId("oc").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
-                LogUtil.incr("onCreate")
-                val a = chain.thisObject as? Activity
-
-                try {
-                    if (a != null) {
-
-                        gCurrentActivity = a
-                        appCtx = a.applicationContext
-                        refreshTargetVersionFromActivity(a)
-                        initPrefs(a.applicationContext)
-                        ensureReceiver(a.applicationContext)
-                    }
-                } catch (_: Exception) {}
-                val result = chain.proceed()
-                try { BackgroundSeriesTransitionGuard.onActivityCreated(a) }
-                catch (e: Throwable) {
-                    LogUtil.warn("后台切集守护: onCreate 诊断失败 " + e.message)
-                }
-                try {
-                    if (a != null) {
-                        if (isShoppingMallDisabled() && a.javaClass.name == SHOP_ACTIVITY) {
-                            a.finish()
-                            LogUtil.info("商城入口已禁用: " + a.javaClass.name)
-                            LogUtil.incr("shoppingActivityBlocked")
-                        }
-                        if (gMasterOn && gStatusOn) applyCleanTop(a) else showStatusBar(a)
-                        if (gMasterOn && gNavBarOff) applyNavBar(a) else showNavBar(a)
-                        if (a.javaClass.name == MAIN_TAB_ACTIVITY) mainHandler.postDelayed({
-                            scanShoppingTabIfNeeded(a, force = true)
-                        }, 200L)
-                        createNotification(a)
-                    }
-                } catch (_: Exception) {}
-                result
-            })
-            LogUtil.info("  ✓ onCreate")
-            module.hook(c.getDeclaredMethod("onResume")).setId("or").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
-                LogUtil.incr("onResume")
-                val a = chain.thisObject as? Activity
-                gCurrentActivity = a
-                if(a!=null)UiWorkBudget.navigation("activity-resume")
-
-                settingsEntry.scheduleSettingsEntryInjection(a)
-
-                try {
-                    if (a != null) {
-                        UpdateChecker.showUpdateDialogIfNeeded(a)
-                        pollUpdatePrompt(a, 0)
-                    }
-                } catch (_: Exception) {}
-                try {
-                    if (a != null) {
-                        // Navigation style may change in Android Settings while paused.
-                        systemBars.invalidateNavigation()
-                        initPrefs(a.applicationContext)
-                        appCtx = a.applicationContext
-                        ensureReceiver(a.applicationContext)
-                    }
-                } catch (_: Exception) {}
-                val result = chain.proceed()
-                try {
-                    if (a != null) {
-                        val preserveBackground =
-                            BackgroundSeriesTransitionGuard.onActivityResumed(a)
-                        PlaybackEventHub.resumed(a,preserveBackground)
-                        if (isShoppingMallDisabled() && a.javaClass.name == SHOP_ACTIVITY) {
-                            a.finish()
-                        }
-                        if (gMasterOn && gStatusOn) applyCleanTop(a) else showStatusBar(a)
-                        if (gMasterOn && gNavBarOff) applyNavBar(a) else showNavBar(a)
-                        if (a.javaClass.name == MAIN_TAB_ACTIVITY) mainHandler.post {
-                            scanShoppingTabIfNeeded(a, force = true)
-                        }
-                        createNotification(a)
-                    }
-                } catch (_: Exception) {}
-                mainHandler.postDelayed({
-                    if (a == null || gCurrentActivity !== a || a.isDestroyed ||
-                        a.isFinishing || !a.hasWindowFocus()) return@postDelayed
-                    requestFullScan()
-                    if (gMasterOn && gStatusOn) applyCleanTop(a) else showStatusBar(a)
-                    if (gMasterOn && gNavBarOff) applyNavBar(a) else showNavBar(a)
-                }, 400)
-                startPeriodicScan()
-                mainHandler.postDelayed({ LogUtil.diagDump(false) },1200L)
-                result
-            })
-            resumeBindingReady = true
-            LogUtil.info("  ✓ onResume")
-            module.hook(c.getDeclaredMethod("onPause")).setId("op").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
-                val a = chain.thisObject as? Activity
-                PlaybackEventHub.pausing(a)
-                if (gCurrentActivity === a) stopPeriodicScan()
-                val result = chain.proceed()
-                mainHandler.postDelayed({
-                    try {
-
-                        if (a != null && a.hasWindowFocus() && !a.isFinishing) refreshVideoPauseState("activity-onPause")
-                    } catch (_: Throwable) {}
-                }, 120L)
-                result
-            })
-            LogUtil.info("  ✓ onPause")
-            try {
-                module.hook(c.getDeclaredMethod("onStop"))
-                    .setId("xhSystemMediaActivityStop")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        PlaybackEventHub.stopping(chain.thisObject as? Activity)
-                        val result = chain.proceed()
-                        PlaybackEventHub.stopped(chain.thisObject as? Activity)
-                        result
-                    })
-                LogUtil.info("  ✓ system media Activity.onStop observer")
-            } catch (e: Throwable) {
-                LogUtil.warn("  system media Activity.onStop Hook failed: " + e.message)
-            }
-            try {
-                module.hook(c.getDeclaredMethod("onUserLeaveHint"))
-                    .setId("systemMediaUserLeave")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        try {
-                            val activity = chain.thisObject as? Activity
-                            PlaybackEventHub.userLeave(activity)
-                        } catch (e: Throwable) {
-                            LogUtil.warn("系统媒体后台离开检测异常: " + e.message)
-                        }
-                        chain.proceed()
-                    })
-                LogUtil.info("  ✓ system MediaSession background lifecycle")
-            } catch (e: Throwable) {
-                LogUtil.warn("  system media leave Hook missing: " + e.message)
-            }
-            try {
-                module.hook(c.getDeclaredMethod("onDestroy"))
-                    .setId("inAppMiniActivityDestroy")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        (chain.thisObject as? Activity)?.let { activity ->
-                            NativeNavigationIndex.clear(activity)
-                        PlaybackEventHub.destroyed(activity)
-                        }
-                        chain.proceed()
-                    })
-            } catch (e: Throwable) {
-                LogUtil.warn("应用内小窗生命周期清理 Hook 未命中: " + e.message)
-            }
-            // Reject only the dedicated shopping-mall Activity intent.
-            // Shopping-related short-drama classes are deliberately not blocked.
-            ham(c, "startActivity", "shoppingStartActivity") { chain ->
-                if (isShoppingMallDisabled() &&
-                    isShoppingActivityIntent(chain.getArg(0) as? Intent)) {
-                    LogUtil.incr("shoppingActivityIntentBlocked")
-                    LogUtil.info("已拦截打开商城 Activity")
-                    null
-                } else {
-                    try {
-                        val source = chain.thisObject as? Activity
-                        InAppPlaybackContinuity.beforeLaunch(source, chain.getArg(0) as? Intent)
-                        BackgroundSeriesTransitionGuard.onLaunchRequested(
-                            source, chain.getArg(0) as? Intent)
-                    } catch (_: Throwable) {}
-                    chain.proceed()
-                }
-            }
-            ham(c, "startActivityForResult", "shoppingStartForResult") { chain ->
-                if (isShoppingMallDisabled() &&
-                    isShoppingActivityIntent(chain.getArg(0) as? Intent)) {
-                    LogUtil.incr("shoppingActivityIntentBlocked")
-                    null
-                } else {
-                    try {
-                        val source = chain.thisObject as? Activity
-                        InAppPlaybackContinuity.beforeLaunch(source, chain.getArg(0) as? Intent)
-                        BackgroundSeriesTransitionGuard.onLaunchRequested(
-                            source, chain.getArg(0) as? Intent)
-                    } catch (_: Throwable) {}
-                    chain.proceed()
-                }
-            }
-            LogUtil.info("  ✓ targeted shopping activity launch intercept")
-        } catch (e: Exception) { LogUtil.error("lifecycle", e) }
+        resumeBindingReady=HostActivityHooks.install(module,classLoader,registrar,mainHandler,settingsEntry,
+            {gCurrentActivity},{gCurrentActivity=it},::beforeHostEnter,::afterHostEnter,
+            { a->pollUpdatePrompt(a,0) },::startPeriodicScan,::stopPeriodicScan,
+            { reason->refreshVideoPauseState(reason) },
+            { a->requestFullScan();applyHostBars(a) },
+            { intent->isShoppingMallDisabled() && isShoppingActivityIntent(intent) })
 
         settingsEntry.install(module,classLoader) { checked->savePref("master_on",checked) }
 
