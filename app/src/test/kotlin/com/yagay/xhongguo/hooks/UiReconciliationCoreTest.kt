@@ -6,7 +6,7 @@ class UiReconciliationCoreTest {
         val all=LegacyUiRules.QUICK or LegacyUiRules.TOOLBAR or LegacyUiRules.PROGRESS or LegacyUiRules.REFRESH
         assertEquals(all,UiRuleActivation.mask(true,false,true,true,true,true,true))
         assertEquals(LegacyUiRules.REFRESH,UiRuleActivation.mask(true,true,true,true,true,true,true))
-        assertEquals(all,UiRuleActivation.mask(true,true,false,true,true,true,true,true))
+        assertEquals(all,UiRuleActivation.mask(true,true,false,true,true,true,true))
         assertEquals(0,UiRuleActivation.mask(false,false,false,true,true,true,true))
     }
     @Test fun stageFailureDoesNotStarveOtherFeatures() {
