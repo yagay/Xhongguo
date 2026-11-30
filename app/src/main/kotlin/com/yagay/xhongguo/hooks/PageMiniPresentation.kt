@@ -146,10 +146,10 @@ internal object PageMiniPresentation {
                 InAppAudioBar.fallback(owner,engine,reason)
             return
         }
-        val ticket = mountTicket.next()
-        pendingOwner = java.lang.ref.WeakReference(owner)
         val gen=NativePlaybackSession.generation()
         val vid=NativePlaybackSession.identity(engine)?.videoId ?: return
+        val ticket = mountTicket.next()
+        pendingOwner = java.lang.ref.WeakReference(owner)
         mountTicket.postDelayed(ticket,{
             if (!mountTicket.valid(ticket)) return@postDelayed
             pendingOwner.clear()
@@ -196,7 +196,7 @@ internal object PageMiniPresentation {
             if(!InAppMiniPlayer.mayMount(active)) {
                 // Do not prepare an extra renderer or mutate a host while
                 // another adapter still owns the display.
-                lease=null
+                if(old!==active)lease=null
                 InAppAudioBar.fallback(owner,engine,"display-owned")
                 return
             }

@@ -44,5 +44,5 @@ internal class NativeBackgroundAllowance {
         host.clear();baseline=null
         if(target!=null && original!=null)write(target,original)
     }
-    fun clearEvidence() { restore() }
+    fun clearEvidence() { restore();observed.clear() }
 }

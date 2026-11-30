@@ -43,7 +43,7 @@ internal object PlaybackTransport {
     /** A single command boundary for the current decoder. The native page
      * and manager are the two implementation ports, not command authorities. */
     fun navigate(engine:Any?,owner:android.app.Activity?,direction:Int):Boolean {
-        if(engine==null || current()!==engine || direction !in setOf(-1,1) ||
+        if(engine==null || current()!==engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null) || direction !in setOf(-1,1) ||
             !PlaybackCoordinator.permitsAutomaticPlayback() || AudioFocusCoordinator.blocksEpisodeNavigation())return false
         val accepted=EpisodeNavigator.dispatch(direction,owner,engine)
         if(accepted)PlaybackCoordinator.gate.userAction()
@@ -85,7 +85,7 @@ internal object PlaybackTransport {
         }.getOrDefault(false)
     }
     fun user(engine:Any,play:Boolean,reason:Reason):Boolean {
-        if (current() !== engine) return false
+        if (current() !== engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null)) return false
         if (play) { if (!AudioFocusCoordinator.userPlayAllowed()) return false }
         else AudioFocusCoordinator.userPaused()
         return send(engine,play,reason)

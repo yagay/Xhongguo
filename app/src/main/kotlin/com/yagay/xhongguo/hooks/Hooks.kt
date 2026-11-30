@@ -1097,7 +1097,7 @@ object Hooks {
         NativePlaybackHooks.install(module,classLoader,TargetNames.isUniversal(gNames),
             { gCurrentActivity },::publishNativeEngine,::observeNativeEngine,bindingAudit)
 
-        NativeMetadataHooks.installSeries(module,classLoader) { gMasterOn && gSystemMediaOn }
+        NativeMetadataHooks.installSeries(module,classLoader) { gMasterOn && (gSystemMediaOn || PlaybackRuntimeConfig.current().continuity || SeriesEpisodeLabel.active()) }
 
         // Passive lifecycle registration supplements the manager tree.
         try {

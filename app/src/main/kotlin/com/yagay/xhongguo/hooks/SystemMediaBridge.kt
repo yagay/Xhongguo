@@ -56,6 +56,7 @@ internal object SystemMediaBridge {
     }
     private val publication=LatestMediaPublication()
     private val lateMetadataTasks=EpochTaskGroup(handler)
+    private val resumeMetadataTasks=EpochTaskGroup(handler)
     private val legacyStartTasks=EpochTaskGroup(handler)
     private var legacyStartCandidate=WeakReference<Any>(null)
     private data class CardContent(val life:Long,val epoch:Long,val title:String,val subtitle:String,
@@ -116,8 +117,12 @@ internal object SystemMediaBridge {
             }
         }
         if (!schedule) return
+        val candidate=videoEngine.get() ?: return
+        val generation=NativePlaybackSession.generation()
+        val life=publicationLife.get()
         handler.postDelayed({
-            if (!enabled || videoEngine.get() == null) return@postDelayed
+            if (!enabled || publicationLife.get()!=life || videoEngine.get()!==candidate ||
+                NativePlaybackSession.generation()!=generation) return@postDelayed
             captureNativePlayEntity("dto-observed")
             updateSessionMetadata()
         }, 260L)
@@ -666,9 +671,11 @@ internal object SystemMediaBridge {
             // for every video while the user is rapidly swiping.
             val act = foregroundActivity.get()
             val generation=NativePlaybackSession.generation()
+            val vid=NativePlaybackSession.videoId(candidate)
             lateMetadataTasks.postDelayed({
                 if (enabled && videoEngine.get()===candidate &&
                     NativePlaybackSession.generation()==generation &&
+                    NativePlaybackSession.videoId(candidate)==vid &&
                     foregroundActivity.get() === act && act != null &&
                     !act.isFinishing && act.hasWindowFocus())
                     captureVisibleMediaInfo(act)
@@ -1015,8 +1022,9 @@ internal object SystemMediaBridge {
                 " 并非用户返回前台，保留后台媒体状态和暂停保护")
             LogUtil.incr("systemMediaSeriesBackgroundResumePreserved")
         }
+        resumeMetadataTasks.cancel()
         for (delay in longArrayOf(650L, 2100L)) {
-            handler.postDelayed({
+            resumeMetadataTasks.postDelayed({
                 if (enabled && foregroundActivity.get() === activity && !activity.isFinishing)
                     captureVisibleMediaInfo(activity)
             }, delay)
@@ -1024,13 +1032,14 @@ internal object SystemMediaBridge {
         // A running TTVideoEngine/VideoContext can start before the Activity
         // reaches onResume; inspect again after its UI and video surface attach.
         for (delay in longArrayOf(500L, 1700L, 3800L)) {
-            handler.postDelayed({
+            resumeMetadataTasks.postDelayed({
                 if (enabled && foregroundActivity.get() === activity &&
                     !activity.isFinishing) discoverPlayingVideo(activity, "periodic")
             }, delay)
         }
-        if (requestedBackgroundPlayback && !preserveBackground) {
-            LogUtil.info("系统媒体: 返回红果，结束后台暂停保护")
+        if (!preserveBackground) {
+            if(requestedBackgroundPlayback || nativeAllowance.applied)
+                LogUtil.info("系统媒体: 返回红果，结束后台暂停保护")
             background.end()
             nativeAllowance.restore()
         }
@@ -1062,6 +1071,7 @@ internal object SystemMediaBridge {
         if (activity.isFinishing && requestedBackgroundPlayback &&
             activity.javaClass.name.contains("ShortSeries")) {
             background.end()
+            nativeAllowance.restore()
             LogUtil.warn("系统媒体: 全集 Activity 已销毁，原播放器可能已释放")
         }
     }
@@ -1240,6 +1250,7 @@ internal object SystemMediaBridge {
         if(Looper.myLooper()!=Looper.getMainLooper()) { handler.post { stop() };return }
         pendingBackground=null
         seekVerification.cancel()
+        resumeMetadataTasks.cancel()
         lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
         pendingPresentation?.let(handler::removeCallbacks)
         pendingPresentation=null
@@ -1254,7 +1265,6 @@ internal object SystemMediaBridge {
         notificationRequested=false
         metadataRequest++
         lastEpisodeControls = EpisodeNavigator.Controls()
-        EpisodeNavigator.reset()
         val retired=session
         val manager=notificationManager
         publicationLife.incrementAndGet()

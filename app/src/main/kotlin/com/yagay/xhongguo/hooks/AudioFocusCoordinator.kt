@@ -688,9 +688,10 @@ internal object AudioFocusCoordinator {
         lastRequestEngine = WeakReference(engine)
         lastRequestVideo = id
         val generation = advanceRetry()
+        val playbackTicket=PlaybackTransport.ticket(engine)
         fun attempt() {
             if (generation != retryGeneration || interrupted() || !enabled || !pauseFocus ||
-                PlaybackTransport.current() !== engine ||
+                !PlaybackTransport.valid(playbackTicket) ||
                 !NativePlaybackSession.playing(engine) || own != null || nativeRequest != null) return
             // Do not steal focus with a new background request.
             if (activity?.hasWindowFocus() != true) return
@@ -760,10 +761,10 @@ internal object AudioFocusCoordinator {
             // but abandon it for a real user/native pause with no recovery.
             pauseReleaseTasks.cancel()
             val ref=WeakReference(engine)
-            val generation=NativePlaybackSession.generation()
+            val releaseTicket=PlaybackTransport.ticket(engine)
             pauseReleaseTasks.postDelayed({
                 val target=ref.get() ?: return@postDelayed
-                if(generation==NativePlaybackSession.generation() && !interrupted() && PlaybackTransport.current()===target &&
+                if(PlaybackTransport.valid(releaseTicket) && !interrupted() &&
                     !NativePlaybackSession.playing(target)) {
                     releaseOwn()
                     lastRequestEngine.clear()

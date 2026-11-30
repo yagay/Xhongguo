@@ -33,5 +33,6 @@ internal class WeakNativeRegistry<V:Any> {
         }
         return result
     }
+    @Synchronized fun clear() { entries.clear() }
     fun instances():List<Any> = snapshot().map { it.first }
 }
