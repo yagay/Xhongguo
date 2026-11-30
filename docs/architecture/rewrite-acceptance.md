@@ -126,3 +126,18 @@ Remaining gates: native renderer-family-independent writes, full old UI/host lif
 | 5 Deduplication | Shared rule effect and boolean lease; typed defaults and independent timeline readiness | Remaining compatibility adapters |
 | 6 Removal | Deleted unused holder fallback, old direct control implementation and redundant forwarding paths | Remove additional legacy paths only after replacement evidence |
 | 7 Verification | Named regression cases and one consolidated build round | Device suite and actual hook effects; final acceptance remains INCOMPLETE |
+
+
+## Native UI registration and manager contract selection
+
+Native player UI registration now uses a dedicated adapter and the same audited
+registrar for exact methods and recognized callbacks. Toolbar interception reads
+one settings snapshot and keeps the original invocation outside the module fault
+guard. A queued holder callback is accepted only while the physical holder still
+has the exact state revision and is visible. Rebinding a recycled holder revokes
+its earlier callback, including when the same play/pause value is repeated.
+
+The series manager keeps its audited fallback when a separately discovered
+binding is valid for observation only. Manager writes require the audited manager
+and host types as well as the expected bind and boolean dispatch roles. Unknown
+renderer mutations and real-device acceptance remain open.

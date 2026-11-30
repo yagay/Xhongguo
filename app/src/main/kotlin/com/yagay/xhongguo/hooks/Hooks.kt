@@ -661,7 +661,7 @@ object Hooks {
 
         NativePlaybackHooks.installControllerGuards(module,classLoader,bindingAudit)
 
-        legacyUi.installNativePlayerUi(module,classLoader,registrar,::scheduleDefaultSpeedApply)
+        legacyUi.installNativePlayerUi(classLoader,registrar,::scheduleDefaultSpeedApply)
 
         try {
             val mgrClass = Class.forName("com.dragon.read.base.ssconfig.SsConfigMgr", false, classLoader)

@@ -19,6 +19,13 @@ class FeatureTraceCatalogTest {
         assertTrue(route,ids.containsAll(features))
     }
  }
+ @Test fun nativePlayerUiRegistrationRoutesMapToTheirSettings() {
+    for (route in listOf("shortNativeClean", "shortMask", "cnHomeMask")) {
+        assertEquals(route, setOf("control_hide"), FeatureTraceCatalog.routeFeatures(route))
+    }
+    assertEquals(setOf("player_bar"), FeatureTraceCatalog.routeFeatures("gt7c"))
+    assertEquals(setOf("player_bar", "top_zone"), FeatureTraceCatalog.routeFeatures("ctS"))
+ }
  @Test fun dynamicRoutesRetainAnchors() {
     assertEquals(DanmakuMenuPolicy.keys,FeatureTraceCatalog.routeFeatures("danmaku-click-menu"))
     assertTrue(FeatureTraceCatalog.routeFeatures("video-menu-cleaner").containsAll(VideoMenuPolicy.keys))

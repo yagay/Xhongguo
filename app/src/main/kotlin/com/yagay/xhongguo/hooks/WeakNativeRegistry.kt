@@ -23,6 +23,9 @@ internal class WeakNativeRegistry<V:Any> {
         entries.add(Entry(WeakReference(instance),update(previous)))
         return previous==null
     }
+    @Synchronized fun stateOf(instance:Any):V? =
+        entries.lastOrNull { it.ref.get()===instance }?.state
+
     @Synchronized fun snapshot():List<Pair<Any,V>> {
         val result=ArrayList<Pair<Any,V>>(entries.size)
         val iterator=entries.iterator()

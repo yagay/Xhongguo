@@ -16,13 +16,22 @@ internal class NativePageControls(
     private val clean:()->Boolean,
     private val masks:LegacyVideoMaskController
 ) {
-    private val holders=WeakNativeRegistry<Int>()
+    // Each explicit native event or bind gets a new identity even if the
+    // same holder reports the same state after it has been reused.
+    class HolderState internal constructor(val value:Int)
+    private val holders=WeakNativeRegistry<HolderState>()
     private val series=WeakNativeRegistry<Unit>()
     private val homes=WeakNativeRegistry<Unit>()
     private val n get()=names()
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     private fun field(value:Any,name:String)=ContractResolver.legacyReadField(value,name)
-    fun register(holder:Any?,state:Int?=null) { holders.touch(holder) { state ?: it ?: 0 } }
+    fun register(holder:Any?,state:Int?=null):HolderState? {
+        val observed=state?.let(::HolderState)
+        holders.touch(holder) { observed ?: it ?: HolderState(0) }
+        return observed
+    }
+    fun visibleForState(holder:Any,state:HolderState):Boolean =
+        holders.stateOf(holder)===state && visible(holder) && holders.stateOf(holder)===state
     fun registerSeries(fragment:Any?) { series.touch(fragment) { Unit } }
     fun registerHome(fragment:Any?) { if(n.packageName==TargetNames.CN_PACKAGE)homes.touch(fragment) { Unit } }
     fun activityFromFragment(fragment:Any?):Activity?=
@@ -49,8 +58,8 @@ internal class NativePageControls(
     private fun visibleHolders()=if(!main())emptyList() else holders.snapshot().asReversed().filter { visible(it.first) }
     fun paused():Boolean? {
         for((holder,state) in visibleHolders()) {
-            if(state==1)return false
-            if(state==2)return true
+            if(state.value==1)return false
+            if(state.value==2)return true
             if(ContractResolver.legacyValue(holder,"isVideoPlaying")==true)return false
         }
         return null

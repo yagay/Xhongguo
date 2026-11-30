@@ -19,4 +19,17 @@ class WeakNativeRegistryTest {
         assertEquals(1,snapshot[1].second)
         assertFalse(registry.touch(null) { 3 })
     }
+    @Test fun stateLookupUsesPhysicalOwnerAndReturnsLatestRevision() {
+        val holder=String(charArrayOf('x'))
+        val equalHolder=String(charArrayOf('x'))
+        val previous=Any()
+        val latest=Any()
+        val registry=WeakNativeRegistry<Any>()
+        registry.touch(holder) { previous }
+        registry.touch(holder) { latest }
+        assertSame(latest,registry.stateOf(holder))
+        assertNull(registry.stateOf(equalHolder))
+        registry.clear()
+        assertNull(registry.stateOf(holder))
+    }
 }

@@ -87,8 +87,6 @@ internal class LegacyUiController(
 
     private val nativeToolbar=LegacyNativeToolbarController(mainHandler,names,current,
         {gMasterOn && gRestoreControlsOnPause && gVideoPaused})
-    private fun registerVideoToolbarLayer(layer:Any?)=nativeToolbar.register(layer)
-    private fun registerToolbarBaseLayer(layer:Any?)=nativeToolbar.registerBase(layer)
     fun setVideoToolbarsVisible(visible:Boolean)=nativeToolbar.setVisible(visible)
     private val nativeControls=NativePageControls(names,current,{gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},masks)
 
@@ -312,17 +310,13 @@ internal class LegacyUiController(
         restoreKnownLegacyViews(false)
     }
 
-    private fun registerShortVideoHolder(holder:Any?,playbackState:Int?=null)=nativeControls.register(holder,playbackState)
     private fun findFieldValue(instance:Any,fieldName:String):Any?=ContractResolver.legacyReadField(instance,fieldName)
     private fun registerRightViewAgency(agency:Any?) { gRightViewAgencies.touch(agency) { Unit } }
     private fun rightViewAgencySnapshot()=gRightViewAgencies.instances()
     fun registerShortSeriesFragment(fragment:Any?)=nativeControls.registerSeries(fragment)
     private fun activityFromFragment(fragment:Any?)=nativeControls.activityFromFragment(fragment)
-    private fun isShortVideoHolderVisible(holder:Any)=nativeControls.visible(holder)
     private fun detectPausedFromShortVideoHolders()=nativeControls.paused()
-    private fun shouldForceShortVideoCleanMask()=nativeControls.shouldClean()
     private fun syncShortVideoMasks()=nativeControls.reconcileMasks()
-    private fun registerCnHomeFragment(fragment:Any?)=nativeControls.registerHome(fragment)
     private fun syncCnHomeFragmentMasks()=nativeControls.reconcileHomeMasks()
     fun restoreShortVideoNativeControls()=nativeControls.restoreControls()
     private data class PauseProbe(val owner:java.lang.ref.WeakReference<Activity>,val generation:Long,
@@ -861,219 +855,16 @@ internal class LegacyUiController(
         }
 
     }
-    fun installNativePlayerUi(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,scheduleDefaultSpeedApply:(String)->Unit) {
-        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?)=
-            registrar.methods(clazz,methodName,hookId,block)
-        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?)=
-            registrar.constructors(clazz,hookId,block)
-        val shortVideoHolderClasses =
-            listOf(gNames.holderBaseS1).filter { it.isNotBlank() }
-        var shortPlaybackHookCount = 0
-        shortVideoHolderClasses.forEachIndexed { classIndex, className ->
-            try {
-                val c = Class.forName(className, false, classLoader)
-                ham(c, gNames.shortStateMethod, "shortState_${classIndex}") { chain ->
-                    val result = chain.proceed()
-                    try {
-                        val holder = chain.thisObject
-                        val state = chain.args.lastOrNull { it is Int } as? Int
-                        registerShortVideoHolder(holder, state)
-                        if (state == 1 || state == 2) {
-                            mainHandler.post {
-                                if (holder!=null && isShortVideoHolderVisible(holder)) {
-                                    setVideoPaused(state == 2, "$className#${gNames.shortStateMethod}=$state")
-                                    if (state == 1) scheduleDefaultSpeedApply("$className#${gNames.shortStateMethod}=1")
-                                }
-                            }
-                        }
-                    } catch (e: Throwable) {
-                        LogUtil.warn("short-video playback parse failed: $className: $e")
-                    }
-                    result
-                }
-                shortPlaybackHookCount++
-            } catch (_: Throwable) {}
-        }
-        if (gNames.shortHolder.isNotBlank()) try {
-            val c = Class.forName(gNames.shortHolder, false, classLoader)
-            hac(c, "shortHolderCtor") { chain ->
-                val result = chain.proceed()
-                registerShortVideoHolder(chain.thisObject)
-                result
-            }
-            ham(c, "onBind", "shortHolderBind") { chain ->
-                val result = chain.proceed()
-
-                registerShortVideoHolder(chain.thisObject, 0)
-                if (gRestoreControlsOnPause) refreshVideoPauseState("short-holder-bind")
-                result
-            }
-
-            try {
-                val nativeClean = c.getDeclaredMethod(
-                    gNames.shortControlsMethod,
-                    Boolean::class.java,
-                    Boolean::class.java,
-                )
-                NativeHookRegistrar.install(module,nativeClean,"shortNativeClean",Hooker { chain ->
-                        val args=FeatureFaultGuard.prepare("legacy-native-clean-args") {
-                            if(shouldForceShortVideoCleanMask() && nativeControls.owns(chain.thisObject) && chain.getArg(0)==false) {
-                                LogUtil.incr("shortNativeCleanForce")
-                                chain.args.toTypedArray().apply { this[0]=true }
-                            } else null
-                        }
-                        NativeHookRegistrar.proceed(chain,args)
-                    })
-                LogUtil.info("  ✓ native clean-screen ${gNames.shortHolder}.${gNames.shortControlsMethod}")
-            } catch (e: Throwable) {
-                LogUtil.warn("  native clean-screen hook missing: $e")
-            }
-
-            NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.shortMaskMethod, Boolean::class.java),"shortMask",Hooker { chain ->
-                    val result = chain.proceed()
-                    if (shouldForceShortVideoCleanMask()) chain.thisObject?.let(nativeControls::hideMask)
-                    result
-                })
-        } catch (_: Throwable) {}
-
-        if (gPkg == "com.phoenix.read" && gNames.homeFragmentMaskMethod.isNotBlank()) {
-            try {
-                val homeFragment = Class.forName(
-                    "com.dragon.read.component.shortvideo.impl.v2.SeriesBookMallTabFragment",
-                    false,
-                    classLoader,
-                )
-                hac(homeFragment, "cnHomeFragmentCtor") { chain ->
-                    val result = chain.proceed()
-                    registerCnHomeFragment(chain.thisObject)
-                    result
-                }
-                val homeMaskMethod = gNames.homeFragmentMaskMethod
-                if (homeMaskMethod.isBlank()) throw NoSuchMethodException("homeFragmentMaskMethod blank")
-                NativeHookRegistrar.install(module,homeFragment.getDeclaredMethod(homeMaskMethod, Boolean::class.java),"cnHomeMask",Hooker { chain ->
-                        registerCnHomeFragment(chain.thisObject)
-
-                        val args=FeatureFaultGuard.prepare("home-mask-native-args") {
-                            if(shouldForceShortVideoCleanMask() && nativeControls.ownsFragment(chain.thisObject) && chain.getArg(0)==false) {
-                                LogUtil.incr("homeNativeCleanForce")
-                                chain.args.toTypedArray().apply { this[0]=true }
-                            } else null
-                        }
-                        val result=NativeHookRegistrar.proceed(chain,args)
-                        FeatureFaultGuard.run("home-mask-native-after") { chain.thisObject?.let(nativeControls::hideHomeMask) }
-                        result
-                    })
-                LogUtil.info("  ✓ CN home fragment mask ${gNames.homeFragmentMaskMethod}/${gNames.homeFragmentMaskField}")
-            } catch (e: Throwable) {
-                LogUtil.warn("  CN home fragment mask missing: $e")
-            }
-        }
-
-        LogUtil.info("  ✓ short-video playback detectors: $shortPlaybackHookCount")
-
-        try {
-            val c = Class.forName("com.ss.android.videoshop.mediaview.LayerHostMediaLayout", false, classLoader)
-            ham(c, "execCommand", "videoCmd") { chain ->
-                var command: Int? = null
-                try {
-                    val cmd = chain.getArg(0)
-                    if (cmd != null) command = cmd.javaClass.getMethod("getCommand").invoke(cmd) as? Int
-                } catch (_: Throwable) {}
-                val result = chain.proceed()
-                when (command) {
-                    208 -> refreshVideoPauseState("command=208", true)
-                    207, 214 -> refreshVideoPauseState("command=$command", false)
-                }
-                result
-            }
-            ham(c, "onVideoPause", "videoPauseDirect") { chain ->
-                val result = chain.proceed()
-                SystemMediaBridge.rememberLayer(chain.thisObject)
-                SystemMediaBridge.onNativeVideoEvent(chain.thisObject,
-                    "LayerHostMediaLayout#onVideoPause", false)
-                if(!TargetNames.isUniversal(gNames))setVideoPaused(true,"LayerHostMediaLayout#onVideoPause")
-                result
-            }
-            ham(c, "onVideoPlay", "videoPlayDirect") { chain ->
-                val result = chain.proceed()
-                SystemMediaBridge.rememberLayer(chain.thisObject)
-                SystemMediaBridge.onNativeVideoEvent(chain.thisObject,
-                    "LayerHostMediaLayout#onVideoPlay", true)
-                SystemMediaBridge.onNativeVideoStart(
-                    chain.thisObject, "LayerHostMediaLayout#onVideoPlay")
-                if(!TargetNames.isUniversal(gNames)) {
-                    setVideoPaused(false,"LayerHostMediaLayout#onVideoPlay")
-                    scheduleDefaultSpeedApply("LayerHostMediaLayout#onVideoPlay")
-                }
-                result
-            }
-            ham(c, "onEnginePlayStart", "xhMediaLayerEngineStart") { chain ->
-                val result = chain.proceed()
-                SystemMediaBridge.rememberLayer(chain.thisObject)
-                SystemMediaBridge.onNativeVideoEvent(chain.thisObject,
-                    "LayerHostMediaLayout#onEnginePlayStart", true)
-                SystemMediaBridge.onNativeVideoStart(chain.thisObject,
-                    "LayerHostMediaLayout#onEnginePlayStart")
-                result
-            }
-            ham(c, "onVideoReleased", "xhMediaLayerReleased") { chain ->
-                val result = chain.proceed()
-                SystemMediaBridge.onNativeVideoEvent(chain.thisObject,
-                    "LayerHostMediaLayout#onVideoReleased", false)
-                result
-            }
-            ham(c, "setCanPlayBackground", "xhNativeVideoBackgroundPermission") { chain ->
-                val owner=chain.thisObject
-                val value=chain.getArg(0) as? Boolean
-                val result=chain.proceed()
-                FeatureFaultGuard.run("native-background-flag-observe") {
-                    SystemMediaBridge.rememberOriginalBackgroundSetting(owner,value)
-                }
-                result
-            }
-            LogUtil.info("  ✓ video command detector + native background allowance observer")
-        } catch (e: Throwable) { LogUtil.warn("  video command detector missing: $e") }
-
-        fun hookToolbarLayer(className: String, hookId: String) {
-            try {
-                val c = Class.forName(className, false, classLoader)
-                hac(c, hookId) { chain ->
-                    val result = chain.proceed()
-                    registerVideoToolbarLayer(chain.thisObject)
-                    refreshVideoPauseState("layer-created:$className")
-                    result
-                }
-                LogUtil.info("  ✓ toolbar layer tracker: $className")
-            } catch (e: Throwable) { LogUtil.warn("  toolbar layer tracker missing: $className: $e") }
-        }
-        hookToolbarLayer("com.dragon.read.pages.video.layers.toolbarlayer.ToolbarLayerFixed", "fixedLayer")
-        hookToolbarLayer("com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer", "customLayer")
-
-        fun trackLayerFromCall(chain: XposedInterface.Chain) {
-            try { registerVideoToolbarLayer(chain.thisObject) } catch (_: Throwable) {}
-        }
-
-        if (gNames.fixedToolbarShowMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.layers.toolbarlayer.ToolbarLayerFixed", false, classLoader)
-            ham(c, gNames.fixedToolbarShowMethod, "pb") { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-btmBlock") { chain.getArg(0)==true }) { LogUtil.incr("btmBlock");null } else chain.proceed() }
-            LogUtil.info("  ✓ playerBtm") } catch (e: Exception) { LogUtil.warn("  ToolbarLayerFixed 未找到") }
-
-        if (gNames.customizeToolbarShowMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer", false, classLoader)
-            ham(c, gNames.customizeToolbarShowMethod, "pt") { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-topBlock") { chain.getArg(0)==true }) { LogUtil.incr("topBlock");null } else chain.proceed() }
-            LogUtil.info("  ✓ playerTop") } catch (e: Exception) { LogUtil.warn("  CustomizeToolbarLayer 未找到") }
-
-        if (gNames.customizeToolbarApplyMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer", false, classLoader)
-            NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.customizeToolbarApplyMethod, Boolean::class.java, Boolean::class.java, Boolean::class.java),"ctS",Hooker { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-topBlock") { chain.getArg(0)==true }) { LogUtil.incr("topBlock");null } else chain.proceed() })
-            LogUtil.info("  ✓ CustomizeToolbarLayer.${gNames.customizeToolbarApplyMethod}") } catch (e: Exception) { LogUtil.warn("  CustomizeToolbarLayer.${gNames.customizeToolbarApplyMethod} 未找到") }
-
-        if (gNames.toolbarBase.isNotBlank()) try { val c = Class.forName(gNames.toolbarBase, false, classLoader)
-            hac(c, "toolbarBaseCtor") { chain -> val r = chain.proceed(); registerToolbarBaseLayer(chain.thisObject); r }
-            NativeHookRegistrar.install(module,c.getDeclaredMethod("a", Boolean::class.java),"gt7c",Hooker { chain ->
-                registerToolbarBaseLayer(chain.thisObject)
-                if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-toolbarBlock") { chain.getArg(0)==true }) { LogUtil.incr("toolbarBlock");null } else chain.proceed()
-            })
-            LogUtil.info("  ✓ ${gNames.toolbarBase}.a") } catch (e: Exception) { LogUtil.warn("  ${gNames.toolbarBase} 未找到") }
-
+    fun installNativePlayerUi(
+        classLoader: ClassLoader,
+        registrar: NativeHookRegistrar,
+        scheduleDefaultSpeedApply: (String) -> Unit,
+    ) {
+        NativePlayerUiHooks(mainHandler, names, pkg, settings, nativeControls, nativeToolbar,
+            { gVideoPaused }, ::refreshVideoPauseState, { paused, reason -> setVideoPaused(paused, reason) })
+            .install(classLoader, registrar, scheduleDefaultSpeedApply)
     }
+
     fun installViewHooks(module:MainHook,classLoader:ClassLoader,bindingAudit:HookBindingAudit,registrar:NativeHookRegistrar) {
         fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?)=
             registrar.methods(clazz,methodName,hookId,block)

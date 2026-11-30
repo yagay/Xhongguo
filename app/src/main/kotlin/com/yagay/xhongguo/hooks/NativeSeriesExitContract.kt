@@ -53,7 +53,8 @@ internal object NativeSeriesExitContract {
         val bool=Boolean::class.javaPrimitiveType!!
         // The two boolean writes are only authorized by an audited host
         // family, not simply by appearing in order in an unknown APK.
-        val safe=profile!=null && t.radio==profile.series.radio && t.noSurface==profile.series.noSurface &&
+        val safe=profile!=null && manager.name==profile.series.manager && player.name==profile.host.iface &&
+            t.bind==profile.host.bind && t.radio==profile.series.radio && t.noSurface==profile.series.noSurface &&
             (t.exitResult=="Z")==modern
         return Binding(field(manager,mg.singleton,manager,true),field(manager,mg.wrapper,player,true),field(manager,mg.model,video,true),
             NativeHostContractResolver.engineRead(loader,ref?.engine),NativeHostContractResolver.hostRead(loader,ref?.host),
@@ -73,7 +74,7 @@ internal object NativeSeriesExitContract {
     }
     fun semanticNoSurface(loader:ClassLoader):Method?=NativeContractRegistry.get(loader,key)?.withoutSurface
     fun resolve(loader:ClassLoader):Binding? {
-        NativeContractRegistry.get(loader,key)?.let { return it.takeIf { b->b.mutationSafe } }
+        NativeContractRegistry.get(loader,key)?.takeIf { it.mutationSafe }?.let { return it }
         NativeContractRegistry.get(loader,fallback)?.let { return it }
         val b=runCatching {
             val profile=requireNotNull(NativeFamilyContract.resolve(loader))
