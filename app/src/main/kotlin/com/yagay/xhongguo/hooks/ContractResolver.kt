@@ -80,6 +80,20 @@ internal object ContractResolver {
     }
     fun legacyValue(owner:Any?,name:String):Any? =
         if(owner==null)null else runCatching { legacyNoArg(owner.javaClass,name)?.invoke(owner) }.getOrNull()
+    /** Explicit legacy name/signature, preserving nearest-class lookup. */
+    fun legacyDeclared(owner:Class<*>,name:String,vararg args:Class<*>):Method? =
+        resolve(Key(owner,"legacy-exact:"+name,args.toList())) {
+            if(name.isBlank())return@resolve null
+            var type:Class<*>?=owner
+            var result:Method?=null
+            while(type!=null) {
+                val t=type
+                result=runCatching { t.getDeclaredMethod(name,*args).apply { isAccessible=true } }.getOrNull()
+                if(result!=null)break
+                type=t.superclass
+            }
+            result
+        } as? Method
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =
         resolve(Key(owner,"enum-getter",listOf(enum))) {
             ClassMemberIndex.declaredMethods(owner).filter { m->m.returnType==enum && m.parameterCount==0 &&

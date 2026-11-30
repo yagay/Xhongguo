@@ -96,8 +96,11 @@ internal class LegacyUiController(
     )
 
 
-    private val gVideoToolbarLayers=WeakNativeRegistry<Unit>()
-    private val gToolbarBaseLayers=WeakNativeRegistry<Unit>()
+    private val nativeToolbar=LegacyNativeToolbarController(mainHandler,names,current,
+        {gMasterOn && gRestoreControlsOnPause && gVideoPaused})
+    private fun registerVideoToolbarLayer(layer:Any?)=nativeToolbar.register(layer)
+    private fun registerToolbarBaseLayer(layer:Any?)=nativeToolbar.registerBase(layer)
+    fun setVideoToolbarsVisible(visible:Boolean)=nativeToolbar.setVisible(visible)
     private val gShortVideoHolders=WeakNativeRegistry<Int>()
     private val gShortSeriesFragments=WeakNativeRegistry<Unit>()
     private val gCnHomeFragments=WeakNativeRegistry<Unit>()
@@ -691,17 +694,12 @@ internal class LegacyUiController(
 
     private fun activityFromFragment(fragment: Any?): Activity? {
         if (fragment == null) return null
-        return try {
-            fragment.javaClass.getMethod("getActivity").invoke(fragment) as? Activity
-        } catch (_: Throwable) { null }
+        return ContractResolver.legacyValue(fragment,"getActivity") as? Activity
     }
 
     private fun shortVideoHolderRoot(holder: Any): View? {
-        try {
-            val root = holder.javaClass.getMethod("getRootView").invoke(holder) as? View
-            if (root != null) return root
-        } catch (_: Throwable) {}
-        return findFieldValue(holder, "itemView") as? View
+        return ContractResolver.legacyValue(holder,"getRootView") as? View
+            ?: findFieldValue(holder,"itemView") as? View
     }
 
     private fun isShortVideoHolderVisible(holder: Any): Boolean {
@@ -723,10 +721,7 @@ internal class LegacyUiController(
                 1 -> return false
                 2 -> return true
             }
-            try {
-                val playing = holder.javaClass.getMethod("isVideoPlaying").invoke(holder) as? Boolean
-                if (playing == true) return false
-            } catch (_: Throwable) {}
+            if(ContractResolver.legacyValue(holder,"isVideoPlaying")==true)return false
         }
         return null
     }
@@ -856,77 +851,6 @@ internal class LegacyUiController(
         }
     }
 
-    private fun registerVideoToolbarLayer(layer:Any?) {
-        if(layer==null)return
-        val added=gVideoToolbarLayers.touch(layer) { Unit }
-        if(added)LogUtil.info("video layer registered: "+layer.javaClass.name)
-        if(added && gMasterOn && gRestoreControlsOnPause && gVideoPaused)
-            mainHandler.post { setOneVideoToolbarVisible(layer,true) }
-    }
-    private fun videoToolbarLayerSnapshot()=gVideoToolbarLayers.instances()
-    private fun registerToolbarBaseLayer(layer:Any?) { gToolbarBaseLayers.touch(layer) { Unit } }
-    private fun toolbarBaseLayerSnapshot()=gToolbarBaseLayers.instances()
-
-    private fun setToolbarBaseVisible(visible: Boolean) {
-        for (layer in toolbarBaseLayerSnapshot()) {
-            try {
-                var type: Class<*>? = layer.javaClass
-                var method: java.lang.reflect.Method? = null
-                while (type != null && method == null) {
-                    method = try { type.getDeclaredMethod("a", Boolean::class.java) } catch (_: Throwable) { null }
-                    type = type.superclass
-                }
-                method?.apply { isAccessible = true }?.invoke(layer, visible)
-            } catch (_: Throwable) {}
-        }
-    }
-
-    private fun setOneVideoToolbarVisible(layer: Any, visible: Boolean) {
-        try {
-            when (layer.javaClass.name) {
-                "com.dragon.read.pages.video.layers.toolbarlayer.ToolbarLayerFixed" ->
-                    layer.javaClass.getDeclaredMethod(gNames.fixedToolbarShowMethod, Boolean::class.java).apply { isAccessible = true }.invoke(layer, visible)
-                "com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer" ->
-                    layer.javaClass.getDeclaredMethod(gNames.customizeToolbarShowMethod, Boolean::class.java).apply { isAccessible = true }.invoke(layer, visible)
-            }
-        } catch (e: Throwable) {
-            LogUtil.warn("set video toolbar visible=$visible failed: ${layer.javaClass.name}: $e")
-        }
-    }
-
-    fun setVideoToolbarsVisible(visible: Boolean) {
-        mainHandler.post {
-            for (layer in videoToolbarLayerSnapshot()) {
-                setOneVideoToolbarVisible(layer, visible)
-
-                if (visible && layer.javaClass.name == "com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer") {
-                    try {
-                        layer.javaClass.getDeclaredMethod(
-                            gNames.customizeToolbarApplyMethod,
-                            Boolean::class.java,
-                            Boolean::class.java,
-                            Boolean::class.java,
-                        ).apply { isAccessible = true }.invoke(layer, true, false, false)
-                    } catch (_: Throwable) {}
-                }
-            }
-            setToolbarBaseVisible(visible)
-        }
-    }
-
-    private fun detectPausedFromVideoLayers(): Boolean? {
-
-        for (layer in videoToolbarLayerSnapshot().asReversed()) {
-            try {
-                val inquirer = layer.javaClass.getMethod("getVideoStateInquirer").invoke(layer) ?: continue
-                val paused = inquirer.javaClass.getMethod("isPaused").invoke(inquirer) as? Boolean ?: false
-                if (paused) return true
-                val playing = inquirer.javaClass.getMethod("isPlaying").invoke(inquirer) as? Boolean ?: false
-                if (playing) return false
-            } catch (_: Throwable) {}
-        }
-        return null
-    }
     private data class PauseProbe(val owner:java.lang.ref.WeakReference<Activity>,val generation:Long,
         val reason:String,val fallback:Boolean?)
     private var pendingPauseProbe:PauseProbe?=null
@@ -937,7 +861,7 @@ internal class LegacyUiController(
         val universal=TargetNames.isUniversal(gNames)
         val nativePaused=if(universal)NativePlaybackSession.pausedFor(gCurrentActivity) else null
         val shortState=if(!universal)detectPausedFromShortVideoHolders() else null
-        val detected=if(universal)nativePaused else shortState ?: detectPausedFromVideoLayers() ?: probe.fallback
+        val detected=if(universal)nativePaused else shortState ?: nativeToolbar.detectPaused() ?: probe.fallback
         if(detected!=null) {
             val source=if(nativePaused!=null)"verified-engine" else if(shortState!=null)"short-holder" else "layer"
             setVideoPaused(detected,probe.reason+"/"+source)
@@ -954,7 +878,7 @@ internal class LegacyUiController(
 
     private var pauseUiOwner=java.lang.ref.WeakReference<Activity>(null)
     private var pauseUiPending=false
-    private val pauseRestoreToken=Any()
+    private val pauseRestoreTasks=EpochTaskGroup(mainHandler)
     fun setVideoPaused(paused: Boolean, reason: String = "callback",force:Boolean=false) {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
             val owner=java.lang.ref.WeakReference(gCurrentActivity)
@@ -970,7 +894,7 @@ internal class LegacyUiController(
         val owner=gCurrentActivity
         val ownerChanged=pauseUiOwner.get()!==owner
         if(!changed && !ownerChanged && !force)return
-        mainHandler.removeCallbacksAndMessages(pauseRestoreToken)
+        pauseRestoreTasks.cancel()
         pauseUiOwner=java.lang.ref.WeakReference(owner)
         if(UiWorkBudget.busy()) { pauseUiPending=true;requestFullScan(); return }
         pauseUiPending=false
@@ -986,15 +910,14 @@ internal class LegacyUiController(
             }
             val epoch=NativePlaybackSession.generation()
             val ref=java.lang.ref.WeakReference(owner)
-            val now=android.os.SystemClock.uptimeMillis()
-            for(delay in pauseRestoreDelays)mainHandler.postAtTime({
+            for(delay in pauseRestoreDelays)pauseRestoreTasks.postDelayed({
                 if(gMasterOn && gRestoreControlsOnPause && gVideoPaused &&
                     ref.get()===gCurrentActivity && epoch==NativePlaybackSession.generation()) {
                     restoreAllControls()
                     setVideoToolbarsVisible(true)
                     forcePauseRestoreControls()
                 }
-            },pauseRestoreToken,now+delay)
+            },delay)
             if (changed) LogUtil.info("video paused: restore controls, reason=$reason")
         } else {
             restorePauseForcedViews()
@@ -1006,7 +929,7 @@ internal class LegacyUiController(
     fun reconcilePauseRestore() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { reconcilePauseRestore() };return }
         if(!gMasterOn || !gRestoreControlsOnPause) {
-            mainHandler.removeCallbacksAndMessages(pauseRestoreToken)
+            pauseRestoreTasks.cancel()
             pauseUiPending=false
             pauseUiOwner.clear()
             restorePauseForcedViews()
@@ -1727,7 +1650,6 @@ internal class LegacyUiController(
 
                 if (!gMasterOn) return@ham chain.proceed()
                 if(targetVisibility!=View.VISIBLE || view==null)return@ham chain.proceed()
-                if(activeLegacyMask()==0)return@ham chain.proceed()
                 if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
                     !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
                     !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
@@ -1748,6 +1670,7 @@ internal class LegacyUiController(
                     }
                     return@ham chain.proceed()
                 }
+                if(activeLegacyMask()==0)return@ham chain.proceed()
                 val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
                     LogUtil.incr("setVis")
                     val effective=claimLegacyVisibility(view) ?: return@prepare null
