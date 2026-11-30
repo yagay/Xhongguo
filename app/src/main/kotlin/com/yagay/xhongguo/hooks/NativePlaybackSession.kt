@@ -60,15 +60,15 @@ internal object NativePlaybackSession {
     }
     @Volatile private var current: Snapshot? = null
     private var serial = 0L
-    private var confirmation:Runnable?=null
+    private data class Pending(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,val videoId:String?,
+        var confirmation:Runnable?=null)
+    private var pending:Pending?=null
     private fun cancelConfirmation() {
-        confirmation?.let { main.removeCallbacks(it) }
-        confirmation=null
+        pending?.confirmation?.let { main.removeCallbacks(it) }
+        pending?.confirmation=null
     }
     private fun advanceSerial():Long { cancelConfirmation();return ++serial }
-    private data class Pending(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,val videoId:String?)
-    private var pending:Pending?=null
-    private fun clearPending() { pending=null }
+    private fun clearPending() { cancelConfirmation();pending=null }
 
     fun isEngine(candidate: Any?): Boolean = candidate != null &&
         NativeMetadataAccess.extendsType(candidate.javaClass, ENGINE)
@@ -164,7 +164,7 @@ internal object NativePlaybackSession {
             // Repeated start callbacks for the exact pending decoder must
             // not continually reset its bounded verification deadline.
             if(pending?.engine?.get()===candidate && pending?.owner?.get()===page && pending?.videoId==id &&
-                confirmation!=null && !playing(candidate))return
+                pending?.confirmation!=null && !playing(candidate))return
             UiWorkBudget.episodeRequested(candidate,id,previous?.engine?.get(),previous?.videoId)
             val ticket = advanceSerial()
             val request=Pending(WeakReference(candidate),WeakReference(page),id)
@@ -216,10 +216,11 @@ internal object NativePlaybackSession {
                     return
                 }
                 val task=Runnable {
-                    confirmation=null
-                    if(ticket==serial) { check();schedule(index+1) }
+                    if(pending!==request || ticket!=serial)return@Runnable
+                    request.confirmation=null
+                    check();schedule(index+1)
                 }
-                confirmation=task
+                request.confirmation=task
                 main.postDelayed(task,delays[index])
             }
             schedule(0)

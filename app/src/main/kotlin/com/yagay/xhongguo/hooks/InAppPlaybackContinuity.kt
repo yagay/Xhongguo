@@ -587,14 +587,14 @@ internal object InAppPlaybackContinuity {
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
         return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }
-    fun keepLifecyclePause(candidate: Any?, allowUnclassified:Boolean=false,
-                           operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
-                           lifecycleEvidence:Boolean?=null,stack:Array<StackTraceElement>?=null): Boolean {
-        if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() || isHandoffPause(candidate) ||
-            candidate == null ||
-            AudioFocusCoordinator.blocksPauseProtection(stack) || !PlaybackCoordinator.permitsAutomaticPlayback() ||
-            SystemMediaBridge.userTransportActive() ||
-            (!allowUnclassified && !(lifecycleEvidence ?: lifecycleStack(candidate,operation,stack ?: Thread.currentThread().stackTrace)))) return false
+    fun keepLifecyclePause(candidate:Any?,decision:PauseDecisionContext,stack:Array<StackTraceElement>):Boolean {
+        val allowUnclassified=decision.permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION
+        if(!decision.permission.protect || decision.generation!=NativePlaybackSession.generation() ||
+            !enabled || !onMain() || nativeEntry.get()!=null || isNativeBusinessPause() || isHandoffPause(candidate) ||
+            candidate==null || !PlaybackCoordinator.permitsAutomaticPlayback() ||
+            PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive() ||
+            (!allowUnclassified && !decision.evidence.lifecycle))return false
+        // Revalidate live engine identity, not the already evaluated stack.
         if(!canProtectCurrent(candidate))return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
         val owner = NativePlaybackSession.owner() ?: return false

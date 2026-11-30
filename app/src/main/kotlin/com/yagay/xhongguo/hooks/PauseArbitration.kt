@@ -22,6 +22,9 @@ internal class PauseCallEvidence {
     val stack:Array<StackTraceElement> by lazy(LazyThreadSafetyMode.NONE) { Thread.currentThread().stackTrace }
 }
 
+internal data class PauseDecisionContext(val evidence:PlaybackStopPolicy.Evidence,
+    val permission:PlaybackStopPolicy.Decision,val generation:Long)
+
 internal object PlaybackStopPolicy {
     private val cleanupMethods=setOf("onCompletion","onError","release","releaseAsync","playNext","playPrevious")
     private val gestureMethods=setOf("onClick","performClick","onSingleTapUp","onSingleTapConfirmed","onMediaButtonEvent")

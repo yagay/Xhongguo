@@ -451,7 +451,7 @@ internal object InAppMiniPlayer {
         }
         play.setOnClickListener {
             if (s.actions != null) s.actions.toggle() else NativeSeriesMiniBridge.togglePlayback()
-            main.postDelayed({ updatePlayButton(s) },160L)
+            // showControls performs an immediate update and owns the refresh.
             showControls(s,true)
         }
         var downX = 0f; var downY = 0f; var baseX = 0; var baseY = 0

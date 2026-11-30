@@ -33,25 +33,27 @@ import java.lang.ref.WeakReference
 internal object InAppAudioBar {
     @Volatile private var configured=false
     @Volatile private var allowFallback=true
-    private var fallbackEngine=WeakReference<Any>(null)
-    private var fallbackOwner=WeakReference<Activity>(null)
-    private var fallbackGeneration=-1L
+    private data class Fallback(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,val generation:Long)
+    private var fallbackSession:Fallback?=null
     val enabled:Boolean get()=configured || isFallback(NativePlaybackSession.engine())
-    fun isFallback(engine:Any?):Boolean=engine!=null && fallbackEngine.get()===engine &&
-        fallbackGeneration==NativePlaybackSession.generation() && InAppMiniPlayer.displayEnabled
+    fun isFallback(engine:Any?):Boolean {
+        val f=fallbackSession ?: return false
+        return engine!=null && f.engine.get()===engine &&
+            f.generation==NativePlaybackSession.generation() && InAppMiniPlayer.displayEnabled
+    }
     fun fallback(owner:Activity?,engine:Any,reason:String,force:Boolean=false) {
         if(!InAppMiniPlayer.displayEnabled || (!allowFallback && !force) ||
             NativePlaybackSession.engine()!==engine || NativeMetadataAccess.call(engine,"isReleased")==true)return
-        fallbackEngine=WeakReference(engine);fallbackOwner=WeakReference(owner)
-        fallbackGeneration=NativePlaybackSession.generation()
+        fallbackSession=Fallback(WeakReference(engine),WeakReference(owner),NativePlaybackSession.generation())
         dismissed.clear()
         if(owner!=null)requestPage(owner,engine,reason) else refresh()
         LogUtil.info("统一显示: 视频小窗降级到迷你播放条 reason=$reason")
     }
     fun clearFallback(engine:Any?=null) {
-        if(engine!=null && fallbackEngine.get()!==engine)return
-        val had=fallbackEngine.get()!=null
-        fallbackEngine.clear();fallbackOwner.clear();fallbackGeneration=-1L
+        val old=fallbackSession ?: return
+        if(engine!=null && old.engine.get()!==engine)return
+        val had=old.engine.get()!=null
+        fallbackSession=null
         if(had && !configured) {
             page=null;pending=null;epoch.invalidate();hideWindow()
         }
@@ -64,7 +66,7 @@ internal object InAppAudioBar {
         val reason:String,val task:Int)
     private var page:Page?=null
     private var pending:Page?=null
-    private val epoch=PresentationEpoch()
+    private val epoch=PresentationTaskScope()
     private var shown:Bar?=null
     private var dismissed=WeakReference<Any>(null)
     private data class BarPalette(val dark:Boolean,val accent:Int,val surface:Int,val outline:Int,val muted:Int,
@@ -100,7 +102,7 @@ internal object InAppAudioBar {
     fun returnedToPlayer(a:Activity) { if(hasPage(a)) clearPage("player-visible") }
     fun clearPage(reason:String) {
         val old=page
-        if(fallbackOwner.get()!=null)clearFallback()
+        if(fallbackSession?.owner?.get()!=null)clearFallback()
         pending=null; page=null; epoch.invalidate()
         if(old!=null && shown?.manager==false) hideWindow()
     }
@@ -124,11 +126,14 @@ internal object InAppAudioBar {
         val ticket=epoch.next()
         val p=Page(WeakReference(owner),WeakReference(engine),reason,owner.taskId)
         pending=p
-        main.postDelayed({
-            if(!epoch.valid(ticket)) return@postDelayed
+        val generation=NativePlaybackSession.generation()
+        epoch.postDelayed(ticket,{
+            if(pending!==p)return@postDelayed
             pending=null
-            if(!enabled || NativePlaybackSession.currentFor(owner)!==engine ||
-                PlaybackCoordinator.isAppBackground()) return@postDelayed
+            val a=p.owner.get() ?: return@postDelayed
+            val e=p.engine.get() ?: return@postDelayed
+            if(!enabled || NativePlaybackSession.currentFor(a)!==e ||
+                NativePlaybackSession.generation()!=generation || PlaybackCoordinator.isAppBackground())return@postDelayed
             page=p
             dismissed.clear()
             refresh()
@@ -142,8 +147,8 @@ internal object InAppAudioBar {
         if(a!=null && front.get()===a) { front.clear(); hideWindow() }
     }
     fun onEngine(engine:Any,action:String) {
-        if((action=="play" && fallbackEngine.get()!=null && !isFallback(engine)) ||
-            ((action=="stop" || action.startsWith("release")) && fallbackEngine.get()===engine))clearFallback()
+        if((action=="play" && fallbackSession?.engine?.get()!=null && !isFallback(engine)) ||
+            ((action=="stop" || action.startsWith("release")) && fallbackSession?.engine?.get()===engine))clearFallback()
         if(action=="stop" || action.startsWith("release")) {
             if(page?.engine?.get()===engine || pending?.engine?.get()===engine) clearPage("engine-end")
             if(shown?.engine===engine) hideWindow()

@@ -92,10 +92,11 @@ internal object PlaybackCoordinator {
             InAppPlaybackContinuity.canProtectCurrent(engine,verified),!appBackground,
             transition,transport,audio,cleanup,gesture,lifecycle,protectUnknownPause,protectUnknownStop)
         val permission=PlaybackStopPolicy.decide(evidence)
+        val context=PauseDecisionContext(evidence,permission,NativePlaybackSession.generation())
         val result=PauseArbitration.choose(false,
             inApp={permission.protect && FeatureFaultGuard.test("continuity-pause") {
                 InAppPlaybackContinuity.keepLifecyclePause(engine,
-                    permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION,operation,lifecycle,stack)
+                    context,stack)
             }},
             mini={false}, // Mini and audio presentation now share the in-app permission.
             background={operation==PlaybackStopPolicy.Operation.PAUSE && FeatureFaultGuard.test("background-pause") {
