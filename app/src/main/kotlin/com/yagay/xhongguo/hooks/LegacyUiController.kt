@@ -70,30 +70,18 @@ internal class LegacyUiController(
         NativePlaybackSession.pausedFor(gCurrentActivity) ?: false else lastAppliedPause
 
     private val gRightViewAgencies=WeakNativeRegistry<Unit>()
-    private val gForcedShortMaskVisibility = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
-
     private val legacyViews=LegacyVisibilityOwners()
+    private val masks=LegacyVideoMaskController(legacyViews)
     private val refreshCleaner=RefreshControlCleaner({gMasterOn && gRefreshOff},::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
+    private val seriesToolbar=SeriesToolbarController(names,current,{gMasterOn && gPlayerOn},
+        {gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)},
+        ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
 
     private val pauseRestore=PauseControlRestoreLease()
-
-    private val gCleanMaskViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
 
     private val viewport=PlayerViewportController(mainHandler,{gCurrentActivity},{gPkg},
         {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()})
     private val seriesLayoutTasks=EpochTaskGroup(mainHandler)
-
-    private val gSeriesGuardedViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
-
-    private val gKnownSeriesToolbars = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Int>()
-    )
 
     private val gKnownMainBottomNavViews = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Boolean>()
@@ -454,129 +442,6 @@ internal class LegacyUiController(
         return isMainBottomNavContainer(v)
     }
 
-    private fun installSeriesToolbarLayoutGuard(v: View?) {
-        if (gNames.seriesToolbarProfile == "none" || v !is ViewGroup) return
-        if (v.javaClass.name != "androidx.constraintlayout.widget.ConstraintLayout") return
-        try { if (v.id > 0) return } catch (_: Throwable) {}
-        synchronized(gSeriesGuardedViews) {
-            if (gSeriesGuardedViews.containsKey(v)) return
-            gSeriesGuardedViews[v] = true
-        }
-        try {
-            v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) return@addOnLayoutChangeListener
-                val kind = seriesToolbarKind(view)
-                if (kind != 0) rememberSeriesToolbar(view, kind)
-                if (kind != 0 && view.visibility == View.VISIBLE) {
-
-                    setModuleVisibility(view, View.INVISIBLE,LegacyVisibilityRole.TOOLBAR)
-                    LogUtil.incr("seriesLayoutGuardHide")
-                }
-            }
-        } catch (_: Throwable) {}
-    }
-
-    private fun toolbarGuardMask():Int =
-        if(gMasterOn && gPlayerOn && gNames.seriesToolbarProfile!="none")LegacyUiRules.TOOLBAR_GUARD else 0
-
-    private fun seriesToolbarKind(v: View?): Int {
-        if (gNames.seriesToolbarProfile == "none" || v !is ViewGroup) return 0
-        if (v.javaClass.name != "androidx.constraintlayout.widget.ConstraintLayout") return 0
-
-        if (!isInsideCurrentActivityDecor(v)) return 0
-        try { if (v.id > 0) return 0 } catch (_: Throwable) {}
-        if (v.paddingLeft != 0 || v.paddingTop != 0 || v.paddingRight != 0 || v.paddingBottom != 0) return 0
-        try {
-            val lp = v.layoutParams
-            if (lp is ViewGroup.MarginLayoutParams &&
-                (lp.leftMargin != 0 || lp.topMargin != 0 || lp.rightMargin != 0 || lp.bottomMargin != 0)) return 0
-        } catch (_: Throwable) {}
-
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return 0
-        val widthDp = width / density
-        val heightDp = height / density
-        val parentWidth = ((v.parent as? View)?.width ?: 0).takeIf { it > 0 }
-            ?: try { v.resources.displayMetrics.widthPixels } catch (_: Throwable) { width }
-        val widthRatio = if (parentWidth > 0) width.toFloat() / parentWidth.toFloat() else 1f
-        val totalInsetDp = if (parentWidth >= width) (parentWidth - width) / density else 0f
-
-        when (gNames.seriesToolbarProfile) {
-            "auto" -> {
-                val act = gCurrentActivity
-                if (act?.javaClass?.name !=
-                    "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity")
-                    return 0
-                val loc = IntArray(2)
-                try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return 0 }
-                val screenHeight = act.resources.displayMetrics.heightPixels
-                val validShape = heightDp in 33f..58f &&
-                    widthRatio >= 0.82f && v.childCount in 2..16
-                if (!validShape) return 0
-                val labels = collectUiTexts(v, 4).map { it.replace(" ", "") }
-                val contentEvidence = labels.any { t ->
-                    t.contains("全集") || t.contains("选集") ||
-                        t.contains("第") && t.contains("集") ||
-                        t.contains("播放") || t.contains("返回")
-                } || (0 until v.childCount).any { idx ->
-                    v.getChildAt(idx) is android.widget.SeekBar
-                }
-                // Do not hide a fullscreen dialog or a random panel just
-                // because it happens to have the same size as a toolbar.
-                if (!contentEvidence) return 0
-                if (loc[1] >= 0 && loc[1] < screenHeight * 0.17f) return 1
-                if (loc[1] > screenHeight * 0.62f &&
-                    loc[1] < screenHeight * 0.97f) return 2
-            }
-            "oversea73132" -> {
-                val isTop = v.childCount == 9 && heightDp in 40f..48f &&
-                    (widthDp >= 400f || widthRatio >= 0.97f)
-                if (isTop) return 1
-                val isBottom = v.childCount == 3 && heightDp in 36f..44f &&
-                    (widthDp in 378f..408f || totalInsetDp in 24f..42f)
-                if (isBottom) return 2
-            }
-            "cn73318" -> {
-
-                val isTop = heightDp in 41f..47f && (widthDp >= 410f || widthRatio >= 0.97f)
-                if (isTop) return 1
-
-                val isBottom = heightDp in 36f..44f &&
-                    (widthDp in 378f..408f || totalInsetDp in 24f..42f)
-                if (isBottom) return 2
-            }
-        }
-        return 0
-    }
-
-    private fun rememberSeriesToolbar(v: View?, kind: Int) {
-        if (v == null || kind == 0) return
-        synchronized(gKnownSeriesToolbars) { gKnownSeriesToolbars[v] = kind }
-    }
-
-    private fun knownSeriesToolbarSnapshot(): List<Pair<View, Int>> = synchronized(gKnownSeriesToolbars) {
-        gKnownSeriesToolbars.entries.mapNotNull { (view, kind) ->
-            if (view.windowToken != null || view.isAttachedToWindow) Pair(view, kind) else null
-        }
-    }
-
-    private fun hideSeriesToolbarView(v: View?) {
-        if (v == null || !gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        val kind = seriesToolbarKind(v)
-        if (kind == 0) return
-        rememberSeriesToolbar(v, kind)
-        try {
-            if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
-
-                setModuleVisibility(v,View.INVISIBLE,LegacyVisibilityRole.TOOLBAR)
-                LogUtil.incr(if (kind == 1) "seriesTopHide" else "seriesBottomHide")
-            }
-        } catch (_: Throwable) {}
-    }
-
-
     private fun setModuleVisibility(v:View,visibility:Int,role:LegacyVisibilityRole) {
         legacyViews.hide(v,role,visibility)
     }
@@ -608,8 +473,7 @@ internal class LegacyUiController(
         if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { restoreAllSavedViews() };return }
         restoreFeedViewportBottomMargins(clear=true)
         val count=legacyViews.restoreAll()
-        synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.clear() }
-        synchronized(gCleanMaskViews) { gCleanMaskViews.clear() }
+                masks.clearEvidence()
         if(count>0)LogUtil.info("restore saved views: "+count)
     }
     private fun forceOnePauseRestoreView(v:View?) { pauseRestore.reveal(v) }
@@ -645,7 +509,7 @@ internal class LegacyUiController(
                 }
                 if (candidate != null) {
                     forceOnePauseRestoreView(candidate)
-                    rememberSeriesToolbar(candidate, 2)
+                    seriesToolbar.remember(candidate, 2)
                 }
             }
         }
@@ -678,7 +542,7 @@ internal class LegacyUiController(
         if(UiWorkBudget.busy()) { requestFullScan();return }
 
         if (gPlayerOn) {
-            for ((toolbar, _) in knownSeriesToolbarSnapshot()) {
+            for ((toolbar, _) in seriesToolbar.snapshot()) {
                 if (isInsideCurrentActivityDecor(toolbar)) forceOnePauseRestoreView(toolbar)
             }
             val decor = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null }
@@ -728,7 +592,7 @@ internal class LegacyUiController(
             effective=legacyViews.claim(view,role,visibility,View.VISIBLE) ?: effective
         }
         if(mask and LegacyUiRules.QUICK!=0) {
-            if(synchronized(gCleanMaskViews) { gCleanMaskViews.containsKey(view) })
+            if(masks.known(view))
                 claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
             when(quickRule(view)) {
                 QuickRule.NATIVE_NAV->{
@@ -755,9 +619,9 @@ internal class LegacyUiController(
             claim(LegacyVisibilityRole.REFRESH,View.GONE)
         }
         if(mask and LegacyUiRules.TOOLBAR!=0) {
-            val kind=seriesToolbarKind(view)
+            val kind=seriesToolbar.kind(view)
             if(kind!=0) {
-                rememberSeriesToolbar(view,kind)
+                seriesToolbar.remember(view,kind)
                 claim(LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
             }
         }
@@ -777,10 +641,10 @@ internal class LegacyUiController(
             var matched=0
             // Unlike a hide rule, guard registration must descend even if a
             // parent matched a separate cleanup rule.
-            if(active and LegacyUiRules.TOOLBAR_GUARD!=0)installSeriesToolbarLayoutGuard(node)
+            if(active and LegacyUiRules.TOOLBAR_GUARD!=0)seriesToolbar.installGuard(node)
             if(active and LegacyUiRules.QUICK!=0 && applyQuickRule(node))matched=matched or LegacyUiRules.QUICK
-            if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbarKind(node)!=0) {
-                hideSeriesToolbarView(node);matched=matched or LegacyUiRules.TOOLBAR
+            if(active and LegacyUiRules.TOOLBAR!=0 && seriesToolbar.hide(node)) {
+                matched=matched or LegacyUiRules.TOOLBAR
             }
             if(active and LegacyUiRules.PROGRESS!=0 && isProgressBar(node)) {
                 if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
@@ -875,14 +739,7 @@ internal class LegacyUiController(
         try {
             val mask = findFieldValue(holder, gNames.shortMaskField) as? View ?: return
             if (mask.visibility != View.VISIBLE) return
-            synchronized(gForcedShortMaskVisibility) {
-                if (!gForcedShortMaskVisibility.containsKey(mask)) {
-                    gForcedShortMaskVisibility[mask] = true
-                }
-            }
-
-            synchronized(gCleanMaskViews) { gCleanMaskViews[mask] = true }
-            setModuleVisibility(mask, View.INVISIBLE,LegacyVisibilityRole.MASK)
+            masks.hide(mask,true)
             LogUtil.incr("shortMaskDirectFallback")
         } catch (e: Throwable) {
             LogUtil.warn("force short-video mask invisible failed: ${holder.javaClass.name}: $e")
@@ -892,10 +749,7 @@ internal class LegacyUiController(
     private fun restoreForcedShortVideoMask(holder: Any) {
         try {
             val mask = findFieldValue(holder, gNames.shortMaskField) as? View ?: return
-            val owned=synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.remove(mask) }==true
-            if(!owned)return
-            synchronized(gCleanMaskViews) { gCleanMaskViews.remove(mask) }
-            restoreView(mask,LegacyVisibilityRole.MASK)
+            if(!masks.restoreHolder(mask))return
             LogUtil.incr("shortMaskDirectRestore")
         } catch (e: Throwable) {
             LogUtil.warn("restore short-video mask failed: ${holder.javaClass.name}: $e")
@@ -946,8 +800,7 @@ internal class LegacyUiController(
             val mask = findFieldValue(fragment, fieldName) as? View ?: return
             if (mask.visibility != View.VISIBLE) return
 
-            synchronized(gCleanMaskViews) { gCleanMaskViews[mask] = true }
-            setModuleVisibility(mask, View.INVISIBLE,LegacyVisibilityRole.MASK)
+            masks.hide(mask,false)
             LogUtil.incr("homeFragmentMaskHide")
         } catch (e: Throwable) {
             LogUtil.warn("home fragment mask hide failed: $e")
@@ -1163,9 +1016,8 @@ internal class LegacyUiController(
         if(!clean || !gControlOn) {
             legacyViews.restore(LegacyVisibilityRole.CONTROLS)
             legacyViews.restore(LegacyVisibilityRole.MASK)
-            synchronized(gCleanMaskViews) { gCleanMaskViews.clear() }
-            synchronized(gForcedShortMaskVisibility) { gForcedShortMaskVisibility.clear() }
-        }
+            masks.clearEvidence()
+                    }
         if(!clean || !gControlOn || keepNativeNavigation())legacyViews.restore(LegacyVisibilityRole.NAVIGATION)
         if(!clean || !gPlayerOn)legacyViews.restore(LegacyVisibilityRole.TOOLBAR)
         if(!clean || !gProgressOff)legacyViews.restore(LegacyVisibilityRole.PROGRESS)
@@ -1237,7 +1089,7 @@ internal class LegacyUiController(
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
-        if(activeLegacyMask()==0 && toolbarGuardMask()==0 && !PlayerTimelineOverlay.active() && !PlayerControlCleaner.active()) {
+        if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !PlayerTimelineOverlay.active() && !PlayerControlCleaner.active()) {
             requestFullScan();return
         }
         cleanupCoordinator.requestDirty(view)
@@ -1246,7 +1098,7 @@ internal class LegacyUiController(
         if(!gMasterOn)return false
         val started=android.os.SystemClock.uptimeMillis()
         var fallback=false
-        val mask=activeLegacyMask() or toolbarGuardMask()
+        val mask=activeLegacyMask() or seriesToolbar.guardMask()
         for(view in roots) {
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
             resources.resolve(view)
@@ -1306,7 +1158,7 @@ internal class LegacyUiController(
             // A single traversal carries independent subtree rule masks.
             val mask=activeLegacyMask()
             val common=mask and LegacyUiRules.TOOLBAR.inv()
-            val toolbar=(mask and LegacyUiRules.TOOLBAR) or toolbarGuardMask()
+            val toolbar=(mask and LegacyUiRules.TOOLBAR) or seriesToolbar.guardMask()
             val roots=allRoots.distinct()
             for(root in roots)scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
             if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
@@ -1845,14 +1697,14 @@ internal class LegacyUiController(
             ham(c, "inflate", "inf") { chain ->
                 val result = chain.proceed()
                 if (result is ViewGroup && gMasterOn) {
-                    if(activeLegacyMask()==0 && toolbarGuardMask()==0 && !gRestoreControlsOnPause)return@ham result
+                    if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return@ham result
                     if(UiWorkBudget.fastInteractive()) {
                         UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return@ham result
                     }
                     LogUtil.incr("inflate")
                     if(UiWorkBudget.busy()) { requestDirtyRoot(result);return@ham result }
                     resources.resolve(result)
-                    scanLegacyRules(result,activeLegacyMask() or toolbarGuardMask())
+                    scanLegacyRules(result,activeLegacyMask() or seriesToolbar.guardMask())
                 }
                 result
             }
@@ -1940,7 +1792,7 @@ internal class LegacyUiController(
                         }
                         PlayerTimelineOverlay.onViewAdded(v)
                         if(UiWorkBudget.busy()) { requestDirtyRoot(v);return@ham result }
-                        if(gMasterOn && gPlayerOn)installSeriesToolbarLayoutGuard(v)
+                        if(gMasterOn && gPlayerOn)seriesToolbar.installGuard(v)
                         requestMineWindowScan()
                     }
                     if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham result
