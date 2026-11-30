@@ -43,17 +43,23 @@ internal object MediaMetadataRepository {
             cached.generation!=NativePlaybackSession.generation() || cached.revision!=revision ||
             android.os.SystemClock.uptimeMillis()-cached.at !in 0L..250L ||
             cached.id!=NativePlaybackSession.videoId(engine))return null
-        val b=bindings.firstOrNull { it.engine.get()===engine && it.engineId==cached.id } ?: return null
-        val w=b.wrapper.get() ?: return null
-        val model=b.model.get() ?: return null
-        if(!runCatching { b.engineField.get(w)===engine && b.modelField.get(w)===model &&
-            identity(model)==b.businessId }.getOrDefault(false))return null
+        val b=verifiedBinding(engine) ?: return null
+        if(b.engineId!=cached.id)return null
         return cached.snapshot
     }
     fun revision()=revision
-    fun businessIdentity(engine:Any):String? = bindings.firstOrNull { it.engine.get()===engine }?.businessId
-    fun boundSeriesId(engine:Any):String? =
-        bindings.firstOrNull { it.engine.get()===engine && it.engineId==NativePlaybackSession.videoId(engine) }?.info?.seriesId
+    /** All consumers verify the live model, not just the decoder address. */
+    private fun verifiedBinding(engine:Any):Binding? {
+        val b=bindings.firstOrNull { it.engine.get()===engine } ?: return null
+        if(b.engineId!=NativePlaybackSession.videoId(engine))return null
+        val w=b.wrapper.get() ?: return null
+        val model=b.model.get() ?: return null
+        return b.takeIf { runCatching {
+            b.engineField.get(w)===engine && b.modelField.get(w)===model && identity(model)==b.businessId
+        }.getOrDefault(false) }
+    }
+    fun businessIdentity(engine:Any):String?=verifiedBinding(engine)?.businessId
+    fun boundSeriesId(engine:Any):String?=verifiedBinding(engine)?.info?.seriesId
     private val identityFields=object:LinkedHashMap<Class<*>,Field?>(32,.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Field?>)=size>96
     }
@@ -269,6 +275,7 @@ internal object MediaMetadataRepository {
     }
 
     fun seriesId(activity:Activity?,engine:Any):String? {
+        sharedNative(activity,engine)?.seriesId?.let { return it }
         val direct=nativeInfo(engine)?.second?.seriesId
         if(direct!=null)return direct
         val cached = FullSeriesMediaInfo.observedForEngine(engine).seriesId

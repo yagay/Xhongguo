@@ -232,8 +232,7 @@ internal object NativePlaybackQuality {
                                         val service=offline.service.invoke(null) ?: return@run
                                         if(offline.resolution.invoke(service,model)!=null)return@run
                                     }
-                                    val supported=contract.supported.invoke(model) as? Array<*> ?: return@run
-                                    val highest=ResolutionPolicy.highest(supported) ?: return@run
+                                    val highest=PlaybackSdkContract.highestResolution(model,contract) ?: return@run
                                     if(!contract.config.parameterTypes[0].isInstance(highest))return@run
                                     val current=contract.current.invoke(candidate)
                                     if(current===highest)return@run
@@ -400,7 +399,7 @@ internal object NativePlaybackQuality {
             val c=PlaybackSdkContract.quality(engine.javaClass) ?: return false
             val model=c.model.invoke(engine) ?: return false
             val current=c.current.invoke(engine) ?: return false
-            val highest=ResolutionPolicy.highest(c.supported.invoke(model) as? Array<*> ?: return false)
+            val highest=PlaybackSdkContract.highestResolution(model,c) ?: return false
             val gen=NativePlaybackSession.generation()
             val vid=NativePlaybackSession.videoId(engine)
             if(lastEngine.get()!==engine || lastModel.get()!==model || lastCurrent!==current || lastGeneration!=gen || lastVideoId!=vid) {

@@ -82,10 +82,11 @@ internal class MediaArtworkBinding(
         if (url == artworkFailedUrl && now - artworkFailedAt in 0L..15_000L) return
         if (url == artworkRequestUrl && (bitmap != null ||
             now - artworkRequestedAt < 90_000L)) return
+        val ownerEngine = engine() ?: return
+        val playbackIdentity=NativePlaybackSession.identity(ownerEngine)
         artworkRequestUrl = url
         artworkRequestedAt = now
         val generation = artworkGeneration
-        val ownerEngine = engine() ?: return
         LogUtil.info("系统媒体: 已发现原生系列海报，准备异步读取 reason=$reason")
         LogUtil.incr("systemMediaArtworkRequested")
         artworkSubscription?.cancel()
@@ -93,6 +94,10 @@ internal class MediaArtworkBinding(
             if (!enabled() || generation != artworkGeneration ||
                 ownerEngine !== engine() ||
                 artworkRequestUrl != url) return@load
+            if(playbackIdentity!=null && !PlaybackDisplaySnapshot.valid(playbackIdentity)) {
+                artworkRequestUrl=null
+                return@load
+            }
             if (bitmap == null || bitmap.isRecycled) {
                 artworkFailedUrl = url
                 artworkFailedAt = SystemClock.uptimeMillis()

@@ -28,6 +28,14 @@ internal object PlaybackSdkContract {
         val config=ContractResolver.method(type,"configResolution","void",RESOLUTION) ?: return null
         return Quality(model,current,supported,config)
     }
+    /** Single supported-resolution read for both native and legacy model adapters. */
+    fun highestResolution(model:Any,contract:Quality?=null,legacy:Boolean=false):Any? {
+        val getter=contract?.supported?.takeIf { it.declaringClass.isInstance(model) }
+            ?: if(legacy)ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") else null
+            ?: return null
+        val values=getter.invoke(model) as? Array<*> ?: return null
+        return if(legacy)ResolutionPolicy.highestLegacy(values.asIterable()) else ResolutionPolicy.highest(values)
+    }
     private data class ReadMethods(val duration:Method?,val asyncPosition:Method?,val position:Method?,val state:Method?,val videoId:Method?,
         val loaded:Method?,val speed:Method?)
     private val readCache=object:LinkedHashMap<Class<*>,ReadMethods>(16,.75f,true) {

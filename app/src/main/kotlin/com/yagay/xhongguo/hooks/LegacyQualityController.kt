@@ -9,18 +9,14 @@ import java.util.WeakHashMap
 
 /** Legacy compatibility adapter, never the authoritative modern selector. */
 internal class LegacyQualityController(private val names:()->TargetNames.Names,private val enabled:()->Boolean) {
-    val engineResolutions=java.util.Collections.synchronizedMap(WeakHashMap<Any,Any>())
-    val controllerResolutions=java.util.Collections.synchronizedMap(WeakHashMap<Any,Any>())
+    private val engineResolutions=java.util.Collections.synchronizedMap(WeakHashMap<Any,Any>())
+    private val controllerResolutions=java.util.Collections.synchronizedMap(WeakHashMap<Any,Any>())
     fun resolutionRank(resolution:Any?)=ResolutionPolicy.rankLegacy(resolution)
 
     fun findHighestResolution(model: Any?): Any? {
         if (model == null) return null
         return try {
-            val getter=ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") ?: return null
-            val array = getter.invoke(model) ?: return null
-            val count = java.lang.reflect.Array.getLength(array)
-            ResolutionPolicy.highestLegacy(Iterable { (0 until count).asSequence()
-                .map { java.lang.reflect.Array.get(array,it) }.iterator() })
+            PlaybackSdkContract.highestResolution(model,legacy=true)
         } catch (e: Throwable) {
             LogUtil.warn("最高画质：读取支持清晰度失败: $e")
             null
@@ -124,14 +120,21 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
 
                             try {
                                 val engineBefore = if (controller != null) engineField.get(controller) else null
-                                if (engineBefore != null && highest != null) engineResolutions[engineBefore] = highest
+                                if(engineBefore!=null) {
+                                    if(highest!=null)engineResolutions[engineBefore]=highest
+                                    else engineResolutions.remove(engineBefore)
+                                }
                             } catch (_: Throwable) {}
-                        } else if (controller != null && highest != null) {
-                            controllerResolutions[controller] = highest
+                        } else if(controller!=null) {
+                            if(highest!=null)controllerResolutions[controller]=highest
+                            else controllerResolutions.remove(controller)
                         }
 
                         val result = chain.proceed()
                         try {
+                            if(highest==null && names().resolutionApplyMethod.isBlank() && controller!=null) {
+                                engineField.get(controller)?.let { engineResolutions.remove(it) }
+                            }
                             if (highest != null) {
                                 LogUtil.info("最高画质：检测到 $highest rank=${resolutionRank(highest)}")
                                 if (names().resolutionApplyMethod.isNotBlank()) {
