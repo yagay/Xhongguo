@@ -29,15 +29,17 @@ internal object VideoPresentationCoordinator {
             if(state!=State.MINI) state=State.ENTERING_MINI
             return true
         }
-        fun mounted() { if(wantsMini && !suppressed) state=State.MINI }
+        fun mounted() { if(state==State.ENTERING_MINI && wantsMini && !suppressed) state=State.MINI }
         fun requestNormal() { wantsMini=false; suppressed=false }
         fun beginRestore() { state=State.RESTORING }
         fun finishRestore(ready:Boolean):Boolean {
-            val again=wantsMini && !suppressed
+            val again=ready && wantsMini && !suppressed
+            if(!ready)wantsMini=false
             state=if(again) State.ENTERING_MINI else if(ready) State.NORMAL else State.FAILED
             return again
         }
         fun normal() { wantsMini=false; suppressed=false; state=State.NORMAL }
+        fun cancelUncommitted() { if(state==State.ENTERING_MINI)normal() }
         fun dismiss() { wantsMini=false; suppressed=true;userDismissed=true; state=State.AUDIO_ONLY }
         fun fail() { wantsMini=false; state=State.FAILED }
     }

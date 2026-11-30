@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.MainHook
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
@@ -524,9 +525,14 @@ internal object NativeSeriesMiniBridge {
                 },
                 hookEpisode(next,"series-mini-native-next"),
                 hook(release,"series-mini-native-release") { chain ->
-                    val selected = contract != null && active != null && chain.thisObject === c.manager
+                    val selected=active?.takeIf { contract===c && chain.thisObject===c.manager }
                     try { chain.proceed() } finally {
-                        if (selected) main.post { if (active != null && wrapper(c) == null) forget("native-release") }
+                        if(selected!=null)main.post {
+                            guarded("native-release") {
+                                if(active===selected && wrapper(c)==null)forget("native-release")
+                                else if(active!==selected)FeatureTrace.route("seriesMiniNativeRelease",FeatureTrace.Stage.BLOCKED,"stale lease release ignored")
+                            }
+                        }
                     }
                 }
             )

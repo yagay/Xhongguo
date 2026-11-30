@@ -19,6 +19,16 @@ class DisplayLeaseCoreTest {
         assertTrue(c.binding(manager,e))
         c.finish(next)
     }
+    @Test fun reservationPublishesOnlyOnce() {
+        val c=DisplayLeaseCore<Lease>({it.owner},{it.engine})
+        val o=Any();val e=Any();val t=c.reserve(o,e)!!;val first=Lease(o,e)
+        c.publish(t,first)
+        assertFalse(c.binding(o,e))
+        assertTrue(runCatching { c.publish(t,Lease(o,e)) }.isFailure)
+        assertSame(first,c.active)
+        c.finish(t)
+        assertTrue(runCatching { c.publish(t,Lease(o,e)) }.isFailure)
+    }
     @Test fun replaceOnlyAfterNativeBindingAndRetainFailedRollbackCandidate() {
         val c=DisplayLeaseCore<Lease>({it.owner},{it.engine})
         val owner=Any();val e=Any()

@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.FrameLayout
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.FeatureTrace
 import java.lang.reflect.Method
 import java.lang.reflect.Field
 
@@ -75,6 +76,8 @@ internal object PageMiniPresentation {
         InAppMiniPlayer.unmountTransferred(l.engine,l)
         if(returningOwner.get()===l.owner) returningOwner.clear()
         val again=cycle.finishRestore(ready)
+        FeatureTrace.route("native-mini-frame-page-return",if(ready)FeatureTrace.Stage.RESTORED else FeatureTrace.Stage.BLOCKED,
+            if(ready) "normal host verified" else "normal host unconfirmed")
         log("正常视频宿主归还 ready=$ready reason=$reason next="+cycle.state)
         val request=deferred
         val expected=pending
@@ -101,6 +104,7 @@ internal object PageMiniPresentation {
         pending=null
         deferred=null
     }
+    private fun cancelUncommitted() { if(lease==null && pending==null)cycle.cancelUncommitted() }
     fun hasPresentation(owner: Activity): Boolean =
         lease?.owner === owner || pendingOwner() === owner || dismissedOwner.get() === owner ||
             returningOwner.get() === owner || failedOwner.get()===owner
@@ -171,11 +175,12 @@ internal object PageMiniPresentation {
             if (!InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground() || !current() ||
                 !NativePlaybackSession.matches(engine,engine,vid,gen) ||
-                !NativePlaybackSession.confirmedPlaying(engine)) return@postDelayed
-            val target = front() ?: return@postDelayed
+                !NativePlaybackSession.confirmedPlaying(engine)) { cancelUncommitted();return@postDelayed }
+            val target = front() ?: run { cancelUncommitted();return@postDelayed }
             if (!alive(target) || target.packageName != owner.packageName || target.taskId != owner.taskId ||
                 !target.hasWindowFocus()) {
                 if (attempt < 3) schedule(owner,engine,wrapper,front,current,reason,attempt+1)
+                else cancelUncommitted()
                 return@postDelayed
             }
             if (!mayPresent(owner,target,engine)) {
@@ -190,7 +195,7 @@ internal object PageMiniPresentation {
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String,
                       current:()->Boolean,allowExtra:Boolean=true) {
         val c = contract ?: return
-        if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target,engine)) return
+        if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target,engine)) { cancelUncommitted();return }
         try {
             val old = lease
             if (old != null && (old.engine !== engine || old.wrapper !== wrapper || old.owner !== owner ||
@@ -198,13 +203,14 @@ internal object PageMiniPresentation {
                 hide("new-page-session")
                 if (lease != null) return
             }
+            if(!cycle.requestMini())return
             val active = lease ?: run {
                 val original = c.host.invoke(wrapper) as? FrameLayout
                 if(original==null || !original.isAttachedToWindow || c.engine.invoke(wrapper)!==engine) {
                     InAppAudioBar.fallback(owner,engine,reason);return
                 }
                 val snapshot = NativeVideoHostBridge.snapshot(wrapper,engine,original)
-                if(snapshot==null) { InAppAudioBar.fallback(owner,engine,reason);return }
+                if(snapshot==null) { cancelUncommitted();InAppAudioBar.fallback(owner,engine,reason);return }
                 Lease(owner,engine,wrapper,original,gen,reason,snapshot).also { lease = it }
             }
             if(returning(active) || returningOwner.get()===owner)return
@@ -347,7 +353,7 @@ internal object PageMiniPresentation {
             (l==null && pending?.engine?.get()!==expected)))return true
         if(returning(l) && !PresentationExitPolicy.interruptsReturn(reason))return true
         invalidatePending()
-        if (l == null) return true
+        if (l == null) { cancelUncommitted();return true }
         val c = contract ?: return false
         l.extra?.let { extra ->
             l.extra=null

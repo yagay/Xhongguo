@@ -36,3 +36,6 @@ Audited APKs (not included in the repository):
 - [ ] No changes to main/test3 until final acceptance.
 
 Status: INCOMPLETE. Unit tests and static DEX evidence are not an end-to-end device test.
+
+## Display transaction follow-up
+The rewrite display lease now permits exactly one publication per reservation. UI failure after native commit cannot republish the same candidate or detach its renderer. A failed normal restore blocks deferred mini requests; stale mounts cannot change failed or cancelled state. Manager release captures the exact active lease. Added JVM tests for one-shot publication, late mount, and failed restore. Native rollback, rotation and real playback remain open device gates.

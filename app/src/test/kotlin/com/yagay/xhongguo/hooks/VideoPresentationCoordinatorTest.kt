@@ -26,6 +26,21 @@ class VideoPresentationCoordinatorTest {
         assertTrue(c.finishRestore(true))
         assertTrue(c.requestMini())
     }
+    @Test fun failedRestoreCannotReplayMiniOrAcceptLateMount() {
+        val c=VideoPresentationCoordinator.Cycle()
+        c.requestMini();c.mounted();c.requestNormal();c.beginRestore();c.leaveNormal()
+        assertFalse(c.finishRestore(false));c.mounted()
+        assertEquals(VideoPresentationCoordinator.State.FAILED,c.state)
+        c.leaveNormal();assertTrue(c.requestMini());c.mounted()
+        assertEquals(VideoPresentationCoordinator.State.MINI,c.state)
+    }
+    @Test fun cancellationDoesNotRetireCommittedMini() {
+        val c=VideoPresentationCoordinator.Cycle()
+        c.requestMini();c.cancelUncommitted();c.mounted()
+        assertEquals(VideoPresentationCoordinator.State.NORMAL,c.state)
+        c.requestMini();c.mounted();c.cancelUncommitted()
+        assertEquals(VideoPresentationCoordinator.State.MINI,c.state)
+    }
     @Test fun dismissalAndFailureAreSeparate() {
         val c=VideoPresentationCoordinator.Cycle()
         c.leaveNormal(); c.requestMini(); c.mounted(); c.dismiss()

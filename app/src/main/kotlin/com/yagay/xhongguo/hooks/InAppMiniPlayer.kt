@@ -154,13 +154,22 @@ internal object InAppMiniPlayer {
         }
         val next = Session(activity,source,overlay,engine,leaseOwner,fixedSize,
             display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false, actions = actions)
+        var committed=false
+        fun publishCandidate() {
+            if(!committed) {
+                val previous=displayLease.publish(ticket,next)
+                committed=true
+                previous?.let(::detach)
+            }
+        }
         fun rollbackCandidate():Boolean {
+            if(committed)return false // Native ownership already committed; do not republish or detach it.
             val restored=runCatching { rollback?.invoke(source) ?: true }.getOrDefault(false)
             if(restored) (overlay.parent as? ViewGroup)?.removeView(overlay)
             else {
                 // A partially bound decoder must not lose its Surface before
                 // the owning adapter can restore the original native host.
-                displayLease.publish(ticket,next)?.let(::detach)
+                publishCandidate()
                 overlay.bringToFront()
                 root.post { if(session===next)layout(next) }
                 LogUtil.warn("小窗回滚未确认，保留候选宿主直至原生恢复")
@@ -175,7 +184,7 @@ internal object InAppMiniPlayer {
             if (!bind(source)) {
                 rollbackCandidate()
             } else {
-                displayLease.publish(ticket,next)?.let(::detach)
+                publishCandidate()
                 overlay.bringToFront()
                 root.post { if (session === next) layout(next) }
                 LogUtil.incr("seriesMiniHostAttached")
