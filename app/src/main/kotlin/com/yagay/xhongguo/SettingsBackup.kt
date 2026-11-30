@@ -23,8 +23,7 @@ internal object SettingsBackup {
     fun export(activity: Activity, uri: Uri) {
         val prefs = ModuleSettingsStore.prefs(activity)
         val values = JSONObject()
-        val allowed=SettingsRegistry.allKeys
-        for((key,value) in prefs.all)if(key in allowed)values.put(key,value)
+        for((key,value) in SettingsTransaction.snapshot(prefs.all))values.put(key,value)
         val data = JSONObject().put("schema", 1).put("settings", values).toString(2)
         activity.contentResolver.openOutputStream(uri, "w")?.use {
             it.write(data.toByteArray(Charsets.UTF_8))
@@ -47,51 +46,25 @@ internal object SettingsBackup {
         require(json.optInt("schema") == 1) { "不支持的备份版本" }
         val values = json.getJSONObject("settings")
         val result = linkedMapOf<String, Any>()
-        val allowed = ModuleSettingsStore.BOOLEANS + ModuleSettingsStore.INTS + ModuleSettingsStore.FLOATS + values.keys().asSequence().filter(MineMenuPolicy::isDynamicKey).take(500).toList()
-        for (key in allowed) {
-            if (!values.has(key)) continue
-            val value = values.get(key)
-            when(SettingsRegistry.typeOf(key,allowDynamic=true)) {
-                SettingsRegistry.ValueType.BOOLEAN -> {
-                    require(value is Boolean) { "无效开关: $key" }
-                    result[key] = value
-                }
-                SettingsRegistry.ValueType.INTEGER -> {
-                    require(value is Number) { "无效数值: $key" }
-                    val n = value.toInt()
-                    require(value.toDouble() == n.toDouble() && ModuleSettingsStore.validInt(key, n)) { "数值超出范围: $key" }
-                    result[key] = n
-                }
-                SettingsRegistry.ValueType.FLOAT -> {
-                    require(value is Number && SettingsRegistry.validSpeed(value.toFloat())) { "无效倍速" }
-                    result[key] = value.toFloat()
-                }
-                null->Unit
-            }
+        val allowed=values.keys().asSequence().filter(SettingsTransaction::known).toList()
+        require(allowed.count(MineMenuPolicy::isShortcutKey)<=100 &&
+            allowed.count(MineMenuPolicy::isDynamicKey)<=500) { "动态菜单设置过多" }
+        for(key in allowed) {
+            result[key]=requireNotNull(SettingsTransaction.backupValue(key,values.get(key))) { "无效设置: $key" }
         }
-        if (values.optBoolean("in_app_continuous_playback") && values.optBoolean("in_app_mini_player"))
-            result["in_app_mini_player"] = false
-        return result
+        val plan=requireNotNull(SettingsTransaction.plan(emptyMap<String,Any>(),result,SettingsTransaction.Mode.RESTORE)) { "无效备份" }
+        return plan.writes
     }
     fun diff(activity: Activity, values: Map<String, Any>): List<String> {
         val current = ModuleSettingsStore.prefs(activity).all
         val names = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title }
-        val keys=SettingsRegistry.allKeys
+        val keys=(current.keys+values.keys).filter(SettingsTransaction::known).toSet()
         return keys.filter { current[it] != values[it] }.map {
             "${names[it] ?: it}: ${current[it] ?: "默认"} → ${values[it] ?: "默认"}"
         }
     }
     fun apply(activity: Activity, values: Map<String, Any>) {
-        val editor = ModuleSettingsStore.prefs(activity).edit()
-        SettingsRegistry.allKeys.forEach { editor.remove(it) }
-        for ((key, value) in values) when (value) {
-            is Boolean -> editor.putBoolean(key, value)
-            is Int -> editor.putInt(key, value)
-            is Float -> editor.putFloat(key, value)
-        }
-        editor.putBoolean("_backup_restored", true)
-        check(editor.commit()) { "保存设置失败" }
-        ModuleSettingsStore.notifyChanged(activity)
+        check(ModuleSettingsStore.transaction(activity,values,SettingsTransaction.Mode.RESTORE)) { "保存设置失败" }
     }
     fun restore(activity: Activity, uri: Uri) = apply(activity, read(activity, uri))
 }

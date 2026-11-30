@@ -55,10 +55,16 @@ internal object SettingsRegistry {
     fun defaultBoolean(key:String)=SettingsCatalog.definition(key).defaultEnabled
     enum class ValueType { BOOLEAN, INTEGER, FLOAT }
     fun typeOf(key:String,allowDynamic:Boolean=false):ValueType?=when {
-        key in booleanKeys || (allowDynamic && MineMenuPolicy.isDynamicKey(key))->ValueType.BOOLEAN
+        key in booleanKeys || (allowDynamic && (MineMenuPolicy.isDynamicKey(key) || MineMenuPolicy.isShortcutKey(key)))->ValueType.BOOLEAN
         key in intKeys->ValueType.INTEGER
         key in floatKeys->ValueType.FLOAT
         else->null
+    }
+    fun validValue(key:String,value:Any?,strictSpeed:Boolean=true,allowDynamic:Boolean=false):Boolean=when(typeOf(key,allowDynamic)) {
+        ValueType.BOOLEAN->value is Boolean
+        ValueType.INTEGER->value is Int && validInt(key,value)
+        ValueType.FLOAT->value is Float && validSpeed(value,strictSpeed)
+        null->false
     }
     fun defaultValue(key:String):Any?=when(typeOf(key)) {
         ValueType.BOOLEAN->defaultBoolean(key)

@@ -10,5 +10,5 @@ internal class RuntimeSettingsValues(values:Map<String,*>) {
     fun getBoolean(key:String,default:Boolean=com.yagay.xhongguo.SettingsRegistry.defaultBoolean(key))=values[key] as? Boolean ?: default
     fun getInt(key:String,default:Int=com.yagay.xhongguo.SettingsRegistry.defaultInt(key))=values[key] as? Int ?: default
     fun normalizedInt(key:String)=com.yagay.xhongguo.SettingsRegistry.normalizeInt(key,getInt(key))
-    fun getFloat(key:String,default:Float=com.yagay.xhongguo.SettingsRegistry.defaultFloat(key))=values[key] as? Float ?: default
+    fun getFloat(key:String,default:Float=com.yagay.xhongguo.SettingsRegistry.defaultFloat(key))=(values[key] as? Float)?.takeIf { it.isFinite() } ?: default
 }

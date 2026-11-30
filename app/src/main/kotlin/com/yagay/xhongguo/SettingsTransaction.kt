@@ -1,0 +1,57 @@
+package com.yagay.xhongguo
+
+/** Shared persisted settings transaction; no Android Bundle default coercion.
+ * Existing keys, compatibility values and schema 1 backups are preserved. */
+internal object SettingsTransaction {
+    enum class Mode { UPDATE, RESTORE, LEGACY }
+    private const val CONTINUOUS="in_app_continuous_playback"
+    private const val MINI="in_app_mini_player"
+    data class Plan(val writes:Map<String,Any>,val removals:Set<String>)
+    fun known(key:String)=SettingsRegistry.typeOf(key,true)!=null
+    fun snapshot(values:Map<String,*>,strictSpeed:Boolean=false):Map<String,Any> =
+        values.mapNotNull { (key,value)->
+            if(value!=null && SettingsRegistry.validValue(key,value,strictSpeed,true))key to value else null
+        }.toMap()
+    fun plan(current:Map<String,*>,incoming:Map<String,*>,mode:Mode,strictSpeed:Boolean=true):Plan? {
+        val writes=linkedMapOf<String,Any>()
+        for((key,value) in incoming) {
+            if(!SettingsRegistry.validValue(key,value,strictSpeed,true)) {
+                if(mode==Mode.LEGACY)continue
+                return null
+            }
+            writes[key]=value!!
+        }
+        val allKeys=(current.keys.filter(::known)+writes.keys).toSet()
+        if(allKeys.count(MineMenuPolicy::isShortcutKey)>100 && mode!=Mode.RESTORE)return null
+        if(allKeys.count(MineMenuPolicy::isDynamicKey)>500 && mode!=Mode.RESTORE)return null
+        if(mode==Mode.RESTORE && (writes.keys.count(MineMenuPolicy::isShortcutKey)>100 ||
+                writes.keys.count(MineMenuPolicy::isDynamicKey)>500))return null
+        if(writes[CONTINUOUS]==true && writes[MINI]==true) {
+            if(mode==Mode.UPDATE)return null
+            writes[MINI]=false
+        } else if(writes[CONTINUOUS]==true)writes[MINI]=false
+        else if(writes[MINI]==true)writes[CONTINUOUS]=false
+        val removals=if(mode==Mode.RESTORE)current.keys.filterTo(linkedSetOf()) { known(it) && it !in writes } else emptySet()
+        return Plan(writes,removals)
+    }
+    /** A malformed known value invalidates the entire remote snapshot;
+     * unknown provider metadata is ignored, never written into host prefs. */
+    fun mirror(current:Map<String,*>,remote:Map<String,*>):Plan? {
+        val writes=linkedMapOf<String,Any>()
+        for((key,value) in remote) {
+            if(!known(key))continue
+            if(!SettingsRegistry.validValue(key,value,false,true))return null
+            if(current[key]!=value)writes[key]=value!!
+        }
+        return Plan(writes,current.keys.filterTo(linkedSetOf()) { known(it) && it !in remote })
+    }
+    fun backupValue(key:String,value:Any):Any?=when(SettingsRegistry.typeOf(key,true)) {
+        SettingsRegistry.ValueType.BOOLEAN->value.takeIf { it is Boolean }
+        SettingsRegistry.ValueType.INTEGER->(value as? Number)?.let {
+            val n=it.toInt()
+            n.takeIf { _->it.toDouble()==n.toDouble() && SettingsRegistry.validInt(key,n) }
+        }
+        SettingsRegistry.ValueType.FLOAT->(value as? Number)?.toFloat()?.takeIf { SettingsRegistry.validSpeed(it) }
+        null->null
+    }
+}

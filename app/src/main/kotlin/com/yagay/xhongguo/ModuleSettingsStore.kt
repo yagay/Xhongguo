@@ -38,47 +38,60 @@ object ModuleSettingsStore {
 
     fun notifyChanged(ctx: Context) { ctx.contentResolver.notifyChange(URI, null) }
 
-    // Atomic settings transactions for radio modes, numeric forms and reset.
-    private fun writeValue(editor:SharedPreferences.Editor,key:String,value:Any,booleanKeys:Set<String>,strictSpeed:Boolean):Boolean {
-        when {
-            key in booleanKeys && value is Boolean -> writeBoolean(editor,key,value)
-            key in INTS && value is Int && validInt(key,value)->editor.putInt(key,value)
-            key in FLOATS && value is Float && SettingsRegistry.validSpeed(value,strictSpeed)->editor.putFloat(key,value)
-            else->return false
+    internal val transactionLock=Any()
+    private fun writeValue(editor:SharedPreferences.Editor,key:String,value:Any) {
+        when(value) {
+            is Boolean->editor.putBoolean(key,value)
+            is Int->editor.putInt(key,value)
+            is Float->editor.putFloat(key,value)
+            else->error("unsupported settings value")
         }
-        return true
     }
-    fun saveBatch(ctx: Context, values: Map<String, Any>): Boolean {
-        val prefs = prefs(ctx)
-        val edit = prefs.edit()
-        if (values["in_app_mini_player"] == true && values["in_app_continuous_playback"] == true) return false
-        val booleanKeys=BOOLEANS
-        for((key,value) in values)if(!writeValue(edit,key,value,booleanKeys,true))return false
-        val ok = edit.commit()
-        if (ok) notifyChanged(ctx)
-        return ok
+    private fun commit(prefs:SharedPreferences,plan:SettingsTransaction.Plan,restored:Boolean=false):Boolean {
+        if(plan.writes.isEmpty() && plan.removals.isEmpty() && !restored)return true
+        val edit=prefs.edit()
+        plan.removals.forEach(edit::remove)
+        plan.writes.forEach { (key,value)->writeValue(edit,key,value) }
+        if(restored)edit.putBoolean("_backup_restored",true)
+        return edit.commit()
     }
+    internal fun transaction(ctx:Context,values:Map<String,*>,mode:SettingsTransaction.Mode,
+                             strictSpeed:Boolean=true):Boolean=synchronized(transactionLock) {
+        val prefs=prefs(ctx)
+        val current=prefs.all
+        if(mode==SettingsTransaction.Mode.LEGACY && current.isNotEmpty())return@synchronized false
+        val plan=SettingsTransaction.plan(current,values,mode,strictSpeed) ?: return@synchronized false
+        if(mode==SettingsTransaction.Mode.LEGACY && plan.writes.isEmpty())return@synchronized false
+        val ok=commit(prefs,plan,mode==SettingsTransaction.Mode.RESTORE)
+        if(ok) {
+            MineMenuPolicy.remember(prefs.all.keys)
+            notifyChanged(ctx)
+        }
+        ok
+    }
+    fun saveBatch(ctx:Context,values:Map<String,Any>):Boolean=
+        transaction(ctx,values,SettingsTransaction.Mode.UPDATE)
 
-    fun pushBatch(ctx: Context, values: Map<String, Any>): Boolean {
-        val data = Bundle()
-        for ((key, value) in values) when (value) {
-            is Boolean -> data.putBoolean(key, value)
-            is Int -> data.putInt(key, value)
-            is Float -> data.putFloat(key, value)
-            else -> return false
+    internal fun bundleValues(bundle:Bundle):Map<String,Any?> =
+        bundle.keySet().associateWith { bundle.get(it) }
+    internal fun bundle(values:Map<String,Any>):Bundle=Bundle().apply {
+        for((key,value) in values)when(value) {
+            is Boolean->putBoolean(key,value)
+            is Int->putInt(key,value)
+            is Float->putFloat(key,value)
         }
+    }
+    fun pushBatch(ctx: Context, values: Map<String, Any>): Boolean {
+        val plan=SettingsTransaction.plan(emptyMap<String,Any>(),values,SettingsTransaction.Mode.UPDATE) ?: return false
+        val data=bundle(plan.writes)
         return runCatching { ctx.contentResolver.call(URI, "set_batch", null, data)?.getBoolean("ok") == true }.getOrDefault(false)
     }
 
-    fun save(ctx: Context, key: String, value: Any): Boolean {
-        val editor = prefs(ctx).edit()
-        if(!writeValue(editor,key,value,BOOLEANS,false))return false
-        val ok = editor.commit()
-        if (ok) notifyChanged(ctx)
-        return ok
-    }
+    fun save(ctx:Context,key:String,value:Any):Boolean=
+        transaction(ctx,mapOf(key to value),SettingsTransaction.Mode.UPDATE,strictSpeed=false)
 
     fun pushFromTarget(ctx: Context, key: String, value: Any): Boolean {
+        if(!SettingsRegistry.validValue(key,value,false,true))return false
         val data = Bundle().apply {
             putString("key", key)
             when (value) {
@@ -94,10 +107,7 @@ object ModuleSettingsStore {
     }
 
     fun importIfEmpty(ctx: Context, old: Map<String, *>): Boolean {
-        val data = Bundle()
-        BOOLEANS.forEach { (old[it] as? Boolean)?.let { v -> data.putBoolean(it, v) } }
-        FLOATS.forEach { (old[it] as? Float)?.let { v -> data.putFloat(it, v) } }
-        INTS.forEach { (old[it] as? Int)?.let { v -> data.putInt(it, v) } }
+        val data=bundle(SettingsTransaction.snapshot(old))
         if (data.isEmpty) return false
         return try {
             ctx.contentResolver.call(URI, "import", null, data)?.getBoolean("ok") == true
@@ -110,29 +120,10 @@ object ModuleSettingsStore {
             ctx.contentResolver.call(URI, "snapshot", null, null)
         } catch (_: Throwable) { null } ?: return false
         if (!data.getBoolean("_configured", false)) return false
-        MineMenuPolicy.remember(data.keySet())
-        val values = local.all
-        val edit = local.edit()
-        var dirty = false
-        BOOLEANS.forEach { key ->
-            if (data.containsKey(key)) {
-                val v = data.getBoolean(key)
-                if (values[key] != v) { edit.putBoolean(key, v); dirty = true }
-            } else if (values.containsKey(key)) { edit.remove(key); dirty = true }
-        }
-        FLOATS.forEach { key ->
-            if (data.containsKey(key)) {
-                val v = data.getFloat(key)
-                if (values[key] != v) { edit.putFloat(key, v); dirty = true }
-            } else if (values.containsKey(key)) { edit.remove(key); dirty = true }
-        }
-        INTS.forEach { key ->
-            if (data.containsKey(key)) {
-                val v = data.getInt(key)
-                if (values[key] != v) { edit.putInt(key, v); dirty = true }
-            } else if (values.containsKey(key)) { edit.remove(key); dirty = true }
-        }
-        return !dirty || edit.commit()
+        val plan=SettingsTransaction.mirror(local.all,bundleValues(data)) ?: return false
+        val ok=commit(local,plan)
+        if(ok)MineMenuPolicy.remember(data.keySet())
+        return ok
     }
 }
 
@@ -150,9 +141,12 @@ class ModuleSettingsProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return Bundle()
         enforceTrustedCaller(ctx)
+        if(method=="runtime_status")return RuntimeStatus.accept(ctx,extras)
+        if(method=="feature_availability")return FeatureAvailabilityRegistry.accept(ctx,extras)
+        return synchronized(ModuleSettingsStore.transactionLock) {
         val prefs = ModuleSettingsStore.prefs(ctx)
         MineMenuPolicy.remember(prefs.all.keys)
-        return when (method) {
+        when (method) {
             "mine_shortcut_discovery" -> {
                 val labels = extras?.getStringArrayList("labels").orEmpty().take(100)
                 val keys = labels.map(MineMenuPolicy::shortcutKey).filter(MineMenuPolicy::isShortcutKey)
@@ -182,65 +176,36 @@ class ModuleSettingsProvider : ContentProvider() {
                 }
                 Bundle().apply { putBoolean("ok", ok) }
             }
-            "snapshot" -> Bundle().apply {
-                putBoolean("_configured", prefs.all.isNotEmpty())
-                ModuleSettingsStore.BOOLEANS.forEach {
-                    if (prefs.contains(it)) putBoolean(it, prefs.getBoolean(it, false))
-                }
-                ModuleSettingsStore.FLOATS.forEach {
-                    if (prefs.contains(it)) putFloat(it, prefs.getFloat(it, 1f))
-                }
-                ModuleSettingsStore.INTS.forEach {
-                    if (prefs.contains(it)) putInt(it, prefs.getInt(it, 99999))
+            "snapshot" -> {
+                val current=prefs.all
+                ModuleSettingsStore.bundle(SettingsTransaction.snapshot(current)).apply {
+                    putBoolean("_configured",current.isNotEmpty())
                 }
             }
             "set_batch" -> {
-                val values = extras?.let { bundle -> bundle.keySet().associateWith { bundle.get(it) } }.orEmpty()
-                val valid = values.values.all { it is Boolean || it is Int || it is Float }
-                @Suppress("UNCHECKED_CAST")
-                val ok = valid && values.isNotEmpty() && ModuleSettingsStore.saveBatch(ctx, values as Map<String, Any>)
-                Bundle().apply { putBoolean("ok", ok) }
+                val values=extras?.let(ModuleSettingsStore::bundleValues).orEmpty()
+                val ok=values.isNotEmpty() && ModuleSettingsStore.transaction(ctx,values,SettingsTransaction.Mode.UPDATE)
+                Bundle().apply { putBoolean("ok",ok) }
             }
-            "runtime_status" -> RuntimeStatus.accept(ctx, extras)
-            "feature_availability" -> FeatureAvailabilityRegistry.accept(ctx, extras)
             "set" -> {
                 val key=extras?.getString("key").orEmpty()
-                val value=when {
-                    key in ModuleSettingsStore.BOOLEANS && extras?.containsKey("b")==true->extras.getBoolean("b")
-                    key in ModuleSettingsStore.FLOATS && extras?.containsKey("f")==true->extras.getFloat("f")
-                    key in ModuleSettingsStore.INTS && extras?.containsKey("i")==true->extras.getInt("i")
-                    else->null
+                val field=when(SettingsRegistry.typeOf(key,true)) {
+                    SettingsRegistry.ValueType.BOOLEAN->"b"
+                    SettingsRegistry.ValueType.INTEGER->"i"
+                    SettingsRegistry.ValueType.FLOAT->"f"
+                    null->null
                 }
+                val value=field?.let { extras?.get(it) }
                 val ok=value!=null && ModuleSettingsStore.save(ctx,key,value)
                 Bundle().apply { putBoolean("ok",ok) }
             }
             "import" -> {
-                // A target-local legacy mirror is only a one-time migration.
-                // Do not resurrect values removed by a newer configuration.
-                if (prefs.all.isNotEmpty()) return Bundle().apply { putBoolean("ok", false) }
-                val editor = prefs.edit()
-                var count = 0
-                if (extras != null) {
-                    ModuleSettingsStore.BOOLEANS.forEach { key ->
-                        if (extras.containsKey(key) && !prefs.contains(key)) { editor.putBoolean(key, extras.getBoolean(key)); count++ }
-                    }
-                    ModuleSettingsStore.FLOATS.forEach { key ->
-                        if (extras.containsKey(key) && !prefs.contains(key) && extras.getFloat(key).isFinite()) {
-                            editor.putFloat(key, extras.getFloat(key)); count++
-                        }
-                    }
-                    ModuleSettingsStore.INTS.forEach { key ->
-                        val v = extras.getInt(key, -1)
-                        if (extras.containsKey(key) && !prefs.contains(key) && ModuleSettingsStore.validInt(key, v)) {
-                            editor.putInt(key, v); count++
-                        }
-                    }
-                }
-                val ok = count > 0 && editor.commit()
-                if (ok) ModuleSettingsStore.notifyChanged(ctx)
-                Bundle().apply { putBoolean("ok", ok) }
+                val values=extras?.let(ModuleSettingsStore::bundleValues).orEmpty()
+                val ok=ModuleSettingsStore.transaction(ctx,values,SettingsTransaction.Mode.LEGACY,strictSpeed=false)
+                Bundle().apply { putBoolean("ok",ok) }
             }
             else -> super.call(method, arg, extras)
+        }
         }
     }
     override fun getType(uri: Uri): String? = null
