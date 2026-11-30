@@ -8,15 +8,17 @@ internal class MediaPresentationCore {
         private set
     private var phase=0
     private var captured=-1L
-    fun invalidate() { epoch++ }
+    private var activeTicket:Ticket?=null
+    fun invalidate() { epoch++;activeTicket=null }
     fun reset() { invalidate();phase=0;captured=-1L }
     fun inProgress()=phase!=0
     fun begin():Ticket {
         if(captured!=epoch) { phase=0;captured=epoch }
-        return Ticket(epoch,phase)
+        return Ticket(epoch,phase).also { activeTicket=it }
     }
     fun complete(ticket:Ticket):Boolean {
-        if(ticket.epoch!=epoch || ticket.phase!=phase || captured!=epoch)return false
+        if(activeTicket!==ticket || ticket.epoch!=epoch || ticket.phase!=phase || captured!=epoch)return false
+        activeTicket=null
         phase=(phase+1)%3
         return true
     }

@@ -19,6 +19,7 @@ class MediaPresentationCoreTest {
         assertEquals(2,p.begin().phase)
         assertTrue(p.complete(p.begin()))
         assertFalse(p.inProgress())
+        assertFalse(p.complete(next))
     }
     @Test fun teardownInvalidatesAllOutstandingStages() {
         val p=MediaPresentationCore()

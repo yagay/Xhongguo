@@ -1,0 +1,38 @@
+# Rewrite acceptance ledger
+
+Baseline: test3 at 42bd8d408bcb48890da91f315b422e64d05a2b62. The rewrite branch is isolated. Keep existing package, settings keys, backup format, UI, signing and native behavior. Do not advertise a full rewrite or release on the basis of a green Debug CI.
+
+## Native evidence
+
+Audited APKs (not included in the repository):
+- 7.4.2.32: SHA-256 340cff9073bf7bd6530bc79f0c9ba00ba89dd3e8482c0f0bcc27cfa71b891b84, 25 DEX files. Adapter/handler evidence in classes4.dex: reset X0, switch b, getter C3, player Ll65/f;.
+- 7.4.7.67: SHA-256 af92873f9e37d984c69adfa4afcaa7a8205facf128c217cceeeab730522f453c, 27 DEX files. Adapter/handler evidence in classes19.dex: reset O0, switch c, getter E3, player Lsc5/f;.
+- Independent static rule inspection found one reset/switch match in each APK. New aggregation supports split declarations through exact symbolic method/return-type agreement. A cross-DEX synthetic unit test covers matching, rejection and ambiguity. Neither APK has been executed by this test.
+
+## Feature and migration acceptance
+
+| Area | Replaced execution core in rewrite | Still required before final acceptance |
+| --- | --- | --- |
+| Playback identity | PlaybackStateCore owns confirmed request, generation, ownership and retirement | Native transition/foreground/manager real-device tests; remaining continuity implementation rewrite |
+| Native events | PlaybackEventRouter owns ordered playback port dispatch and stale identity rejection | All lifecycle ports and native hook routes reviewed |
+| Display | DisplayLeaseCore owns candidate reservation and active overlay | Page/series restore ownership transactions, extra surface, black-frame and rotation tests |
+| Audio | PlaybackGate single blocker state | Focus/phone/external interruption native adapters and resume transactions fully validated and rewritten |
+| System media | MediaPresentationCore owns presentation-stage revision | Native metadata source consolidation, actual notification art and previous/next tests |
+| Quality | QualityPolicyCore atomic policy revision | Legacy quality adapter replacement and source/actual decoder validation |
+| UI cleanup | VisibilityLedger owns claims and native desired visibility | LegacyUiController and native/view control detection rewritten and tested, including author card, menu, mine, progress, ads, refresh, navigation |
+| Dynamic contracts | Swipe reset/switch evidence joined across DEX files | All remaining host, wrapper, manager, render and lifecycle semantic roles; unknown versions must fail closed |
+| Scheduling | OptionalWorkLoop owns coalesced optional work; serialized critical timer cancellation | Native callback and device frame-budget tests |
+| Settings | Existing settings schema/backup/UI retained | Single complete definition and new settings-to-feature binding layer, restore and migration tests |
+| Other | Existing feature implementations retained as baseline | All existing UI options, speed, touch gestures, notification entry, timeline, episode labels, system bars, diagnostics and native menu behavior accounted for and exercised |
+
+## Acceptance gates (all mandatory)
+
+- [ ] Every baseline feature has a replacement implementation and a named regression test; no active legacy architecture or placeholder feature.
+- [ ] Native contract matches and ambiguity tests for both audited APKs; no speculative mutations.
+- [ ] Debug APK + regression CI on final rewrite commit.
+- [ ] Signed Release APK + release regression CI on final rewrite commit.
+- [ ] Device: rapid feed/series changes, pause/resume, background/lock screen, app return, audio interruption, previous/next, mini expand/close and restore, portrait/landscape, highest available quality, all controls and settings.
+- [ ] Device logs demonstrate effects, not just registration/trigger counters.
+- [ ] No changes to main/test3 until final acceptance.
+
+Status: INCOMPLETE. Unit tests and static DEX evidence are not an end-to-end device test.
