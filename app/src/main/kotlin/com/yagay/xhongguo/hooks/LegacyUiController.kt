@@ -49,7 +49,6 @@ internal class LegacyUiController(
     private val gMasterOn get()=settings().master
     private val gControlOn get()=settings().controls
     private val gDisableShoppingMall get()=settings().shoppingMall
-    private val gMiniPlayerOn get()=PlaybackRuntimeConfig.current().videoMini
     private val gPlayerOn get()=settings().player
     private val gAdOn get()=settings().ads
     private val gRefreshOff get()=settings().refresh
@@ -61,7 +60,8 @@ internal class LegacyUiController(
     private fun keepNativeNavigation()=nativeNavigation()
     private fun reapplyAfterWindowModeChange(a:Activity?,reason:String,refresh:Boolean)=windowReapply(a,reason,refresh)
     fun invalidateMineScan() { gNextMineUiScanAt=0L }
-    fun invalidateShoppingScan() { gNextShoppingTabScanAt=0L }
+    private val navigation=NativeNavigationController(settings,pkg,current)
+    fun invalidateShoppingScan()=navigation.invalidateShoppingScan()
     fun resetResourceIds() {
         gTargetIdSet.clear()
         gProgressIdSet.clear()
@@ -578,291 +578,18 @@ internal class LegacyUiController(
         }
     }
 
-    // Only the shopping tab and its dedicated activity are blocked. In particular
-    // SeriesBookMallTabFragment and SeriesMallFragment are SHORT-DRAMA screens,
-    // not the e-commerce shopping mall, and must remain functional.
-    val SHOP_ACTIVITY =
-        "com.dragon.read.component.biz.impl.mall.activity.MallPageActivity"
-    val MAIN_TAB_ACTIVITY =
-        "com.dragon.read.pages.main.MainFragmentActivity"
-    private val shoppingTabClaims=UiVisibilityOwner("shopping-tab")
-    private var gNextShoppingTabScanAt = 0L
-
-    fun isShoppingMallDisabled(): Boolean =
-        gMasterOn && gDisableShoppingMall && gPkg == TargetNames.CN_PACKAGE
-
-    private fun hasExactText(view: View?, value: String, depth: Int = 0): Boolean {
-        if (view == null || depth > 5) return false
-        if (view is TextView &&
-            view.text?.toString()?.trim()?.replace(" ", "") == value) return true
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                if (hasExactText(view.getChildAt(i), value, depth + 1)) return true
-            }
-        }
-        return false
-    }
-
-    fun findMallBottomBarRoot(act:Activity):ViewGroup? {
-        if(act.javaClass.name!=MAIN_TAB_ACTIVITY)return null
-        return NativeNavigationIndex.resolve(act) { discoverMallBottomBarRoot(act) }
-    }
-    private fun discoverMallBottomBarRoot(act:Activity):ViewGroup? {
-        for (entry in listOf("bottom_bar_layout", "aot")) {
-            try {
-                val id = act.resources.getIdentifier(entry, "id", gPkg)
-                if (id != 0) {
-                    val view = act.findViewById<View>(id)
-                    if (view is ViewGroup && view.isAttachedToWindow) return view
-                }
-            } catch (_: Throwable) {}
-        }
-
-        for (field in listOf("H", "G")) {
-            val view = try { findFieldValue(act, field) as? ViewGroup } catch (_: Throwable) { null }
-            if (view?.javaClass?.name == "com.dragon.read.widget.BottomTabFrameLayout") return view
-        }
-
-        fun walk(view: View?, depth: Int = 0): ViewGroup? {
-            if (view == null || depth > 18) return null
-            if (view is ViewGroup) {
-                if (view.javaClass.name == "com.dragon.read.widget.BottomTabFrameLayout") return view
-                for (i in 0 until view.childCount) {
-                    val found = walk(view.getChildAt(i), depth + 1)
-                    if (found != null) return found
-                }
-            }
-            return null
-        }
-        return walk(act.window.decorView)
-    }
-
-    private fun findShoppingTabView(root: ViewGroup): View? {
-        val matches = mutableListOf<TextView>()
-        fun collectMallLabels(view: View?, depth: Int) {
-            if (view == null || depth > 15 || matches.size >= 3) return
-            if (view is TextView &&
-                view.text?.toString()?.trim()?.replace(" ", "") == "商城") {
-                matches.add(view)
-                return
-            }
-            if (view is ViewGroup) {
-                for (i in 0 until view.childCount) {
-                    collectMallLabels(view.getChildAt(i), depth + 1)
-                }
-            }
-        }
-        collectMallLabels(root, 0)
-        if (matches.isEmpty()) return null
-
-        val otherNames = setOf("首页", "剧场", "我的", "赚钱")
-        for (match in matches) {
-            val location = IntArray(2)
-            try { match.getLocationOnScreen(location) } catch (_: Throwable) { continue }
-            if (location[1] < match.resources.displayMetrics.heightPixels * 0.68f) continue
-
-            var item: View = match
-            for (level in 0 until 8) {
-                val parent = item.parent as? ViewGroup ?: break
-                val siblings = (0 until parent.childCount).mapNotNull { parent.getChildAt(it) }
-                if (siblings.size in 3..7 &&
-                    siblings.count { child -> otherNames.any { hasExactText(child, it) } } >= 2 &&
-                    siblings.count { child -> hasExactText(child, "商城") } == 1) {
-                    // The item contains only "商城"; the siblings contain other tabs.
-                    return item
-                }
-                if (parent === root) break
-                item = parent
-            }
-        }
-        return null
-    }
-
-    private fun isKnownShoppingTabView(view:View?):Boolean=view!=null && shoppingTabClaims.owns(view)
-
-    private fun isWithinShoppingTab(view: View?): Boolean {
-        var node = view
-        repeat(12) {
-            if (node == null) return false
-            if (isKnownShoppingTabView(node)) return true
-            node = node?.parent as? View
-        }
-        return false
-    }
-
-    fun restoreShoppingTabViews() {
-        val count=shoppingTabClaims.restoreAll()
-        if(count>0)LogUtil.info("商城导航已恢复: "+count)
-    }
-
-    private fun enforceShoppingTabHidden(act: Activity?) {
-        if (!isShoppingMallDisabled()) {
-            if(shoppingTabClaims.active())restoreShoppingTabViews()
-            return
-        }
-        if (act?.javaClass?.name != MAIN_TAB_ACTIVITY || act.isFinishing) return
-        try {
-            val root = findMallBottomBarRoot(act) ?: return
-            val item = findShoppingTabView(root) ?: return
-            val changed=item.visibility!=View.GONE
-            shoppingTabClaims.hide(item)
-            if(changed) {
-                LogUtil.info("首页仅隐藏商城 Tab, parent=" +
-                    (item.parent as? View)?.javaClass?.name)
-                LogUtil.incr("shoppingTabHide")
-            }
-        } catch (e: Throwable) {
-            LogUtil.warn("商城 Tab 隐藏失败: " + e.message)
-        }
-    }
-
-    fun scanShoppingTabIfNeeded(act: Activity?, force: Boolean = false) {
-        if (!isShoppingMallDisabled()) {
-            restoreShoppingTabViews()
-            return
-        }
-        val now = android.os.SystemClock.uptimeMillis()
-        if (!force && now < gNextShoppingTabScanAt) return
-        gNextShoppingTabScanAt = now + 850L
-        enforceShoppingTabHidden(act)
-    }
-
-    fun isShoppingActivityIntent(intent: Intent?): Boolean =
-        intent?.component?.className == SHOP_ACTIVITY
-
-    // Mini-player activation uses only a confirmed native video rendering host.
-    // Never remove or resize the whole feed holder or the bottom tabs.
-    private var gMiniTouchStartTab: String? = null
-    private var gMiniTouchStartAt: Long = -1L
-    private var gMiniTouchStartX: Float = 0f
-    private var gMiniTouchStartY: Float = 0f
-
-    /**
-     * Home tabs sometimes handle MotionEvent directly instead of calling
-     * View.performClick(). Observe Activity.dispatchTouchEvent before native
-     * handling and resolve the bottom tab from its exact on-screen labels.
-     */
-    private fun nativeTabFromTouch(act: Activity, rawX: Float, rawY: Float): String? {
-        if (act.javaClass.name != MAIN_TAB_ACTIVITY) return null
-        val bar = findMallBottomBarRoot(act) ?: return null
-        val origin = IntArray(2)
-        try { bar.getLocationOnScreen(origin) } catch (_: Throwable) { return null }
-        if (bar.width < dp(act, 180f) || bar.height < dp(act, 32f) ||
-            rawX < origin[0] || rawX > origin[0] + bar.width ||
-            rawY < origin[1] || rawY > origin[1] + bar.height) return null
-
-        val labeled=ArrayList<Pair<String,Float>>()
-        val loc=IntArray(2)
-        for((view,label) in NativeNavigationIndex.visibleLabels(bar))runCatching {
-            view.getLocationOnScreen(loc)
-            labeled.add(label to (loc[0]+view.width/2f))
-        }
-        val closest = labeled.minByOrNull { kotlin.math.abs(it.second - rawX) } ?: return null
-        val slotWidth = bar.width.toFloat() / labeled.size.coerceAtLeast(3)
-        if (kotlin.math.abs(closest.second - rawX) > slotWidth * 0.8f) return null
-        return closest.first
-    }
-
-    fun observeNativeTabTouch(
-        ev: android.view.MotionEvent?, act: Activity?,
-    ) {
-        val activity = act ?: return
-        if (!gMasterOn || (!gMiniPlayerOn && !InAppPlaybackContinuity.enabled) || ev == null ||
-            activity.javaClass.name != MAIN_TAB_ACTIVITY) return
-        when (ev.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN -> {
-                gMiniTouchStartTab = nativeTabFromTouch(activity, ev.rawX, ev.rawY)
-                gMiniTouchStartAt = ev.downTime
-                gMiniTouchStartX = ev.rawX
-                gMiniTouchStartY = ev.rawY
-                if (gMiniTouchStartTab != null) {
-                    LogUtil.info("应用内小窗: 底部 Tab 触摸开始=" + gMiniTouchStartTab)
-                    LogUtil.incr("inAppMiniTabTouchDown")
-                }
-            }
-            android.view.MotionEvent.ACTION_UP -> {
-                val tab = gMiniTouchStartTab
-                gMiniTouchStartTab = null
-                if (tab != null && ev.downTime == gMiniTouchStartAt &&
-                    kotlin.math.abs(ev.rawX - gMiniTouchStartX) < dp(activity, 24f) &&
-                    kotlin.math.abs(ev.rawY - gMiniTouchStartY) < dp(activity, 24f) &&
-                    nativeTabFromTouch(activity, ev.rawX, ev.rawY) == tab) {
-                    beforeNativeTabAction(activity, tab, "native-touch")
-                }
-            }
-            android.view.MotionEvent.ACTION_CANCEL,
-            android.view.MotionEvent.ACTION_POINTER_DOWN -> gMiniTouchStartTab = null
-        }
-    }
-
-    private fun nativeTabAction(view: View?): String? {
-        val act = gCurrentActivity ?: return null
-        if (act.javaClass.name != MAIN_TAB_ACTIVITY || view == null) return null
-        val bottom = findMallBottomBarRoot(act) ?: return null
-        val labels = listOf("首页", "剧场", "商城", "赚钱", "我的")
-        var current: View = view
-        var depth = 0
-        while (current !== bottom && depth++ < 16) {
-            val parent = current.parent as? ViewGroup ?: break
-            if (parent.childCount in 3..7) {
-                val distinctLabels = labels.count { name ->
-                    (0 until parent.childCount).any { idx ->
-                        hasExactText(parent.getChildAt(idx), name)
-                    }
-                }
-                if (distinctLabels >= 2) {
-                    return labels.firstOrNull { hasExactText(current, it) }
-                }
-            }
-            current = parent
-        }
-        return null
-    }
-
-    fun nativeTabClickForLabel(act: Activity, label: String): View? {
-        val root = findMallBottomBarRoot(act) ?: return null
-        val match = mutableListOf<View>()
-        fun scan(view: View?, depth: Int) {
-            if (view == null || depth > 15) return
-            if (view is TextView && view.text?.toString()?.trim() == label) {
-                match.add(view)
-                return
-            }
-            if (view is ViewGroup) for (i in 0 until view.childCount) {
-                scan(view.getChildAt(i), depth + 1)
-            }
-        }
-        scan(root, 0)
-        for (labelView in match) {
-            var target: View = labelView
-            repeat(7) {
-                if (target.isClickable && target !== root) return target
-                val parent = target.parent as? View ?: return@repeat
-                if (parent === root) return@repeat
-                target = parent
-            }
-        }
-        return null
-    }
-
-    private fun beforeNativeTabClick(view: View?) {
-        val act = gCurrentActivity ?: return
-        val direct = nativeTabAction(view)
-        val centerTab = if (direct == null && view != null) {
-            val loc = IntArray(2)
-            try {
-                view.getLocationOnScreen(loc)
-                nativeTabFromTouch(act, loc[0] + view.width / 2f,
-                    loc[1] + view.height / 2f)
-            } catch (_: Throwable) { null }
-        } else direct
-        if (centerTab != null) beforeNativeTabAction(act, centerTab, "performClick")
-    }
-
-    private fun beforeNativeTabAction(act: Activity, tab: String, source: String) {
-        if (gMasterOn && InAppPlaybackContinuity.enabled &&
-            (tab != "商城" || !isShoppingMallDisabled())) InAppPlaybackContinuity.beforeTab(act,tab)
-    }
+    val SHOP_ACTIVITY get()=navigation.SHOP_ACTIVITY
+    val MAIN_TAB_ACTIVITY get()=navigation.MAIN_TAB_ACTIVITY
+    fun isShoppingMallDisabled()=navigation.isShoppingMallDisabled()
+    fun findMallBottomBarRoot(act:Activity)=navigation.findMallBottomBarRoot(act)
+    fun restoreShoppingTabViews()=navigation.restoreShoppingTabViews()
+    fun scanShoppingTabIfNeeded(act:Activity?,force:Boolean=false)=navigation.scanShoppingTabIfNeeded(act,force)
+    fun isShoppingActivityIntent(intent:Intent?)=navigation.isShoppingActivityIntent(intent)
+    fun observeNativeTabTouch(ev:android.view.MotionEvent?,act:Activity?)=navigation.observeNativeTabTouch(ev,act)
+    fun nativeTabClickForLabel(act:Activity,label:String)=navigation.nativeTabClickForLabel(act,label)
+    private fun isKnownShoppingTabView(view:View?)=navigation.isKnownShoppingTabView(view)
+    private fun isWithinShoppingTab(view:View?)=navigation.isWithinShoppingTab(view)
+    private fun beforeNativeTabClick(view:View?)=navigation.beforeNativeTabClick(view)
 
     private val mainBottomNavLabels=NativeNavigationIndex.labels
 
