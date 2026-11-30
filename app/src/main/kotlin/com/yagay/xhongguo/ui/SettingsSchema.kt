@@ -135,10 +135,12 @@ internal object SettingsSchema {
             else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
         Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)
         Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
-        Kind.SPEED_MODE -> mapOf("default_speed" to false,"default_speed_value" to 1f)
-        Kind.DOWNLOAD_MODE -> limitKeys.associateWith { 99999 } + mapOf("download_limit_unlimit" to false)
+        Kind.SPEED_MODE -> mapOf("default_speed" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("default_speed"),
+            "default_speed_value" to com.yagay.xhongguo.SettingsRegistry.defaultFloat("default_speed_value"))
+        Kind.DOWNLOAD_MODE -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt) +
+            mapOf("download_limit_unlimit" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("download_limit_unlimit"))
         Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.values(0)
-        Kind.SPEED -> mapOf(item.key to 1f)
+        Kind.SPEED -> mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultFloat(item.key))
         Kind.DELAY,Kind.TIMELINE_PARAMETER,Kind.COLOR,Kind.CUSTOM_COLOR ->
             mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key))
         Kind.LIMITS -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt)

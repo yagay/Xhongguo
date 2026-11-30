@@ -12,7 +12,8 @@ internal data class AudioRuntimeConfig(
                     callResume:Boolean,duck:Boolean,external:Boolean,externalResume:Boolean,delay:Int):AudioRuntimeConfig {
             val enabled=active && primary && (focus || calls || external)
             return AudioRuntimeConfig(enabled,focus,calls,resume,callResume,duck,enabled && external,
-                externalResume,delay.coerceIn(1000,10000).toLong())
+                externalResume,com.yagay.xhongguo.SettingsRegistry.normalizeInt(
+                    com.yagay.xhongguo.SettingsRegistry.EXTERNAL_RESUME_DELAY,delay).toLong())
         }
     }
 }

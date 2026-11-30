@@ -36,6 +36,8 @@ internal object SettingsRegistry {
     val floatKeys:Set<String> = setOf("default_speed_value")
     fun validInt(key:String,value:Int)=value in (integers[key]?.values ?: (1..999_999_999))
     fun defaultInt(key:String):Int=integers[key]?.default ?: 0
+    fun normalizeInt(key:String,value:Int):Int=integers[key]?.values?.let { value.coerceIn(it.first,it.last) } ?: value
+    fun defaultFloat(key:String):Float=if(key in floatKeys)1f else 0f
     fun validSpeed(value:Float,strict:Boolean=true)=value.isFinite() && (!strict || value in speedOptions.first()..speedOptions.last())
     private val fixedBooleans=baseBooleans+VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+
         DanmakuMenuPolicy.keys+AdCleanupPolicy.keys+PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
@@ -51,6 +53,19 @@ internal object SettingsRegistry {
     val booleanKeys:Set<String> get()=keys().booleans
     val allKeys:Set<String> get()=keys().all
     fun defaultBoolean(key:String)=SettingsCatalog.definition(key).defaultEnabled
+    enum class ValueType { BOOLEAN, INTEGER, FLOAT }
+    fun typeOf(key:String,allowDynamic:Boolean=false):ValueType?=when {
+        key in booleanKeys || (allowDynamic && MineMenuPolicy.isDynamicKey(key))->ValueType.BOOLEAN
+        key in intKeys->ValueType.INTEGER
+        key in floatKeys->ValueType.FLOAT
+        else->null
+    }
+    fun defaultValue(key:String):Any?=when(typeOf(key)) {
+        ValueType.BOOLEAN->defaultBoolean(key)
+        ValueType.INTEGER->defaultInt(key)
+        ValueType.FLOAT->defaultFloat(key)
+        null->null
+    }
 }
 /** One codec for the existing three display preference keys. */
 internal object AppPlaybackModePolicy {

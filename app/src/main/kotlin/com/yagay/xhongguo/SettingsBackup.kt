@@ -51,22 +51,22 @@ internal object SettingsBackup {
         for (key in allowed) {
             if (!values.has(key)) continue
             val value = values.get(key)
-            when {
-                key in ModuleSettingsStore.BOOLEANS || MineMenuPolicy.isDynamicKey(key) -> {
+            when(SettingsRegistry.typeOf(key,allowDynamic=true)) {
+                SettingsRegistry.ValueType.BOOLEAN -> {
                     require(value is Boolean) { "无效开关: $key" }
                     result[key] = value
                 }
-                key in ModuleSettingsStore.INTS -> {
+                SettingsRegistry.ValueType.INTEGER -> {
                     require(value is Number) { "无效数值: $key" }
                     val n = value.toInt()
                     require(value.toDouble() == n.toDouble() && ModuleSettingsStore.validInt(key, n)) { "数值超出范围: $key" }
                     result[key] = n
                 }
-                key in ModuleSettingsStore.FLOATS -> {
-                    require(value is Number && value.toFloat().isFinite() &&
-                        value.toFloat() in 0.75f..3f) { "无效倍速" }
+                SettingsRegistry.ValueType.FLOAT -> {
+                    require(value is Number && SettingsRegistry.validSpeed(value.toFloat())) { "无效倍速" }
                     result[key] = value.toFloat()
                 }
+                null->Unit
             }
         }
         if (values.optBoolean("in_app_continuous_playback") && values.optBoolean("in_app_mini_player"))

@@ -31,31 +31,31 @@ internal object RuntimeSettingsEngine {
             val shortcutSelection = if (settings.master)
                 com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
                     val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) settings.ads else settings.mineShortcuts
-                    parentEnabled && prefs.getBoolean(key, ModuleSettingsStore.defaultBoolean(key))
+                    parentEnabled && prefs.getBoolean(key)
                 }.values.toSet() else emptySet()
-            val drawerSelection = if (settings.master && prefs.getBoolean("hide_mine_drawer", true))
+            val drawerSelection = if (settings.master && prefs.getBoolean("hide_mine_drawer"))
                 com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
             NativeMineMenu.bindContext(ctx.applicationContext)
             MineUiCleaner.configure(shortcutSelection, drawerSelection, AdCleanupSettings.enabled(settings.master,settings.ads,com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
         }
         if(affected(RuntimeSettingsDelta.Feature.QUALITY))
-            NativePlaybackQuality.configure(settings.master,settings.maxQuality,prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
+            NativePlaybackQuality.configure(settings.master,settings.maxQuality,prefs.getBoolean("quality_smooth"),prefs.getBoolean("quality_balanced"))
         if(affected(RuntimeSettingsDelta.Feature.SWIPE))
-            NativeSwipePerformanceController.configure(settings.master,prefs.getBoolean(NativeSwipePerformanceController.KEY,false))
+            NativeSwipePerformanceController.configure(settings.master,prefs.getBoolean(NativeSwipePerformanceController.KEY))
 
 
     }
 
     private fun configureAudioFocus(ctx:Context,p:RuntimeSettingsValues,master:Boolean) {
         AudioFocusCoordinator.configure(ctx, master,
-            p.getBoolean("audio_focus_pause", ModuleSettingsStore.defaultBoolean("audio_focus_pause")),
-            p.getBoolean("audio_call_pause", ModuleSettingsStore.defaultBoolean("audio_call_pause")),
-            p.getBoolean("audio_focus_auto_resume", ModuleSettingsStore.defaultBoolean("audio_focus_auto_resume")),
-            p.getBoolean("audio_call_auto_resume", ModuleSettingsStore.defaultBoolean("audio_call_auto_resume")),
-            p.getBoolean("audio_focus_pause_duck", ModuleSettingsStore.defaultBoolean("audio_focus_pause_duck")),
-            p.getBoolean("audio_external_pause", ModuleSettingsStore.defaultBoolean("audio_external_pause")),
-            p.getBoolean("audio_external_auto_resume", ModuleSettingsStore.defaultBoolean("audio_external_auto_resume")),
-            p.getInt(ModuleSettingsStore.EXTERNAL_RESUME_DELAY,1000).coerceIn(1000,10000))
+            p.getBoolean("audio_focus_pause"),
+            p.getBoolean("audio_call_pause"),
+            p.getBoolean("audio_focus_auto_resume"),
+            p.getBoolean("audio_call_auto_resume"),
+            p.getBoolean("audio_focus_pause_duck"),
+            p.getBoolean("audio_external_pause"),
+            p.getBoolean("audio_external_auto_resume"),
+            p.normalizedInt(ModuleSettingsStore.EXTERNAL_RESUME_DELAY))
     }
 
 }
