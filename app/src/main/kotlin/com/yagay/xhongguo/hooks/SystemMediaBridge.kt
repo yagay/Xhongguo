@@ -153,11 +153,10 @@ internal object SystemMediaBridge {
     private var collectingPresentation=false
     private var publishingPresentation=false
     private var nativeEventDepth=0
-    @Volatile private var presentationEpoch=0L
-    private var capturedEpoch=-1L
-    private var presentationPhase=0
-    @Volatile private var presentationQueued=false
+    private val presentation=MediaPresentationCore()
+    private val presentationEpoch get()=presentation.epoch
     @Volatile private var pendingPresentation:Runnable?=null
+    private val presentationQueued get()=pendingPresentation!=null
     private fun canDeferForeground():Boolean =
         android.os.Looper.myLooper()==android.os.Looper.getMainLooper() &&
         enabled && !requestedBackgroundPlayback && !PlaybackCoordinator.isAppBackground() &&
@@ -165,13 +164,11 @@ internal object SystemMediaBridge {
         foregroundActivity.get()?.isDestroyed==false
     private fun queuePresentation(delay:Long=32L) {
         if(presentationQueued)return
-        presentationQueued=true
         val life=publication.life()
         val task=object:Runnable {
             override fun run() {
                 if(pendingPresentation!==this)return
                 pendingPresentation=null
-                presentationQueued=false
                 if(publication.life()==life)flushPresentation()
             }
         }
@@ -185,7 +182,7 @@ internal object SystemMediaBridge {
         if(publishingPresentation || !canDeferForeground())return false
         // Foreground native callbacks never perform optional media publication,
         // even if a device's pager observer is absent.
-        if(nativeEventDepth==0 && !UiWorkBudget.busy() && presentationPhase==0 &&
+        if(nativeEventDepth==0 && !UiWorkBudget.busy() && !presentation.inProgress() &&
             !presentationQueued)return false
         queuePresentation()
         return true
@@ -195,12 +192,9 @@ internal object SystemMediaBridge {
         if(canDeferForeground() && UiWorkBudget.optionalDelay()>0L) {
             queuePresentation();return
         }
-        if(capturedEpoch!=presentationEpoch) {
-            presentationPhase=0
-            capturedEpoch=presentationEpoch
-        }
+        val ticket=presentation.begin()
         val started=SystemClock.uptimeMillis()
-        val phase=presentationPhase
+        val phase=ticket.phase
         publishingPresentation=true
         try {
             when(phase) {
@@ -212,18 +206,17 @@ internal object SystemMediaBridge {
                             readCurrentTimeline()
                         }
                     } finally { collectingPresentation=false }
-                    presentationPhase=1
+                    presentation.complete(ticket)
                 }
                 1 -> {
                     updateSessionMetadata()
-                    presentationPhase=2
+                    presentation.complete(ticket)
                 }
                 else -> {
                     if(knownPlaying || reportedCard || notificationRequested)updateMediaNotification(knownPlaying)
                     else updateSessionState(knownPlaying)
                     if(knownPlaying)scheduleTimelinePoll(900L)
-                    presentationPhase=0
-                    LogUtil.incr("systemMediaSettledBatch")
+                    if(presentation.complete(ticket))LogUtil.incr("systemMediaSettledBatch")
                 }
             }
         } finally {
@@ -231,7 +224,7 @@ internal object SystemMediaBridge {
             if(!RuntimeWorkScheduler.ownsOptionalCompletion())UiWorkBudget.finishOptional()
             UiWorkBudget.record("media-settled-phase-"+phase,started)
         }
-        if(presentationPhase!=0)queuePresentation()
+        if(presentation.inProgress() || presentation.epoch!=ticket.epoch)queuePresentation()
     }
     private val delayedMetadataSync = Runnable {
         if (!enabled || session == null || deferPresentation()) return@Runnable
@@ -479,7 +472,7 @@ internal object SystemMediaBridge {
             lastProgressDiagnosticAt=0L
             lastVisibleInfoAt=0L;lastVisibleInfoIdentity="";lastVisibleInfoSource=""
             lastNativeMetaProbeAt=0L;lastSharedMediaRevision=-1L;lastSharedBusinessId=null
-            presentationEpoch++
+            presentation.invalidate()
             LogUtil.info("系统媒体: 播放身份切换 replaced=$replaced sameSeries=$sameSeries posterRetained="+(coverArt!=null))
         }
         videoEngine.commit(engine,videoId,generation)
@@ -591,7 +584,7 @@ internal object SystemMediaBridge {
         if(action=="play" || action=="stop" || action.startsWith("release")) {
             lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
         }
-        presentationEpoch++
+        presentation.invalidate()
         nativeEventDepth++
         try { handleNativeEngineCommand(candidate,action) }
         finally { nativeEventDepth-- }
@@ -922,7 +915,7 @@ internal object SystemMediaBridge {
                 " page=" + (currentMetadataPage ?: "?"))
         }
         val stateChanged = knownPlaying != playing
-        if(stateChanged)presentationEpoch++
+        if(stateChanged)presentation.invalidate()
         knownPlaying = playing
         // Confirmed episode events are handled by PlaybackEventHub even when
         // system-media publication is disabled. Legacy probes retain fallback.
@@ -1225,8 +1218,7 @@ internal object SystemMediaBridge {
         pendingPresentation=null
         if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
             RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_PRESENTATION)
-        presentationQueued=false
-        presentationEpoch++;presentationPhase=0;capturedEpoch=-1L
+        presentation.reset()
         nativeAllowance.restore()
         background.end()
         knownPlaying = false
