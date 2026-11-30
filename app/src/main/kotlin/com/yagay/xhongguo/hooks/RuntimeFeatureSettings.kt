@@ -29,8 +29,8 @@ internal data class RuntimeFeatureSettings(
     val totalSeries:Int
 ) {
     companion object {
-        fun read(values:Map<String,*>):RuntimeFeatureSettings {
-            val prefs=RuntimeSettingsValues(values)
+        fun read(values:Map<String,*>):RuntimeFeatureSettings = read(RuntimeSettingsValues(values))
+        fun read(prefs:RuntimeSettingsValues):RuntimeFeatureSettings {
             fun b(key:String,default:Boolean=false)=prefs.getBoolean(key,default)
             fun i(key:String)=prefs.getInt(key,99999)
             return RuntimeFeatureSettings(

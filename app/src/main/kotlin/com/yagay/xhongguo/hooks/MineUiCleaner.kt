@@ -9,7 +9,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import java.lang.ref.WeakReference
-import java.util.Collections
 import java.util.WeakHashMap
 import com.yagay.xhongguo.LogUtil
 
@@ -26,7 +25,7 @@ internal object MineUiCleaner {
         val height: Int?, val margins: IntArray?, val params: ViewGroup.LayoutParams?,
         val parentRef: WeakReference<View>)
     private val rows = WeakHashMap<View, Saved>()
-    private val adStates = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val adOwner=UiVisibilityOwner("mine-ad")
     private var minePage = WeakReference<ViewGroup>(null)
     private var lastDiagnosticAt = 0L
     private var lastAdScanAt = 0L
@@ -56,25 +55,16 @@ internal object MineUiCleaner {
             if (changedShortcuts || changedDrawer) restoreRows { _, saved ->
                 if (saved.drawer) changedDrawer else changedShortcuts
             }
-            if (restoreAds && !hideAds) restore(adStates)
+            if (restoreAds && !hideAds) adOwner.restoreAll()
             if (!active()) minePage.clear()
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) restoreAction.run()
         else android.os.Handler(android.os.Looper.getMainLooper()).post(restoreAction)
     }
-    private fun restore(states: MutableMap<View, Int>) {
-        val snapshot = synchronized(states) { states.entries.map { it.key to it.value }.also { states.clear() } }
-        for ((view, visibility) in snapshot) runCatching {
-            val old=view.visibility
-            ViewMutationRegistry.release(view,"mine-ad") { view.visibility=it }
-            ViewLayoutMutation.ensureLayout(view,old!=view.visibility)
-        }
-    }
-    private fun hide(view: View, states: MutableMap<View, Int>, reason: String) {
+    private fun hideAd(view: View, reason: String) {
         if(view.visibility==View.GONE && !ViewMutationRegistry.owns(view))return
-        synchronized(states) { if (!states.containsKey(view)) states[view] = view.visibility }
         val before=view.visibility
-        ViewMutationRegistry.hide(view,"mine-ad") { view.visibility=it }
+        adOwner.hide(view)
         ViewLayoutMutation.ensureLayout(view,before!=view.visibility)
         LogUtil.info("我的页面精简: 已隐藏 " + reason)
         LogUtil.incr("mineUiHidden")
@@ -317,7 +307,7 @@ internal object MineUiCleaner {
                     "我的", "账号与隐私", "账号设置")
             }
             if (!protected) {
-                hide(candidate, adStates, "我的页面广告卡片")
+                hideAd(candidate, "我的页面广告卡片")
                 removed++
             }
         }
@@ -334,7 +324,7 @@ internal object MineUiCleaner {
                 if (seen.add(candidate) && collectVisibleText(candidate, 120).none {
                     normalized(it.text) in setOf("设置", "我的收藏", "观看历史", "历史", "我的", "账号与隐私", "账号设置")
                 }) {
-                    hide(candidate, adStates, "原生广告容器")
+                    hideAd(candidate, "原生广告容器")
                     removed++
                 }
                 continue
@@ -409,7 +399,7 @@ internal object MineUiCleaner {
     }
     fun restoreAll() {
         restoreRows { _, _ -> true }
-        restore(adStates)
+        adOwner.restoreAll()
         minePage.clear()
     }
 }

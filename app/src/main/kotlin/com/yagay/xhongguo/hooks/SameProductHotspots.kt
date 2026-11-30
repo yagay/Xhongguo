@@ -29,7 +29,6 @@ internal object SameProductHotspots {
     private val main=Handler(Looper.getMainLooper())
     @Volatile private var selected=emptySet<Scope>()
     private val roots=WeakHashMap<View,Scope>()
-    private val hidden=WeakHashMap<View,Boolean>()
 
     fun configure(master:Boolean,options:Set<PlayerControlPolicy.Option>) {
         val next=if(master) options.filter { it.item==Item.SAME_PRODUCT_HOTSPOTS }.map { it.scope }.toSet() else emptySet()
@@ -55,11 +54,11 @@ internal object SameProductHotspots {
         return null
     }
     private fun release(v:View) {
-        if(hidden.remove(v)==true)ViewMutationRegistry.release(v,OWNER) { value->if(v.visibility!=value)v.visibility=value }
+        ViewMutationRegistry.release(v,OWNER) { value->if(v.visibility!=value)v.visibility=value }
     }
     private fun apply(v:View,scope:Scope) {
         if(scope !in selected) { release(v);return }
-        if(hidden.put(v,true)==null) {
+        if(!ViewMutationRegistry.owns(v,OWNER)) {
             ViewMutationRegistry.hide(v,OWNER) { value->if(v.visibility!=value)v.visibility=value }
             FeatureTrace.feature(PlayerControlPolicy.Option(scope,Item.SAME_PRODUCT_HOTSPOTS).key,
                 Stage.APPLIED,"native entrance session host")

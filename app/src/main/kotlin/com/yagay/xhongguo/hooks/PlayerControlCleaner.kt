@@ -42,7 +42,7 @@ internal object PlayerControlCleaner {
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
-    private data class Saved(val item: Item)
+    private data class Saved(val scope:Scope,val item: Item)
     private val saved = WeakHashMap<View, Saved>()
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
@@ -50,8 +50,7 @@ internal object PlayerControlCleaner {
     private fun type(v: View, name: String) = if(name==RIGHT)NativeRightControls.isRoot(v) else NativeMetadataAccess.extendsType(v.javaClass, name)
     // Exact APK-backed accessors; never target generic image or text siblings.
     private fun titleBarChild(bar: View, getter: String, resultType: String): View? = runCatching {
-        val method = bar.javaClass.getMethod(getter)
-        if (method.returnType.name != resultType || java.lang.reflect.Modifier.isStatic(method.modifiers)) return@runCatching null
+        val method = ContractResolver.method(bar.javaClass,getter,resultType) ?: return@runCatching null
         val child = method.invoke(bar) as? View ?: return@runCatching null
         child.takeIf { it !== bar && inside(it, bar) }
     }.getOrNull()
@@ -94,8 +93,14 @@ internal object PlayerControlCleaner {
         val previous = saved.entries.map { it.key to it.value }
         saved.clear()
         for ((v, old) in previous) runCatching {
-            ViewMutationRegistry.release(v,"player-control") { state -> setVisibility(v,state) }
+            release(v,old)
         }
+    }
+    private fun release(v:View,old:Saved) {
+        val desired=ViewMutationRegistry.desired(v)
+        val restored=ViewMutationRegistry.release(v,"player-control") { state -> setVisibility(v,state) }
+        if(restored && !ViewMutationRegistry.owns(v) && desired==v.visibility)
+            FeatureTrace.feature(PlayerControlPolicy.Option(old.scope,old.item).key,Stage.RESTORED,v.javaClass.name)
     }
     /** Strict native statement layout; class names and child roles survive
      * resource ID obfuscation. No coordinate or global icon matching. */
@@ -508,17 +513,14 @@ internal object PlayerControlCleaner {
         val stale = saved.keys.filter { affected(it) && it !in targets }
         for (v in stale) {
             val old = saved.remove(v) ?: continue
-            FeatureTrace.feature(PlayerControlPolicy.Option(scope,old.item).key,Stage.RESTORED,v.javaClass.name)
-            ViewMutationRegistry.release(v,"player-control") { state ->
-                setVisibility(v,state)
-            }
+            release(v,old)
         }
         for ((v,item) in targets) {
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD) {
-                saved[v]=Saved(item)
+                saved[v]=Saved(scope,item)
                 ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
                 if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)

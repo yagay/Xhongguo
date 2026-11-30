@@ -130,9 +130,10 @@ object Hooks {
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed
-        runtimeSettings=RuntimeFeatureSettings.read(snapshot.values)
+        val values=RuntimeSettingsValues(snapshot.values)
+        runtimeSettings=RuntimeFeatureSettings.read(values)
         val configured=RuntimeSettingsDelta.configure(changed,full)
-        RuntimeSettingsEngine.configure(ctx,RuntimeSettingsValues(snapshot.values),runtimeSettings,configured,full)
+        RuntimeSettingsEngine.configure(ctx,values,runtimeSettings,configured,full)
 
         // The generic View/Window and Android navigation hooks have no
         // dependence on old obfuscated IDs. Only unsafe hardcoded navigation

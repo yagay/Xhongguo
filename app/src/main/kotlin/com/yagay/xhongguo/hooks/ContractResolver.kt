@@ -7,7 +7,7 @@ import java.lang.reflect.Modifier
 /** Bounded process-local structural lookup. No guessed member invocation, class
  * initialization or untyped fallback. Cache negative and ambiguous resolutions too. */
 internal object ContractResolver {
-    private data class Key(val owner:Class<*>,val role:String,val types:List<String>)
+    private data class Key(val owner:Class<*>,val role:String,val types:List<Any>)
     private val cache=object:LinkedHashMap<Key,Any?>(96,.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Key,Any?>)=size>384
     }
@@ -81,13 +81,13 @@ internal object ContractResolver {
     fun legacyValue(owner:Any?,name:String):Any? =
         if(owner==null)null else runCatching { legacyNoArg(owner.javaClass,name)?.invoke(owner) }.getOrNull()
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =
-        resolve(Key(owner,"enum-getter",listOf(enum.name))) {
+        resolve(Key(owner,"enum-getter",listOf(enum))) {
             ClassMemberIndex.declaredMethods(owner).filter { m->m.returnType==enum && m.parameterCount==0 &&
                 !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) &&
                 !m.isSynthetic && !m.isBridge }.singleOrNull()?.apply { isAccessible=true }
         } as? Method
     fun typedField(owner:Class<*>,type:Class<*>):Field? =
-        resolve(Key(owner,"typed-field",listOf(type.name))) {
+        resolve(Key(owner,"typed-field",listOf(type))) {
             val candidates=mutableListOf<Field>()
             var cursor:Class<*>?=owner
             repeat(5) {

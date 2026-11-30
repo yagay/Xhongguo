@@ -2408,15 +2408,6 @@ internal class LegacyUiController(
                     }
                 }
 
-                if (isShoppingMallDisabled() && view != null && targetVisibility != null &&
-                    isKnownShoppingTabView(view)) {
-                    val replacement=shoppingTabClaims.hostRequested(view,targetVisibility)
-                    if(replacement!=null && replacement!=targetVisibility) {
-                        val args=chain.args.toTypedArray()
-                        args[0]=replacement
-                        return@ham chain.proceed(args)
-                    }
-                }
                 if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham chain.proceed()
                 if(targetVisibility!=View.VISIBLE || view==null)return@ham chain.proceed()
                 if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&

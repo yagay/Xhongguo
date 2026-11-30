@@ -9,6 +9,8 @@ import java.util.WeakHashMap
 internal object ViewMutationRegistry {
     private data class Entry(var desired:Int,val owners:MutableMap<String,Int>)
     private val entries=WeakHashMap<View,Entry>()
+    // Derived membership index is maintained only here, with the constraint.
+    private val members=WeakOwnerIndex<View>()
     private val mutating=ThreadLocal<Boolean>()
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     fun isMutating()=mutating.get()==true
@@ -22,10 +24,13 @@ internal object ViewMutationRegistry {
     fun owns(v:View):Boolean=main() && entries[v]?.owners?.isNotEmpty()==true
     fun owns(v:View,owner:String):Boolean=main() && entries[v]?.owners?.containsKey(owner)==true
     fun desired(v:View):Int?=if(main())entries[v]?.desired else null
+    fun active(owner:String):Boolean=main() && members.active(owner)
+    fun snapshot(owner:String):List<View> = if(main())members.snapshot(owner) else emptyList()
     fun claim(v:View,owner:String,visibility:Int,desired:Int=v.visibility) {
         if(!main())return
         val e=entries.getOrPut(v) { Entry(desired,linkedMapOf()) }
         e.owners[owner]=visibility
+        members.add(owner,v)
     }
     fun hide(v:View,owner:String,apply:(Int)->Unit)=hide(v,owner,View.GONE,v.visibility,apply)
     fun hide(v:View,owner:String,visibility:Int,desired:Int,apply:(Int)->Unit) {
@@ -38,6 +43,7 @@ internal object ViewMutationRegistry {
         if(!main())return false
         val e=entries[v] ?: return false
         if(e.owners.remove(owner)==null)return false
+        members.remove(owner,v)
         if(e.owners.isEmpty())entries.remove(v)
         // Host may have changed a property outside the intercepted setter.
         // Do not replace an independently visible host with a stale restore.
@@ -60,4 +66,18 @@ internal object VisibilityConstraints {
             else->desired
         }
     }
+}
+
+
+/** An owner-local weak index; removing one constraint cannot remove another. */
+internal class WeakOwnerIndex<T:Any> {
+    private val owners=HashMap<String,WeakHashMap<T,Unit>>()
+    fun add(owner:String,value:T) { owners.getOrPut(owner) { WeakHashMap() }[value]=Unit }
+    fun remove(owner:String,value:T) {
+        val values=owners[owner] ?: return
+        values.remove(value)
+        if(values.isEmpty())owners.remove(owner)
+    }
+    fun active(owner:String)=owners[owner]?.isNotEmpty()==true
+    fun snapshot(owner:String):List<T> = owners[owner]?.keys?.toList().orEmpty()
 }
