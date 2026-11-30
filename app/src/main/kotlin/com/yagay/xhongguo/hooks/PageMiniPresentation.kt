@@ -25,7 +25,13 @@ internal object PageMiniPresentation {
     private val cycle = VideoPresentationCoordinator.Cycle()
     private val mountTicket = PresentationTaskScope()
     private var deferred: (() -> Unit)? = null
-    private var pendingOwner = java.lang.ref.WeakReference<Activity>(null)
+    private data class Pending(val owner:java.lang.ref.WeakReference<Activity>,
+        val engine:java.lang.ref.WeakReference<Any>,val generation:Long)
+    private var pending:Pending?=null
+    private fun pendingOwner()=pending?.owner?.get()
+    private fun markPending(owner:Activity,engine:Any,generation:Long) {
+        pending=Pending(java.lang.ref.WeakReference(owner),java.lang.ref.WeakReference(engine),generation)
+    }
     private var dismissedOwner = java.lang.ref.WeakReference<Activity>(null)
     private var failedOwner = java.lang.ref.WeakReference<Activity>(null)
     private fun fail(owner:Activity) {
@@ -71,11 +77,18 @@ internal object PageMiniPresentation {
         val again=cycle.finishRestore(ready)
         log("正常视频宿主归还 ready=$ready reason=$reason next="+cycle.state)
         val request=deferred
+        val expected=pending
         invalidatePending()
-        if(again && request!=null) {
+        if(again && request!=null && expected!=null) {
             failedOwner.clear()
+            pending=expected
             val ticket=mountTicket.next()
-            mountTicket.postDelayed(ticket,{ request() },0L)
+            mountTicket.postDelayed(ticket,{
+                if(pending!==expected)return@postDelayed
+                pending=null
+                if(expected.owner.get()!=null && expected.engine.get()===NativePlaybackSession.engine() &&
+                    expected.generation==NativePlaybackSession.generation())request()
+            },0L)
         }
     }
     private fun verifyReturn(l:Lease,reason:String) {
@@ -85,17 +98,17 @@ internal object PageMiniPresentation {
     }
     private fun invalidatePending() {
         mountTicket.invalidate()
-        pendingOwner.clear()
+        pending=null
         deferred=null
     }
     fun hasPresentation(owner: Activity): Boolean =
-        lease?.owner === owner || pendingOwner.get() === owner || dismissedOwner.get() === owner ||
+        lease?.owner === owner || pendingOwner() === owner || dismissedOwner.get() === owner ||
             returningOwner.get() === owner || failedOwner.get()===owner
     fun selectedPage(owner:Activity):String?=NativeSeriesPageContract.selected(owner)
     fun originalHost(owner:Activity,engine:Any):FrameLayout? =
         lease?.takeIf { it.owner===owner && it.engine===engine }?.original
     fun hasLivePresentation(owner:Activity):Boolean =
-        lease?.owner===owner || pendingOwner.get()===owner
+        lease?.owner===owner || pendingOwner()===owner
     private fun mayPresent(owner:Activity,target:Activity,engine:Any):Boolean =
         PlayerVisibilityController.resolve(owner,target,engine)==PlayerVisibilityPolicy.State.HIDDEN
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
@@ -135,26 +148,26 @@ internal object PageMiniPresentation {
             InAppAudioBar.fallback(owner,engine,reason)
             return
         }
+        val identity=NativePlaybackSession.identity(engine) ?: return
+        val vid=identity.videoId ?: return
+        val gen=identity.generation
         if (lease?.returning==true) {
             cycle.leaveNormal()
-            pendingOwner=java.lang.ref.WeakReference(owner)
+            markPending(owner,engine,gen)
             deferred={ schedule(owner,engine,wrapper,front,current,reason) }
             log("恢复期间保留新小窗请求 reason=$reason")
             return
         }
-        val identity=NativePlaybackSession.identity(engine) ?: return
-        val vid=identity.videoId ?: return
-        val gen=identity.generation
         if(!cycle.requestMini()) {
             if(failedOwner.get()===owner && !lease.let { it?.returning==true })
                 InAppAudioBar.fallback(owner,engine,reason)
             return
         }
         val ticket = mountTicket.next()
-        pendingOwner = java.lang.ref.WeakReference(owner)
+        markPending(owner,engine,gen)
         mountTicket.postDelayed(ticket,{
             if (!mountTicket.valid(ticket)) return@postDelayed
-            pendingOwner.clear()
+            pending=null
             if (!InAppMiniPlayer.displayEnabled ||
                 PlaybackCoordinator.isAppBackground() || !current() ||
                 !NativePlaybackSession.matches(engine,engine,vid,gen) ||
@@ -209,8 +222,11 @@ internal object PageMiniPresentation {
                 active.extra=null
                 lease=null
                 val fallbackTicket=mountTicket.next()
+                markPending(owner,engine,gen)
                 extra.close {
-                    if(mountTicket.valid(fallbackTicket) && lease==null && current() &&
+                    if(!mountTicket.valid(fallbackTicket))return@close
+                    pending=null
+                    if(lease==null && current() &&
                         NativePlaybackSession.generation()==gen && alive(target) && mayPresent(owner,target,engine))
                         mount(owner,engine,wrapper,target,gen,reason,current,false)
                 }
@@ -257,8 +273,11 @@ internal object PageMiniPresentation {
                         lease=null
                         cycle.normal()
                         val fallbackTicket=mountTicket.next()
+                        if(previous!=null)markPending(owner,engine,gen)
                         previous?.close {
-                            if(retry && mountTicket.valid(fallbackTicket) && lease==null && current() &&
+                            if(!mountTicket.valid(fallbackTicket))return@close
+                            pending=null
+                            if(retry && lease==null && current() &&
                                 NativePlaybackSession.generation()==gen && alive(target) && mayPresent(owner,target,engine)) {
                                 if(failure=="native-handoff")InAppAudioBar.fallback(owner,engine,failure)
                                 else mount(owner,engine,wrapper,target,gen,reason,current,false)
@@ -324,7 +343,8 @@ internal object PageMiniPresentation {
     }
     fun hide(reason: String,expected: Any? = null): Boolean {
         val l = lease
-        if (expected != null && l != null && l.engine !== expected) return true
+        if(expected!=null && ((l!=null && l.engine!==expected) ||
+            (l==null && pending?.engine?.get()!==expected)))return true
         if(l?.returning==true && !PresentationExitPolicy.interruptsReturn(reason))return true
         invalidatePending()
         if (l == null) return true
@@ -373,7 +393,7 @@ internal object PageMiniPresentation {
     }
     fun beforeNativeExit(owner: Activity) {
         if (lease?.owner === owner) hide("native-exit")
-        else if (pendingOwner.get() === owner) invalidatePending()
+        else if (pendingOwner() === owner) invalidatePending()
         if(dismissedOwner.get()===owner) dismissedOwner.clear()
         if(failedOwner.get()===owner) failedOwner.clear()
         if(returningOwner.get()===owner) returningOwner.clear()
@@ -383,7 +403,7 @@ internal object PageMiniPresentation {
         if (hasPresentation(owner)) {
             returningOwner = java.lang.ref.WeakReference(owner)
             cycle.requestNormal()
-            if(pendingOwner.get()===owner) invalidatePending()
+            if(pendingOwner()===owner) invalidatePending()
             if(lease?.owner===owner) hide("player-visible")
             else { cycle.normal(); returningOwner.clear() }
         }
@@ -397,7 +417,7 @@ internal object PageMiniPresentation {
             hide("original-owner-resumed")
     }
     fun onDestroyed(a: Activity) {
-        if (pendingOwner.get() === a) invalidatePending()
+        if (pendingOwner() === a) invalidatePending()
         if (returningOwner.get() === a) { returningOwner.clear(); cycle.normal() }
         if (dismissedOwner.get() === a) { dismissedOwner.clear(); cycle.normal() }
         if (failedOwner.get()===a) { failedOwner.clear(); cycle.normal() }
@@ -405,6 +425,14 @@ internal object PageMiniPresentation {
         if (l.display === a || l.owner === a) hide("activity-destroy")
     }
     fun onEngine(engine: Any,action: String,owner: Activity?) {
+        val queued=pending
+        if(queued!=null && ((action=="play" &&
+            (queued.engine.get()!==engine || queued.generation!=NativePlaybackSession.generation() ||
+                (owner!=null && queued.owner.get()!==owner))) ||
+            ((action=="stop" || action.startsWith("release")) && queued.engine.get()===engine))) {
+            invalidatePending()
+            if(lease==null)cycle.normal()
+        }
         val l = lease ?: return
         if (action == "play" && (l.engine !== engine || owner != null && owner !== l.owner ||
                 NativePlaybackSession.generation()!=l.generation))
