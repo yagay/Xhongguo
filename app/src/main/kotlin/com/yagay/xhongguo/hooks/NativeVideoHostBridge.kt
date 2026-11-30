@@ -105,13 +105,9 @@ internal object NativeVideoHostBridge {
                     val listener=load(NativeFamilyContract.reference.render.listener)
                     val render=field(listener,"b",load(NativeFamilyContract.reference.render.texture))
                     val updated=method(listener,"onSurfaceTextureUpdated",Void.TYPE,android.graphics.SurfaceTexture::class.java)
-                    frameHook=audit.attempt("native-mini-frame-observe",updated.toGenericString()) {
-                        NativeHookRegistrar.install(module,updated,"native-mini-frame-observe",Hooker { chain ->
-                                val result=chain.proceed()
-                                if (Looper.myLooper()==Looper.getMainLooper() && verification.watching())
-                                    runCatching { (render.get(chain.thisObject) as? View)?.let(verification::frame) }
-                                result
-                            })
+                    frameHook=audit.observers.observeAfter(module,updated,"native-mini-frame-observe") { chain,_ ->
+                        if (Looper.myLooper()==Looper.getMainLooper() && verification.watching())
+                            runCatching { (render.get(chain.thisObject) as? View)?.let(verification::frame) }
                     }
                 }.onFailure { LogUtil.warn("小窗帧监听不可用 "+it.javaClass.simpleName) }
             }
@@ -169,32 +165,25 @@ internal object NativeVideoHostBridge {
                 // rectangle. Save them only for the exact current parent.
                 for(type in listOf(q,t)) runCatching {
                     val measure=type.getDeclaredMethod("onMeasure",i,i)
-                    audit.attempt("render-measure-"+type.simpleName,measure.toGenericString()) {
-                        NativeHookRegistrar.install(module,measure,"xh_render_measure_"+type.simpleName,Hooker { chain ->
-                                val view=chain.thisObject as? View
-                                val width=chain.getArg(0) as? Int;val height=chain.getArg(1) as? Int
-                                val result=chain.proceed()
-                                if(Looper.myLooper()==Looper.getMainLooper() && view!=null && width!=null && height!=null) {
-                                    val parent=view.parent as? View
-                                    if(parent!=null && View.MeasureSpec.getSize(width)>0 && View.MeasureSpec.getSize(height)>0)
-                                        measures[view]=Measure(WeakReference(parent),width,height)
-                                }
-                                result
-                            })
+                    audit.observers.observe(module,measure,"render-measure-"+type.simpleName) { chain ->
+                        val view=chain.thisObject as? View
+                        val width=chain.getArg(0) as? Int;val height=chain.getArg(1) as? Int
+                        if(Looper.myLooper()!=Looper.getMainLooper() || view==null || width==null || height==null)null else ({
+                            val parent=view.parent as? View
+                            if(parent!=null && View.MeasureSpec.getSize(width)>0 && View.MeasureSpec.getSize(height)>0)
+                                measures[view]=Measure(WeakReference(parent),width,height)
+                            Unit
+                        })
                     }
                 }
                 runCatching {
                     val listener=load(NativeFamilyContract.modern.render.listener)
                     val render=field(listener,"b",t)
                     val updated=listener.getDeclaredMethod("onSurfaceTextureUpdated",android.graphics.SurfaceTexture::class.java)
-                    frameHook=audit.attempt("modern-mini-frame-observe",updated.toGenericString()) {
-                        NativeHookRegistrar.install(module,updated,"xh_modern_mini_frame_observe",Hooker { chain ->
-                                val result=chain.proceed()
-                                if(Looper.myLooper()==Looper.getMainLooper() && verification.watching())runCatching {
-                                    (render.get(chain.thisObject) as? View)?.let(verification::frame)
-                                }
-                                result
-                            })
+                    frameHook=audit.observers.observeAfter(module,updated,"modern-mini-frame-observe","xh_modern_mini_frame_observe") { chain,_ ->
+                        if(Looper.myLooper()==Looper.getMainLooper() && verification.watching())runCatching {
+                            (render.get(chain.thisObject) as? View)?.let(verification::frame)
+                        }
                     }
                 }.onFailure { LogUtil.warn("74767 首帧观察不可用 "+it.javaClass.simpleName) }
                 // DEX A(host,mode,model): iput A; a0(host); holder.a(mode);

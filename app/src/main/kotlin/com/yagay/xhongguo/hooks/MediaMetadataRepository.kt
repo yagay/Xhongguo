@@ -5,8 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
-import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
@@ -160,27 +158,26 @@ internal object MediaMetadataRepository {
     private fun installModelChange(module:MainHook,audit:HookBindingAudit,ef:java.lang.reflect.Field,
                                    mf:java.lang.reflect.Field,bind:java.lang.reflect.Method) {
         if(audit.hasEquivalent(bind.toGenericString(),setOf("media-native-model-change")))return
-        audit.attempt("media-native-model-change",bind.toGenericString()) {
-            module.hook(bind).setId("xh_media_native_model_change")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
-                    val w=chain.thisObject
-                    val before=runCatching { if(w!=null)ef.get(w) else null }.getOrNull()
-                    val old=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
-                    val result=chain.proceed()
-                    val next=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
-                    if(before!=null && old!=next) {
-                        val work=Runnable {
-                            val record=bindings.firstOrNull { it.engine.get()===before }
-                            if(record==null || record.businessId!=next) {
-                                forget(before)
-                                if(old!=null && NativePlaybackSession.engine()===before)awaitingRender=WeakReference(before)
-                            }
+        audit.observers.observe(module,bind,"media-native-model-change") { chain ->
+            val w=chain.thisObject
+            val before=runCatching { if(w!=null)ef.get(w) else null }.getOrNull()
+            val old=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+            if(before==null)null else ({
+                val next=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+                if(old!=next) {
+                    val work=Runnable {
+                        // A later bind/render must not be erased by a queued earlier callback.
+                        val live=runCatching { if(w!=null)identity(mf.get(w)) else null }.getOrNull()
+                        val record=bindings.firstOrNull { it.engine.get()===before }
+                        if(live==next && (record==null || record.businessId!=next)) {
+                            forget(before)
+                            if(old!=null && NativePlaybackSession.engine()===before)awaitingRender=WeakReference(before)
                         }
-                        if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
                     }
-                    result
-                })
+                    if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                }
+                Unit
+            })
         }
     }
     private fun nativeInfo(engine:Any):Pair<String,FullSeriesMediaInfo.Info>? {
