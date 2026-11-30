@@ -128,6 +128,9 @@ internal object DexContractDiscovery {
         val swipeCached=encoded("swipe_release","swipe-release")
         var swipe=swipeCached?.let(SwipeReleaseRoles.Match::decode)?.takeIf { NativeSwipeReleaseContract.accept(loader,it) }
         if(swipeCached!=null && swipe==null)invalid.add("swipe-release")
+        val geometryCached=encoded("swipe_geometry","swipe-geometry")
+        var geometry=geometryCached?.let(SwipeGeometryRoles.Match::decode)?.takeIf { NativeSwipeGeometryContract.accept(loader,it) }
+        if(geometryCached!=null && geometry==null)invalid.add("swipe-geometry")
         val bindingCached=encoded("model_binding","model-binding")
         var binding=bindingCached?.let(NativeModelBinding.Match::decode)
             ?.takeIf { NativeModelBinding.accept(loader,it) }
@@ -152,8 +155,9 @@ internal object DexContractDiscovery {
         val sidebarModels=DexCandidatePool("sidebar",8) { it.sidebarModels }
         val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
         val swipeReleases=DexCandidatePool("swipe-release",8) { it.swipeReleases }
+        val swipeGeometry=DexCandidatePool("swipe-geometry",8) { it.swipeGeometry }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
-            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeReleases)
+            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeReleases,swipeGeometry)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -235,6 +239,10 @@ internal object DexContractDiscovery {
             swipe=swipeReleases.unique(failed) { NativeSwipeReleaseContract.accept(loader,it) }
             complete("swipe-release",swipeReleases.size()!=1 || swipe!=null,swipeReleases.size(),swipe!=null)
         }
+        if("swipe-geometry" in requested) {
+            geometry=swipeGeometry.unique(failed) { NativeSwipeGeometryContract.accept(loader,it) }
+            complete("swipe-geometry",swipeGeometry.size()!=1 || geometry!=null,swipeGeometry.size(),geometry!=null)
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
@@ -246,7 +254,8 @@ internal object DexContractDiscovery {
             .putStringSet("live_routes",live.map { it.encode() }.toSet())
             .putString("sidebar_model",sidebar?.encode())
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
-            .putString("swipe_release",swipe?.encode()).apply()
+            .putString("swipe_release",swipe?.encode())
+            .putString("swipe_geometry",geometry?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
             if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done

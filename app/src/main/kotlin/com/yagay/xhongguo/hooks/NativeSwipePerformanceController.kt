@@ -51,16 +51,17 @@ internal object NativeSwipePerformanceController {
         if(ms>=4L)LogUtil.info("原生滑动耗时 $label ${ms}ms")
     }
     private var releaseInstalled=false
+    private var geometryInstalled=false
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,foreground:()->Activity?,
                 discovered:Boolean=false) {
         val modern=NativeRuntimeProfile.modern(loader)
-        if(discovered && releaseInstalled)return
+        if(discovered)installGeometry(module,loader,audit)
         if(!modern && !discovered) {
             LogUtil.info("原生滑动合同: wait for DEX discovery; native unchanged")
             return
         }
         val resolved=NativeSwipeReleaseContract.get(loader)
-        if(discovered && resolved==null)return
+        if(discovered && (resolved==null || releaseInstalled))return
         fun load(n:String)=Class.forName(n,false,loader)
         fun hook(id:String,m:Method,body:Hooker):Boolean {
             require(!Modifier.isAbstract(m.modifiers) && !Modifier.isStatic(m.modifiers))
@@ -204,14 +205,20 @@ internal object NativeSwipePerformanceController {
             LogUtil.info("原生滑动合同: source="+(if(resolved!=null)"dex" else "verified-family")+
                 " delay="+(lazyBound&&resetBound)+" switch=$switchBound lookup=$lookupBound create=$createBound")
         } catch(e:Throwable) { LogUtil.warn("原生滑动释放合同不可用 "+e.javaClass.simpleName+": "+e.message) }
-        if(discovered || !modern)return
-        // Independent read-only geometry/bind contract. Do not mutate the
-        // shared VideoModelInfo cache or substitute unverified stream sizes.
+        if(!discovered)installGeometry(module,loader,audit)
+    }
+    private fun installGeometry(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        if(geometryInstalled)return
+        val contract=NativeSwipeGeometryContract.get(loader)
+            ?: NativeSwipeGeometryContract.verifiedModern(loader) ?: return
+        fun load(n:String)=Class.forName(n,false,loader)
+        fun hook(id:String,m:Method,body:Hooker):Boolean {
+            require(!Modifier.isAbstract(m.modifiers) && !Modifier.isStatic(m.modifiers))
+            m.isAccessible=true
+            return audit.attempt(id,m.toGenericString()) { NativeHookRegistrar.install(module,m,id,body) }
+        }
         try {
-            val adapter=load("com.dragon.read.component.shortvideo.impl.v2.view.adapter.a")
-            val holder=load("com.dragon.read.recyler.AbsRecyclerViewHolder")
-            val bind=adapter.getDeclaredMethod("onBindViewHolder",holder,Int::class.javaPrimitiveType)
-                .apply { require(returnType==Void.TYPE) }
+            val bind=contract.bind
             val bindBound=hook("xh_swipe_native_bind",bind,Hooker { chain->
                 if(!active())return@Hooker chain.proceed()
                 val previous=binding.get()
@@ -228,13 +235,10 @@ internal object NativeSwipePerformanceController {
                         (scope.streamSize?.let { it.width!=scope.width || it.height!=scope.height }))
                 }
             })
-            val modelRepo=load("com.dragon.read.component.shortvideo.impl.v2.data.b")
-            val info=load("ww4.v")
-            val model=load("com.ss.ttvideoengine.model.VideoModel")
-            val modelField=info.getDeclaredField("a").apply { require(type==model);isAccessible=true }
-            val width=info.getDeclaredField("b").apply { require(type==Int::class.javaPrimitiveType);isAccessible=true }
-            val height=info.getDeclaredField("c").apply { require(type==Int::class.javaPrimitiveType);isAccessible=true }
-            val get=modelRepo.getDeclaredMethod("f",String::class.java,Boolean::class.javaPrimitiveType).apply { require(returnType==info) }
+            val modelField=contract.model
+            val width=contract.width
+            val height=contract.height
+            val get=contract.lookup
             val sizeBound=hook("xh_swipe_cached_size",get,Hooker { chain->
                 val scope=binding.get() ?: return@Hooker chain.proceed()
                 val at=SystemClock.uptimeMillis()
@@ -247,7 +251,8 @@ internal object NativeSwipePerformanceController {
                 result
             })
             var renderBound=0
-            for((i,name) in listOf(NativeFamilyContract.modern.render.oldMode,NativeFamilyContract.modern.render.newMode).withIndex()) {
+            val render=NativeFamilyContract.resolve(loader)?.render
+            for((i,name) in listOfNotNull(render?.oldMode,render?.newMode).withIndex()) {
                 val method=load(name).getDeclaredMethod("setVideoSize",Int::class.javaPrimitiveType,Int::class.javaPrimitiveType)
                     .apply { require(returnType==Boolean::class.javaPrimitiveType) }
                 if(hook("xh_swipe_render_size_"+i,method,Hooker { chain->
@@ -261,6 +266,7 @@ internal object NativeSwipePerformanceController {
                     result
                 }))renderBound++
             }
+            geometryInstalled=bindBound && sizeBound
             LogUtil.info("原生滑动尺寸合同: bind=$bindBound cache=$sizeBound render=$renderBound")
         } catch(e:Throwable) { LogUtil.warn("原生滑动尺寸合同不可用 "+e.javaClass.simpleName+": "+e.message) }
     }

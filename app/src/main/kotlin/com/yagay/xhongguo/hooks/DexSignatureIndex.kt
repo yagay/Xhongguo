@@ -365,6 +365,27 @@ internal object DexSignatureIndex {
             }
             return output
         }
+        /** Read-only geometry route: select the cache method actually called
+         * by the concrete holder bind, not an arbitrary identical signature.
+         * Preserve the audited b/c geometry meaning; new names require evidence. */
+        fun swipeGeometry():List<SwipeGeometryRoles.Match> {
+            val adapter=findType(SwipeReleaseRoles.ADAPTER_DESC) ?: return emptyList()
+            val off=classesFor(listOf(adapter)).singleOrNull() ?: return emptyList()
+            val data=u32(off+24);if(data==0)return emptyList()
+            val bind=classMembers(data).declarations.filter { d->
+                val m=call(d.index)
+                d.code>0 && d.access and (8 or 0x400 or 0x1000 or 0x40)==0 &&
+                    m.name=="onBindViewHolder" && m.result=="V" &&
+                    m.args==listOf("Lcom/dragon/read/recyler/AbsRecyclerViewHolder;","I")
+            }.singleOrNull() ?: return emptyList()
+            val body=swipeCode(bind.code) ?: return emptyList()
+            val cache=body.calls.filter { it.owner==SwipeGeometryRoles.REPO_DESC &&
+                it.args==listOf("Ljava/lang/String;","Z") && it.result.startsWith("L") }.distinct().singleOrNull()
+                ?: return emptyList()
+            val dims=body.fields.filter { it.owner==cache.result && it.type=="I" && it.op==0x52 }.map { it.name }.distinct()
+            if(dims!=listOf("b","c"))return emptyList()
+            return listOf(SwipeGeometryRoles.Match(javaName(cache.result),cache.name,dims[0],dims[1]))
+        }
         private data class PopupHit(val method:Call,val states:Set<String>,val providers:Set<String>)
         // DEX instruction boundaries matter: payload words are not opcodes.
         private fun popupCode(code:Int,tag:Int,marker:Int):Pair<Set<String>,Set<String>>? {
@@ -840,7 +861,8 @@ internal object DexSignatureIndex {
         val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList(),
         val sidebarModels:List<SidebarModelContract.Match> = emptyList(),
         val modelBindings:List<NativeModelBinding.Match> = emptyList(),
-        val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList())
+        val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList(),
+        val swipeGeometry:List<SwipeGeometryRoles.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -857,7 +879,8 @@ internal object DexSignatureIndex {
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
             query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() },
             if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) },
-            query("swipe-release") { reader.swipeRelease() })
+            query("swipe-release") { reader.swipeRelease() },
+            query("swipe-geometry") { reader.swipeGeometry() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
