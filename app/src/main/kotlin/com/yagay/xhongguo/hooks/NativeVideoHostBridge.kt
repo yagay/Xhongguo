@@ -31,11 +31,10 @@ internal object NativeVideoHostBridge {
         val modern:Boolean=false)
     private var contract: Contract? = null
     private data class Args(val host: WeakReference<FrameLayout>,val first: Boolean,
-        val second: Boolean,val delayed: Boolean,val mode: Int?)
+        val second: Boolean,val delayed: Boolean,val mode: Int?,val engine:WeakReference<Any>?=null)
     private val observed = WeakHashMap<Any,Args>()
     private data class AttachMode(val host:WeakReference<FrameLayout>,val engine:WeakReference<Any>,val mode:Int)
     private val modernAttach=WeakHashMap<Any,AttachMode>()
-    private val modernEngine=WeakHashMap<Any,WeakReference<Any>>()
     private val internal = ThreadLocal<Boolean>()
     data class RenderConfig(val mode:Int,val extra:Int?,val ratio:Float)
     data class RendererSnapshot(val type:Class<*>,val hostWidth:Int,val hostHeight:Int,
@@ -50,8 +49,9 @@ internal object NativeVideoHostBridge {
     private val frameWatches=WeakHashMap<View,FrameWatch>()
     private val verifications=java.util.IdentityHashMap<Any,()->Unit>()
     fun cancelVerification(engine:Any) {
-        if(Looper.myLooper()==Looper.getMainLooper())verifications.remove(engine)?.invoke()
-        else main.post { verifications.remove(engine)?.invoke() }
+        val cancel=synchronized(verifications) { verifications.remove(engine) } ?: return
+        if(Looper.myLooper()==Looper.getMainLooper())cancel()
+        else main.post { cancel() }
     }
     private var frameHook=false
     private data class Measure(val parent:WeakReference<View>,val width:Int,val height:Int)
@@ -162,8 +162,7 @@ internal object NativeVideoHostBridge {
                             w!=null && target!=null && first!=null && second!=null && delayed!=null)runCatching {
                             val live=c.engine.invoke(w)
                             if(c.host.invoke(w)===target && live!=null) {
-                                observed[w]=Args(WeakReference(target),first,second,delayed,mode)
-                                modernEngine[w]=WeakReference(live)
+                                observed[w]=Args(WeakReference(target),first,second,delayed,mode,WeakReference(live))
                                 modernAttach.remove(w)
                                 log("74767 原生共享宿主参数已采集 mode=$mode")
                             }
@@ -218,7 +217,7 @@ internal object NativeVideoHostBridge {
                     val view=renderer(c,w) ?: return
                     if(!within(view,host))return
                     val shared=observed[w]
-                    if(shared?.host?.get()===host && modernEngine[w]?.get()===e)return
+                    if(shared?.host?.get()===host && shared.engine?.get()===e)return
                     modernAttach[w]=AttachMode(WeakReference(host),WeakReference(e),mode)
                     log("74767 正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
                 }
@@ -229,7 +228,7 @@ internal object NativeVideoHostBridge {
                             val result=chain.proceed()
                             if(w!=null && target!=null && mode!=null && Looper.myLooper()==Looper.getMainLooper())
                                 FeatureFaultGuard.run("native-normal-host-capture") {
-                                    observed.remove(w);modernEngine.remove(w)
+                                    observed.remove(w)
                                     val live=c.engine.invoke(w)
                                     if(live!=null)captureAttach(w,live,target,mode)
                                 }
@@ -390,7 +389,7 @@ internal object NativeVideoHostBridge {
         return runCatching {
             if(c.engine.invoke(w)!==engine || c.host.invoke(w)!==expected) return@runCatching null
             val shared=observed[w]?.takeIf { it.host.get()===expected &&
-                (!c.modern || modernEngine[w]?.get()===engine) }
+                (!c.modern || it.engine?.get()===engine) }
             val normal=if(c.modern)modernAttach[w]?.takeIf { it.host.get()===expected && it.engine.get()===engine } else null
             // With an explicit mode e() bypasses the first/second boolean
             // mode calculation. false delayed avoids global old-Surface
@@ -461,7 +460,7 @@ internal object NativeVideoHostBridge {
             return if(backend.modern) (view is TextureView)==(fixedOriginal!=null) else true
         }
         if(backend.modern) {
-            val args=observed[w]?.takeIf { modernEngine[w]?.get()===engine }
+            val args=observed[w]?.takeIf { it.engine?.get()===engine }
                 ?: modernAttach[w]?.takeIf { it.engine.get()===engine }?.let { Args(it.host,false,false,false,it.mode) }
                 ?: return false
             if(!transfer(w,engine,from,target,args.first,args.second,false,args.mode))return false
@@ -529,14 +528,15 @@ internal object NativeVideoHostBridge {
             tasks.cancel()
             stopWatch()
         }
-        verifications[engine]=cancel
+        synchronized(verifications) { verifications[engine]=cancel }
         fun finish() {
-            if(verifications[engine]===cancel)verifications.remove(engine)
+            synchronized(verifications) { if(verifications[engine]===cancel)verifications.remove(engine) }
             cancel()
         }
         fun inspect(attempt:Int) {
             tasks.postDelayed({
-                if(!runCatching(stillCurrent).getOrDefault(false)) { finish();return@postDelayed }
+                if(!synchronized(verifications) { verifications[engine]===cancel } ||
+                    !runCatching(stillCurrent).getOrDefault(false)) { finish();return@postDelayed }
                 val c=contract
                 var detail="unbound"
                 var geometry=false

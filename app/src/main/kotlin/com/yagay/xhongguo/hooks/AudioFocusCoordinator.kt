@@ -58,7 +58,7 @@ internal object AudioFocusCoordinator {
     private var externalContext: Context? = null
     private var externalSignalAt = 0L
     private var externalRawActive = false
-    private var externalSignalGeneration = 0L
+    private val externalSignalTasks = EpochTaskGroup(main)
     private var lastExternalDiagnosticAt = 0L
     private var lastConfiguration = ""
     private var lastIgnoredFocusAt = 0L
@@ -165,7 +165,7 @@ internal object AudioFocusCoordinator {
             externalActive = false
             externalRawActive = false
             externalSignalAt = 0L
-            ++externalSignalGeneration
+            externalSignalTasks.cancel()
             return
         }
         if (externalReceiver != null) return
@@ -221,12 +221,12 @@ internal object AudioFocusCoordinator {
             externalReceiver = receiver
             externalContext = ctx
             LogUtil.info("音频协调: 高级音频活动接收器已启用，等待系统框架信号")
-            val generation = ++externalSignalGeneration
-            main.postDelayed({
-                if (generation == externalSignalGeneration && externalEnabled &&
+            externalSignalTasks.cancel()
+            externalSignalTasks.postDelayed(18_000L) {
+                if (externalReceiver === receiver && externalEnabled &&
                     externalSignalAt == 0L) LogUtil.warn(
                     "音频协调: 未收到系统音频状态；检查 LSPosed 系统框架作用域和重启")
-            }, 18_000L)
+            }
         } catch (e: Throwable) { LogUtil.warn("音频协调: 高级监听不可用 " + e.javaClass.simpleName) }
     }
     private fun validTicket(value: PlaybackTransport.Ticket): Boolean {
