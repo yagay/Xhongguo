@@ -6,63 +6,45 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import com.yagay.xhongguo.LogUtil
+import java.lang.ref.WeakReference
 
-/** One route arbitrates full and dirty passes. A due full pass covers already
- * queued roots; an imminent full pass takes precedence over duplicating work.
- * No native playback, input or ownership mutation is delayed here. */
+/** Android port for owner-scoped full/dirty reconciliation. */
 internal class UiCleanupCoordinator(
     private val current:()->Activity?,
-    private val full:()->Unit,
-    private val dirty:(List<View>)->Boolean
+    private val full:(Activity)->Unit,
+    private val dirty:(Activity,List<View>)->Boolean
 ) {
     private val main=Handler(Looper.getMainLooper())
-    private val roots=DirtyRootQueue<View>(48)
-    private var fullAt:Long?=null
-    private var dirtyAt:Long?=null
-    private var lastFullEnd=0L
-    private var fullRunning=false
-    private var fullAgain=false
+    private val core=UiCleanupCore<Activity,View>(48)
     private var fullPasses=0L
     private var dirtyPasses=0L
     private var lastReport=0L
-    private fun report() {
-        val now=SystemClock.uptimeMillis()
-        if(now-lastReport>=15000L) {
-            lastReport=now
-            LogUtil.info("UI清理调度 full=$fullPasses dirty=$dirtyPasses")
+    private val task=Runnable { drain() }
+    private fun valid(a:Activity)=!a.isFinishing && !a.isDestroyed
+    private fun onOwner(block:(Activity)->Unit) {
+        val a=current()?.takeIf(::valid) ?: return
+        if(Looper.myLooper()==Looper.getMainLooper()) {
+            if(current()===a)block(a)
+        } else {
+            val ref=WeakReference(a)
+            main.post {
+                val owner=ref.get()
+                if(owner!=null && current()===owner && valid(owner))block(owner)
+            }
         }
     }
-    /** Ordinary layout feedback is not an explicit structural invalidation. */
-    fun requestLayoutHint() {
-        if(fullRunning || fullAt!=null)return
-        val now=SystemClock.uptimeMillis()
-        // A layout callback is not an explicit structural invalidation.
-        // Give bounded dirty roots the first chance, but retain a full
-        // reconciliation deadline so unrelated changes cannot starve.
-        fullAt=UiCleanupTiming.layoutDeadline(now,lastFullEnd)
-        arm()
+    fun requestLayoutHint()=onOwner { owner->
+        core.hint(owner,SystemClock.uptimeMillis());arm()
     }
-    private val task=Runnable { drain() }
-    fun requestFull() {
-        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestFull() };return }
-        if(fullRunning) { fullAgain=true;return }
-        val now=SystemClock.uptimeMillis()
-        val requested=maxOf(now+100L,lastFullEnd+1000L)
-        fullAt=minOf(fullAt ?: requested,requested)
-        arm()
+    fun requestFull()=onOwner { owner->
+        core.full(owner,SystemClock.uptimeMillis());arm()
     }
     fun requestDirty(root:View) {
-        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { requestDirty(root) };return }
-        // Structural add/bind callbacks can occur synchronously during a pass.
-        // Preserve them for the next bounded pass rather than dropping them.
-        if(!roots.offer(root,::covers)) {
-            roots.clear()
-            dirtyAt=null
-            if(fullRunning)fullAt=SystemClock.uptimeMillis()+1000L else requestFull()
-            return
+        val ref=WeakReference(root)
+        onOwner { owner->
+            val view=ref.get() ?: return@onOwner
+            core.dirty(owner,view,SystemClock.uptimeMillis(),::covers);arm()
         }
-        if(dirtyAt==null)dirtyAt=SystemClock.uptimeMillis()+80L
-        arm()
     }
     private fun covers(ancestor:View,child:View):Boolean {
         var cursor:View?=child
@@ -73,49 +55,48 @@ internal class UiCleanupCoordinator(
         return false
     }
     fun cancel() {
-        if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { cancel() };return }
-        fullAt=null;dirtyAt=null;fullAgain=false;roots.clear()
-        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_CLEANUP)
-    }
-    private fun arm() {
-        val now=SystemClock.uptimeMillis()
-        val next=UiCleanupTiming.nextAt(fullAt,dirtyAt) ?: return
-        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.UI_CLEANUP,(next-now).coerceAtLeast(0L),task)
-    }
-    private fun drain() {
-        val a=current()
-        if(a==null || a.isFinishing || a.isDestroyed || !a.hasWindowFocus()) {
-            cancel();return
-        }
-        val now=SystemClock.uptimeMillis()
-        val next=UiCleanupTiming.nextAt(fullAt,dirtyAt)
-        if(next==null)return
-        if(now<next) { arm();return }
-        val fullDeadline=fullAt
-        if(fullDeadline!=null && now>=fullDeadline) {
-            fullAt=null;dirtyAt=null;roots.clear()
-            fullRunning=true
-            fullPasses++
-            try { full() }
-            finally {
-                lastFullEnd=SystemClock.uptimeMillis();fullRunning=false
-                if(fullAgain) {
-                    fullAgain=false
-                    fullAt=maxOf(fullAt ?: 0L,lastFullEnd+1000L)
-                }
-                report();arm()
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            val owner=WeakReference(current())
+            main.post {
+                if(current()===owner.get())cancel()
             }
             return
         }
-        dirtyAt=null
-        dirtyPasses++
+        core.cancel()
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_CLEANUP)
+    }
+    private fun arm() {
+        val next=core.nextAt() ?: return
+        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.UI_CLEANUP,
+            (next-SystemClock.uptimeMillis()).coerceAtLeast(0L),task)
+    }
+    private fun report() {
+        val now=SystemClock.uptimeMillis()
+        if(now-lastReport>=15000L) {
+            lastReport=now
+            LogUtil.info("UI清理调度 full=$fullPasses dirty=$dirtyPasses")
+        }
+    }
+    private fun drain() {
+        val a=current()
+        if(a==null || !valid(a) || !a.hasWindowFocus()) { cancel();return }
+        if(!core.owns(a)) {
+            core.cancel()
+            core.full(a,SystemClock.uptimeMillis())
+            arm();return
+        }
+        val pass=core.begin(a,SystemClock.uptimeMillis()) ?: run { arm();return }
+        var retry=false
         try {
-            if(dirty(roots.take(4)))requestFull()
-        } catch(e:Exception) {
-            LogUtil.error("dirty cleanup failed; requesting full reconciliation",e)
-            requestFull()
+            if(pass.full) { fullPasses++;full(a) }
+            else { dirtyPasses++;retry=dirty(a,pass.roots) }
+        } catch(error:Exception) {
+            LogUtil.error("UI清理执行失败",error);retry=true
+        } catch(error:LinkageError) {
+            LogUtil.error("UI清理合同执行失败",error);retry=true
         } finally {
-            if(!roots.isEmpty())dirtyAt=SystemClock.uptimeMillis()+32L
+            if(current()===a && valid(a))core.finish(pass,SystemClock.uptimeMillis(),retry)
+            else core.retire(pass)
             report();arm()
         }
     }

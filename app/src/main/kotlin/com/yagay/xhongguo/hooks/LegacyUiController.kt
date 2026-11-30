@@ -669,8 +669,8 @@ internal class LegacyUiController(
     private val cleanupCoordinator by lazy {
         UiCleanupCoordinator(
             current={gCurrentActivity},
-            full={performFullScan()},
-            dirty={roots->scanDirtyRoots(roots)}
+            full={owner->performFullScan(owner)},
+            dirty={owner,roots->scanDirtyRoots(owner,roots)}
         )
     }
     private fun requestDirtyRoot(view:View?) {
@@ -681,21 +681,23 @@ internal class LegacyUiController(
         }
         cleanupCoordinator.requestDirty(view)
     }
-    private fun scanDirtyRoots(roots:List<View>):Boolean {
-        if(!gMasterOn)return false
+    private fun scanDirtyRoots(owner:Activity,roots:List<View>):Boolean {
+        if(!gMasterOn || gCurrentActivity!==owner)return false
         val started=android.os.SystemClock.uptimeMillis()
         var fallback=false
         val mask=activeLegacyMask() or seriesToolbar.guardMask()
         for(view in roots) {
+            if(gCurrentActivity!==owner)return false
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
             resources.resolve(view)
             if(!scanLegacyRules(view,mask,128))fallback=true
             PlayerTimelineOverlay.onViewAdded(view)
         }
+        if(gCurrentActivity!==owner)return false
         if(!fallback && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
             PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
             val scoped=runCatching {
-                PlayerControlCleaner.scanRight(gCurrentActivity,roots) { v->
+                PlayerControlCleaner.scanRight(owner,roots) { v->
                     legacyViews.owns(v) || isKnownShoppingTabView(v)
                 }
             }.onFailure { LogUtil.warn("右侧增量清理失败 "+it.javaClass.simpleName) }.getOrDefault(false)
@@ -716,8 +718,8 @@ internal class LegacyUiController(
     private val reconciliation=UiReconciliationCore<Activity>(
         current={gCurrentActivity},valid={ !it.isDestroyed && !it.isFinishing },
         isolate={ route,work->FeatureFaultGuard.run(route,work) })
-    private fun performFullScan() {
-        val owner=gCurrentActivity ?: return
+    private fun performFullScan(owner:Activity) {
+        if(gCurrentActivity!==owner)return
         val scanStarted=android.os.SystemClock.uptimeMillis()
         try {
             UiTraversalEngine.scoped { index->

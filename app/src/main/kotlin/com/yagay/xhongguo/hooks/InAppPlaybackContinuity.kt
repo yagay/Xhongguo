@@ -76,12 +76,14 @@ internal object InAppPlaybackContinuity {
     @Synchronized fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                            publish: (Any,String,Activity?) -> Unit) {
         if(pkg!=TargetNames.CN_PACKAGE)return
-        if(nativeEntryReady)return
-        val binding=NativeEntryContract.resolve(loader) ?: return
-        if(nativeEntryBinding!=null && nativeEntryBinding!=binding) {
+        val resolved=NativeEntryContract.resolve(loader) ?: return
+        val registered=nativeEntryBinding
+        if(registered!=null && !registered.samePhysical(resolved)) {
             com.yagay.xhongguo.FeatureTrace.route("continuity-native-entry-contract",com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"conflicting registered contract")
             return
         }
+        if(nativeEntryReady)return
+        val binding=registered ?: resolved
         nativeEntryBinding=binding
         try {
             val access=binding.access

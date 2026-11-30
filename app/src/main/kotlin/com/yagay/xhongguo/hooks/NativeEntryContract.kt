@@ -9,7 +9,10 @@ import java.lang.reflect.Modifier
  * fast path; unknown versions must supply the complete semantic role chain. */
 internal object NativeEntryContract {
     data class Binding(val access:NativeAdapterContract.Binding,val engine:NativeHostRead,
-        val open:Method,val pause:Method,val cache:Method,val restore:Method)
+        val open:Method,val pause:Method,val cache:Method,val restore:Method) {
+        fun samePhysical(other:Binding)=access==other.access && open==other.open &&
+            pause==other.pause && cache==other.cache && restore==other.restore
+    }
     private val key=NativeContractRegistry.Key("native-entry-dex",Binding::class.java)
     private fun method(type:Class<*>,name:String,result:Class<*>,vararg params:Class<*>)=
         type.getDeclaredMethod(name,*params).apply {
