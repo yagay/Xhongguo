@@ -34,17 +34,22 @@ internal class UiScanScheduler(private val handler: Handler,
             if (!running) return
             val a=activity.get()
             if(a==null || a.isDestroyed || a.isFinishing) { stop();return }
+            if(!enabled())return
             if(observer?.isAlive!=true || !a.hasWindowFocus())request()
             if(observer?.isAlive!=true) {
                 observer=a.window.decorView.viewTreeObserver
                 observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
             }
-            handler.postDelayed(this, 2000L)
+            if(!handler.hasCallbacks(this))handler.postDelayed(this,2000L)
         }
     }
     private val listener = ViewTreeObserver.OnGlobalLayoutListener { request() }
     fun start(a: Activity?) {
-        if(running && activity.get()===a && observer?.isAlive==true) { request();return }
+        if(running && activity.get()===a && observer?.isAlive==true) {
+            request()
+            if(enabled() && !handler.hasCallbacks(fallback))handler.postDelayed(fallback,2000L)
+            return
+        }
         stop()
         if (a == null || a.isDestroyed || a.isFinishing) return
         running = true
@@ -53,13 +58,20 @@ internal class UiScanScheduler(private val handler: Handler,
         observer = a.window.decorView.viewTreeObserver
         observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
         request()
-        handler.postDelayed(fallback, 2000L)
+        if(enabled())handler.postDelayed(fallback,2000L)
     }
     fun request() {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
             handler.post { request() };return
         }
-        if(!running || !enabled())return
+        if(!running)return
+        if(!enabled()) {
+            handler.removeCallbacks(fallback)
+            if(pending)RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.DIRTY_LAYOUT)
+            pending=false
+            return
+        }
+        if(!handler.hasCallbacks(fallback))handler.postDelayed(fallback,2000L)
         val a=activity.get() ?: return
         if(a.isDestroyed || a.isFinishing)return
         // Foreground layout is only a hint. Full/dirty cooldown is owned by

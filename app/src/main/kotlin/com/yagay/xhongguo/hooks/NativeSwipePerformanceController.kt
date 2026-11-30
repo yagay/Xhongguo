@@ -15,11 +15,14 @@ import java.lang.reflect.Modifier
  * retain official behavior. Only read-only timing is installed for other paths. */
 internal object NativeSwipePerformanceController {
     const val KEY="native_swipe_delayed_release"
-    @Volatile private var master=false
-    @Volatile private var delayed=false
+    private data class Configuration(val master:Boolean,val delayed:Boolean)
+    @Volatile private var configuration=Configuration(false,false)
+    private val master get()=configuration.master
+    private val delayed get()=configuration.delayed
     fun configure(enabled:Boolean,requested:Boolean) {
-        master=enabled;delayed=enabled && requested
+        configuration=Configuration(enabled,enabled && requested)
     }
+    private val diagnostic=SwipeDiagnosticBudget()
     private class Reset(val adapter:Any,val allowDelay:Boolean) {
         var original:Any?=null
         var replacement:Any?=null
@@ -147,7 +150,7 @@ internal object NativeSwipePerformanceController {
                         val scheduled=callback.get(adapterObject)!=null
                         if(scope.nativeMode=="CUSTOM_DELAY" && scope.replacement!=null && p!=null && scheduled)
                             LogUtil.incr("nativeSwipeDelayApplied")
-                        LogUtil.info("原生滑动 reset elapsedMs="+elapsed(at)+" mode="+scope.nativeMode+
+                        if(diagnostic.allow("reset",elapsed(at)))LogUtil.info("原生滑动 reset elapsedMs="+elapsed(at)+" mode="+scope.nativeMode+
                             " requested="+mayDelay+" copied="+(scope.replacement!=null)+" pending="+(p!=null)+" callback="+scheduled)
                     }
                 }
@@ -174,7 +177,7 @@ internal object NativeSwipePerformanceController {
                             scope.created>0->"new-player"
                             else->"unclassified"
                         }
-                        LogUtil.info("原生滑动 switch elapsedMs="+elapsed(at)+" path="+path+" created="+scope.created+
+                        if(diagnostic.allow("switch",elapsed(at)))LogUtil.info("原生滑动 switch elapsedMs="+elapsed(at)+" path="+path+" created="+scope.created+
                             " nativeMode="+reset.get()?.nativeMode)
                     }
                 }
@@ -224,7 +227,7 @@ internal object NativeSwipePerformanceController {
                 try { chain.proceed() }
                 finally {
                     if(previous==null)binding.remove() else binding.set(previous)
-                    LogUtil.info("原生滑动 bind index="+scope.index+" elapsedMs="+elapsed(at)+
+                    if(diagnostic.allow("bind",elapsed(at)))LogUtil.info("原生滑动 bind index="+scope.index+" elapsedMs="+elapsed(at)+
                         " cacheSize="+scope.width+"x"+scope.height+" lookupMs="+scope.lookupMs+
                         " sizeCalls="+scope.sizeCalls+" sizeMs="+scope.sizeMs+
                         " verifiedStreamSize="+scope.streamSize+" mismatch="+
@@ -260,7 +263,7 @@ internal object NativeSwipePerformanceController {
                     val result=chain.proceed()
                     val ms=elapsed(at)
                     if(scope!=null) { scope.sizeCalls++;scope.sizeMs+=ms }
-                    if(ms>=4L || result==true)LogUtil.info("原生滑动 size "+chain.getArg(0)+"x"+chain.getArg(1)+" changed="+result+" elapsedMs="+ms)
+                    if((ms>=4L || result==true) && diagnostic.allow("size",ms))LogUtil.info("原生滑动 size "+chain.getArg(0)+"x"+chain.getArg(1)+" changed="+result+" elapsedMs="+ms)
                     result
                 }))renderBound++
             }

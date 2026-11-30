@@ -40,7 +40,7 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
             return true
         }
         val route=Route(id)
-        route.observers=listOf(id to capture)
+        route.observers=listOf(id to counted)
         val installed=audit.attempt(id,signature) {
             NativeHookRegistrar.install(module,member,physicalId,Hooker { chain->
                     NativeObserverPipeline.invokeResult(route.observers,chain,
