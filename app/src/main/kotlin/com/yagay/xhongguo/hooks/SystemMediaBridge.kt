@@ -67,7 +67,7 @@ internal object SystemMediaBridge {
     private var controller = WeakReference<Any>(null)
     private var layer = WeakReference<Any>(null)
     private var videoContext = WeakReference<Any>(null)
-    private var videoEngine = WeakReference<Any>(null)
+    private val videoEngine = MediaEngineProjection()
     private var foregroundActivity = WeakReference<Activity>(null)
     private var lastDiscoveryAt = 0L
     private var lastNativeEngineAt = 0L
@@ -93,8 +93,6 @@ internal object SystemMediaBridge {
     private var lastVisibleInfoAt = 0L
     private var lastVisibleInfoIdentity = ""
     private var lastVisibleInfoSource = ""
-    private var currentEngineVideoIdentity: String? = null
-    private var currentEngineGeneration=-1L
     private var lastNativeMetaProbeAt = 0L
     private val dtoRefreshLock = Any()
     private var nextDtoRefreshAt = 0L
@@ -462,7 +460,7 @@ internal object SystemMediaBridge {
             else ContractResolver.legacyValue(engine,"getVideoID")?.toString()?.takeIf { it.isNotBlank() }
         val generation=expected?.generation ?: -1L
         val replaced=videoEngine.get()!==engine
-        val changed=MediaProjectionIdentity.changed(replaced,currentEngineVideoIdentity,videoId,currentEngineGeneration,generation)
+        val changed=videoEngine.changed(engine,videoId,generation)
         if(changed) {
             val incomingSeries=if(canDeferForeground())MediaMetadataRepository.boundSeriesId(engine)
                 else MediaMetadataRepository.seriesId(expected?.owner ?: activity,engine)
@@ -483,8 +481,7 @@ internal object SystemMediaBridge {
             presentationEpoch++
             LogUtil.info("系统媒体: 播放身份切换 replaced=$replaced sameSeries=$sameSeries posterRetained="+(coverArt!=null))
         }
-        if(changed || videoId!=null)currentEngineVideoIdentity=videoId
-        currentEngineGeneration=generation
+        videoEngine.commit(engine,videoId,generation)
         return true
     }
 
@@ -507,7 +504,9 @@ internal object SystemMediaBridge {
         val isFullSeries = NativeBusinessResolver.page(activity, engine) ==
             NativeBusinessResolver.Page.SERIES
         if (!isFullSeries && !activity.hasWindowFocus()) return
-        resolveCurrentMedia(activity, engine, "visible", includeUi = true)
+        val expected=NativePlaybackSession.identity(engine)
+        if(!reconcilePublicationIdentity(engine,expected,activity))return
+        resolveCurrentMedia(activity, engine, "visible", includeUi = true,expected=expected)
     }
 
     private val seekVerification=EpochTaskGroup(handler)
@@ -600,7 +599,6 @@ internal object SystemMediaBridge {
         if (action == "play") {
             val expected=NativePlaybackSession.identity(candidate)
             if(!reconcilePublicationIdentity(candidate,expected,foregroundActivity.get()))return
-            videoEngine = WeakReference(candidate)
             background.onConfirmedPlay(candidate,PlaybackCoordinator.isAppBackground())
             lastNativeEngineAt = SystemClock.uptimeMillis()
         } else if (videoEngine.get() !== candidate) {
@@ -1259,8 +1257,6 @@ internal object SystemMediaBridge {
         lastVisibleInfoAt = 0L
         lastVisibleInfoIdentity = ""
         lastVisibleInfoSource = ""
-        currentEngineVideoIdentity = null
-        currentEngineGeneration=-1L
         lastNativeMetaProbeAt = 0L
         controller.clear()
         layer.clear()

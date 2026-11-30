@@ -7,3 +7,23 @@ internal object MediaProjectionIdentity {
         replaced || (previousVideo!=null && nextVideo!=null && previousVideo!=nextVideo) ||
             (previousGeneration>=0 && nextGeneration>=0 && previousGeneration!=nextGeneration)
 }
+
+
+/** Local system-media projection, not a playback authority. Publish the
+ * weak engine, VID and generation as a single immutable record. */
+internal class MediaEngineProjection {
+    private data class Record(val engine:java.lang.ref.WeakReference<Any>,val video:String?,val generation:Long)
+    @Volatile private var current:Record?=null
+    fun get():Any?=current?.engine?.get()
+    fun changed(engine:Any,video:String?,generation:Long):Boolean {
+        val old=current
+        return MediaProjectionIdentity.changed(old?.engine?.get()!==engine,old?.video,video,old?.generation ?: -1L,generation)
+    }
+    fun commit(engine:Any,video:String?,generation:Long) {
+        val old=current
+        val changed=MediaProjectionIdentity.changed(old?.engine?.get()!==engine,old?.video,video,old?.generation ?: -1L,generation)
+        if(!changed && old?.video==video && old?.generation==generation)return
+        current=Record(java.lang.ref.WeakReference(engine),if(changed || video!=null)video else old?.video,generation)
+    }
+    fun clear() { current=null }
+}

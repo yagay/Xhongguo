@@ -68,7 +68,7 @@ internal class HookBindingAudit {
         }
     }
     fun report() {
-        LogUtil.info("Hook审计: helper installed=$installed missing=$missing failed=$failed contracts="+NativeContractRegistry.summary())
+        LogUtil.info("Hook审计: helper installed=$installed missing=$missing failed=$failed contracts="+NativeContractRegistry.summary()+" physical="+NativeHookRegistrar.physicalSummary())
     }
     companion object {
         fun instanceVoid(method: Method, vararg params: String): Boolean =

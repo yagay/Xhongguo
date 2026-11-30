@@ -30,10 +30,20 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
         }
     }
     companion object {
+        private val physical=linkedMapOf<Executable,MutableSet<String>>()
+        @Synchronized fun physicalSummary():String {
+            val overlaps=physical.filterValues { it.size>1 }
+            return "members=${'${physical.size}'} hooks=${'${physical.values.sumOf { it.size }}'} overlaps=${'${overlaps.size}'}"
+        }
         /** Shared physical registration; native exceptions remain native. */
         fun install(module:MainHook,member:Executable,physicalId:String,hooker:Hooker) {
             module.hook(member).setId(physicalId)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker)
+            synchronized(this) {
+                val ids=physical.getOrPut(member) { linkedSetOf() }
+                if(ids.add(physicalId) && ids.size>1)
+                    com.yagay.xhongguo.LogUtil.info("Hook physical overlap: "+member.toGenericString()+" ids="+ids.joinToString())
+            }
         }
         fun proceed(chain:XposedInterface.Chain,args:Array<Any?>?):Any?=
             if(args==null)chain.proceed() else chain.proceed(args)
