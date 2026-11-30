@@ -69,3 +69,6 @@ Each new UI reconciliation failure route now maps to its affected persisted feat
 
 ## Native audio focus ownership migration
 Replaced the parallel request/listener/gain/observability fields and redundant grant map with one immutable focus client revision. Listener observations and queued gain/abandon work validate the exact grant, not equals/hashCode or stale clients. Builder/request lookup uses weak native identity. Terminal events of a retired engine no longer cancel another engine's pause-release timer. Tests cover equal-but-distinct requests, replacement, stale retirement and unobservable listeners. Android focus callbacks and interruption behavior still require device execution.
+
+## Main-thread settings publication and reentrancy
+Runtime configuration and post-mirror reconciliation now execute on the main looper; hook installation advances a separate installation revision instead of asynchronously nulling applied state. Reentrant snapshot requests request a new pass after the current one. The ordered subscriber core keeps a nested newer publication and applies remaining pending subscribers against that newest revision; same-feature reentry is not accidentally removed. Failed subscribers remain pending without a busy loop. Existing keys and storage are unchanged; startup/provider and on-device settings behavior remain an acceptance gate.

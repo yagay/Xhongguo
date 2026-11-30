@@ -111,10 +111,33 @@ object Hooks {
         if (NativePlaybackHooks.installedTransportCount > 0)
             com.yagay.xhongguo.RuntimeStatus.report(ctx, "native_transport")
     }
-    private data class AppliedSettings(val values:Map<String,*>,val profile:String,val doubleTap:Boolean,val oled:Boolean)
-    @Volatile private var appliedSettings:AppliedSettings?=null
-    @Volatile private var reconciledSettings:Map<String,*>?=null
-    private fun initPrefs(ctx: Context,mirror:Boolean=true) {
+    private data class AppliedSettings(val values:Map<String,*>,val profile:String,val doubleTap:Boolean,val oled:Boolean,val installation:Long)
+    private val settingsInstallation=java.util.concurrent.atomic.AtomicLong()
+    private var appliedSettings:AppliedSettings?=null
+    private var reconciledSettings:Map<String,*>?=null
+    private var settingsApplying=false
+    private var settingsRecheck=false
+    private fun initPrefs(ctx:Context,mirror:Boolean=true) {
+        if(android.os.Looper.myLooper()!=mainHandler.looper) {
+            val app=ctx.applicationContext
+            mainHandler.post { initPrefs(app,mirror) }
+            return
+        }
+        if(settingsApplying) {
+            settingsRecheck=true
+            return
+        }
+        settingsApplying=true
+        try { applySettingsSnapshot(ctx,mirror) }
+        finally {
+            settingsApplying=false
+            if(settingsRecheck) {
+                settingsRecheck=false
+                mainHandler.post { applyMirroredSettings(ctx.applicationContext) }
+            }
+        }
+    }
+    private fun applySettingsSnapshot(ctx:Context,mirror:Boolean) {
         DexContractDiscovery.attach(ctx)
         reportHookStatus(ctx)
         val prefs=settingsMirror.attach(ctx,mirror)
@@ -124,12 +147,12 @@ object Hooks {
         // Context is available, so attach the passive probe at this point.
         // It remains independent of the master feature switch.
         OfficialPlaybackProbe.attach(ctx.applicationContext)
-        val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady)
+        val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady,settingsInstallation.get())
         val previous=appliedSettings
         if(previous==snapshot && !RuntimeSettingsEngine.hasPending())return
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
-        val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed
+        val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
         val configured=RuntimeSettingsDelta.configure(changed,full)
@@ -145,6 +168,10 @@ object Hooks {
     }
 
     private fun applyMirroredSettings(context:Context) {
+        if(android.os.Looper.myLooper()!=mainHandler.looper) {
+            mainHandler.post { applyMirroredSettings(context.applicationContext) };return
+        }
+        if(settingsApplying) { settingsRecheck=true;return }
         com.yagay.xhongguo.RuntimeStatus.report(context,"settings_sync")
         val before=reconciledSettings
         val previousHiddenControls=gMasterOn && gControlOn
@@ -494,8 +521,7 @@ object Hooks {
         gTargetVersionCode = detected.second
 
         gNames = TargetNames.namesFor(pkg, detected.first, classLoader)
-        appliedSettings=null
-        reconciledSettings=null
+        settingsInstallation.incrementAndGet()
         FeatureFaultGuard.reset()
         AudioFocusCoordinator.install(module)
         val runtimeCapabilities = RuntimeCapabilities.inspect(classLoader, pkg, detected.first)

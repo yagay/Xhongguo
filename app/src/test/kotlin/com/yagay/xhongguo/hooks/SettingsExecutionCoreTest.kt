@@ -16,6 +16,16 @@ class SettingsExecutionCoreTest {
         assertEquals(listOf("ad","mine"),calls)
         assertFalse(c.hasPending())
     }
+    @Test fun newerNestedRevisionSupersedesRemainingOldWork() {
+        val c=SettingsExecutionCore(listOf("a","b","c"))
+        val calls=mutableListOf<String>()
+        c.apply(setOf("a","b"),{ feature->
+            calls.add("old:"+feature)
+            if(feature=="a")c.apply(setOf("a","c"),{ calls.add("new:"+it) },{ _,_->fail("unexpected") })
+        },{ _,_->fail("unexpected") })
+        assertEquals(listOf("old:a","new:a","new:b","new:c"),calls)
+        assertFalse(c.hasPending())
+    }
     @Test fun onlyRequestedSubscribersRunInOrder() {
         val c=SettingsExecutionCore(listOf(1,2,3))
         val calls=mutableListOf<Int>()
