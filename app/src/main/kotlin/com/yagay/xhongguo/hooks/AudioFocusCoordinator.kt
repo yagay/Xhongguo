@@ -33,20 +33,21 @@ internal object AudioFocusCoordinator {
     private val interruptionTasks=EpochTaskGroup(main)
     private val externalResumeTasks=EpochTaskGroup(main)
     private val pauseReleaseTasks=EpochTaskGroup(main)
-    @Volatile private var enabled = false
-    @Volatile private var pauseFocus = true
-    @Volatile private var pauseCall = true
-    @Volatile private var autoResume = false
-    @Volatile private var resumeCalls = true
-    @Volatile private var pauseDuck = false
-    @Volatile private var externalEnabled = false
+    @Volatile private var configuration=AudioRuntimeConfig()
+    private val enabled get()=configuration.enabled
+    private val pauseFocus get()=configuration.pauseFocus
+    private val pauseCall get()=configuration.pauseCall
+    private val autoResume get()=configuration.autoResume
+    private val resumeCalls get()=configuration.resumeCalls
+    private val pauseDuck get()=configuration.pauseDuck
+    private val externalEnabled get()=configuration.externalEnabled
     @Volatile private var externalActive = false
         set(value) {
             field = value
             PlaybackCoordinator.gate.set(PlaybackGate.Blocker.EXTERNAL, value && enabled)
         }
-    @Volatile private var resumeExternal = true
-    private var externalResumeDelayMs = 1000L
+    private val resumeExternal get()=configuration.resumeExternal
+    private val externalResumeDelayMs get()=configuration.externalResumeDelayMs
     private var externalResumeTicket: PlaybackTransport.Ticket? = null
     private var recentFocusTicket: PlaybackTransport.Ticket? = null
     private var recentFocusAt = 0L
@@ -107,15 +108,8 @@ internal object AudioFocusCoordinator {
                   externalResume: Boolean, externalDelayMs: Int) {
         val primary = runCatching { Application.getProcessName() == ctx.packageName }.getOrDefault(false)
         val task = Runnable {
-            enabled = active && primary && (focus || calls || external)
-            pauseFocus = focus
-            pauseCall = calls
-            autoResume = resume
-            resumeCalls = callResume
-            pauseDuck = duck
-            externalEnabled = enabled && external
-            resumeExternal = externalResume
-            externalResumeDelayMs = externalDelayMs.coerceIn(1000, 10000).toLong()
+            configuration=AudioRuntimeConfig.resolve(active,primary,focus,calls,resume,callResume,duck,
+                external,externalResume,externalDelayMs)
             if (!externalEnabled || !resumeExternal) cancelExternalResume("settings-disabled")
             val configuration = "enabled=$enabled primary=$primary focus=$pauseFocus calls=$pauseCall" +
                 " external=$externalEnabled autoResume=$autoResume callResume=$resumeCalls duck=$pauseDuck" +
@@ -126,19 +120,7 @@ internal object AudioFocusCoordinator {
             }
             configureExternal(ctx.applicationContext)
             if (!enabled) {
-                pauseReleaseTasks.cancel()
-                releaseOwn()
-                unregisterMode()
-                focusLost = false
-                callActive = false
-                manualHold = false
-                ticket = null
-                permanentlyInterrupted = false
-                resumeAuthorized = false
-                advanceRetry()
-                advanceInterruption()
-                lastRequestEngine.clear()
-                PlaybackCoordinator.gate.reset()
+                resetInterruptionState()
                 return@Runnable
             }
             manager = ctx.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -305,9 +287,13 @@ internal object AudioFocusCoordinator {
             manager?.let { runCatching { inCall(it.mode) }.getOrDefault(true) } != false) return false
         if (!pauseFocus) return true
         if (!focusLost && (nativeRequest != null || own != null)) return true
+        val existing = nativeRequest ?: return acquire()
+        return requestExistingFocus(existing)
+    }
+
+    /** The original client is reused by explicit play and authorized external recovery. */
+    private fun requestExistingFocus(existing:Any):Boolean {
         val audio = manager ?: return false
-        val existing = nativeRequest
-        if (existing == null) return acquire()
         val result = try {
             when (existing) {
                 is AudioFocusRequest -> audio.requestAudioFocus(existing)
@@ -597,19 +583,7 @@ internal object AudioFocusCoordinator {
             if (focusLost && existing != null) {
                 // An explicit user action can re-request the original focus
                 // client. Do not make a competing client steal its focus.
-                val audio = manager ?: return false
-                val result = try {
-                    when (existing) {
-                        is AudioFocusRequest -> audio.requestAudioFocus(existing)
-                        is AudioManager.OnAudioFocusChangeListener -> {
-                            @Suppress("DEPRECATION")
-                            audio.requestAudioFocus(existing, AudioManager.STREAM_MUSIC, nativeLegacyGain)
-                        }
-                        else -> AudioManager.AUDIOFOCUS_REQUEST_FAILED
-                    }
-                } catch (_: Throwable) { AudioManager.AUDIOFOCUS_REQUEST_FAILED }
-                if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
-                focusLost = false
+                if(!requestExistingFocus(existing))return false
             } else if (existing == null && (own == null || focusLost) && !acquire()) {
                 return false
             }
@@ -772,24 +746,27 @@ internal object AudioFocusCoordinator {
             }, 2500L)
         }
     }
-    fun stop() {
-        cancelExternalResume("coordinator-stop")
+    private fun resetInterruptionState() {
         pauseReleaseTasks.cancel()
-        enabled = false
-        externalEnabled = false
-        externalContext?.let { configureExternal(it) }
-        unregisterMode()
-        focusLost = false
-        callActive = false
-        manualHold = false
-        permanentlyInterrupted = false
-        PlaybackCoordinator.gate.reset()
+        advanceRetry()
         advanceInterruption()
         releaseOwn()
-        ticket = null
-        resumeAuthorized = false
+        unregisterMode()
+        focusLost=false
+        callActive=false
+        manualHold=false
+        permanentlyInterrupted=false
+        ticket=null
+        resumeAuthorized=false
         lastRequestEngine.clear()
-        advanceRetry()
+        lastRequestVideo=null
+        PlaybackCoordinator.gate.reset()
+    }
+    fun stop() {
+        cancelExternalResume("coordinator-stop")
+        configuration=configuration.disabled()
+        externalContext?.let { configureExternal(it) }
+        resetInterruptionState()
     }
 
     private fun listenerFor(request: Any): Any? = synchronized(requestListeners) {

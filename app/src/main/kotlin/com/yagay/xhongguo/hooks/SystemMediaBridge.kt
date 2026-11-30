@@ -143,10 +143,11 @@ internal object SystemMediaBridge {
     // Native TTVideoEngine values are milliseconds. Unknown duration must NOT
     // be invented: the Android system only shows a usable seek bar when
     // MediaMetadata.DURATION + PlaybackState position are actually supplied.
-    private var durationMs = -1L
-    private var positionMs = -1L
-    private var bufferedMs = -1L
-    private var actualPlaybackSpeed = 1f
+    private val timelineProjection=MediaTimelineProjection()
+    private val durationMs get()=timelineProjection.duration
+    private val positionMs get()=timelineProjection.position
+    private val bufferedMs get()=timelineProjection.buffered
+    private val actualPlaybackSpeed get()=timelineProjection.speed
     private var seriesTitle: String? = null
     private var episodeTitle: String? = null
     // One logical metadata identity for both feed and full-series playback.
@@ -158,7 +159,6 @@ internal object SystemMediaBridge {
     private val coverArt:Bitmap? get()=artwork.bitmap
     private var lastMetadataSignature: String? = null
     private var lastMetadataArt: Bitmap? = null
-    private var metadataSyncGeneration = 0L
     private var collectingPresentation=false
     private var publishingPresentation=false
     private var nativeEventDepth=0
@@ -297,8 +297,7 @@ internal object SystemMediaBridge {
     private fun reflectNumber(target:Any,name:String):Number?=ContractResolver.legacyValue(target,name) as? Number
 
     private fun resetTimeline(resetSpeed:Boolean=false) {
-        durationMs=-1L;positionMs=-1L;bufferedMs=-1L
-        if(resetSpeed)actualPlaybackSpeed=1f
+        timelineProjection.reset(resetSpeed)
     }
     /** Always use the most recently *playing* engine, not preloaded decoders. */
     private fun readCurrentTimeline(fresh:Boolean=true) {
@@ -320,18 +319,7 @@ internal object SystemMediaBridge {
             val loaded=mediaSample?.loadedPercent ?: if(legacy)PlaybackSdkContract.loadedPercent(engine) else null
             val speed=mediaSample?.speed ?: if(legacy)PlaybackSdkContract.speed(engine) else null
 
-            if (nativeDuration != null && nativeDuration in 1000L..86_400_000L)
-                durationMs = nativeDuration
-            if (nativePosition != null && nativePosition >= 0 &&
-                nativePosition <= 86_405_000L &&
-                (durationMs <= 0 || nativePosition <= durationMs + 5000L)) {
-                positionMs = if (durationMs > 0)
-                    nativePosition.coerceAtMost(durationMs) else nativePosition
-            }
-            if (durationMs > 0 && loaded != null && loaded in 0..100)
-                bufferedMs = durationMs * loaded / 100L
-            if (speed != null && speed.isFinite() && speed in 0.25f..4f)
-                actualPlaybackSpeed = speed
+            timelineProjection.accept(nativeDuration,nativePosition,loaded,speed)
 
             val now = SystemClock.uptimeMillis()
             if (now - lastProgressDiagnosticAt > 15000L) {
@@ -631,7 +619,6 @@ internal object SystemMediaBridge {
                 episodeTitle = null
                 artwork.transition(sameSeries)
                 handler.removeCallbacks(delayedMetadataSync)
-                metadataSyncGeneration++
                 lastMetadataSignature = null
                 lastMetadataArt = null
                 lastProgressDiagnosticAt = 0L
@@ -1298,10 +1285,7 @@ internal object SystemMediaBridge {
         progressPolling = false
         lastSharedMediaRevision=-1L
         lastSharedBusinessId=null
-        durationMs = -1L
-        positionMs = -1L
-        bufferedMs = -1L
-        actualPlaybackSpeed = 1f
+        resetTimeline(resetSpeed=true)
         seriesTitle = null
         episodeTitle = null
         currentSeriesIdentity = null

@@ -87,22 +87,11 @@ internal class LegacyUiController(
 
     private val legacyViews=UiVisibilityOwner("legacy-ui")
 
-    private data class PauseForcedState(
-        val visibility: Int,
-        val alpha: Float,
-        val translationX: Float,
-        val translationY: Float,
-    )
-    private val gPauseForcedStates = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, PauseForcedState>()
-    )
+    private val pauseRestore=PauseControlRestoreLease()
 
     private val gCleanMaskViews = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Boolean>()
     )
-    private val gInternalViewMutation = object : ThreadLocal<Boolean>() {
-        override fun initialValue(): Boolean = false
-    }
 
     private val gInsideFeedBottomMarginWrite = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
@@ -1055,12 +1044,6 @@ internal class LegacyUiController(
     }
 
 
-    private inline fun <T> internalViewMutation(block: () -> T): T {
-        val old = gInternalViewMutation.get() == true
-        gInternalViewMutation.set(true)
-        return try { block() } finally { gInternalViewMutation.set(old) }
-    }
-
     private fun setModuleVisibility(v:View,visibility:Int) {
         legacyViews.hide(v,visibility)
     }
@@ -1094,27 +1077,7 @@ internal class LegacyUiController(
         synchronized(gCleanMaskViews) { gCleanMaskViews.clear() }
         if(count>0)LogUtil.info("restore saved views: "+count)
     }
-    private fun forceOnePauseRestoreView(v: View?) {
-        if(v==null || ViewMutationRegistry.owns(v))return
-        try {
-            synchronized(gPauseForcedStates) {
-                if (!gPauseForcedStates.containsKey(v)) {
-                    gPauseForcedStates[v] = PauseForcedState(
-                        v.visibility, v.alpha, v.translationX, v.translationY,
-                    )
-                }
-            }
-            internalViewMutation {
-                // Release of playback cleanup must not resurrect a view
-                // still hidden by unrelated ad/mall/native cleanup.
-                if(!ViewMutationRegistry.owns(v))v.visibility=View.VISIBLE
-                v.alpha = 1f
-                v.translationX = 0f
-                v.translationY = 0f
-            }
-            v.requestLayout()
-        } catch (_: Throwable) {}
-    }
+    private fun forceOnePauseRestoreView(v:View?) { pauseRestore.reveal(v) }
 
     private fun scanTreePauseRestore(v: View?) {
         if (v == null) return
@@ -1199,23 +1162,8 @@ internal class LegacyUiController(
     }
 
     private fun restorePauseForcedViews() {
-        val entries = synchronized(gPauseForcedStates) {
-            val copy = gPauseForcedStates.entries.map { Pair(it.key, it.value) }
-            gPauseForcedStates.clear()
-            copy
-        }
-        for ((v, state) in entries) {
-            try {
-                internalViewMutation {
-                    if(!ViewMutationRegistry.owns(v) && v.visibility==View.VISIBLE)v.visibility=state.visibility
-                    if(v.alpha==1f)v.alpha=state.alpha
-                    if(v.translationX==0f)v.translationX=state.translationX
-                    if(v.translationY==0f)v.translationY=state.translationY
-                }
-                v.requestLayout()
-            } catch (_: Throwable) {}
-        }
-        if (entries.isNotEmpty()) LogUtil.info("pause restore temporary states restored: ${entries.size}")
+        val count=pauseRestore.restore()
+        if(count>0)LogUtil.info("pause restore temporary states restored: $count")
     }
 
     private fun isRedGuoAd(v: View?): Boolean {
@@ -2380,7 +2328,7 @@ internal class LegacyUiController(
         try {
             val c = Class.forName("android.view.View", false, classLoader)
             ham(c, "setVisibility", "sv") { chain ->
-                if (gInternalViewMutation.get() == true || ViewMutationRegistry.isMutating()) return@ham chain.proceed()
+                if (ViewMutationRegistry.isMutating()) return@ham chain.proceed()
                 val view = chain.thisObject as? View
                 val targetVisibility = chain.getArg(0) as? Int
                 val managedLegacy=view!=null && legacyViews.owns(view)

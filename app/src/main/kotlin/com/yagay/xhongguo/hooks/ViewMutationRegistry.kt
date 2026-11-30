@@ -16,9 +16,13 @@ internal object ViewMutationRegistry {
     fun isMutating()=mutating.get()==true
     private fun write(v:View,value:Int,apply:(Int)->Unit) {
         if(v.visibility==value)return
+        mutate { apply(value) }
+    }
+    /** Scoped module-owned writes, including temporary non-hide UI leases. */
+    fun <T> mutate(block:()->T):T {
         val prior=mutating.get()
         mutating.set(true)
-        try { apply(value) } finally { if(prior==null)mutating.remove() else mutating.set(prior) }
+        return try { block() } finally { if(prior==null)mutating.remove() else mutating.set(prior) }
     }
     private fun effective(e:Entry):Int=VisibilityConstraints.resolve(e.desired,e.owners.values)
     fun owns(v:View):Boolean=main() && entries[v]?.owners?.isNotEmpty()==true

@@ -29,9 +29,26 @@ internal object NativeSeriesMiniBridge {
     private val noHostTimeout=EpochTaskGroup(main)
     private val returnTimeout=EpochTaskGroup(main)
     private val returnOwnerTimeout=EpochTaskGroup(main)
+    private fun cancelReturnTasks() { returnTimeout.cancel();returnOwnerTimeout.cancel() }
     private fun cancelLeaseTasks() {
         audioConfirmation.cancel();noHostTimeout.cancel()
-        returnTimeout.cancel();returnOwnerTimeout.cancel()
+        cancelReturnTasks()
+    }
+    private fun beginReturn(a:Active) {
+        cancelReturnTasks()
+        a.returning=true
+        a.presentation.requestNormal()
+        a.presentation.beginRestore()
+    }
+    private fun finishReturn(a:Active,failed:Boolean=false,resetDismissal:Boolean=false) {
+        cancelReturnTasks()
+        a.returning=false
+        if(resetDismissal)a.dismissed=false
+        if(failed)a.presentation.fail() else a.presentation.normal()
+    }
+    private fun dismiss(a:Active) {
+        a.dismissed=true
+        a.presentation.dismiss()
     }
     private data class Contract(val managerField: Field, val wrapper: Field, val model: Field,
         val engine: NativeHostRead, val host: NativeHostRead, val bind: Method, val audioMode: Method,
@@ -66,12 +83,11 @@ internal object NativeSeriesMiniBridge {
     }
     fun minimizeDisplay() {
         val a=active ?: return
-        a.dismissed=true
-        a.presentation.dismiss()
+        dismiss(a)
         if(hideDisplay("user-close"))InAppAudioBar.fallback(null,a.engine,"manager-user-minimize",force=true)
     }
     fun dismissDisplay() {
-        active?.let { it.dismissed=true; it.presentation.dismiss() }
+        active?.let(::dismiss)
         hideDisplay("user-close")
     }
     fun hideDisplay(reason: String): Boolean {
@@ -542,9 +558,7 @@ internal object NativeSeriesMiniBridge {
             } else {
                 if(a.returning || previous?.javaClass?.name==SERIES) {
                     if(nativeStillOwns(a)==false) { forget("return-owner-lost"); return }
-                    a.returning=false
-                    a.dismissed=false
-                    a.presentation.normal()
+                    finishReturn(a,resetDismissal=true)
                     log("返回事务已结束，官方音频所有权仍有效，允许再次小窗")
                 }
                 if (InAppMiniPlayer.displayEnabled && !a.dismissed) {
@@ -741,18 +755,14 @@ internal object NativeSeriesMiniBridge {
                 .putExtra("material_id",vid).putExtra("short_series_id",sid)
                 .putExtra("is_from_outside_push",1)
                 .putExtra(SHARE,true).putExtra(AUDIO,true)
-            returnTimeout.cancel();returnOwnerTimeout.cancel()
-            a.returning = true
+            beginReturn(a)
             InAppAudioBar.hideWindow()
-            a.presentation.requestNormal()
-            a.presentation.beginRestore()
-            if (!hideDisplay("return-to-series")) { a.returning = false; a.presentation.fail(); return@guarded }
+            if (!hideDisplay("return-to-series")) { finishReturn(a,failed=true); return@guarded }
             try {
                 activity.startActivity(intent)
                 log("请求原生剧集继续播放入口")
             } catch (e: Throwable) {
-                a.returning = false
-                a.presentation.normal()
+                finishReturn(a)
                 a.display=WeakReference(activity)
                 scheduleMount(a,0)
                 throw e
@@ -763,15 +773,13 @@ internal object NativeSeriesMiniBridge {
                     if(nativeStillOwns(a)==false) {
                         forget("return-owner-lost")
                     } else if(front?.javaClass?.name!=SERIES) {
-                        a.returning=false
-                        a.presentation.normal()
+                        finishReturn(a)
                         a.display=WeakReference(front)
                         scheduleMount(a,0)
                     } else {
                         // Keep actual native ownership but finish the display
                         // transaction. Normal series must never be overlaid.
-                        a.returning=false
-                        a.presentation.normal()
+                        finishReturn(a)
                         log("返回全集显示事务结束，原生管理器仍持有会话")
                     }
                 }
