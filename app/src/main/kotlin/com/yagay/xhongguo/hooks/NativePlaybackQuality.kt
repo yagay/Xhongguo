@@ -19,6 +19,8 @@ internal object NativePlaybackQuality {
     const val SMOOTH=2
     const val HIGHEST_BALANCED=3
     private val policyState=QualityPolicyCore(OFFICIAL)
+    internal fun policyRevision()=policyState.current()
+    internal fun policyValid(revision:QualityPolicyCore.Revision)=policyState.valid(revision)
     private val mode get()=policyState.current().mode
     private val policyEpoch get()=policyState.current().epoch
     private fun highestPolicy(p:Int)=p==HIGHEST || p==HIGHEST_BALANCED

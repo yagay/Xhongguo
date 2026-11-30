@@ -1,185 +1,130 @@
 package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.MainHook
-import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedInterface.Hooker
-
 import com.yagay.xhongguo.LogUtil
-import java.util.WeakHashMap
+import com.yagay.xhongguo.FeatureTrace
+import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Modifier
 
-/** Legacy compatibility adapter, never the authoritative modern selector. */
+/** Audited legacy native bridge. The common quality policy owns the revision;
+ * a cached choice is only evidence for the exact model that supplied it. */
 internal class LegacyQualityController(private val names:()->TargetNames.Names,private val enabled:()->Boolean) {
-    private val engineResolutions=java.util.Collections.synchronizedMap(WeakHashMap<Any,Any>())
-    private val controllerResolutions=java.util.Collections.synchronizedMap(WeakHashMap<Any,Any>())
+    private val engines=QualityBindingCore()
+    private val controllers=QualityBindingCore()
+    private fun eligible()=enabled() && !NativePlaybackQuality.installed() && !TargetNames.isUniversal(names())
     fun resolutionRank(resolution:Any?)=ResolutionPolicy.rankLegacy(resolution)
-
-    fun findHighestResolution(model: Any?): Any? {
-        if (model == null) return null
-        return try {
-            PlaybackSdkContract.highestResolution(model,legacy=true)
-        } catch (e: Throwable) {
-            LogUtil.warn("最高画质：读取支持清晰度失败: $e")
-            null
-        }
+    fun findHighestResolution(model:Any?):Any?=model?.let {
+        runCatching { PlaybackSdkContract.highestResolution(it,legacy=true) }.getOrNull()
     }
-
-    fun rememberAndApplyHighestResolution(engine: Any?, model: Any?) {
-        if (engine == null || model == null) return
-        val highest = findHighestResolution(model) ?: return
-        rememberAndApply(engine,highest)
-    }
-
-    private fun rememberAndApply(engine:Any,highest:Any) {
-        try {
-            engineResolutions[engine] = highest
-            LogUtil.info("最高画质：检测到 ${highest} rank=${resolutionRank(highest)}")
-        } catch (_: Throwable) {}
-        if (!enabled()) return
-        try {
-            applyEngine(engine,highest)
-        } catch (e: Throwable) {
-            LogUtil.warn("最高画质：应用失败: $e")
-        }
-    }
-
+    private fun liveModel(engine:Any):Any?=runCatching {
+        PlaybackSdkContract.quality(engine.javaClass)?.model?.invoke(engine)
+    }.getOrNull()
     private fun applyEngine(engine:Any,resolution:Any) {
+        if(!eligible())return
         val method=PlaybackSdkContract.quality(engine.javaClass)?.config
             ?.takeIf { it.parameterTypes[0].isInstance(resolution) }
             ?: ClassMemberIndex.publicMethods(engine.javaClass).singleOrNull {
                 it.name=="configResolution" && it.parameterCount==1 &&
                     it.parameterTypes[0].isInstance(resolution) && it.returnType==Void.TYPE &&
-                    !java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic
+                    !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic
             } ?: return
         method.invoke(engine,resolution)
         LogUtil.incr("maxQualityApply")
     }
-
-    fun applyHighestViaController(controller: Any?, highest: Any?): Boolean {
-        if (controller == null || highest == null || names().resolutionApplyMethod.isBlank()) return false
-        return try {
-            var clazz: Class<*>? = controller.javaClass
-            var target: java.lang.reflect.Method? = null
-            while (clazz != null && target == null) {
-                target = clazz.declaredMethods.firstOrNull {
-                    it.name == names().resolutionApplyMethod && it.parameterCount == 1 &&
-                        it.parameterTypes[0].isInstance(highest)
-                }?.apply { isAccessible = true }
-                clazz = clazz.superclass
+    fun rememberAndApplyHighestResolution(engine:Any?,model:Any?) {
+        if(engine==null || model==null)return
+        val highest=findHighestResolution(model) ?: return
+        val revision=NativePlaybackQuality.policyRevision()
+        engines.bind(engine,model,highest)
+        if(NativePlaybackQuality.policyValid(revision) && engines.choice(engine,liveModel(engine))===highest)
+            FeatureFaultGuard.run("quality-legacy-engine") { applyEngine(engine,highest) }
+    }
+    fun applyHighestViaController(controller:Any?,highest:Any?):Boolean {
+        if(controller==null || highest==null || !eligible() || names().resolutionApplyMethod.isBlank())return false
+        return runCatching {
+            var clazz:Class<*>?=controller.javaClass
+            var target:java.lang.reflect.Method?=null
+            while(clazz!=null && target==null) {
+                val candidates=ClassMemberIndex.declaredMethods(clazz).filter {
+                    it.name==names().resolutionApplyMethod && it.parameterCount==1 &&
+                        it.parameterTypes[0].isInstance(highest) &&
+                        !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic
+                }
+                if(candidates.size>1)return false
+                target=candidates.singleOrNull()?.apply { isAccessible=true }
+                clazz=clazz.superclass
             }
-            if (target == null) return false
-            target.invoke(controller, highest)
-            LogUtil.info("最高画质：原生控制器 ${names().resolutionApplyMethod}($highest)")
+            target?.invoke(controller,highest) ?: if(target==null)return false else Unit
             LogUtil.incr("maxQualityNativeApply")
             true
-        } catch (e: Throwable) {
-            LogUtil.warn("最高画质：原生控制器应用失败: $e")
-            false
-        }
+        }.getOrDefault(false)
     }
-
     fun applyHighestToKnownEngines() {
-        if (!enabled()) return
-        if (TargetNames.isUniversal(names()) || NativePlaybackQuality.installed()) {
-            NativePlaybackQuality.apply()
-            return
+        if(!enabled())return
+        if(!eligible()) { NativePlaybackQuality.apply();return }
+        val revision=NativePlaybackQuality.policyRevision()
+        for((controller,model,highest) in controllers.snapshot()) {
+            if(!NativePlaybackQuality.policyValid(revision))return
+            if(controllers.choice(controller,model)===highest)applyHighestViaController(controller,highest)
         }
-
-        val controllers = try {
-            synchronized(controllerResolutions) { controllerResolutions.entries.map { it.key to it.value } }
-        } catch (_: Throwable) { emptyList() }
-        for ((controller, highest) in controllers) applyHighestViaController(controller, highest)
-
-        val engines = try {
-            synchronized(engineResolutions) { engineResolutions.entries.map { it.key to it.value } }
-        } catch (_: Throwable) { emptyList() }
-        for ((engine, highest) in engines) {
-            try {
-                applyEngine(engine,highest)
-            } catch (_: Throwable) {}
+        for((engine,_,highest) in engines.snapshot()) {
+            if(!NativePlaybackQuality.policyValid(revision))return
+            if(engines.choice(engine,liveModel(engine))===highest)
+                FeatureFaultGuard.run("quality-legacy-engine") { applyEngine(engine,highest) }
         }
     }
-
-
-    /** Install only the previously verified legacy resolution contract. */
     fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar) {
-        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
-            registrar.methods(clazz,methodName,hookId,block)
-        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?) =
-            registrar.constructors(clazz,hookId,block)
-        if (!NativePlaybackQuality.installed() && names().resolutionController.isNotBlank()) {
-            try {
-                val controllerClass = Class.forName(names().resolutionController, false, classLoader)
-                val engineField = controllerClass.getDeclaredField(names().resolutionEngineField).apply { isAccessible = true }
-                for ((methodIndex, methodName) in names().resolutionModelMethods.withIndex()) {
-                    ham(controllerClass, methodName, "maxQualityModel_${methodIndex}") { chain ->
-                        val controller = chain.thisObject
-                        val model = try { chain.getArg(0) } catch (_: Throwable) { null }
-                        val highest = findHighestResolution(model)
-
-                        if (names().resolutionApplyMethod.isBlank()) {
-
-                            try {
-                                val engineBefore = if (controller != null) engineField.get(controller) else null
-                                if(engineBefore!=null) {
-                                    if(highest!=null)engineResolutions[engineBefore]=highest
-                                    else engineResolutions.remove(engineBefore)
-                                }
-                            } catch (_: Throwable) {}
-                        } else if(controller!=null) {
-                            if(highest!=null)controllerResolutions[controller]=highest
-                            else controllerResolutions.remove(controller)
-                        }
-
-                        val result = chain.proceed()
-                        try {
-                            if(highest==null && names().resolutionApplyMethod.isBlank() && controller!=null) {
-                                engineField.get(controller)?.let { engineResolutions.remove(it) }
-                            }
-                            if (highest != null) {
-                                LogUtil.info("最高画质：检测到 $highest rank=${resolutionRank(highest)}")
-                                if (names().resolutionApplyMethod.isNotBlank()) {
-
-                                    if (enabled()) applyHighestViaController(controller, highest)
-                                } else {
-                                    val engine = if (controller != null) engineField.get(controller) else null
-                                    if(engine!=null)rememberAndApply(engine,highest)
-                                }
-                            }
-                        } catch (e: Throwable) {
-                            LogUtil.warn("最高画质：应用失败: $e")
-                        }
-                        result
+        if(NativePlaybackQuality.installed() || names().resolutionController.isBlank())return
+        try {
+            val controllerClass=Class.forName(names().resolutionController,false,classLoader)
+            val engineField=controllerClass.getDeclaredField(names().resolutionEngineField).apply { isAccessible=true }
+            val direct=names().resolutionApplyMethod.isBlank()
+            fun engine(controller:Any?)=runCatching { controller?.let(engineField::get) }.getOrNull()
+            for((index,name) in names().resolutionModelMethods.withIndex()) {
+                registrar.methods(controllerClass,name,"maxQualityModel_"+index) { chain ->
+                    val controller=chain.thisObject
+                    val model=chain.getArg(0)
+                    val highest=findHighestResolution(model)
+                    val revision=NativePlaybackQuality.policyRevision()
+                    val before=engine(controller)
+                    val target=if(direct)before else controller
+                    val evidence=if(direct)engines else controllers
+                    val scope=target?.let { evidence.begin(it,model,highest) }
+                    val result=try { chain.proceed() } catch(error:Throwable) {
+                        if(target!=null && scope!=null)evidence.abort(target,scope)
+                        throw error
                     }
-                }
-
-                if (names().resolutionApplyMethod.isBlank()) {
-                    val engineClass = Class.forName("com.ss.ttvideoengine.TTVideoEngine", false, classLoader)
-                    ham(engineClass, "configResolution", "maxQualityConfig") { chain ->
-                        if (!enabled()) return@ham chain.proceed()
-                        val engine = chain.thisObject
-                        val highest = try { engineResolutions[engine] } catch (_: Throwable) { null }
-                        if (highest == null) return@ham chain.proceed()
-                        try {
-                            val requested = chain.getArg(0)
-                            if (requested !== highest) {
-                                val args = chain.args.toTypedArray()
-                                args[0] = highest
-                                LogUtil.info("最高画质：拦截 $requested -> $highest")
-                                LogUtil.incr("maxQualityOverride")
-                                return@ham chain.proceed(args)
-                            }
-                        } catch (_: Throwable) {}
-                        chain.proceed()
+                    FeatureFaultGuard.run("quality-legacy-model") {
+                        val after=if(direct)engine(controller) else controller
+                        if(target!=null && scope!=null && !evidence.commit(target,scope))return@run
+                        if(after!=null && after!==target) {
+                            if(target!=null)evidence.remove(target)
+                            evidence.bind(after,model,highest)
+                        }
+                        if(after==null || highest==null || !eligible() || !NativePlaybackQuality.policyValid(revision))return@run
+                        val live=if(direct)liveModel(after) else model
+                        if(evidence.choice(after,live)!==highest)return@run
+                        if(direct)applyEngine(after,highest) else applyHighestViaController(after,highest)
                     }
-                    LogUtil.info("  ✓ 默认最高画质 ${names().resolutionController} + TTVideoEngine")
-                } else {
-                    LogUtil.info("  ✓ 默认最高画质 ${names().resolutionController}.${names().resolutionApplyMethod}（原生切画质链）")
+                    result
                 }
-            } catch (e: Throwable) {
-                LogUtil.warn("  默认最高画质 Hook 失败: $e")
             }
+            if(direct) {
+                val engineClass=Class.forName(NativeHookContract.ENGINE,false,classLoader)
+                registrar.methods(engineClass,"configResolution","maxQualityConfig") { chain ->
+                    val engine=chain.thisObject
+                    val replacement=if(eligible() && engine!=null)engines.choice(engine,liveModel(engine)) else null
+                    val args=if(replacement!=null && chain.getArg(0)!==replacement)
+                        chain.args.toTypedArray().apply { this[0]=replacement } else null
+                    // Native proceed is not inside an exception fallback. It is invoked once.
+                    if(args!=null) {
+                        LogUtil.incr("maxQualityOverride")
+                        chain.proceed(args)
+                    } else chain.proceed()
+                }
+            }
+        } catch(error:Throwable) {
+            FeatureTrace.route("quality-legacy-model",FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
         }
-
     }
-
 }

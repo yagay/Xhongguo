@@ -48,3 +48,6 @@ The visibility ledger, owner membership, player control reconciliation, observed
 
 ## Audio recovery transaction migration
 Transient focus/call recovery retains its authorization until the exact delayed recovery commits; a new interruption can cancel the delayed work without losing the original ticket. External recovery now uses distinct wait and verification tickets and rejects duplicate or stale completions. The native focus and system broadcast adapters remain unchanged; device tests for overlapping calls, focus, user pause and external playback remain mandatory.
+
+## Legacy quality execution migration
+The compatibility bridge uses the common policy revision and identity-bound model transactions. Stale or failed model binding cannot publish its cached selection, native config interception proceeds exactly once, and modern SDK authority disables the legacy mutation path. The documented legacy fallback remains for audited profiles without modern SDK binding. Actual source/decoder and device verification remain required.
