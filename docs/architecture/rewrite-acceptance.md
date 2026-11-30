@@ -66,3 +66,6 @@ The setter, full-scan and dirty-root paths now delegate to PlayerUiRuleEngine fo
 
 ## Reconciliation diagnostics and signed build gate
 Each new UI reconciliation failure route now maps to its affected persisted feature IDs; a regression checks that every mapped ID exists in the feature catalog. The existing signed APK workflow also accepts rewrite-only workflow changes, so the isolated branch can execute release tests and artifact validation with the existing repository signing secrets. This is a build gate, not a public release or proof of on-device behavior. No signing material has been changed.
+
+## Native audio focus ownership migration
+Replaced the parallel request/listener/gain/observability fields and redundant grant map with one immutable focus client revision. Listener observations and queued gain/abandon work validate the exact grant, not equals/hashCode or stale clients. Builder/request lookup uses weak native identity. Terminal events of a retired engine no longer cancel another engine's pause-release timer. Tests cover equal-but-distinct requests, replacement, stale retirement and unobservable listeners. Android focus callbacks and interruption behavior still require device execution.

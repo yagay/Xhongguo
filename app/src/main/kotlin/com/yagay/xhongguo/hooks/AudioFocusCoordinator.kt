@@ -17,7 +17,6 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
-import java.util.WeakHashMap
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 
@@ -60,7 +59,6 @@ internal object AudioFocusCoordinator {
     private var interruptionGeneration = 0L
     private fun advanceRetry():Long { focusRetries.cancel();return ++retryGeneration }
     private fun advanceInterruption():Long { interruptionTasks.cancel();return ++interruptionGeneration }
-    @Volatile private var focusOwnerObserved = false
     private var focusLost:Boolean
         get()=PlaybackCoordinator.gate.isSet(PlaybackGate.Blocker.FOCUS)
         set(value) { PlaybackCoordinator.gate.set(PlaybackGate.Blocker.FOCUS,value && enabled) }
@@ -75,13 +73,10 @@ internal object AudioFocusCoordinator {
     @Volatile private var own: AudioFocusRequest? = null
     // Keep the granted request alive until abandon/replacement; weak references can
     // disappear while AudioService still owns this client.
-    @Volatile private var nativeRequest: Any? = null
-    @Volatile private var nativeListener: Any? = null
-    private val focusLock = Any()
-    private val grantedClients = LinkedHashMap<Any, Pair<Any?, Int>>()
-    @Volatile private var nativeLegacyGain = AudioManager.AUDIOFOCUS_GAIN
-    private val builderListeners = WeakHashMap<Any, WeakReference<Any>>()
-    private val requestListeners = WeakHashMap<Any, WeakReference<Any>>()
+    private val nativeFocus=NativeFocusOwnershipCore()
+    private val nativeRequest get()=nativeFocus.current()?.request
+    private val builderListeners=WeakIdentityStore<Any,WeakReference<Any>>()
+    private val requestListeners=WeakIdentityStore<Any,WeakReference<Any>>()
     private val hooked = HashSet<Method>()
     private val internalRequest = ThreadLocal<Boolean>()
     private var lastRequestEngine = WeakReference<Any>(null)
@@ -271,17 +266,18 @@ internal object AudioFocusCoordinator {
     /** The original client is reused by explicit play and authorized external recovery. */
     private fun requestExistingFocus(existing:Any):Boolean {
         val audio = manager ?: return false
+        val client=nativeFocus.current()?.takeIf { it.request===existing } ?: return false
         val result = try {
             when (existing) {
                 is AudioFocusRequest -> audio.requestAudioFocus(existing)
                 is AudioManager.OnAudioFocusChangeListener -> {
                     @Suppress("DEPRECATION")
-                    audio.requestAudioFocus(existing, AudioManager.STREAM_MUSIC, nativeLegacyGain)
+                    audio.requestAudioFocus(existing, AudioManager.STREAM_MUSIC, client.gain)
                 }
                 else -> AudioManager.AUDIOFOCUS_REQUEST_FAILED
             }
         } catch (_: Throwable) { AudioManager.AUDIOFOCUS_REQUEST_FAILED }
-        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED || nativeFocus.current()?.request!==existing) return false
         focusLost = false
         return true
     }
@@ -389,7 +385,7 @@ internal object AudioFocusCoordinator {
         return try {
             lateinit var request: AudioFocusRequest
             val listener = AudioManager.OnAudioFocusChangeListener { change ->
-                if (own === request) onFocus(change, "supplemental")
+                if (own === request) onFocus(change, "supplemental") { own===request }
             }
             request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(AudioAttributes.Builder()
@@ -418,8 +414,8 @@ internal object AudioFocusCoordinator {
         }
     }
 
-    private fun onFocus(change: Int, source: String) {
-        if (!enabled || !pauseFocus) return
+    private fun onFocus(change: Int, source: String,valid:()->Boolean) {
+        if (!enabled || !pauseFocus || !valid()) return
         LogUtil.info("音频协调: 焦点回调 source=$source change=$change")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS,
@@ -432,7 +428,7 @@ internal object AudioFocusCoordinator {
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusLost = false
-                main.post { gained("focus-gain:$source") }
+                main.post { if(valid() && !focusLost)gained("focus-gain:$source") }
             }
         }
     }
@@ -638,39 +634,20 @@ internal object AudioFocusCoordinator {
         }, 4000L)
     }
 
-    private fun registerGranted(request: Any, listener: Any?, gain: Int, observable: Boolean) {
-        synchronized(focusLock) {
-            grantedClients.remove(request)
-            grantedClients[request] = listener to gain
-            // Limit stale client bookkeeping; Android owns actual focus arbitration.
-            while (grantedClients.size > 12) grantedClients.remove(grantedClients.keys.first())
-            nativeRequest = request
-            nativeListener = listener
-            nativeLegacyGain = gain
-            focusOwnerObserved = observable
-            LogUtil.info("音频协调: 原生焦点客户端更新 observable=$observable tracked=" + grantedClients.size)
-            if (!observable) LogUtil.warn("音频协调: 原生焦点已获批但回调不可观察；依靠系统音频状态，不抢占原生焦点")
-        }
+    private fun registerGranted(request:Any,listener:Any?,gain:Int,observable:Boolean) {
+        nativeFocus.granted(request,listener,gain,observable)
+        LogUtil.info("音频协调: 原生焦点客户端更新 observable=$observable")
+        if(!observable)LogUtil.warn("音频协调: 原生焦点已获批但回调不可观察；依靠系统音频状态，不抢占原生焦点")
     }
 
-    private fun unregisterGranted(request: Any?) {
-        if (request == null) return
-        val changed = synchronized(focusLock) {
-            grantedClients.remove(request)
-            if (nativeRequest !== request) false
-            else {
-                // Do not assume an older client still holds system focus.
-                nativeRequest = null
-                nativeListener = null
-                focusOwnerObserved = false
-                true
-            }
-        }
-        if (changed) main.post {
+    private fun unregisterGranted(request:Any?) {
+        val retirement=nativeFocus.abandon(request) ?: return
+        main.post {
+            if(!nativeFocus.vacant(retirement))return@post
             lastRequestEngine.clear()
             advanceRetry()
-            val engine = PlaybackTransport.current() ?: return@post
-            if (isPlaying(engine)) onPlaying(engine, NativePlaybackSession.owner(), false)
+            val engine=PlaybackTransport.current() ?: return@post
+            if(isPlaying(engine))onPlaying(engine,NativePlaybackSession.owner(),false)
         }
     }
     fun onEngineEnded(engine: Any, action: String) {
@@ -684,9 +661,12 @@ internal object AudioFocusCoordinator {
                 recovery.recentCandidate()?.engine?.get() === engine) cancelExternalResume("engine-ended")
             if(recovery.candidate()?.engine?.get()===engine)recovery.clearResume()
             if(lastRequestEngine.get()===engine) { lastRequestEngine.clear();advanceRetry() }
-            pauseReleaseTasks.cancel()
-            if (PlaybackTransport.current() === engine || PlaybackTransport.current() == null) releaseOwn()
+            if (PlaybackTransport.current() === engine || PlaybackTransport.current() == null) {
+                pauseReleaseTasks.cancel()
+                releaseOwn()
+            }
         } else if (action == "pause") {
+            if(PlaybackTransport.current()!==engine)return
             // Retain focus briefly for the existing background handoff,
             // but abandon it for a real user/native pause with no recovery.
             pauseReleaseTasks.cancel()
@@ -723,9 +703,7 @@ internal object AudioFocusCoordinator {
         resetInterruptionState()
     }
 
-    private fun listenerFor(request: Any): Any? = synchronized(requestListeners) {
-        requestListeners[request]?.get()
-    }
+    private fun listenerFor(request:Any):Any?=requestListeners[request]?.get()
     private fun observeListener(module: MainHook, listener: Any?): Boolean {
         if (listener !is AudioManager.OnAudioFocusChangeListener) return false
         try {
@@ -736,11 +714,8 @@ internal object AudioFocusCoordinator {
                 NativeHookRegistrar.install(module,method,"xhAudioFocusListener_" + method.declaringClass.name.hashCode(),Hooker { chain ->
                         val change = chain.getArg(0) as? Int
                         if (enabled && change != null) {
-                            val isCurrent = synchronized(focusLock) {
-                                focusOwnerObserved && nativeListener === chain.thisObject &&
-                                    grantedClients.values.any { it.first === chain.thisObject }
-                            }
-                            if (isCurrent) onFocus(change, "native")
+                            val client=nativeFocus.listener(chain.thisObject)
+                            if(client!=null)onFocus(change,"native") { nativeFocus.valid(client) }
                             else if (SystemClock.elapsedRealtime() - lastIgnoredFocusAt >= 3000L) {
                                 lastIgnoredFocusAt = SystemClock.elapsedRealtime()
                                 LogUtil.info("音频协调: 忽略非当前焦点客户端回调 change=$change")
@@ -766,8 +741,9 @@ internal object AudioFocusCoordinator {
                         val result = chain.proceed()
                         val owner = chain.thisObject
                         val listener = chain.getArg(0)
-                        if (owner != null && listener != null) synchronized(requestListeners) {
-                            builderListeners[owner] = WeakReference(listener)
+                        if(owner!=null) {
+                            if(listener!=null)builderListeners[owner]=WeakReference(listener)
+                            else builderListeners.remove(owner)
                         }
                         result
                     })
@@ -775,8 +751,8 @@ internal object AudioFocusCoordinator {
             NativeHookRegistrar.install(module,builder.getDeclaredMethod("build"),"xhAudioFocusBuild",Hooker { chain ->
                     val result = chain.proceed()
                     val owner = chain.thisObject
-                    if (owner != null && result != null) synchronized(requestListeners) {
-                        builderListeners[owner]?.let { requestListeners[result] = it }
+                    if(owner!=null && result!=null) {
+                        builderListeners[owner]?.let { requestListeners[result]=it }
                     }
                     result
                 })
