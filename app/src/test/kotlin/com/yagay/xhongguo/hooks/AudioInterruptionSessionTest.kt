@@ -9,6 +9,19 @@ class AudioInterruptionSessionTest {
         assertEquals("first",s.consumeAuthorized())
         assertNull(s.consumeAuthorized())
     }
+    @Test fun delayedGainRetainsAuthorizationUntilExactTicketCommits() {
+        val s=AudioInterruptionSession<Any>()
+        val original=Any();val stale=Any()
+        s.transient(original,true)
+        assertSame(original,s.authorized())
+        assertNull(s.consumeAuthorized(stale))
+        s.transient(null,false)
+        assertSame(original,s.authorized())
+        assertSame(original,s.consumeAuthorized(original))
+        assertNull(s.consumeAuthorized(original))
+        s.transient(stale,true);s.permanent()
+        assertNull(s.consumeAuthorized(stale))
+    }
     @Test fun permanentInterruptionCannotBecomeTransient() {
         val s=AudioInterruptionSession<String>()
         s.transient("first",true)

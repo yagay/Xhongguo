@@ -23,10 +23,15 @@ internal class ExternalAudioRecovery<T:Any> {
         return ++generation
     }
     fun completeWait(id:Long,expected:T):Boolean {
-        if(generation!=id || ticket!==expected)return false
+        if(!pending || generation!=id || ticket!==expected)return false
         pending=false
         return true
     }
     fun attempt() { attempts++ }
-    fun verifying() { pending=true }
+    /** Verification owns a different ticket from the completed wait. */
+    fun verifying(expected:T):Long? {
+        if(ticket!==expected || pending)return null
+        pending=true
+        return ++generation
+    }
 }

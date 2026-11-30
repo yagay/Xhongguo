@@ -13,10 +13,14 @@ class ExternalAudioRecoveryTest {
         r.quiet(200)
         val next=r.schedule(engine)!!
         assertTrue(r.completeWait(next,engine))
-        r.attempt();r.verifying()
-        assertTrue(r.pending)
-        r.clear()
         assertFalse(r.completeWait(next,engine))
+        r.attempt();val verify=r.verifying(engine)!!
+        assertTrue(r.pending)
+        assertFalse(r.completeWait(next,engine))
+        assertTrue(r.completeWait(verify,engine))
+        assertFalse(r.completeWait(verify,engine))
+        r.clear()
+        assertFalse(r.completeWait(verify,engine))
         assertNull(r.ticket)
     }
 }

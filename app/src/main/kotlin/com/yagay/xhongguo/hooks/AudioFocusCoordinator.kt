@@ -319,11 +319,11 @@ internal object AudioFocusCoordinator {
             recovery.reset()
             manualHold = false
             advanceInterruption()
-            externalRecovery.verifying()
+            val verification=externalRecovery.verifying(resume) ?: return@postDelayed
             val sent = isPlaying(target) || transport(target, true)
             LogUtil.info("音频协调: 外部音频恢复指令 sent=$sent attempt=${externalRecovery.attempts}")
             externalResumeTasks.postDelayed({
-                if(!externalRecovery.completeWait(generation,resume))return@postDelayed
+                if(!externalRecovery.completeWait(verification,resume))return@postDelayed
                 if (!validTicket(resume)) { cancelExternalResume("session-changed"); return@postDelayed }
                 if (isPlaying(target) && !interrupted()) {
                     cancelExternalResume("confirmed")
@@ -506,17 +506,18 @@ internal object AudioFocusCoordinator {
             return
         }
         if (hardInterrupted()) return
-        val resume=recovery.consumeAuthorized()
+        val resume=recovery.authorized()
         if(resume==null) {
             LogUtil.info("音频协调: $reason 等待用户主动播放")
             return
         }
         val target = resume.engine.get()
-        if(!validTicket(resume) || target==null)return
+        if(!validTicket(resume) || target==null) { recovery.consumeAuthorized(resume);return }
         val generation=interruptionGeneration
         interruptionTasks.postDelayed({
             if(generation!=interruptionGeneration || hardInterrupted() || recovery.isPermanent() ||
                 !validTicket(resume))return@postDelayed
+            if(recovery.consumeAuthorized(resume)==null)return@postDelayed
             manualHold = false
             advanceInterruption()
             if (!NativePlaybackSession.playing(target)) transport(target, true)

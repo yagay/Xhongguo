@@ -15,6 +15,14 @@ internal class AudioInterruptionSession<T:Any> {
         val retained=resume?.ticket ?: ticket ?: return
         resume=Resume(retained,authorized || resume?.authorized==true)
     }
+    /** Inspect without consuming: a second interruption may cancel a
+     * delayed gain callback before it can actually resume playback. */
+    @Synchronized fun authorized():T?=resume?.takeIf { !permanent && it.authorized }?.ticket
+    @Synchronized fun consumeAuthorized(expected:T):T? {
+        if(authorized()!==expected)return null
+        resume=null
+        return expected
+    }
     @Synchronized fun consumeAuthorized():T? {
         val value=resume
         resume=null

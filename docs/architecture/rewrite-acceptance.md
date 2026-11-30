@@ -45,3 +45,6 @@ The settings executor now owns ordered subscribers, isolates module-owned config
 
 ## Identity-based UI and renderer state migration
 The visibility ledger, owner membership, player control reconciliation, observed native wrapper/engine/host records and renderer measurements now use a shared weak identity store with a reference queue and identity-hash lookup. Equal but distinct native objects cannot share claims or host snapshots; releasing one identity does not release another. Regression tests cover equal-but-distinct keys and independent visibility restoration. Runtime settings failure routes map back to persisted consumer keys. Feature-specific native detection and device UI regression gates remain open.
+
+## Audio recovery transaction migration
+Transient focus/call recovery retains its authorization until the exact delayed recovery commits; a new interruption can cancel the delayed work without losing the original ticket. External recovery now uses distinct wait and verification tickets and rejects duplicate or stale completions. The native focus and system broadcast adapters remain unchanged; device tests for overlapping calls, focus, user pause and external playback remain mandatory.
