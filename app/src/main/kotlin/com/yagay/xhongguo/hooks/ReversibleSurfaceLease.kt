@@ -1,23 +1,26 @@
 package com.yagay.xhongguo.hooks
 
-/** One wrapper flag lease. Restore the previous still-owned wrapper before
- * rebinding; a failed restoration retains the record for a later retry. */
+import java.lang.ref.WeakReference
+
+/** Scoped native flag mutation. The baseline is saved before the setter
+ * runs: even a setter that changes the flag and throws is recoverable. */
 internal class ReversibleSurfaceLease {
-    private data class Saved(val wrapper:Any,val previous:Boolean)
+    private data class Saved(val ref:WeakReference<Any>,val previous:Boolean)
     private var saved:Saved?=null
-    val wrapper get()=saved?.wrapper
+    val wrapper get()=saved?.ref?.get()
     fun bind(target:Any,read:(Any)->Boolean,write:(Any,Boolean)->Unit,owns:(Any)->Boolean):Boolean {
-        if(saved?.wrapper===target)return false
+        if(wrapper===target)return false
         restore(write,owns)
         if(!owns(target))return false
         val original=read(target)
+        saved=Saved(WeakReference(target),original)
         write(target,true)
-        saved=Saved(target,original)
         return true
     }
     fun restore(write:(Any,Boolean)->Unit,owns:(Any)->Boolean) {
         val record=saved ?: return
-        if(owns(record.wrapper))write(record.wrapper,record.previous)
-        saved=null
+        val target=record.ref.get()
+        if(target!=null && owns(target))write(target,record.previous)
+        if(saved===record)saved=null
     }
 }

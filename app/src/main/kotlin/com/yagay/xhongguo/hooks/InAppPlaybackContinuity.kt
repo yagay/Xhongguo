@@ -23,6 +23,9 @@ internal object InAppPlaybackContinuity {
     private val main = Handler(Looper.getMainLooper())
     private val retiredTasks=EpochTaskGroup(main)
     private val wrapperTasks=EpochTaskGroup(main)
+    private val restoreTasks=EpochTaskGroup(main)
+    private data class SurfaceRetirement(val engine:WeakReference<Any>,val generation:Long,val videoId:String?,val lease:ReversibleSurfaceLease)
+    private val surfaceRestores=SurfaceRestorationCore<SurfaceRetirement>()
     @Volatile var enabled = false
         private set
     private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field)
@@ -30,7 +33,7 @@ internal object InAppPlaybackContinuity {
     private var wrapperRef = WeakReference<Any>(null)
     private var foreground = WeakReference<Activity>(null)
     private data class Hold(val engine: Any, val owner: Activity, val reason: String,
-        val began: Long, val generation:Long, val surface:ReversibleSurfaceLease=ReversibleSurfaceLease()) {
+        val began: Long, val generation:Long, val videoId:String?, val surface:ReversibleSurfaceLease=ReversibleSurfaceLease()) {
         val wrapper get()=surface.wrapper
     }
     @Volatile private var held: Hold? = null
@@ -279,7 +282,8 @@ internal object InAppPlaybackContinuity {
 
     private fun bindWrapper(h: Hold, w: Any?) {
         val c = contract ?: return
-        if (w == null || h.wrapper === w || c.engine.invoke(w) !== h.engine) return
+        if (w == null || h.wrapper === w || c.engine.invoke(w) !== h.engine || !onMain()) return
+        if(!drainSurfaceRestores())return
         // Restore an old wrapper before replacing its reversible lease.
         // If ownership changed or release has occurred, never write its flag.
         val applied=h.surface.bind(w,{ target->c.flag.getBoolean(target) },
@@ -291,8 +295,44 @@ internal object InAppPlaybackContinuity {
         }
     }
     private fun surfaceOwned(h:Hold,c:Contract,w:Any):Boolean =
-        c.engine.invoke(w)===h.engine && NativeMetadataAccess.call(h.engine,"isReleased")!=true &&
-            !NativeSeriesMiniBridge.ownsEngine(h.engine)
+        surfaceOwned(h.engine,h.generation,h.videoId,c,w)
+    private fun surfaceOwned(engine:Any,generation:Long,videoId:String?,c:Contract,w:Any):Boolean =
+        c.engine.invoke(w)===engine && NativeMetadataAccess.call(engine,"isReleased")!=true &&
+            !NativeSeriesMiniBridge.ownsEngine(engine) &&
+            (videoId==null || NativePlaybackSession.videoId(engine)==videoId) &&
+            (NativePlaybackSession.engine()!==engine || NativePlaybackSession.generation()==generation)
+
+    private fun drainSurfaceRestores():Boolean {
+        if(!onMain())return false
+        return surfaceRestores.drain { record ->
+            val c=contract
+            val engine=record.engine.get()
+            if(c==null && engine!=null && record.lease.wrapper!=null)return@drain false
+            val result=runCatching {
+                record.lease.restore({ target,value->requireNotNull(c).set.invoke(target,value) },
+                    { target->c!=null && engine!=null &&
+                        surfaceOwned(engine,record.generation,record.videoId,c,target) })
+            }
+            if(result.isFailure) {
+                com.yagay.xhongguo.FeatureTrace.route("continuity-surface-restore",
+                    com.yagay.xhongguo.FeatureTrace.Stage.ERROR,result.exceptionOrNull()?.javaClass?.simpleName ?: "unknown")
+            }
+            result.isSuccess
+        }
+    }
+    private fun retireSurface(h:Hold) {
+        if(h.wrapper==null)return
+        val record=SurfaceRetirement(WeakReference(h.engine),h.generation,h.videoId,h.surface)
+        val work=Runnable {
+            surfaceRestores.offer(record)
+            if(drainSurfaceRestores())return@Runnable
+            restoreTasks.cancel()
+            for(delay in longArrayOf(120L,350L,1000L))restoreTasks.postDelayed({
+                if(drainSurfaceRestores())restoreTasks.cancel()
+            },delay)
+        }
+        if(onMain())work.run() else main.post(work)
+    }
     private fun clear(reason: String) {
         wrapperTasks.cancel()
         if(reason!="native-pause" && reason!="audio-interruption")PlayerVisibilityController.cancel()
@@ -302,11 +342,7 @@ internal object InAppPlaybackContinuity {
         held = null
         if (reason != "native-pause" && reason != "audio-interruption")
             PageMiniPresentation.hide(reason,h.engine)
-        safely("restore-without-surface") {
-            val c=contract
-            if(c!=null)h.surface.restore({ target,value->c.set.invoke(target,value) },
-                { target->surfaceOwned(h,c,target) })
-        }
+        retireSurface(h)
         log("结束导航保护 reason=$reason previous=" + h.reason)
     }
     private fun begin(a: Activity, reason: String) {
@@ -333,7 +369,7 @@ internal object InAppPlaybackContinuity {
         }
         clear("replace-hold")
         FeatureFaultGuard.run("media-before-navigation") { MediaMetadataRepository.beforeNavigation(a,e) }
-        val h = Hold(e,a,reason,SystemClock.uptimeMillis(),NativePlaybackSession.generation())
+        val h = Hold(e,a,reason,SystemClock.uptimeMillis(),NativePlaybackSession.generation(),NativePlaybackSession.videoId(e))
         held = h
         safely("initial-wrapper") {
             val observed=NativeHostContractResolver.observedWrapper(e)
@@ -383,8 +419,8 @@ internal object InAppPlaybackContinuity {
             if(attempt<4) {
                 wrapperTasks.cancel()
                 wrapperTasks.postDelayed({
-                if(held===h && enabled && !userLeaving && NativePlaybackSession.engine()===h.engine)
-                    presentHidden(h,attempt+1)
+                if(held===h && enabled && !userLeaving && NativePlaybackSession.engine()===h.engine &&
+                    h.generation==NativePlaybackSession.generation())presentHidden(h,attempt+1)
                 },180L)
             } else InAppAudioBar.fallback(h.owner,h.engine,h.reason)
             return
@@ -467,6 +503,7 @@ internal object InAppPlaybackContinuity {
     }
     fun onResumed(a: Activity?) {
         if (a == null) return
+        drainSurfaceRestores()
         foreground = WeakReference(a)
         if (retired?.owner?.get() === a) { retiredTasks.cancel(); retired = null }
         userLeaving = false
@@ -611,12 +648,12 @@ internal object InAppPlaybackContinuity {
         // No page-specific arm is required: verified current session plus
         // native lifecycle evidence is sufficient. Explicit pause and exit
         // still go through native business/ownership gates.
-        if (held?.engine !== candidate || held?.owner !== owner)
+        if (held?.engine !== candidate || held?.owner !== owner || held?.generation!=decision.generation)
             begin(owner,"confirmed-session-lifecycle")
         val h = held
         // The UI hold is best effort; a confirmed current session is the
         // playback authority, even when the original fragment is invisible.
-        if (h?.engine !== candidate || h.owner !== owner) {
+        if (h?.engine !== candidate || h.owner !== owner || h.generation!=decision.generation) {
             if(!allowUnclassified)return false
             LogUtil.incr("continuityDefaultWithoutPresentation")
             return true

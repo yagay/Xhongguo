@@ -15,6 +15,20 @@ class ReversibleSurfaceLeaseTest {
         assertTrue(flags.getValue(b))
         assertNull(lease.wrapper)
     }
+    @Test fun partialSetterFailureStillRetainsOriginalFlag() {
+        val target=Any();val lease=ReversibleSurfaceLease()
+        var flag=false
+        assertTrue(runCatching { lease.bind(target,{flag},{_,v->flag=v;error("native setter")},{true}) }.isFailure)
+        assertTrue(flag);assertSame(target,lease.wrapper)
+        lease.restore({_,v->flag=v},{true})
+        assertFalse(flag);assertNull(lease.wrapper)
+    }
+    @Test fun failedRestoreCannotBeOverwrittenByRebind() {
+        val target=Any();val next=Any();val lease=ReversibleSurfaceLease()
+        lease.bind(target,{false},{_,_->},{true})
+        assertTrue(runCatching { lease.bind(next,{false},{_,_->error("restore failed")},{true}) }.isFailure)
+        assertSame(target,lease.wrapper)
+    }
     @Test fun doesNotRestoreUnownedWrapper() {
         val a=Any();val lease=ReversibleSurfaceLease()
         lease.bind(a,{false},{_,_->},{true})
