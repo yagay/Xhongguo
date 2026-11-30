@@ -13,14 +13,8 @@ internal object UiWorkBudget {
     private var until=0L
     private var lastMark=0L
     private var firstMark=0L
-    private var sampling=false
-    private var start=0L
-    private var lastFrame=0L
-    private var longest=0L
-    private var gaps=0
-    private var missedFrameGaps=0
-    private var refreshPeriodNs=16_666_667L
-    private var frames=0
+    private val frameDiagnostics=NavigationFrameDiagnostics()
+    private val refreshPeriodNs get()=frameDiagnostics.refreshPeriodNs
     // A shared-player transfer has an independent bounded lifetime. A native
     // render callback may arrive before Y4, so keep evidence of the exact
     // destination host and require the subsequent adopted ownership.
@@ -268,10 +262,9 @@ internal object UiWorkBudget {
         if(now>=until)firstMark=now
         lastMark=now
         until=maxOf(until,minOf(now+320L,firstMark+900L))
-        if(!sampling) {
+        if(!frameDiagnostics.active) {
             val hz=runCatching { NativePlaybackSession.owner()?.window?.decorView?.display?.refreshRate }.getOrNull()
-            refreshPeriodNs=if(hz!=null && hz in 24f..240f)(1_000_000_000.0/hz).toLong() else 16_666_667L
-            sampling=true;start=now;lastFrame=0;longest=0;gaps=0;missedFrameGaps=0;frames=0
+            frameDiagnostics.start(now,hz)
             SharedFrameClock.subscribe(frame)
             LogUtil.info("性能切页开始 reason="+reason)
         }
@@ -282,18 +275,11 @@ internal object UiWorkBudget {
     }
     private val frame:(Long)->Unit=::sampleFrame
     private fun sampleFrame(frameTimeNanos:Long) {
-            if(lastFrame!=0L) {
-                val gap=(frameTimeNanos-lastFrame)/1_000_000L
-                longest=maxOf(longest,gap)
-                if(gap>=24L)gaps++
-                if(frameTimeNanos-lastFrame>refreshPeriodNs*3/2)missedFrameGaps++
-            }
-            lastFrame=frameTimeNanos;frames++
-            if(SystemClock.uptimeMillis()-start>=1100L) {
-                SharedFrameClock.unsubscribe(frame)
-                sampling=false
-                LogUtil.info("性能切页采样 callbacks=$frames gap24ms=$gaps maxGapMs=$longest refreshPeriodNs=$refreshPeriodNs refreshGapCount=$missedFrameGaps (Choreographer interval, not video FPS)")
-            }
+        val result=frameDiagnostics.sample(frameTimeNanos,SystemClock.uptimeMillis()) ?: return
+        SharedFrameClock.unsubscribe(frame)
+        LogUtil.info("性能切页采样 callbacks="+result.frames+" gap24ms="+result.gaps+
+            " maxGapMs="+result.longestMs+" refreshPeriodNs="+result.periodNs+
+            " refreshGapCount="+result.missed+" (Choreographer interval, not video FPS)")
     }
     fun record(label:String,started:Long) {
         val elapsed=SystemClock.uptimeMillis()-started

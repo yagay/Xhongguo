@@ -48,12 +48,8 @@ internal object AudioFocusCoordinator {
         }
     private val resumeExternal get()=configuration.resumeExternal
     private val externalResumeDelayMs get()=configuration.externalResumeDelayMs
-    private var externalResumeTicket: PlaybackTransport.Ticket? = null
+    private val externalRecovery=ExternalAudioRecovery<PlaybackTransport.Ticket>()
     private val recovery=AudioInterruptionSession<PlaybackTransport.Ticket>()
-    private var externalQuietSince = 0L
-    private var externalResumeGeneration = 0L
-    private var externalResumePending = false
-    private var externalResumeAttempts = 0
     private var externalReceiver: BroadcastReceiver? = null
     private var externalContext: Context? = null
     private var externalSignalAt = 0L
@@ -192,21 +188,20 @@ internal object AudioFocusCoordinator {
                     }
                     val next = active && (ownActive || externalActive ||
                         isPlaying(PlaybackTransport.current()) ||
-                        recentExternalCandidate() != null || externalResumeTicket != null)
+                        recentExternalCandidate() != null || externalRecovery.ticket != null)
                     if (next == externalActive) {
-                        if (!active && externalResumeTicket != null) scheduleExternalResume()
+                        if (!active && externalRecovery.ticket != null) scheduleExternalResume()
                         return
                     }
                     externalActive = next
                     if (next) {
-                        externalQuietSince = 0L
+                        externalRecovery.active()
                         invalidateExternalSchedule()
                         rememberExternalInterruption()
                         interrupt("external-media", false)
                     } else {
-                        externalQuietSince = SystemClock.elapsedRealtime()
-                        externalResumeAttempts = 0
-                        if (externalResumeTicket != null) scheduleExternalResume()
+                        externalRecovery.quiet(SystemClock.elapsedRealtime())
+                        if (externalRecovery.ticket != null) scheduleExternalResume()
                         else gained("external-media-ended")
                     }
                 }
@@ -237,24 +232,21 @@ internal object AudioFocusCoordinator {
         recovery.recent(SystemClock.elapsedRealtime(),::validTicket)
 
     private fun invalidateExternalSchedule() {
-        ++externalResumeGeneration
+        externalRecovery.invalidate()
         externalResumeTasks.cancel()
-        externalResumePending = false
     }
 
     private fun cancelExternalResume(reason: String) {
-        if (externalResumeTicket != null)
+        if (externalRecovery.ticket != null)
             LogUtil.info("音频协调: 取消外部音频恢复 reason=$reason")
         invalidateExternalSchedule()
-        externalResumeTicket = null
+        externalRecovery.clear()
         recovery.clearRecent()
-        externalQuietSince = 0L
-        externalResumeAttempts = 0
     }
 
     private fun rememberExternalInterruption() {
         if (!externalEnabled || !resumeExternal) return
-        if (externalResumeTicket?.let(::validTicket) == true) return
+        if (externalRecovery.ticket?.let(::validTicket) == true) return
         val engine = PlaybackTransport.current()
         val epoch = NativePlaybackSession.generation()
         // Focus loss often precedes the system playback event. Only a recent
@@ -262,14 +254,14 @@ internal object AudioFocusCoordinator {
         val candidate = if (engine != null && epoch >= 0 && isPlaying(engine))
             PlaybackTransport.ticket(engine)?.takeIf { it.generation>=0 }
         else recentExternalCandidate() ?: recovery.candidate()?.takeIf(::validTicket)
-        externalResumeTicket = candidate
+        externalRecovery.remember(candidate)
         recovery.clearRecent()
         if (candidate != null) LogUtil.info("音频协调: 已记录外部音频恢复会话")
     }
 
     private fun externalSilenceConfirmed(): Boolean =
         externalEnabled && resumeExternal && !externalRawActive && !externalActive &&
-            externalQuietSince > 0L && externalSignalAt > 0L &&
+            externalRecovery.quietSince > 0L && externalSignalAt > 0L &&
             SystemClock.elapsedRealtime() - externalSignalAt in 0L..2000L
 
     // Reuse the native focus client, if still known. A permanent focus loss
@@ -303,47 +295,43 @@ internal object AudioFocusCoordinator {
     }
 
     private fun scheduleExternalResume() {
-        val resume = externalResumeTicket ?: return
+        val resume = externalRecovery.ticket ?: return
         if (!enabled || !externalSilenceConfirmed() || callActive ||
-            externalResumePending || externalResumeAttempts >= 3) return
+            externalRecovery.pending || externalRecovery.attempts >= 3) return
         if (!validTicket(resume)) { cancelExternalResume("session-changed"); return }
         val wait = (externalResumeDelayMs -
-            (SystemClock.elapsedRealtime() - externalQuietSince)).coerceAtLeast(
-                if (externalResumeAttempts > 0) 1500L else 0L)
-        val generation = ++externalResumeGeneration
-        externalResumePending = true
+            (SystemClock.elapsedRealtime() - externalRecovery.quietSince)).coerceAtLeast(
+                if (externalRecovery.attempts > 0) 1500L else 0L)
+        val generation=externalRecovery.schedule(resume) ?: return
         LogUtil.info("音频协调: 外部音频停止，等待恢复 delayMs=$wait")
         externalResumeTasks.postDelayed({
-            if (generation != externalResumeGeneration) return@postDelayed
-            externalResumePending = false
-            if (!enabled || externalResumeTicket !== resume ||
+            if(!externalRecovery.completeWait(generation,resume))return@postDelayed
+            if (!enabled || externalRecovery.ticket !== resume ||
                 !validTicket(resume)) {
                 cancelExternalResume("session-changed")
                 return@postDelayed
             }
             if (!externalSilenceConfirmed() || callActive) return@postDelayed
             val remaining = externalResumeDelayMs -
-                (SystemClock.elapsedRealtime() - externalQuietSince)
+                (SystemClock.elapsedRealtime() - externalRecovery.quietSince)
             if (remaining > 0L) { scheduleExternalResume(); return@postDelayed }
             val target = resume.engine.get() ?: return@postDelayed
-            ++externalResumeAttempts
+            externalRecovery.attempt()
             if (!regainAfterExternal() || !externalSilenceConfirmed() || callActive ||
                 focusLost || hardInterrupted() || !validTicket(resume)) {
-                LogUtil.warn("音频协调: 外部音频恢复焦点未获批准 attempt=$externalResumeAttempts")
-                if (externalResumeAttempts < 3) scheduleExternalResume()
+                LogUtil.warn("音频协调: 外部音频恢复焦点未获批准 attempt=${externalRecovery.attempts}")
+                if (externalRecovery.attempts < 3) scheduleExternalResume()
                 else cancelExternalResume("focus-unavailable")
                 return@postDelayed
             }
             recovery.reset()
             manualHold = false
             advanceInterruption()
-            externalResumePending = true
+            externalRecovery.verifying()
             val sent = isPlaying(target) || transport(target, true)
-            LogUtil.info("音频协调: 外部音频恢复指令 sent=$sent attempt=$externalResumeAttempts")
+            LogUtil.info("音频协调: 外部音频恢复指令 sent=$sent attempt=${externalRecovery.attempts}")
             externalResumeTasks.postDelayed({
-                if (generation != externalResumeGeneration || externalResumeTicket !== resume)
-                    return@postDelayed
-                externalResumePending = false
+                if(!externalRecovery.completeWait(generation,resume))return@postDelayed
                 if (!validTicket(resume)) { cancelExternalResume("session-changed"); return@postDelayed }
                 if (isPlaying(target) && !interrupted()) {
                     cancelExternalResume("confirmed")
@@ -352,7 +340,7 @@ internal object AudioFocusCoordinator {
                     com.yagay.xhongguo.RuntimeStatus.report(externalContext, "audio_resume")
                 } else {
                     manualHold = true
-                    if (externalResumeAttempts < 3) scheduleExternalResume()
+                    if (externalRecovery.attempts < 3) scheduleExternalResume()
                     else { recovery.permanent(); cancelExternalResume("play-not-confirmed") }
                 }
             }, if (sent) 1200L else 350L)
@@ -465,7 +453,7 @@ internal object AudioFocusCoordinator {
         val task = Runnable {
             if (!enabled) return@Runnable
             if (reason.startsWith("focus:") && externalEnabled && resumeExternal &&
-                playing && engine != null && epoch >= 0 && externalResumeTicket == null) {
+                playing && engine != null && epoch >= 0 && externalRecovery.ticket == null) {
                 recovery.rememberRecent(captured?.takeIf(::validTicket),SystemClock.elapsedRealtime())
             }
             if (reason.startsWith("call-mode:")) invalidateExternalSchedule()
@@ -521,7 +509,7 @@ internal object AudioFocusCoordinator {
 
     private fun gained(reason: String) {
         if (!enabled) return
-        if (externalResumeTicket != null) {
+        if (externalRecovery.ticket != null) {
             scheduleExternalResume()
             return
         }
@@ -610,7 +598,7 @@ internal object AudioFocusCoordinator {
             SystemClock.elapsedRealtime() - externalSignalAt in 0L..15_000L &&
             !externalActive) {
             externalActive = true
-            externalQuietSince = 0L
+            externalRecovery.active()
             invalidateExternalSchedule()
             rememberExternalInterruption()
             interrupt("external-media-on-play", false)
@@ -621,7 +609,7 @@ internal object AudioFocusCoordinator {
             // Never clear a hold solely because a background callback played.
             if (allowForegroundRestart && !hardInterrupted() &&
                 activity?.hasWindowFocus() == true && recovery.candidate() == null &&
-                externalResumeTicket == null) {
+                externalRecovery.ticket == null) {
                 manualHold = false
                 recovery.reset()
                 advanceInterruption()
@@ -699,7 +687,7 @@ internal object AudioFocusCoordinator {
             main.post { ref.get()?.let { onEngineEnded(it,action) } };return
         }
         if (action == "stop" || action.startsWith("release")) {
-            if (externalResumeTicket?.engine?.get() === engine ||
+            if (externalRecovery.ticket?.engine?.get() === engine ||
                 recovery.recentCandidate()?.engine?.get() === engine) cancelExternalResume("engine-ended")
             if(recovery.candidate()?.engine?.get()===engine)recovery.clearResume()
             if(lastRequestEngine.get()===engine) { lastRequestEngine.clear();advanceRetry() }
