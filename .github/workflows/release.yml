@@ -3,7 +3,7 @@ name: Signed Release APK
 on:
   workflow_dispatch:
   push:
-    branches: [test3]
+    branches: [test3, rewrite]
     paths: ['.github/workflows/release.yml']
 
 permissions:

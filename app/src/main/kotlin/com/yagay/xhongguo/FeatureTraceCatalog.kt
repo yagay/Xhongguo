@@ -48,6 +48,12 @@ internal object FeatureTraceCatalog {
         route.startsWith("audioExternalResume")->setOf("audio_external_auto_resume")
         route=="audioFocusInterruption"->setOf("audio_focus_pause")
         route.startsWith("audio")->setOf("audio_external_pause","audio_call_pause","audio_focus_pause")
+        route=="ui-scan-shopping"->setOf("disable_shopping_mall")
+        route=="ui-scan-roots"->MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys+setOf("hide_mine_drawer","hide_mine_shortcuts","ad_hide_mine")
+        route=="ui-scan-pause-restore"->setOf("control_hide","player_bar","progress_off","restore_controls_pause")
+        route=="ui-scan-visibility" || route=="ui-scan-release-claims"->setOf("control_hide","player_bar","progress_off","pull_refresh","restore_controls_pause")
+        route=="ui-scan-independent-controls"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
+        route in setOf("ui-scan-series-masks","ui-scan-home-masks","ui-scan-bottom-navigation","ui-scan-viewport")->setOf("control_hide")
         route.startsWith("shopping")->setOf("disable_shopping_mall")
         route=="progressHide"->setOf("progress_off")
         route=="refreshAccessoryHide"->setOf("pull_refresh")

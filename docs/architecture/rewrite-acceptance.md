@@ -63,3 +63,6 @@ Re-inspected both uploaded APKs and verified their SHA-256 fingerprints against 
 
 ## Unified UI rule and reconciliation migration
 The setter, full-scan and dirty-root paths now delegate to PlayerUiRuleEngine for classification, visibility claims and traversal. A single UiRuleActivation mask is computed from the immutable settings revision and pause state. Full-window reconciliation uses ordered, independently isolated ports and the captured Activity identity; a reentrant Activity switch prevents the remaining stages from mutating a replacement page. Existing native recognition and restoration paths remain in their adapters; no unsupported controls are removed or claimed verified. Unit tests exercise pause masks, per-port failure isolation and stale owner termination.
+
+## Reconciliation diagnostics and signed build gate
+Each new UI reconciliation failure route now maps to its affected persisted feature IDs; a regression checks that every mapped ID exists in the feature catalog. The existing signed APK workflow also accepts rewrite-only workflow changes, so the isolated branch can execute release tests and artifact validation with the existing repository signing secrets. This is a build gate, not a public release or proof of on-device behavior. No signing material has been changed.

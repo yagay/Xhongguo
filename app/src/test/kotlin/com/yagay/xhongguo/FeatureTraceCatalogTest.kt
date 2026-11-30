@@ -11,6 +11,14 @@ class FeatureTraceCatalogTest {
     assertTrue(ids.containsAll(ModuleSettingsStore.BOOLEANS+ModuleSettingsStore.INTS+ModuleSettingsStore.FLOATS))
     assertTrue(features.all { it.contract.isNotBlank() && it.defaults.isNotEmpty() })
  }
+ @Test fun reconciliationRoutesMapToKnownFeatures() {
+    val ids=FeatureTraceCatalog.features().map { it.id }.toSet()
+    for(route in listOf("ui-scan-shopping","ui-scan-roots","ui-scan-pause-restore","ui-scan-visibility","ui-scan-release-claims","ui-scan-independent-controls","ui-scan-series-masks","ui-scan-home-masks","ui-scan-bottom-navigation","ui-scan-viewport")) {
+        val features=FeatureTraceCatalog.routeFeatures(route)
+        assertTrue(route,features.isNotEmpty())
+        assertTrue(route,ids.containsAll(features))
+    }
+ }
  @Test fun dynamicRoutesRetainAnchors() {
     assertEquals(DanmakuMenuPolicy.keys,FeatureTraceCatalog.routeFeatures("danmaku-click-menu"))
     assertTrue(FeatureTraceCatalog.routeFeatures("video-menu-cleaner").containsAll(VideoMenuPolicy.keys))
