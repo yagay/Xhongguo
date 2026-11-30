@@ -61,6 +61,9 @@ internal class LegacyUiController(
     private fun reapplyAfterWindowModeChange(a:Activity?,reason:String,refresh:Boolean)=windowReapply(a,reason,refresh)
     fun invalidateMineScan() { gNextMineUiScanAt=0L }
     private val navigation=NativeNavigationController(settings,pkg,current)
+    private val bottom=LegacyBottomNavigationCleaner(names,pkg,current,::keepNativeNavigation,
+        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},
+        ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
     private val resources=LegacyResourceContract(names,pkg)
     fun resetResourceIds()=resources.resetResourceIds()
     fun seedResourceIds()=resources.seedResourceIds()
@@ -82,19 +85,6 @@ internal class LegacyUiController(
     private val viewport=PlayerViewportController(mainHandler,{gCurrentActivity},{gPkg},
         {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()})
     private val seriesLayoutTasks=EpochTaskGroup(mainHandler)
-
-    private val gKnownMainBottomNavViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
-
-    private val gKnownFullSeriesEntryViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
-
-    private val gKnownBottomBackdropViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
-
 
     private val nativeToolbar=LegacyNativeToolbarController(mainHandler,names,current,
         {gMasterOn && gRestoreControlsOnPause && gVideoPaused})
@@ -118,8 +108,8 @@ internal class LegacyUiController(
         try { val id = v.id; if (id > 0 && resources.hideIds.contains(id)) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
         try { if (v.javaClass.name in resources.hideClasses) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
         if (isFullscreenWatchControl(v)) { LogUtil.incr("matchHit"); return true }
-        if (isKnownFullSeriesEntry(v) || isHomeFullSeriesEntry(v)) { LogUtil.incr("matchHit"); return true }
-        if (isKnownBottomBackdrop(v) || isHomeBottomBackdropMarker(v)) { LogUtil.incr("matchHit"); return true }
+        if (bottom.isKnownFullSeriesEntry(v) || bottom.isHomeFullSeriesEntry(v)) { LogUtil.incr("matchHit"); return true }
+        if (bottom.isKnownBottomBackdrop(v) || bottom.isHomeBottomBackdropMarker(v)) { LogUtil.incr("matchHit"); return true }
         return false
     }
 
@@ -182,198 +172,8 @@ internal class LegacyUiController(
         return out
     }
 
-    private fun isHomeFullSeriesEntry(v: View?): Boolean {
-        if (keepNativeNavigation()) return false
-        if (gPkg !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) ||
-            v !is ViewGroup || !isInsideCurrentActivityDecor(v)) return false
-        synchronized(gKnownFullSeriesEntryViews) {
-            if (gKnownFullSeriesEntryViews.containsKey(v)) return true
-        }
-        if (v.javaClass.name != "android.widget.FrameLayout") return false
-        if (viewEntryName(v) != "root_layout") return false
-
-        val dm = try { v.resources.displayMetrics } catch (_: Throwable) { return false }
-        val density = dm.density.coerceAtLeast(0.1f)
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 41f..47.5f) return false
-        if (width.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() < 0.94f) return false
-
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-
-        if (loc[1] < dm.heightPixels * 0.68f) return false
-
-        val texts = collectUiTexts(v, 5)
-        val matchedByText = texts.any { raw ->
-            val text = raw.replace(" ", "")
-            val lower = text.lowercase()
-            text.contains("观看完整漫剧") || text.contains("观看完整短剧") ||
-                text.contains("观看全集") || text.contains("完整剧集") ||
-                lower.contains("watchall") || lower.contains("allepisodes") || lower.contains("fullseries") ||
-                (text.contains("观看") && Regex("全\\d+集").containsMatchIn(text))
-        }
-        val matched = matchedByText || gPkg == TargetNames.OVERSEA_PACKAGE
-        if (!matched) return false
-
-        synchronized(gKnownFullSeriesEntryViews) { gKnownFullSeriesEntryViews[v] = true }
-        LogUtil.info("home full-series entry recognized: root_layout, h=${"%.1f".format(hDp)}dp")
-        return true
-    }
-
-    private fun isKnownFullSeriesEntry(v: View?): Boolean = if (v == null) false else
-        synchronized(gKnownFullSeriesEntryViews) { gKnownFullSeriesEntryViews.containsKey(v) }
-
-    private fun isHomeBottomBackdropMarker(v: View?): Boolean {
-        if (keepNativeNavigation()) return false
-        if (gPkg !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) ||
-            v == null || !isInsideCurrentActivityDecor(v)) return false
-        val markerName = viewEntryName(v)
-        val markerMatched = when {
-            gPkg == TargetNames.OVERSEA_PACKAGE -> markerName == "bottom_tab_mask"
-            gNames.profileId == "CN-7.3.3.18" -> markerName == "ar9"
-            gNames.profileId == "CN-7.3.2.32" || gNames.profileId == "CN-7.3.1.32" -> markerName == "ar8"
-            else -> markerName == "ar9" || markerName == "ar8"
-        }
-        if (!markerMatched) return false
-        val dm = try { v.resources.displayMetrics } catch (_: Throwable) { return false }
-        val density = dm.density.coerceAtLeast(0.1f)
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 50f..61f) return false
-        if (width.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() < 0.94f) return false
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-        return loc[1] + height >= dm.heightPixels * 0.94f
-    }
-
-    private fun isKnownBottomBackdrop(v: View?): Boolean = if (v == null || keepNativeNavigation()) false else
-        synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews.containsKey(v) }
-
-    private fun isNativeMainBottomFrame(v: View?): Boolean {
-        if (keepNativeNavigation()) return false
-        if (gPkg !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) || v == null) return false
-        return try {
-            val idName = viewEntryName(v)
-            v.javaClass.name == "com.dragon.read.widget.BottomTabFrameLayout" ||
-                (v is ViewGroup && (idName == "aot" || idName == "bottom_bar_layout"))
-        } catch (_: Throwable) { false }
-    }
-
-    private fun isNativeVideoFeedBottomMask(v: View?): Boolean {
-        if (keepNativeNavigation()) return false
-        if (gPkg !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) || v == null) return false
-        return try {
-            val idName = viewEntryName(v)
-            when {
-                gPkg == TargetNames.OVERSEA_PACKAGE -> idName == "bottom_tab_mask"
-                gNames.profileId == "CN-7.3.3.18" -> idName == "ar9"
-                gNames.profileId == "CN-7.3.2.32" || gNames.profileId == "CN-7.3.1.32" -> idName == "ar8"
-                gPkg == TargetNames.CN_PACKAGE -> idName == "ar9" || idName == "ar8"
-                else -> false
-            }
-        } catch (_: Throwable) { false }
-    }
-
-
-
-    private fun collapseNativeMainBottomFrame(v: View?) {
-        if (keepNativeNavigation()) return
-        if (v == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        if (!isNativeMainBottomFrame(v)) return
-        try {
-            synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
-            if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
-                val oldHeight = if (v.height > 0) v.height else v.measuredHeight
-                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.NAVIGATION)
-                LogUtil.info("底部原生栏已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
-            }
-            v.requestLayout()
-            (v.parent as? View)?.requestLayout()
-            // App-tab visibility must not change the OS navigation bar's insets.
-            LogUtil.incr("nativeBottomFrameCollapse")
-        } catch (e: Throwable) {
-            LogUtil.warn("collapse native BottomTabFrameLayout failed: $e")
-        }
-    }
-
-    private fun collapseNativeVideoFeedBottomMask(v: View?) {
-        if (v == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        if (!isNativeVideoFeedBottomMask(v)) return
-        try {
-            synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[v] = true }
-            if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
-                val oldHeight = if (v.height > 0) v.height else v.measuredHeight
-                setModuleVisibility(v, View.GONE,LegacyVisibilityRole.NAVIGATION)
-                LogUtil.info("短视频底部 mask 已折叠 | pkg=$gPkg | id=${viewEntryName(v)} | h=${oldHeight}px")
-            }
-            v.requestLayout()
-            (v.parent as? View)?.requestLayout()
-            LogUtil.incr("nativeVideoFeedBottomMaskCollapse")
-        } catch (e: Throwable) {
-            LogUtil.warn("collapse VideoFeedTabBottomMask failed: $e")
-        }
-    }
-
-    private fun findNativeMainBottomFrame(act: Activity?): View? {
-        if (act == null || gPkg !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)) return null
-        val fieldCandidates = when (gPkg) {
-            TargetNames.CN_PACKAGE -> listOf("H", "G")
-            TargetNames.OVERSEA_PACKAGE -> listOf("G", "H")
-            else -> emptyList()
-        }
-        for (fieldName in fieldCandidates) {
-            try {
-                val byField = findFieldValue(act, fieldName) as? View
-                if (isNativeMainBottomFrame(byField)) return byField
-            } catch (_: Throwable) {}
-        }
-        val idCandidates = when (gPkg) {
-            TargetNames.CN_PACKAGE -> listOf("aot", "bottom_bar_layout")
-            TargetNames.OVERSEA_PACKAGE -> listOf("bottom_bar_layout", "aot")
-            else -> emptyList()
-        }
-        for (entry in idCandidates) {
-            try {
-                val id = act.resources.getIdentifier(entry, "id", gPkg)
-                if (id != 0) {
-                    val byId = act.findViewById<View>(id)
-                    if (isNativeMainBottomFrame(byId)) return byId
-                }
-            } catch (_: Throwable) {}
-        }
-        fun walk(v: View?): View? {
-            if (v == null) return null
-            if (isNativeMainBottomFrame(v)) return v
-            if (v is ViewGroup) for (i in 0 until v.childCount) {
-                val hit = walk(v.getChildAt(i))
-                if (hit != null) return hit
-            }
-            return null
-        }
-        return try { walk(act.window?.decorView) } catch (_: Throwable) { null }
-    }
-
-    private fun enforceNativeMainBottomHidden(act: Activity?) {
-        if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        collapseNativeMainBottomFrame(findNativeMainBottomFrame(act))
-    }
-
     private fun enforceKnownFeedViewportBottomMargin()=viewport.reconcile()
     private fun restoreFeedViewportBottomMargins(clear:Boolean=true)=viewport.restore(clear)
-
-    private fun collapseHomeBottomBackdrop(marker: View?) {
-        if (marker == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-
-        if (isNativeVideoFeedBottomMask(marker) || isHomeBottomBackdropMarker(marker) || isKnownBottomBackdrop(marker)) {
-            collapseNativeVideoFeedBottomMask(marker)
-            enforceNativeMainBottomHidden(gCurrentActivity)
-        }
-    }
 
     val SHOP_ACTIVITY get()=navigation.SHOP_ACTIVITY
     val MAIN_TAB_ACTIVITY get()=navigation.MAIN_TAB_ACTIVITY
@@ -388,61 +188,15 @@ internal class LegacyUiController(
     private fun isWithinShoppingTab(view:View?)=navigation.isWithinShoppingTab(view)
     private fun beforeNativeTabClick(view:View?)=navigation.beforeNativeTabClick(view)
 
-    private val mainBottomNavLabels=NativeNavigationIndex.labels
-
-    private fun isMainBottomNavContainer(v: View?): Boolean {
-        if (keepNativeNavigation()) return false
-        if (gPkg != TargetNames.CN_PACKAGE || v !is ViewGroup || !isInsideCurrentActivityDecor(v)) return false
-        synchronized(gKnownMainBottomNavViews) { if (gKnownMainBottomNavViews.containsKey(v)) return true }
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 38f..105f) return false
-        val dm = try { v.resources.displayMetrics } catch (_: Throwable) { null } ?: return false
-        if (width.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() < 0.90f) return false
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-        if (loc[1] < dm.heightPixels * 0.55f) return false
-        val labels = collectUiTexts(v, 5).map { it.trim() }.toSet()
-        val hitCount = mainBottomNavLabels.count { target -> labels.any { it == target } }
-
-        var structuralSlots = 0
-        if (v.childCount in 4..7) {
-            for (i in 0 until v.childCount) {
-                val child = v.getChildAt(i) ?: continue
-                val cw = if (child.width > 0) child.width else child.measuredWidth
-                val ch = if (child.height > 0) child.height else child.measuredHeight
-                val cwRatio = cw.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat()
-                val chDp = ch / density
-                if (cwRatio in 0.12f..0.30f && chDp >= 24f) structuralSlots++
-            }
-        }
-        val nearBottom = loc[1] + height >= dm.heightPixels * 0.90f
-        val structuralMatch = nearBottom && (
-            structuralSlots >= 4 ||
-
-                (v.childCount == 5 && hDp in 48f..88f)
-            )
-        if (hitCount < 4 && !structuralMatch) return false
-        synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
-        LogUtil.info("main bottom nav recognized: ${v.javaClass.name}, h=${"%.1f".format(hDp)}dp, labels=$hitCount, slots=$structuralSlots")
-        return true
-    }
-
-    private fun isKnownMainBottomNav(v: View?): Boolean = if (v == null || keepNativeNavigation()) false else
-        synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews.containsKey(v) }
-
     private fun shouldCollapseControl(v: View?): Boolean {
         if (v == null) return false
         val idName = viewEntryName(v)
 
         if (idName == "iu1" || idName == "is7") return true
-        if (isKnownFullSeriesEntry(v) || isHomeFullSeriesEntry(v)) return true
-        if (isNativeMainBottomFrame(v) || isNativeVideoFeedBottomMask(v)) return true
-        if (isKnownBottomBackdrop(v) || isHomeBottomBackdropMarker(v)) return true
-        return isMainBottomNavContainer(v)
+        if (bottom.isKnownFullSeriesEntry(v) || bottom.isHomeFullSeriesEntry(v)) return true
+        if (bottom.isNativeMainBottomFrame(v) || bottom.isNativeVideoFeedBottomMask(v)) return true
+        if (bottom.isKnownBottomBackdrop(v) || bottom.isHomeBottomBackdropMarker(v)) return true
+        return bottom.isMainBottomNavContainer(v)
     }
 
     private fun setModuleVisibility(v:View,visibility:Int,role:LegacyVisibilityRole) {
@@ -457,8 +211,8 @@ internal class LegacyUiController(
             val before=v.visibility
 
             val collapse=shouldCollapseControl(v)
-            val role=if(isKnownMainBottomNav(v) || isKnownBottomBackdrop(v) ||
-                isNativeMainBottomFrame(v) || isNativeVideoFeedBottomMask(v))LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS
+            val role=if(bottom.isKnownMainBottomNav(v) || bottom.isKnownBottomBackdrop(v) ||
+                bottom.isNativeMainBottomFrame(v) || bottom.isNativeVideoFeedBottomMask(v))LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS
             setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE,role)
             if(before!=v.visibility) {
                 if(collapse) {
@@ -570,17 +324,17 @@ internal class LegacyUiController(
 
     private enum class QuickRule { NATIVE_NAV, NATIVE_MASK, BACKDROP, CONTROL }
     private fun quickRule(v:View):QuickRule?=when {
-        isNativeMainBottomFrame(v)->QuickRule.NATIVE_NAV
-        isNativeVideoFeedBottomMask(v)->QuickRule.NATIVE_MASK
-        isHomeBottomBackdropMarker(v)->QuickRule.BACKDROP
-        isKnownBottomBackdrop(v) || isKnownMainBottomNav(v) || isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
+        bottom.isNativeMainBottomFrame(v)->QuickRule.NATIVE_NAV
+        bottom.isNativeVideoFeedBottomMask(v)->QuickRule.NATIVE_MASK
+        bottom.isHomeBottomBackdropMarker(v)->QuickRule.BACKDROP
+        bottom.isKnownBottomBackdrop(v) || bottom.isKnownMainBottomNav(v) || bottom.isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
         else->null
     }
     private fun applyQuickRule(v:View,rule:QuickRule?):Boolean {
         when(rule) {
-            QuickRule.NATIVE_NAV->collapseNativeMainBottomFrame(v)
-            QuickRule.NATIVE_MASK->collapseNativeVideoFeedBottomMask(v)
-            QuickRule.BACKDROP->collapseHomeBottomBackdrop(v)
+            QuickRule.NATIVE_NAV->bottom.collapseNativeMainBottomFrame(v)
+            QuickRule.NATIVE_MASK->bottom.collapseNativeVideoFeedBottomMask(v)
+            QuickRule.BACKDROP->bottom.collapseHomeBottomBackdrop(v)
             QuickRule.CONTROL->blindView(v)
             null->return false
         }
@@ -607,11 +361,11 @@ internal class LegacyUiController(
             if(match.maskKnown)claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
             when(match.quick) {
                 QuickRule.NATIVE_NAV->{
-                    synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[view]=true }
+                    bottom.rememberNavigation(view)
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
                 QuickRule.NATIVE_MASK->{
-                    synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[view]=true }
+                    bottom.rememberBackdrop(view)
                     requestFullScan()
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
@@ -619,7 +373,7 @@ internal class LegacyUiController(
                     requestFullScan()
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
-                QuickRule.CONTROL->claim(if(isKnownMainBottomNav(view) || isKnownBottomBackdrop(view))
+                QuickRule.CONTROL->claim(if(bottom.isKnownMainBottomNav(view) || bottom.isKnownBottomBackdrop(view))
                     LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS,
                     if(shouldCollapseControl(view))View.GONE else View.INVISIBLE)
                 null->Unit
@@ -1099,7 +853,7 @@ internal class LegacyUiController(
             syncShortVideoMasks()
             syncCnHomeFragmentMasks()
             if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
-                enforceNativeMainBottomHidden(gCurrentActivity)
+                bottom.enforceNativeMainBottomHidden(gCurrentActivity)
             enforceKnownFeedViewportBottomMargin()
         } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) } finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
     }
@@ -1117,7 +871,7 @@ internal class LegacyUiController(
         if(!FeatureFaultGuard.available("player-control-scan")) { PlayerControlCleaner.restore();return }
         FeatureFaultGuard.run("player-control-scan") {
             PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
-                { NativeUiContract.isVideoSeekBar(it) }, { isKnownFullSeriesEntry(it) }, { isKnownBottomBackdrop(it) || isNativeVideoFeedBottomMask(it) },
+                { NativeUiContract.isVideoSeekBar(it) }, { bottom.isKnownFullSeriesEntry(it) }, { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
                 { v -> legacyViews.owns(v) || isKnownShoppingTabView(v) })
         }
     }
@@ -1227,7 +981,7 @@ internal class LegacyUiController(
                         val act = chain.thisObject as? Activity
                         val result = chain.proceed()
                         if (act != null && gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                            mainHandler.post { enforceNativeMainBottomHidden(act) }
+                            mainHandler.post { bottom.enforceNativeMainBottomHidden(act) }
                         }
                         result
                     }
@@ -1247,7 +1001,7 @@ internal class LegacyUiController(
                             val result = chain.proceed()
                             FeatureFaultGuard.run("native-bottom-background") {
                                 if (gMasterOn && gControlOn && !keepNativeNavigation() &&
-                                    !(gRestoreControlsOnPause && gVideoPaused)) collapseNativeMainBottomFrame(frame)
+                                    !(gRestoreControlsOnPause && gVideoPaused)) bottom.collapseNativeMainBottomFrame(frame)
                                 if (isShoppingMallDisabled()) mainHandler.post {
                                     scanShoppingTabIfNeeded(gCurrentActivity, force = true)
                                 }
@@ -1294,8 +1048,8 @@ internal class LegacyUiController(
                                     val id = root.resources.getIdentifier(maskIdName, "id", gPkg)
                                     if (id != 0) root.findViewById<View>(id) else null
                                 } else null
-                                collapseNativeVideoFeedBottomMask(controllerMask ?: byId)
-                                enforceNativeMainBottomHidden(gCurrentActivity)
+                                bottom.collapseNativeVideoFeedBottomMask(controllerMask ?: byId)
+                                bottom.enforceNativeMainBottomHidden(gCurrentActivity)
                             } catch (_: Throwable) {}
                         }
                         result
