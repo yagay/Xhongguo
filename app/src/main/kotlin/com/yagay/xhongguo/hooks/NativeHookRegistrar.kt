@@ -33,7 +33,7 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
         private val physical=linkedMapOf<Executable,MutableSet<String>>()
         @Synchronized fun physicalSummary():String {
             val overlaps=physical.filterValues { it.size>1 }
-            return "members=${'${physical.size}'} hooks=${'${physical.values.sumOf { it.size }}'} overlaps=${'${overlaps.size}'}"
+            return "members="+physical.size+" hooks="+physical.values.sumOf { it.size }+" overlaps="+overlaps.size
         }
         /** Shared physical registration; native exceptions remain native. */
         fun install(module:MainHook,member:Executable,physicalId:String,hooker:Hooker) {
