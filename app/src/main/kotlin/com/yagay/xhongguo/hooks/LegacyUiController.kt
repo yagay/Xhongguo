@@ -150,7 +150,6 @@ internal class LegacyUiController(
     )
 
 
-    private val resolvedIdCache=java.util.WeakHashMap<android.content.res.Resources,MutableMap<String,Int>>()
     private fun resolveEntryId(
         entry: String,
         root: View?,
@@ -159,12 +158,7 @@ internal class LegacyUiController(
     ) {
         if (root == null) return
         try {
-            val resources=root.resources
-            val key=gPkg+":"+entry
-            val ids=synchronized(resolvedIdCache) { resolvedIdCache.getOrPut(resources) { HashMap() } }
-            val id=synchronized(ids) {
-                ids[key] ?: resources.getIdentifier(entry,"id",gPkg).also { if(it>0)ids[key]=it }
-            }
+            val id=ResourceNameIndex.id(root.resources,gPkg,entry)
             if (id > 0 && targetSet.add(id)) LogUtil.info("$logPrefix $entry ID: $id")
         } catch (_: Exception) {}
     }
@@ -900,9 +894,7 @@ internal class LegacyUiController(
             (if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0) or
             (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0)
     }
-    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE):Boolean {
-        if(root==null || mask==0)return true
-        val apply:(View,Int)->Int={ node,active->
+    private fun applyLegacyNode(node:View,active:Int):Int {
             var matched=0
             // Unlike a hide rule, guard registration must descend even if a
             // parent matched a separate cleanup rule.
@@ -920,8 +912,12 @@ internal class LegacyUiController(
             if(active and LegacyUiRules.REFRESH!=0 && isRefreshAccessoryContainer(node)) {
                 hideRefreshAccessory(node);matched=matched or LegacyUiRules.REFRESH
             }
-            matched
-        }
+            return matched
+    }
+
+    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE):Boolean {
+        if(root==null || mask==0)return true
+        val apply=::applyLegacyNode
         val index=UiTraversalEngine.current()
         return if(index!=null)LegacyUiRules.walkChildren(root,mask,index::direct,limit,apply)
             else LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
@@ -1330,24 +1326,8 @@ internal class LegacyUiController(
         return loc[1] > dm.heightPixels * 0.50f &&
             loc[1] < dm.heightPixels * 0.96f
     }
-    fun collectAllWindows(): MutableList<View> {
-        val roots = mutableListOf<View>()
-        try {
-            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-            val instance = wmgClass.getMethod("getInstance").invoke(null)
-            val mViewsField = wmgClass.getDeclaredField("mViews")
-            mViewsField.isAccessible = true
-            val mViews = mViewsField.get(instance) as? ArrayList<View>
-            if (mViews != null) roots.addAll(mViews)
-        } catch (_: Throwable) {
+    fun collectAllWindows():MutableList<View> = NativeWindowRoots.collect(gCurrentActivity)
 
-        }
-        try {
-            val decor = gCurrentActivity?.window?.decorView
-            if (decor != null && roots.none { it === decor }) roots.add(decor)
-        } catch (_: Throwable) {}
-        return roots
-    }
     private var mineScanPending = false
     private val mineCoalescedScan = Runnable {
         mineScanPending = false
@@ -1456,7 +1436,6 @@ internal class LegacyUiController(
             for(root in roots)scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
             if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
             restoreKnownLegacyViews(clean)
-            if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
             index.nextPhase()
             scanIndependentPlayerControls()
             FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
@@ -2149,15 +2128,7 @@ internal class LegacyUiController(
                     if (!gMasterOn || (gRestoreControlsOnPause && gVideoPaused)) return@ham result
                     LogUtil.incr("addView")
                     if (v != null) {
-                        if (gControlOn && isNativeMainBottomFrame(v)) collapseNativeMainBottomFrame(v)
-                        else if (gControlOn && isNativeVideoFeedBottomMask(v)) collapseNativeVideoFeedBottomMask(v)
-                        else if (gControlOn && (quickMatch(v) || isMainBottomNavContainer(v))) blindView(v)
-                        if (gRefreshOff && isRefreshAccessoryContainer(v)) hideRefreshAccessory(v)
-                        if (gPlayerOn) hideSeriesToolbarView(v)
-                        if (gProgressOff && isProgressBar(v) && v.visibility == View.VISIBLE) {
-
-                            setModuleVisibility(v, View.GONE,LegacyVisibilityRole.PROGRESS)
-                        }
+                        applyLegacyNode(v,activeLegacyMask())
                     }
                 } catch (_: Exception) {}
                 result

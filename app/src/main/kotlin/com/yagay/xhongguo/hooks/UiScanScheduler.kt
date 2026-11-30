@@ -33,8 +33,9 @@ internal class UiScanScheduler(private val handler: Handler,
         override fun run() {
             if (!running) return
             val a=activity.get()
-            if(a!=null && (observer?.isAlive!=true || !a.hasWindowFocus()))request()
-            if(a!=null && observer?.isAlive!=true) {
+            if(a==null || a.isDestroyed || a.isFinishing) { stop();return }
+            if(observer?.isAlive!=true || !a.hasWindowFocus())request()
+            if(observer?.isAlive!=true) {
                 observer=a.window.decorView.viewTreeObserver
                 observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
             }

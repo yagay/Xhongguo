@@ -57,7 +57,7 @@ internal class NativeNavigationController(
     private fun discoverMallBottomBarRoot(act:Activity):ViewGroup? {
         for (entry in listOf("bottom_bar_layout", "aot")) {
             try {
-                val id = act.resources.getIdentifier(entry, "id", gPkg)
+                val id = ResourceNameIndex.id(act.resources,gPkg,entry)
                 if (id != 0) {
                     val view = act.findViewById<View>(id)
                     if (view is ViewGroup && view.isAttachedToWindow) return view
