@@ -39,9 +39,7 @@ internal object NativePagerScrollObserver {
                     !Modifier.isAbstract(method.modifiers))
                 method.isAccessible=true
                 return audit.attempt("vertical-pager-scroll-budget",method.toGenericString()) {
-                    module.hook(method).setId("xh_vertical_pager_"+method.name)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain->
+                    NativeHookRegistrar.install(module,method,"xh_vertical_pager_"+method.name,Hooker { chain->
                             FeatureFaultGuard.run("vertical-pager-scroll-budget") {
                                 observe(if(callback)chain.getArg(0) as? View else chain.thisObject as? View,
                                     chain.getArg(if(callback)1 else 0) as? Int)
@@ -71,8 +69,7 @@ internal object NativePagerScrollObserver {
                 require(m.returnType==Void.TYPE && !Modifier.isStatic(m.modifiers))
                 m.isAccessible=true
                 audit.attempt("vertical-pager-motion-trace",m.toGenericString()) {
-                    module.hook(m).setId("xh_vertical_pager_motion_trace")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                    NativeHookRegistrar.install(module,m,"xh_vertical_pager_motion_trace",Hooker { chain->
                             val view=chain.getArg(0) as? View
                             if(view!=null && Looper.myLooper()==Looper.getMainLooper())
                                 PagerMotionTrace.scrolled(view,chain.getArg(2) as? Int ?: 0)

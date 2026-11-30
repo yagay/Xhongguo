@@ -398,10 +398,7 @@ internal class SystemBarsController(
             registrar.constructors(clazz,hookId,block)
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
-            module.hook(c.getDeclaredMethod("onWindowFocusChanged", Boolean::class.java))
-                .setId("wf")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onWindowFocusChanged", Boolean::class.java),"wf",Hooker { chain ->
                     val focused = chain.getArg(0) as? Boolean == true
                     val result = chain.proceed()
                     if (focused) {
@@ -530,10 +527,7 @@ internal class SystemBarsController(
 
         try {
             val c = Class.forName("com.bytedance.ies.uikit.statusbar.StatusBarUtils", false, classLoader)
-            module.hook(c.getDeclaredMethod("getStatusBarHeight", Context::class.java))
-                .setId("uikitStatusHeight")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("getStatusBarHeight", Context::class.java),"uikitStatusHeight",Hooker { chain ->
                     if (shouldHideStatusBar()) 0 else chain.proceed()
                 })
             LogUtil.info("  ✓ UIKit StatusBarUtils")

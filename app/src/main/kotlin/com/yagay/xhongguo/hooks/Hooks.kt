@@ -559,9 +559,7 @@ object Hooks {
         fun installDoubleTap(method:java.lang.reflect.Method):Boolean {
             if(method in installedDoubleTaps)return true
             val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
-                module.hook(method).setId("disableVideoDoubleTap_"+installedDoubleTaps.size)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain->
+                NativeHookRegistrar.install(module,method,"disableVideoDoubleTap_"+installedDoubleTaps.size,Hooker { chain->
                         if(gMasterOn && gDisableDoubleTapOn) {
                             LogUtil.incr("videoDoubleTapConsumed");true
                         } else chain.proceed()
@@ -728,7 +726,7 @@ object Hooks {
             gNames.oledBrightAction.isNotBlank()) try {
             val hClass = Class.forName(gNames.oledBright, false, classLoader)
             val brightActionClass = Class.forName(gNames.oledBrightAction, false, classLoader)
-            module.hook(hClass.getDeclaredMethod("a", java.util.List::class.java)).setId("oled").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,hClass.getDeclaredMethod("a", java.util.List::class.java),"oled",Hooker { chain ->
                 if (!gMasterOn || !gOledProtectOn) return@Hooker chain.proceed()
                 try {
                     val list = chain.getArg(0) as? java.util.List<*>

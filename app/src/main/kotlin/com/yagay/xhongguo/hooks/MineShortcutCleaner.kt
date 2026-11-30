@@ -58,8 +58,7 @@ internal object MineShortcutCleaner {
                     LogUtil.warn("我的页面精简: 保留未知入口 stage=$stage type=$type")
             }
             val bound = audit.attempt("mine-native-shortcuts", ctor.toGenericString()) {
-                module.hook(ctor).setId("xh_mine_shortcut_ui_constructor").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,ctor,"xh_mine_shortcut_ui_constructor",Hooker { chain ->
                         val selected = selection()
                         if (disabled.get()) return@Hooker chain.proceed()
                         val replacement = try {

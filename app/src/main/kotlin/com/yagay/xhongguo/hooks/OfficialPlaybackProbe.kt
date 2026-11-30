@@ -314,10 +314,7 @@ internal object OfficialPlaybackProbe {
             val signature = className + "#" + methodName + ":" + index
             if (!installed.add(signature)) continue
             try {
-                module.hook(method)
-                    .setId("hgProbe_" + label + "_" + index)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain -> observe(label, chain) })
+                NativeHookRegistrar.install(module,method,"hgProbe_" + label + "_" + index,Hooker { chain -> observe(label, chain) })
                 count++
             } catch (_: Throwable) {
                 installed.remove(signature)

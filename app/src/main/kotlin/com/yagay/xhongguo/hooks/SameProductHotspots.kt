@@ -99,8 +99,7 @@ internal object SameProductHotspots {
             // Release before native recycle: the pooled root might become a
             // shopping detail dialog, which must never inherit our visibility.
             val recycleOk=audit.attempt("same-product-entrance-recycle",recycle.toGenericString()) {
-                module.hook(recycle).setId("xh_same_product_recycle")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,recycle,"xh_same_product_recycle",Hooker { chain ->
                         if(Looper.myLooper()==Looper.getMainLooper())FeatureFaultGuard.run(OWNER) {
                             target(chain.thisObject)?.let { v->release(v);roots.remove(v) }
                         }
@@ -109,8 +108,7 @@ internal object SameProductHotspots {
             }
             if(!recycleOk)return@runCatching
             val emitOk=audit.attempt("same-product-entrance-host",emit.toGenericString()) {
-                module.hook(emit).setId("xh_same_product_entrance")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,emit,"xh_same_product_entrance",Hooker { chain ->
                         // Preserve the native reducer, render and cleanup protocol.
                         // Hide the whole host before the next frame is drawn.
                         val result=chain.proceed()
