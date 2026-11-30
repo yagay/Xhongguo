@@ -11,7 +11,6 @@ import com.yagay.xhongguo.MainHook
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Method
-import java.util.WeakHashMap
 
 /** 74767's native TextureRender handoff uses option 141 and extra output 1.
  * This experimental display path never changes the engine's primary holder.
@@ -22,7 +21,7 @@ internal object ExtraSurfaceMiniBackend {
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val internal = ThreadLocal<Boolean>()
-    private val foreign = WeakHashMap<Any,Boolean>()
+    private val foreign = WeakIdentityStore<Any,ExtraOutputClaims>()
     private data class Contract(val texture:Method,val output:Method,val option:Method,
         val handler:Method,val primary:Method)
     @Volatile private var contract:Contract?=null
@@ -45,17 +44,17 @@ internal object ExtraSurfaceMiniBackend {
                         val s=chain.thisObject
                         val key=chain.getArg(0) as? Int
                         val value=chain.getArg(1) as? Int
-                        if(internal.get()!=true && s!=null && key==EXTRA_OPTION && value!=null)
-                            nativeClaim(s,value!=0)
-                        chain.proceed()
+                        if(internal.get()==true || s==null || key!=EXTRA_OPTION || value==null)chain.proceed()
+                        else nativeCommand(s,ExtraOutputClaims.OPTION,value!=0) { chain.proceed() }
                     })
             }
             val output=audit.attempt("mini-extra-native-output",c.output.toGenericString()) {
                 module.hook(c.output).setId("xh_mini_extra_native_output")
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
                         val s=chain.thisObject
-                        if(internal.get()!=true && s!=null) nativeClaim(s,chain.getArg(0)!=null)
-                        chain.proceed()
+                        val index=chain.getArg(1) as? Int
+                        if(internal.get()==true || s==null || index==null)chain.proceed()
+                        else nativeCommand(s,ExtraOutputClaims.output(index),chain.getArg(0)!=null) { chain.proceed() }
                     })
             }
             if(option && output)contract=c
@@ -69,16 +68,31 @@ internal object ExtraSurfaceMiniBackend {
         try { block() } finally { if(old==null)internal.remove() else internal.set(old) }
     }
 
-    /** Called before the native command. Stop our output before the official
-     * handoff is queued, and never clear the official output afterwards. */
-    private fun nativeClaim(surface:Any,busy:Boolean) {
+    /** Option 141 and each output are independent native claims.
+     * A failed or in-flight clear never authorizes an overlay, and an older
+     * completion cannot erase a newer official command. */
+    private fun nativeCommand(surface:Any,channel:Long,busy:Boolean,proceed:()->Any?):Any? {
+        val claims:ExtraOutputClaims
+        val ticket:ExtraOutputClaims.Ticket
         synchronized(lock) {
-            foreign[surface]=busy
-            val l=active?.takeIf { it.renderer===surface } ?: return
-            if(l.displaced)return
-            l.displaced=true
-            if(l.started)runCatching { own { l.disable() } }
-            main.post { l.fail("native-handoff") }
+            claims=foreign[surface] ?: ExtraOutputClaims().also { foreign[surface]=it }
+            ticket=claims.begin(channel,busy)
+            val l=active?.takeIf { it.renderer===surface }
+            if(l!=null && !l.displaced) {
+                l.displaced=true
+                if(l.started)runCatching { own { l.disable() } }
+                    .onFailure { LogUtil.warn("额外渲染原生接管前关闭失败 "+it.javaClass.simpleName) }
+                main.post { l.fail("native-handoff") }
+            }
+        }
+        var completed=false
+        try {
+            return proceed().also { completed=true }
+        } finally {
+            synchronized(lock) {
+                claims.finish(ticket,completed)
+                if(!claims.busy())foreign.remove(surface)
+            }
         }
     }
 
@@ -90,7 +104,7 @@ internal object ExtraSurfaceMiniBackend {
             if(!s.isValid || (c.primary.invoke(s) as? Surface)?.isValid!=true) { LogUtil.info("额外渲染跳过 reason=primary-invalid");return@runCatching null }
             val handler=c.handler.invoke(s) as? Handler ?: run { LogUtil.info("额外渲染跳过 reason=no-render-handler");return@runCatching null }
             synchronized(lock) {
-                if(active!=null || retiring!=null || foreign[s]==true) { LogUtil.info("额外渲染跳过 reason=occupied-or-retiring");return@runCatching null }
+                if(active!=null || retiring!=null || foreign[s]?.busy()==true) { LogUtil.info("额外渲染跳过 reason=occupied-or-retiring");return@runCatching null }
                 Lease(c,engine,s,handler,current,ready,failed).also { active=it }
             }
         }.onFailure { LogUtil.warn("额外渲染准备失败 "+it.javaClass.simpleName) }.getOrNull()
@@ -140,7 +154,7 @@ internal object ExtraSurfaceMiniBackend {
             surface=target
             val ok=runCatching {
                 synchronized(lock) {
-                    require(active===this && foreign[renderer]!=true && !displaced)
+                    require(active===this && foreign[renderer]?.busy()!=true && !displaced)
                     own {
                         started=true
                         c0.option.invoke(renderer,EXTRA_OPTION,1)
