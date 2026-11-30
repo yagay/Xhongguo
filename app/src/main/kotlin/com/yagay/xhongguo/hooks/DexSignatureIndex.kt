@@ -297,6 +297,65 @@ internal object DexSignatureIndex {
             })return null
             return SwipeCode(calls,refs)
         }
+        /** The exact Activity back entry and presenter body may be in
+         * different DEX files. Export symbolic role evidence separately. */
+        fun seriesPageEvidence():SeriesPageRoles.Evidence {
+            val activity="Lcom/dragon/read/component/shortvideo/impl/ShortSeriesActivity;"
+            val pager="Landroidx/viewpager/widget/ViewPager;"
+            val string="Ljava/lang/String;"
+            val fragment="Landroidx/fragment/app/Fragment;"
+            fun concrete(d:Declaration)=d.code>0 && d.access and (8 or 0x400 or 0x1000 or 0x40)==0
+            fun declarations(type:Int):List<Declaration> {
+                val off=classesFor(listOf(type)).singleOrNull() ?: return emptyList()
+                val data=u32(off+24)
+                return if(data==0)emptyList() else classMembers(data).declarations
+            }
+            val activityEvidence=ArrayList<SeriesPageRoles.ActivityEvidence>()
+            findType(activity)?.let { type->
+                val back=declarations(type).filter { concrete(it) && call(it.index)==Call(activity,"onBackPressed","V",emptyList()) }.singleOrNull()
+                if(back!=null) {
+                    val body=swipeCode(back.code)
+                    val presenter=body?.calls?.filter { it.name=="onBackPress" && it.result=="Z" && it.args.isEmpty() }?.distinct()?.singleOrNull()
+                    val field=body?.fields?.filter { it.owner==activity && it.type==presenter?.owner && it.op==0x54 }?.distinct()?.singleOrNull()
+                    if(presenter!=null && field!=null && body.calls.size==1)
+                        activityEvidence.add(SeriesPageRoles.ActivityEvidence(field.name,javaName(presenter.owner)))
+                }
+            }
+            val presenters=ArrayList<SeriesPageRoles.PresenterEvidence>()
+            val markers=findStrings(listOf("page_series","page_series_detail")).toSet()
+            if(markers.size!=2)return SeriesPageRoles.Evidence(activityEvidence,presenters)
+            val name=findString("onBackPress") ?: return SeriesPageRoles.Evidence(activityEvidence,presenters)
+            val owners=linkedSetOf<Int>()
+            for(index in methodsNamed(name)) {
+                val m=call(index)
+                if(m.result=="Z" && m.args.isEmpty())owners.add(u16(methodOff+8*index))
+            }
+            for(type in owners) {
+                val owner=descriptor(type)
+                val declaration=declarations(type).filter { concrete(it) && call(it.index)==Call(owner,"onBackPress","Z",emptyList()) }.singleOrNull() ?: continue
+                val body=swipeCode(declaration.code) ?: continue
+                val seen=linkedSetOf<Int>()
+                if(!walkCode(declaration.code,8192) { at,_,op->stringOperand(at,op)?.takeIf { it in markers }?.let(seen::add) } || seen!=markers)continue
+                val get=body.calls.indexOfFirst { it.owner==pager && it.name=="getCurrentItem" && it.result=="I" && it.args.isEmpty() }
+                val set=body.calls.indexOfFirst { it.owner==pager && it.name=="setCurrentItem" && it.result=="V" && it.args==listOf("I","Z") }
+                val compare=body.calls.indexOfFirst { it.owner=="Lkotlin/jvm/internal/Intrinsics;" && it.name=="areEqual" &&
+                    it.result=="Z" && it.args==listOf("Ljava/lang/Object;","Ljava/lang/Object;") }
+                if(get<0 || compare<=get || set<=compare)continue
+                val fields=body.fields.filter { it.owner==owner && it.op==0x54 }.distinct()
+                val key=body.calls.filter { it.owner!=owner && it.result==string && it.args==listOf("I") &&
+                    fields.any { field->field.type==it.owner } }.distinct().singleOrNull() ?: continue
+                val reverse=body.calls.filter { it.owner==key.owner && it.result=="I" && it.args==listOf(string) }.distinct().singleOrNull() ?: continue
+                val item=body.calls.filter { it.owner==key.owner && it.result==fragment && it.args==listOf(string) }.distinct().singleOrNull() ?: continue
+                if(body.calls.indexOf(key) !in (get+1) until compare ||
+                    body.calls.indexOf(reverse) !in (compare+1) until set || body.calls.indexOf(item)<=set)continue
+                val adapterField=fields.singleOrNull { it.type==key.owner } ?: continue
+                val pagerField=fields.singleOrNull { it.type!=key.owner && it.type.startsWith("L") } ?: continue
+                presenters.add(SeriesPageRoles.PresenterEvidence(javaName(owner),pagerField.name,javaName(pagerField.type),
+                    adapterField.name,javaName(key.owner),key.name,reverse.name,item.name))
+                require(presenters.size<=8)
+            }
+            return SeriesPageRoles.Evidence(activityEvidence,presenters)
+        }
         /** Verified role chain from both APKs: reset reads one release config,
          * calls the handler switch, releases old pending player, then cancels
          * and posts native Runnable. No name-only mutation discovery. */
@@ -869,7 +928,8 @@ internal object DexSignatureIndex {
         val modelBindings:List<NativeModelBinding.Match> = emptyList(),
         val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList(),
         val swipeGeometry:List<SwipeGeometryRoles.Match> = emptyList(),
-        val swipeEvidence:SwipeReleaseRoles.Evidence=SwipeReleaseRoles.Evidence(emptyList(),emptyList()))
+        val swipeEvidence:SwipeReleaseRoles.Evidence=SwipeReleaseRoles.Evidence(emptyList(),emptyList()),
+        val seriesPageEvidence:SeriesPageRoles.Evidence=SeriesPageRoles.Evidence(emptyList(),emptyList()))
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -889,7 +949,9 @@ internal object DexSignatureIndex {
             query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() },
             if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) },
             SwipeReleaseRoles.join(swipeEvidence.resets,swipeEvidence.switches),
-            query("swipe-geometry") { reader.swipeGeometry() },swipeEvidence)
+            query("swipe-geometry") { reader.swipeGeometry() },swipeEvidence,
+            query("series-page") { listOf(reader.seriesPageEvidence()) }.singleOrNull()
+                ?: SeriesPageRoles.Evidence(emptyList(),emptyList()))
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

@@ -79,6 +79,8 @@ internal object FeatureTraceCatalog {
         route.startsWith("dynamic-native-host")->setOf("in_app_continuous_playback","in_app_mini_player","system_media_playback")
         route.startsWith("continuity-")->setOf("in_app_continuous_playback")
         route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")
+        route=="native-series-page-contract" || route=="dex-contract:series-page"->setOf("in_app_mini_player","in_app_continuous_playback")
+        route=="media-native-render-model"->setOf("system_media_playback","in_app_audio_bar")
         route.startsWith("right-control-manager") || route=="player-control-scan"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
         else->if(route in ModuleSettingsStore.BOOLEANS || route in ModuleSettingsStore.INTS || route in ModuleSettingsStore.FLOATS)setOf(route) else emptySet()
     }

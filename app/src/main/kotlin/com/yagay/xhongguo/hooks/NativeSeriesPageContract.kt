@@ -12,7 +12,37 @@ import java.lang.reflect.Modifier
 internal object NativeSeriesPageContract {
     data class Binding(val presenter:Field,val pager:Field,val adapter:Field,val key:Method)
     private val slot=NativeContractRegistry.Key("series-outer-page",Binding::class.java)
+    private val semanticSlot=NativeContractRegistry.Key("series-outer-page-dex",Binding::class.java)
+    @Synchronized fun accept(loader:ClassLoader,match:SeriesPageRoles.Match):Boolean {
+        val binding=runCatching {
+            fun load(name:String)=Class.forName(name,false,loader)
+            val activity=load(NativeHookContract.SERIES)
+            val presenter=load(match.presenter)
+            val pager=load(match.pager)
+            val adapter=load(match.adapter)
+            require(load("androidx.viewpager.widget.ViewPager").isAssignableFrom(pager))
+            require(load("androidx.viewpager.widget.PagerAdapter").isAssignableFrom(adapter))
+            fun field(owner:Class<*>,name:String,type:Class<*>)=owner.getDeclaredField(name).apply {
+                require(this.type==type && !Modifier.isStatic(modifiers) && !isSynthetic)
+                isAccessible=true
+            }
+            fun method(owner:Class<*>,name:String,result:Class<*>,vararg params:Class<*>)=
+                owner.getDeclaredMethod(name,*params).apply {
+                    require(returnType==result && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers) && !isBridge && !isSynthetic)
+                    isAccessible=true
+                }
+            method(activity,"onBackPressed",Void.TYPE)
+            method(presenter,"onBackPress",Boolean::class.javaPrimitiveType!!)
+            method(adapter,match.reverse,Integer.TYPE,String::class.java)
+            method(adapter,match.fragment,load("androidx.fragment.app.Fragment"),String::class.java)
+            Binding(field(activity,match.presenterField,presenter),field(presenter,match.pagerField,pager),
+                field(presenter,match.adapterField,adapter),method(adapter,match.key,String::class.java,Integer.TYPE))
+        }.getOrNull() ?: return false
+        NativeContractRegistry.put(loader,semanticSlot,binding)
+        return true
+    }
     @Synchronized fun resolve(loader:ClassLoader):Binding? {
+        NativeContractRegistry.get(loader,semanticSlot)?.let { return it }
         NativeContractRegistry.get(loader,slot)?.let { return it }
         val found=runCatching {
             val activity=Class.forName(NativeHookContract.SERIES,false,loader)
@@ -68,8 +98,9 @@ internal object NativeSeriesPageContract {
     }.getOrNull()
     fun selected(owner:Activity):String?=runCatching {
         val loader=owner.javaClass.classLoader ?: return@runCatching null
-        if(NativeRuntimeProfile.family(loader)==NativeRuntimeProfile.Family.UNKNOWN)return@runCatching null
-        val binding=resolve(loader) ?: return@runCatching null
+        val semantic=NativeContractRegistry.get(loader,semanticSlot)
+        if(semantic==null && NativeRuntimeProfile.family(loader)==NativeRuntimeProfile.Family.UNKNOWN)return@runCatching null
+        val binding=semantic ?: resolve(loader) ?: return@runCatching null
         val presenter=binding.presenter.get(owner) ?: return@runCatching null
         selected(binding,presenter)
     }.getOrNull()
