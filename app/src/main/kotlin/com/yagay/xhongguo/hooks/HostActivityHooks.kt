@@ -20,6 +20,8 @@ internal object HostActivityHooks {
                 refreshPause:(String)->Unit,refreshUi:(Activity)->Unit,
                 blockLaunch:(Intent?)->Boolean):Boolean {
         var resumeInstalled=false
+        val resumeTasks=EpochTaskGroup(mainHandler)
+        val pauseTasks=EpochTaskGroup(mainHandler)
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"oc",Hooker { chain ->
@@ -73,13 +75,17 @@ internal object HostActivityHooks {
                         entered(a,false)
                     }
                 } catch (_: Exception) {}
-                mainHandler.postDelayed({
-                    if (a == null || current() !== a || a.isDestroyed ||
-                        a.isFinishing || !a.hasWindowFocus()) return@postDelayed
-                    refreshUi(a)
-                }, 400)
+                resumeTasks.cancel()
+                pauseTasks.cancel()
+                val owner=java.lang.ref.WeakReference(a)
+                resumeTasks.postDelayed({
+                    val activity=owner.get() ?: return@postDelayed
+                    if(current()!==activity || activity.isDestroyed || activity.isFinishing ||
+                        !activity.hasWindowFocus())return@postDelayed
+                    refreshUi(activity)
+                },400L)
                 startPeriodicScan()
-                mainHandler.postDelayed({ LogUtil.diagDump(false) },1200L)
+                resumeTasks.postDelayed({ LogUtil.diagDump(false) },1200L)
                 result
             })
             resumeInstalled=true
@@ -87,14 +93,15 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
                 val a = chain.thisObject as? Activity
                 PlaybackEventHub.pausing(a)
-                if (current() === a) stopPeriodicScan()
+                if(current()===a) { resumeTasks.cancel();stopPeriodicScan() }
                 val result = chain.proceed()
-                mainHandler.postDelayed({
-                    try {
-
-                        if (a != null && a.hasWindowFocus() && !a.isFinishing) refreshPause("activity-onPause")
-                    } catch (_: Throwable) {}
-                }, 120L)
+                pauseTasks.cancel()
+                val owner=java.lang.ref.WeakReference(a)
+                pauseTasks.postDelayed({
+                    val activity=owner.get() ?: return@postDelayed
+                    if(current()===activity && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
+                        FeatureFaultGuard.run("activity-pause-refresh") { refreshPause("activity-onPause") }
+                },120L)
                 result
             })
             LogUtil.info("  ✓ onPause")
@@ -128,7 +135,10 @@ internal object HostActivityHooks {
                         (chain.thisObject as? Activity)?.let { activity ->
                             NativeNavigationIndex.clear(activity)
                             PlaybackEventHub.destroyed(activity)
-                            if(current()===activity)foreground(null)
+                            if(current()===activity) {
+                                resumeTasks.cancel();pauseTasks.cancel()
+                                foreground(null)
+                            }
                         }
                         chain.proceed()
                     })

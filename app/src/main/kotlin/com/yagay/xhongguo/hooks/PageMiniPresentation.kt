@@ -59,7 +59,7 @@ internal object PageMiniPresentation {
             InAppMiniPlayer.unmountTransferred(l.engine,l)
             returningOwner.clear()
             cycle.fail()
-            deferred=null
+            invalidatePending()
             log("正常视频尺寸未确认；保留原生恢复记录，下一次返回可重试 reason=$reason")
             return
         }
@@ -71,10 +71,11 @@ internal object PageMiniPresentation {
         val again=cycle.finishRestore(ready)
         log("正常视频宿主归还 ready=$ready reason=$reason next="+cycle.state)
         val request=deferred
-        deferred=null
+        invalidatePending()
         if(again && request!=null) {
             failedOwner.clear()
-            main.post { request() }
+            val ticket=mountTicket.next()
+            mountTicket.postDelayed(ticket,{ request() },0L)
         }
     }
     private fun verifyReturn(l:Lease,reason:String) {
@@ -141,13 +142,14 @@ internal object PageMiniPresentation {
             log("恢复期间保留新小窗请求 reason=$reason")
             return
         }
+        val identity=NativePlaybackSession.identity(engine) ?: return
+        val vid=identity.videoId ?: return
+        val gen=identity.generation
         if(!cycle.requestMini()) {
             if(failedOwner.get()===owner && !lease.let { it?.returning==true })
                 InAppAudioBar.fallback(owner,engine,reason)
             return
         }
-        val gen=NativePlaybackSession.generation()
-        val vid=NativePlaybackSession.identity(engine)?.videoId ?: return
         val ticket = mountTicket.next()
         pendingOwner = java.lang.ref.WeakReference(owner)
         mountTicket.postDelayed(ticket,{
@@ -206,8 +208,10 @@ internal object PageMiniPresentation {
                 val extra=active.extra ?: return
                 active.extra=null
                 lease=null
+                val fallbackTicket=mountTicket.next()
                 extra.close {
-                    if(lease==null && current() && mayPresent(owner,target,engine))
+                    if(mountTicket.valid(fallbackTicket) && lease==null && current() &&
+                        NativePlaybackSession.generation()==gen && alive(target) && mayPresent(owner,target,engine))
                         mount(owner,engine,wrapper,target,gen,reason,current,false)
                 }
                 InAppMiniPlayer.unmountTransferred(engine,active)
@@ -252,8 +256,10 @@ internal object PageMiniPresentation {
                         active.mini=null
                         lease=null
                         cycle.normal()
+                        val fallbackTicket=mountTicket.next()
                         previous?.close {
-                            if(retry && lease==null && current() && NativePlaybackSession.generation()==gen && mayPresent(owner,target,engine)) {
+                            if(retry && mountTicket.valid(fallbackTicket) && lease==null && current() &&
+                                NativePlaybackSession.generation()==gen && alive(target) && mayPresent(owner,target,engine)) {
                                 if(failure=="native-handoff")InAppAudioBar.fallback(owner,engine,failure)
                                 else mount(owner,engine,wrapper,target,gen,reason,current,false)
                             }
@@ -319,7 +325,7 @@ internal object PageMiniPresentation {
     fun hide(reason: String,expected: Any? = null): Boolean {
         val l = lease
         if (expected != null && l != null && l.engine !== expected) return true
-        if (l?.returning==true && reason !in setOf("native-exit","activity-destroy","session-replaced","native-player-launch","new-engine","background","audio-mode")) return true
+        if(l?.returning==true && !PresentationExitPolicy.interruptsReturn(reason))return true
         invalidatePending()
         if (l == null) return true
         val c = contract ?: return false
@@ -359,6 +365,7 @@ internal object PageMiniPresentation {
         } else {
             lease = null
             InAppMiniPlayer.unmountTransferred(l.engine,l)
+            if(returningOwner.get()===l.owner)returningOwner.clear()
             if(reason !in setOf("user-close","mount-failed","surface-unavailable","mount-exception")) cycle.normal()
             log("恢复原生宿主 reason=$reason")
         }

@@ -61,3 +61,13 @@ internal class PresentationMountGuard {
         if(owns(requestedOwner,requestedEngine)) { owner=null;engine=null }
     }
 }
+
+
+/** A terminal native event must retire a returning lease, not be swallowed
+ * by the normal-return guard. Other presentation requests wait for verification. */
+internal object PresentationExitPolicy {
+    private val interrupting=setOf("native-exit","activity-destroy","session-replaced",
+        "native-player-launch","new-engine","new-page-session","owner-invalid","background","audio-mode",
+        "native-stop","native-release","native-releaseAsync")
+    fun interruptsReturn(reason:String)=reason in interrupting
+}
