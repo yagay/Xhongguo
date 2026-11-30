@@ -12,7 +12,9 @@ internal class MediaArtworkBinding(
     private val context:()->Context?,
     private val enabled:()->Boolean,
     private val engine:()->Any?,
-    private val changed:()->Unit
+    private val changed:(Bitmap)->Unit,
+    private val confirmed:Boolean=false,
+    private val label:String="系统媒体"
 ) {
     var bitmap:Bitmap?=null
         private set
@@ -48,7 +50,7 @@ internal class MediaArtworkBinding(
         if(url!=null) {
             val normalized=MediaArtworkLoader.normalize(url)
             val old=MediaArtworkLoader.normalize(currentUrl)
-            if(normalized!=null && old!=null && normalized!=old) {
+            if(old!=null && normalized!=old) {
                 // Same series may supply a different official poster. Do not
                 // let an in-flight request for its previous URL win.
                 transition(false)
@@ -72,9 +74,9 @@ internal class MediaArtworkBinding(
             val now = SystemClock.uptimeMillis()
             if (now - lastArtworkDiagnosticAt > 15000L) {
                 lastArtworkDiagnosticAt = now
-                LogUtil.info("系统媒体: 原生封面字段存在，但并非可识别的 HTTPS 图片地址" +
+                LogUtil.info("$label: 原生封面字段存在，但并非可识别的 HTTPS 图片地址" +
                     " reason=$reason")
-                LogUtil.incr("systemMediaArtworkUrlUnsupported")
+                LogUtil.incr((if(confirmed)"audioBarArtwork" else "systemMediaArtwork")+ "UrlUnsupported")
             }
             return
         }
@@ -84,17 +86,20 @@ internal class MediaArtworkBinding(
             now - artworkRequestedAt < 90_000L)) return
         val ownerEngine = engine() ?: return
         val playbackIdentity=NativePlaybackSession.identity(ownerEngine)
+        if(confirmed && playbackIdentity==null)return
+        val businessId=MediaMetadataRepository.businessIdentity(ownerEngine)
         artworkRequestUrl = url
         artworkRequestedAt = now
         val generation = artworkGeneration
-        LogUtil.info("系统媒体: 已发现原生系列海报，准备异步读取 reason=$reason")
-        LogUtil.incr("systemMediaArtworkRequested")
+        LogUtil.info("$label: 已发现原生系列海报，准备异步读取 reason=$reason")
+        LogUtil.incr((if(confirmed)"audioBarArtwork" else "systemMediaArtwork")+ "Requested")
         artworkSubscription?.cancel()
         artworkSubscription = MediaArtworkLoader.load(ctx, url) { bitmap, source ->
             if (!enabled() || generation != artworkGeneration ||
                 ownerEngine !== engine() ||
                 artworkRequestUrl != url) return@load
-            if(playbackIdentity!=null && !PlaybackDisplaySnapshot.valid(playbackIdentity)) {
+            if((playbackIdentity!=null && !PlaybackDisplaySnapshot.valid(playbackIdentity)) ||
+                MediaMetadataRepository.businessIdentity(ownerEngine)!=businessId) {
                 artworkRequestUrl=null
                 return@load
             }
@@ -102,16 +107,16 @@ internal class MediaArtworkBinding(
                 artworkFailedUrl = url
                 artworkFailedAt = SystemClock.uptimeMillis()
                 artworkRequestUrl = null
-                LogUtil.warn("系统媒体: 封面加载失败 source=$source retryAfterMs=15000")
-                LogUtil.incr("systemMediaArtworkUnavailable")
+                LogUtil.warn("$label: 封面加载失败 source=$source retryAfterMs=15000")
+                LogUtil.incr((if(confirmed)"audioBarArtwork" else "systemMediaArtwork")+ "Unavailable")
             } else {
                 artworkFailedUrl = null
                 artworkFailedAt = 0L
                 this.bitmap = bitmap
-                changed()
-                LogUtil.info("系统媒体: 媒体封面已写入 MediaSession source=$source" +
+                changed(bitmap)
+                LogUtil.info("$label: 媒体封面已应用 source=$source" +
                     " size=" + bitmap.width + "x" + bitmap.height)
-                LogUtil.incr("systemMediaArtworkApplied")
+                LogUtil.incr((if(confirmed)"audioBarArtwork" else "systemMediaArtwork")+ "Applied")
             }
         }
     }

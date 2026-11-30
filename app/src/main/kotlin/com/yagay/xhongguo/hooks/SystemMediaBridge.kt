@@ -147,7 +147,7 @@ internal object SystemMediaBridge {
     private var currentSeriesIdentity: String? = null
     private var currentMetadataPage: String? = null
     private val artwork=MediaArtworkBinding({ appContext },{ enabled },{ videoEngine.get() },
-        { if(reportedCard || notificationRequested)updateMediaNotification(knownPlaying)
+        { _ -> if(reportedCard || notificationRequested)updateMediaNotification(knownPlaying)
           else updateSessionMetadata() })
     private val coverArt:Bitmap? get()=artwork.bitmap
     private var collectingPresentation=false
