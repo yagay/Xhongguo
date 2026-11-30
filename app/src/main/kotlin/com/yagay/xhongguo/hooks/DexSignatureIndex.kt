@@ -615,7 +615,43 @@ internal object DexSignatureIndex {
             val presenters=ArrayList<SeriesPageRoles.PresenterEvidence>()
             val markers=findStrings(listOf("page_series","page_series_detail")).toSet()
             if(markers.size!=2)return SeriesPageRoles.Evidence(activityEvidence,presenters)
-            val name=findString("onBackPress") ?: return SeriesPageRoles.Evidence(activityEvidence,presenters)
+            fun containsPageMarkers(code:Int):Boolean {
+                val seen=linkedSetOf<Int>()
+                return walkCode(code,8192) { at,_,op->
+                    stringOperand(at,op)?.takeIf { it in markers }?.let(seen::add)
+                } && seen==markers
+            }
+            val listeners=ArrayList<SeriesPageRoles.ListenerEvidence>()
+            val listenersComplete=runCatching { findString("onPageSelected")?.let { selectedName->
+                val owners=methodsNamed(selectedName).filter { call(it).let { m->m.result=="V" && m.args==listOf("I") } }
+                    .map { u16(methodOff+8*it) }.distinct()
+                for(type in owners) {
+                    val owner=descriptor(type)
+                    val selected=declarations(type).singleOrNull {
+                        concrete(it) && call(it.index)==Call(owner,"onPageSelected","V",listOf("I"))
+                    } ?: continue
+                    if(!containsPageMarkers(selected.code))continue
+                    val body=swipeCode(selected.code) ?: continue
+                    val presenter=body.fields.filter { it.owner==owner && it.op==0x54 }.distinct().singleOrNull() ?: continue
+                    val adapter=body.fields.filter { field->
+                        field.owner==presenter.type && field.op==0x54 && body.calls.any {
+                            it.owner==field.type && it.result==string && it.args==listOf("I")
+                        }
+                    }.distinct().singleOrNull() ?: continue
+                    val key=body.calls.filter { it.owner==adapter.type && it.result==string && it.args==listOf("I") }
+                        .distinct().singleOrNull() ?: continue
+                    val item=body.calls.filter { it.owner==adapter.type && it.result==fragment && it.args==listOf(string) }
+                        .distinct().singleOrNull() ?: continue
+                    val pageKey=body.fields.filter { it.owner==presenter.type && it.type==string && it.op==0x5b }
+                        .distinct().singleOrNull() ?: continue
+                    if(body.fields.none { it==pageKey.copy(op=0x54) } || body.calls.indexOf(key)>=body.calls.indexOf(item))continue
+                    listeners.add(SeriesPageRoles.ListenerEvidence(javaName(owner),presenter.name,javaName(presenter.type),
+                        adapter.name,javaName(adapter.type),key.name,item.name))
+                    require(listeners.size<=8)
+                }
+            } }.isSuccess
+            val evidence={ SeriesPageRoles.Evidence(activityEvidence,presenters,listeners,listenersComplete) }
+            val name=findString("onBackPress") ?: return evidence()
             val owners=linkedSetOf<Int>()
             for(index in methodsNamed(name)) {
                 val m=call(index)
@@ -625,8 +661,7 @@ internal object DexSignatureIndex {
                 val owner=descriptor(type)
                 val declaration=declarations(type).filter { concrete(it) && call(it.index)==Call(owner,"onBackPress","Z",emptyList()) }.singleOrNull() ?: continue
                 val body=swipeCode(declaration.code) ?: continue
-                val seen=linkedSetOf<Int>()
-                if(!walkCode(declaration.code,8192) { at,_,op->stringOperand(at,op)?.takeIf { it in markers }?.let(seen::add) } || seen!=markers)continue
+                if(!containsPageMarkers(declaration.code))continue
                 val get=body.calls.indexOfFirst { it.owner==pager && it.name=="getCurrentItem" && it.result=="I" && it.args.isEmpty() }
                 val set=body.calls.indexOfFirst { it.owner==pager && it.name=="setCurrentItem" && it.result=="V" && it.args==listOf("I","Z") }
                 val compare=body.calls.indexOfFirst { it.owner=="Lkotlin/jvm/internal/Intrinsics;" && it.name=="areEqual" &&
@@ -645,7 +680,7 @@ internal object DexSignatureIndex {
                     adapterField.name,javaName(key.owner),key.name,reverse.name,item.name))
                 require(presenters.size<=8)
             }
-            return SeriesPageRoles.Evidence(activityEvidence,presenters)
+            return evidence()
         }
         /** Verified role chain from both APKs: reset reads one release config,
          * calls the handler switch, releases old pending player, then cancels

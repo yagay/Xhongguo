@@ -36,6 +36,7 @@ internal object InAppMiniPlayer {
     }
     data class DisplayActions(val playing: () -> Boolean, val toggle: () -> Unit,
                               val expand: () -> Unit, val close: () -> Unit,val minimize:(()->Unit)?=null)
+    data class Placement(val x:Float,val y:Float,val large:Boolean)
     private val main = Handler(Looper.getMainLooper())
     private const val FLOAT_TAG = "XHONGGUO_IN_APP_VIDEO_WINDOW"
     private data class Session(
@@ -53,7 +54,8 @@ internal object InAppMiniPlayer {
     )
     private val displayLease=DisplayLeaseCore<Session>({it.leaseOwner},{it.engine})
     private val session get()=displayLease.active
-    fun mayMount(owner:Any)=displayLease.mayReserve(owner)
+    fun mayMount(owner:Any)=displayLease.mayPrepare(owner)
+    fun placement(owner:Any):Placement?=session?.takeIf { it.leaseOwner===owner }?.let { Placement(it.x,it.y,it.large) }
     fun binding(owner:Any,engine:Any)=displayLease.binding(owner,engine)
     private fun dp(a: Activity, n: Float) = (a.resources.displayMetrics.density * n + 0.5f).toInt()
     private fun shape(color: Int, radius: Float) = GradientDrawable().apply {
@@ -70,7 +72,7 @@ internal object InAppMiniPlayer {
     fun onActivityClosed(activity: Activity) {
         val shown = session ?: return
         if(shown.display===activity && !shown.overlay.isAttachedToWindow)
-            unmountTransferred(shown.engine,shown.leaseOwner)
+            cancelControlsWork(shown)
     }
     private fun content(a: Activity): FrameLayout? =
         a.findViewById<View>(android.R.id.content) as? FrameLayout
@@ -124,23 +126,18 @@ internal object InAppMiniPlayer {
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
     fun mountTransferred(activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?=null,
                          fixedSize:FixedHostGeometry.Size?=null,
+                         placement:Placement?=null,
                          rollback:((FrameLayout)->Boolean)?=null,
                          bind: (FrameLayout) -> Boolean): Boolean {
         if(!displayEnabled || !onMain() || !isAlive(activity))return false
         if(PlaybackTransport.authoritative() && NativePlaybackSession.identity(engine)==null)return false
         val ticket=displayLease.reserve(leaseOwner,engine) ?: return false
-        try { return mountReserved(ticket,activity,engine,leaseOwner,actions,fixedSize,rollback,bind) }
+        try { return mountReserved(ticket,activity,engine,leaseOwner,actions,fixedSize,placement,rollback,bind) }
         finally { displayLease.finish(ticket) }
     }
     private fun mountReserved(ticket:DisplayLeaseCore.Reservation,activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?,
-                              fixedSize:FixedHostGeometry.Size?,rollback:((FrameLayout)->Boolean)?,
+                              fixedSize:FixedHostGeometry.Size?,placement:Placement?,rollback:((FrameLayout)->Boolean)?,
                               bind:(FrameLayout)->Boolean):Boolean {
-        val old=session
-        if (old != null && old.display === activity && old.engine === engine &&
-            old.fixedSize==fixedSize && old.overlay.isAttachedToWindow && old.overlay.visibility == View.VISIBLE) {
-            val existing=old.source as? FrameLayout ?: return false
-            return runCatching { bind(existing) }.getOrDefault(false)
-        }
         val root = content(activity) ?: return false
         val viewport=fixedSize?.let { FixedViewport(activity,it) }
         val source = viewport?.source ?: FrameLayout(activity)
@@ -153,13 +150,12 @@ internal object InAppMiniPlayer {
             isClickable = true
         }
         val next = Session(activity,source,overlay,engine,leaseOwner,fixedSize,
-            display = activity, x = old?.x ?: 1f, y = old?.y ?: 0.78f, large = old?.large ?: false, actions = actions)
+            display=activity,x=placement?.x ?: 1f,y=placement?.y ?: 0.78f,large=placement?.large ?: false,actions=actions)
         var committed=false
         fun publishCandidate() {
             if(!committed) {
-                val previous=displayLease.publish(ticket,next)
+                displayLease.publish(ticket,next)
                 committed=true
-                previous?.let(::detach)
             }
         }
         fun rollbackCandidate():Boolean {
@@ -233,8 +229,8 @@ internal object InAppMiniPlayer {
         cancelControlsWork(old)
         (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
     }
-    fun unmountTransferred(engine:Any?,leaseOwner:Any) {
-        displayLease.remove(leaseOwner,engine)?.let(::detach)
+    fun unmountTransferred(engine:Any?,leaseOwner:Any,host:FrameLayout?=null) {
+        displayLease.remove(leaseOwner,engine) { host==null || it.source===host }?.let(::detach)
     }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
     private fun bounds(s: Session, root: FrameLayout, w: Int, h: Int): Bounds {

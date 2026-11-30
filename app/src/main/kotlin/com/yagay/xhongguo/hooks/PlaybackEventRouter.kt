@@ -7,10 +7,12 @@ internal class PlaybackEventRouter<E>(private val isCurrent:(E)->Boolean,
     private val terminal:(E)->Boolean,private val isolate:(String,()->Unit)->Unit) {
     data class Port<E>(val id:String,val accept:(E)->Boolean={true},val apply:(E)->Unit)
     fun dispatch(event:E,ports:List<Port<E>>) {
-        if(!terminal(event) && !isCurrent(event))return
+        val isTerminal=terminal(event)
         for(port in ports) {
-            if(!terminal(event) && !isCurrent(event))break
-            if(port.accept(event))isolate(port.id) { port.apply(event) }
+            if(!isTerminal && !isCurrent(event))break
+            isolate(port.id) {
+                if(port.accept(event) && (isTerminal || isCurrent(event)))port.apply(event)
+            }
         }
     }
 }

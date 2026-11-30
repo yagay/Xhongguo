@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.hooks
 
 internal object SurfaceFlagRoles {
+    fun reversibleBaseline(wrapper:Boolean,holder:Boolean)=wrapper==holder
     data class Match(val owner:String,val setter:String,val flag:String,val holder:String,val holderType:String,val holderFlag:String) {
         fun encode()=listOf(owner,setter,flag,holder,holderType,holderFlag).joinToString("|")
         companion object {

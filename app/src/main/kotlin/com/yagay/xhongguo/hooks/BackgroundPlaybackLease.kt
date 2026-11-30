@@ -11,10 +11,8 @@ internal class BackgroundPlaybackLease(main:Handler) {
     private var leave:Evidence?=null
     private val tasks=EpochTaskGroup(main)
     private var ticket:PlaybackTransport.Ticket?=null
-    private var started=0L
-    private var protectUntil=0L
     private var suppressionCount=0
-    private var budget=0
+    private val budget=BackgroundRecoveryBudget()
     val active:Boolean get()=ticket?.userEpoch==PlaybackCoordinator.gate.epoch()
     private fun evidence(engine:Any?):Evidence?=PlaybackTransport.ticket(engine)?.let { Evidence(it,SystemClock.uptimeMillis()) }
     private fun recent(e:Evidence?,engine:Any?,window:Long):Boolean=
@@ -28,17 +26,19 @@ internal class BackgroundPlaybackLease(main:Handler) {
     fun recentLeave(engine:Any?,window:Long)=recent(leave,engine,window)
     fun pauseAge()=pause?.let { SystemClock.uptimeMillis()-it.at } ?: -1L
     fun begin(engine:Any?,recovery:Boolean):Boolean {
+        if(valid(engine)) {
+            if(!recovery)return true
+            return budget.promote(SystemClock.uptimeMillis())
+        }
         val next=PlaybackTransport.ticket(engine) ?: return false
         tasks.cancel()
         ticket=next
-        started=SystemClock.uptimeMillis()
-        protectUntil=if(recovery)started+600_000L else 0L
+        budget.start(SystemClock.uptimeMillis(),recovery)
         suppressionCount=0
-        budget=if(recovery)0 else 1
         return true
     }
     fun end() {
-        tasks.cancel();ticket=null;started=0L;protectUntil=0L;suppressionCount=0;budget=0
+        tasks.cancel();ticket=null;budget.retire();suppressionCount=0
     }
     fun onConfirmedPlay(engine:Any,processBackground:Boolean) {
         val old=ticket ?: return
@@ -48,22 +48,20 @@ internal class BackgroundPlaybackLease(main:Handler) {
         // or a fresh resume budget. Explicit user input invalidates the lease.
         if(!processBackground || old.userEpoch!=PlaybackCoordinator.gate.epoch()) { end();return }
         val next=PlaybackTransport.ticket(engine) ?: run { end();return }
-        tasks.cancel();ticket=next;protectUntil=0L;suppressionCount=0
-        budget=0
+        tasks.cancel();ticket=next;budget.retire();suppressionCount=0
         clearPause();clearLeave()
     }
     private fun valid(engine:Any?):Boolean=ticket?.engine?.get()===engine &&
         engine!=null && PlaybackTransport.valid(ticket)
-    fun protects(engine:Any)=valid(engine) && hasProtection() && SystemClock.uptimeMillis()<=protectUntil
-    fun hasProtection()=protectUntil>0L
+    fun protects(engine:Any)=valid(engine) && hasProtection() && SystemClock.uptimeMillis()<=budget.protectUntil
+    fun hasProtection()=budget.protectUntil>0L
     fun suppressed()=++suppressionCount
-    fun withinLifecycleWindow(engine:Any?,now:Long,window:Long)=valid(engine) && now-started in 0L..window
-    fun scheduleRecovery(engine:Any?,action:()->Unit):Boolean {
-        if(!valid(engine) || budget<=0 || hasProtection() || SystemClock.uptimeMillis()-started !in 0L..4000L)return false
-        budget--
-        val captured=ticket
+    fun withinLifecycleWindow(engine:Any?,now:Long,window:Long)=valid(engine) && now-budget.started in 0L..window
+    fun scheduleRecovery(engine:Any?,action:(PlaybackTransport.Ticket)->Unit):Boolean {
+        val captured=ticket ?: return false
+        if(!valid(engine) || !budget.spend(SystemClock.uptimeMillis()))return false
         tasks.postDelayed({
-            if(ticket===captured && valid(engine) && !hasProtection())action()
+            if(ticket===captured && valid(engine) && !hasProtection())action(captured)
         },350L)
         return true
     }

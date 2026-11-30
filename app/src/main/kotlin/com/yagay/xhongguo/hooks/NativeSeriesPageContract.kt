@@ -1,6 +1,9 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
+import android.os.Looper
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.MainHook
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -11,8 +14,10 @@ import java.lang.reflect.Modifier
  * ambiguous shapes and checks the actual pager's attached adapter. */
 internal object NativeSeriesPageContract {
     data class Binding(val presenter:Field,val pager:Field,val adapter:Field,val key:Method)
+    data class ListenerBinding(val pages:Binding,val presenter:Field,val selected:Method,val idle:Method)
     private val slot=NativeContractRegistry.Key("series-outer-page",Binding::class.java)
     private val semanticSlot=NativeContractRegistry.Key("series-outer-page-dex",Binding::class.java)
+    private val listenerSlot=NativeContractRegistry.Key("series-outer-page-listener-dex",ListenerBinding::class.java)
     @Synchronized fun accept(loader:ClassLoader,match:SeriesPageRoles.Match):Boolean {
         val binding=runCatching {
             fun load(name:String)=Class.forName(name,false,loader)
@@ -39,7 +44,43 @@ internal object NativeSeriesPageContract {
                 field(presenter,match.adapterField,adapter),method(adapter,match.key,String::class.java,Integer.TYPE))
         }.getOrNull() ?: return false
         NativeContractRegistry.put(loader,semanticSlot,binding)
+        match.listener?.let { matchListener->
+            val listener=buildListener(loader,binding,matchListener.owner,matchListener.presenterField)
+            if(listener!=null)NativeContractRegistry.put(loader,listenerSlot,listener)
+        }
         return true
+    }
+    private fun buildListener(loader:ClassLoader,pages:Binding,name:String,fieldName:String?):ListenerBinding?=runCatching {
+        val type=Class.forName(name,false,loader)
+        require(Class.forName("androidx.viewpager.widget.ViewPager\$OnPageChangeListener",false,loader).isAssignableFrom(type))
+        val presenter=type.declaredFields.single {
+            it.type==pages.presenter.type && !Modifier.isStatic(it.modifiers) && (fieldName==null || it.name==fieldName)
+        }.apply { isAccessible=true }
+        fun callback(name:String)=type.getDeclaredMethod(name,Integer.TYPE).apply {
+            require(returnType==Void.TYPE && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers) && !isBridge)
+            isAccessible=true
+        }
+        ListenerBinding(pages,presenter,callback("onPageSelected"),callback("onPageScrollStateChanged"))
+    }.getOrNull()
+    fun resolveListener(loader:ClassLoader):ListenerBinding? {
+        NativeContractRegistry.get(loader,listenerSlot)?.let { return it }
+        val family=NativeFamilyContract.resolve(loader) ?: return null
+        val pages=resolve(loader) ?: return null
+        return buildListener(loader,pages,family.page.outer,null)
+    }
+    fun observeDiscoveredListener(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        if(NativeRuntimeProfile.family(loader)!=NativeRuntimeProfile.Family.UNKNOWN)return
+        val listener=NativeContractRegistry.get(loader,listenerSlot) ?: return
+        audit.observers.observeAfter(module,listener.selected,"native-series-page-listener") { chain,_->
+            if(Looper.myLooper()!=Looper.getMainLooper())return@observeAfter
+            val presenter=listener.presenter.get(chain.thisObject) ?: return@observeAfter
+            val owner=NativeMetadataAccess.call(presenter,"getActivity") as? Activity ?: return@observeAfter
+            if(owner.isFinishing || owner.isDestroyed || listener.pages.presenter.get(owner)!==presenter)return@observeAfter
+            val key=selected(listener.pages,presenter) ?: return@observeAfter
+            val index=chain.getArg(0) as? Int ?: return@observeAfter
+            if(selected(listener.pages,presenter,index)==key)
+                FeatureTrace.route("native-series-page-listener",FeatureTrace.Stage.OBSERVED,"attached native page selected")
+        }
     }
     @Synchronized fun resolve(loader:ClassLoader):Binding? {
         NativeContractRegistry.get(loader,semanticSlot)?.let { return it }

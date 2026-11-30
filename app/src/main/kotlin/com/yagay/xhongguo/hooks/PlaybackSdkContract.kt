@@ -58,6 +58,13 @@ internal object PlaybackSdkContract {
             ?.takeIf { it in 0L..(duration.coerceAtLeast(0L)+5000L) }
             ?: (value(methods.position,engine) as? Number)?.toLong()
     }
+    fun freshNavigationPosition(engine:Any):Long? {
+        for(name in arrayOf("getCurrentPlaybackTimeAsync","getCurrentPlaybackTime")) {
+            val position=(ContractResolver.legacyValue(engine,name) as? Number)?.toLong()
+            if(position!=null && position>=0L)return position
+        }
+        return null
+    }
     fun hasTimeline(type:Class<*>?)=type!=null && reads(type).let { it.duration!=null && (it.position!=null || it.asyncPosition!=null) }
     fun loadedPercent(engine:Any)=(value(reads(engine.javaClass).loaded,engine) as? Number)?.toInt()?.takeIf { it in 0..100 }
     fun speed(engine:Any)=(value(reads(engine.javaClass).speed,engine) as? Number)?.toFloat()?.takeIf { it.isFinite() && it in .25f..4f }

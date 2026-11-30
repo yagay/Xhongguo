@@ -104,35 +104,39 @@ internal class PlayerUiRuleEngine(
             claim(LegacyVisibilityRole.PROGRESS,View.GONE)
         return effective
     }
-    fun apply(node:View,active:Int):Int {
+    fun apply(node:View,active:Int,stillCurrent:()->Boolean={true}):Int {
             var matched=0
             // Unlike a hide rule, guard registration must descend even if a
             // parent matched a separate cleanup rule.
             if(active and LegacyUiRules.TOOLBAR_GUARD!=0)seriesToolbar.installGuard(node)
+            if(!stillCurrent())return matched
             val match=matchRules(node,active)
+            if(!stillCurrent())return matched
             if(applyQuickRule(node,match.quick))matched=matched or LegacyUiRules.QUICK
+            if(!stillCurrent())return matched
             if(match.toolbar!=0 && seriesToolbar.hideMatched(node,match.toolbar)) {
                 matched=matched or LegacyUiRules.TOOLBAR
             }
+            if(!stillCurrent())return matched
             if(match.progress) {
                 if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
                     setModuleVisibility(node,View.GONE,LegacyVisibilityRole.PROGRESS);LogUtil.incr("progressHide")
                 }
                 matched=matched or LegacyUiRules.PROGRESS
             }
-            if(match.refresh) {
+            if(match.refresh && stillCurrent()) {
                 refreshCleaner.hide(node);matched=matched or LegacyUiRules.REFRESH
             }
             return matched
     }
 
-    fun scan(root:View?,mask:Int,limit:Int=Int.MAX_VALUE):Boolean {
+    fun scan(root:View?,mask:Int,limit:Int=Int.MAX_VALUE,stillCurrent:()->Boolean={true}):Boolean {
         if(root==null || mask==0)return true
-        val apply=::apply
+        val apply:(View,Int)->Int={ node,active->apply(node,active,stillCurrent) }
         val index=UiTraversalEngine.current()
-        return if(index!=null)LegacyUiRules.walkChildren(root,mask,index::direct,limit,apply)
+        return if(index!=null)LegacyUiRules.walkChildren(root,mask,index::direct,limit,stillCurrent,apply)
             else LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
-                { node,i->(node as? ViewGroup)?.getChildAt(i) },limit,apply)
+                { node,i->(node as? ViewGroup)?.getChildAt(i) },limit,stillCurrent,apply)
     }
 
 }

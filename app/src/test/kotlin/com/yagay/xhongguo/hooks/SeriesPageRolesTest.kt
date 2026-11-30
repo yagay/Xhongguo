@@ -13,4 +13,17 @@ class SeriesPageRolesTest {
         assertNull(SeriesPageRoles.join(listOf(a),listOf(p,p.copy(key="another"))).singleOrNull())
         assertNull(SeriesPageRoles.Match.decode(match.copy(adapterField="h").encode()))
     }
+    @Test fun outerListenerEvidenceMustAgreeWithPresenterAndUniqueAdapterRole() {
+        val a=SeriesPageRoles.ActivityEvidence("a","yy4.b1")
+        val p=SeriesPageRoles.PresenterEvidence("yy4.b1","h","ge5.d","i","m75.c","c","d","b")
+        val listener=SeriesPageRoles.ListenerEvidence("yy4.c1","a","yy4.b1","i","m75.c","c","b")
+        fun match(vararg evidence:SeriesPageRoles.ListenerEvidence)=
+            SeriesPageRoles.join(listOf(a),listOf(p),evidence.toList()).single()
+
+        val exact=match(listener,listener.copy(adapterField="other"))
+        assertEquals(SeriesPageRoles.Listener("yy4.c1","a"),exact.listener)
+        assertEquals(exact,SeriesPageRoles.Match.decode(exact.encode()))
+        assertNull(match(listener,listener.copy(listener="another.Listener")).listener)
+        assertNull(match(listener.copy(fragment="other")).listener)
+    }
 }

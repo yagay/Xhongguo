@@ -21,8 +21,10 @@ internal class LegacyNativeToolbarController(private val main:Handler,
             val owner=WeakReference(current())
             val ref=WeakReference(layer)
             val generation=NativePlaybackSession.generation()
+            val epoch=visibility.epoch()
             main.post {
-                if(owner.get()===current() && generation==NativePlaybackSession.generation() && restoring())
+                if(visibility.valid(epoch) && owner.get()!=null && owner.get()===current() &&
+                    generation==NativePlaybackSession.generation() && restoring())
                     ref.get()?.let { setOne(it,true) }
             }
         }
@@ -41,10 +43,17 @@ internal class LegacyNativeToolbarController(private val main:Handler,
         visibility.cancel()
         val owner=WeakReference(current())
         val generation=NativePlaybackSession.generation()
+        val epoch=visibility.epoch()
+        fun currentRequest():Boolean {
+            val expected=owner.get() ?: return false
+            return visibility.valid(epoch) && expected===current() && !expected.isFinishing && !expected.isDestroyed &&
+                generation==NativePlaybackSession.generation() && (!visible || restoring())
+        }
         visibility.postDelayed({
-            if(owner.get()!==current() || generation!=NativePlaybackSession.generation() || (visible && !restoring()))return@postDelayed
             for(layer in layers.instances()) {
+                if(!currentRequest())return@postDelayed
                 setOne(layer,visible)
+                if(!currentRequest())return@postDelayed
                 if(visible && layer.javaClass.name=="com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer")
                     runCatching {
                         val bool=Boolean::class.javaPrimitiveType!!
@@ -52,8 +61,11 @@ internal class LegacyNativeToolbarController(private val main:Handler,
                             ?.invoke(layer,true,false,false)
                     }
             }
-            for(layer in bases.instances())runCatching {
-                ContractResolver.legacyDeclared(layer.javaClass,"a",Boolean::class.javaPrimitiveType!!)?.invoke(layer,visible)
+            for(layer in bases.instances()) {
+                if(!currentRequest())return@postDelayed
+                runCatching {
+                    ContractResolver.legacyDeclared(layer.javaClass,"a",Boolean::class.javaPrimitiveType!!)?.invoke(layer,visible)
+                }
             }
         },0L)
     }

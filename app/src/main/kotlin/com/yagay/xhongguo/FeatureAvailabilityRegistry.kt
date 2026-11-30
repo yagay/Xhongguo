@@ -86,8 +86,12 @@ internal object FeatureAvailabilityRegistry {
         sent = false
     }
     fun updateLocal(ctx:Context,key:String,value:Evidence) {
-        if(key !in features)return
-        synchronized(this) { live=live+mapOf(key to value);sent=false }
+        updateLocal(ctx,mapOf(key to value))
+    }
+    fun updateLocal(ctx:Context,values:Map<String,Evidence>) {
+        val allowed=values.filterKeys { it in features }
+        if(allowed.isEmpty())return
+        synchronized(this) { live=live+allowed;sent=false }
         report(ctx)
     }
     fun report(ctx: Context?) {

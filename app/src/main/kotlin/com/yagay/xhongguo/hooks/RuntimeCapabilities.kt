@@ -71,15 +71,22 @@ internal object RuntimeCapabilities {
             if(audit.count("xh_swipe_native_reset")>0 && audit.count("xh_swipe_release_config")>0)partial else unknown,
             "原生延迟释放合同；实际 CUSTOM_DELAY 和待释放队列需运行验证")
         all["system_media_playback"]=evidence(partial,"原生 transport Hook=$transportHooks；实际播放待验证")
-        val hostObservation=audit.count("dynamic-native-host-observe")
-        val lifecycle=audit.count("continuity-wrapper-pause")
-        val transfer=audit.count("unified-native-host-observe")
-        all["in_app_continuous_playback"]=evidence(if(lifecycle>0)partial else unknown,
-            "生命周期绑定=$lifecycle；动态宿主观察=$hostObservation；尚未验证的版本不接管生命周期")
-        all["in_app_mini_player"]=evidence(if(transfer>0)partial else unknown,
-            "原生宿主迁移绑定=$transfer；动态观察=$hostObservation；观察不代表小窗可用")
+        all.putAll(presentationEvidence(audit::count))
         all["audio_external_pause"] = evidence(partial, "需要系统框架作用域及有效音频快照")
         return all
+    }
+
+    fun presentationEvidence(count:(String)->Int):Map<String,com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence> {
+        val hostObservation=count("dynamic-native-host-observe")+count("dynamic-normal-host-observe")
+        val lifecycle=count("continuity-wrapper-pause")+count("continuity-dynamic-wrapper-pause")
+        val transfer=count("unified-native-host-observe")+count("unified-native-host-modern")
+        fun evidence(count:Int,reason:String)=com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
+            if(count>0)com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL
+            else com.yagay.xhongguo.FeatureAvailabilityPolicy.State.UNKNOWN,reason)
+        return mapOf(
+            "in_app_continuous_playback" to evidence(lifecycle,"生命周期绑定=$lifecycle；动态宿主观察=$hostObservation；实际播放待验证"),
+            "in_app_mini_player" to evidence(transfer,"原生宿主迁移绑定=$transfer；动态观察=$hostObservation；实际画面待验证"),
+        )
     }
 
     fun inspect(loader: ClassLoader, packageName: String, version: String?): List<Result> {

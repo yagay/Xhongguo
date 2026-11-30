@@ -4,11 +4,19 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-/** Surface flag read/write roles; known family fallback is retained until a
- * complete APK scan. Unknown families are observed but not given mutation
- * permission merely because a two-field setter looks similar. */
+/** Surface flag read/write roles. Unknown families require the joined exit
+ * role, exact setter body and independent normal render attachment evidence. */
 internal object NativeSurfaceFlagContract {
-    data class Binding(val owner:Class<*>,val setter:Method,val flag:Field)
+    data class ChildFlag(val holder:Field,val value:Field)
+    data class Binding(val owner:Class<*>,val setter:Method,val flag:Field,val child:ChildFlag?=null) {
+        fun canRoundTrip(wrapper:Any):Boolean {
+            val fields=child ?: return true
+            val holder=fields.holder.get(wrapper) ?: return true
+            val current=flag.getBoolean(wrapper)
+            return SurfaceFlagRoles.reversibleBaseline(current,fields.value.getBoolean(holder)) &&
+                fields.holder.get(wrapper)===holder && flag.getBoolean(wrapper)==current
+        }
+    }
     private val key=NativeContractRegistry.Key("surface-flag-dex",Binding::class.java)
     private fun desc(type:Class<*>)="L"+type.name.replace('.','/')+";"
     fun correspondsToExit(loader:ClassLoader,m:SurfaceFlagRoles.Match):Boolean {
@@ -37,7 +45,9 @@ internal object NativeSurfaceFlagContract {
             require(!Modifier.isStatic(child.modifiers) && !child.isSynthetic && desc(child.type)==m.holderType && !child.type.isPrimitive)
             val childFlag=child.type.getDeclaredField(m.holderFlag)
             require(childFlag.type==bool && !Modifier.isStatic(childFlag.modifiers))
-            Binding(owner,setter,flag)
+            child.isAccessible=true
+            childFlag.isAccessible=true
+            Binding(owner,setter,flag,ChildFlag(child,childFlag))
         }.getOrNull() ?: return false
         NativeContractRegistry.put(loader,key,b)
         return true
@@ -54,5 +64,15 @@ internal object NativeSurfaceFlagContract {
             }
             Binding(owner,method,flag)
         }.getOrNull()
+    }
+    fun resolveForContinuity(loader:ClassLoader):Binding? {
+        if(NativeFamilyContract.resolve(loader)!=null)return resolve(loader)?.copy(child=null)
+        val flag=NativeContractRegistry.get(loader,key) ?: return null
+        val host=NativeHostContractResolver.resolve(loader) ?: return null
+        val attach=NativeRenderAttachContract.resolve(loader) ?: return null
+        val exit=NativeSeriesExitContract.semanticNoSurface(loader) ?: return null
+        if(flag.owner!=host.wrapper || attach.attach.declaringClass!=host.wrapper ||
+            exit.declaringClass!=host.wrapperInterface || exit.name!=flag.setter.name || flag.child==null)return null
+        return flag
     }
 }

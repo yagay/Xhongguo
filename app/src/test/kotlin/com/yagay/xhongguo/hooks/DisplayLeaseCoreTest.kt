@@ -10,7 +10,7 @@ class DisplayLeaseCoreTest {
         assertNull(c.reserve(manager,e))
         assertTrue(c.binding(page,e))
         val first=Lease(page,e)
-        assertNull(c.publish(ticket,first))
+        c.publish(ticket,first)
         c.finish(ticket)
         assertNull(c.reserve(manager,e))
         assertNull(c.remove(manager,e))
@@ -29,18 +29,36 @@ class DisplayLeaseCoreTest {
         c.finish(t)
         assertTrue(runCatching { c.publish(t,Lease(o,e)) }.isFailure)
     }
-    @Test fun replaceOnlyAfterNativeBindingAndRetainFailedRollbackCandidate() {
+    @Test fun replacementCannotReserveUntilTheEarlierHostIsRemoved() {
         val c=DisplayLeaseCore<Lease>({it.owner},{it.engine})
         val owner=Any();val e=Any()
         val first=Lease(owner,e);val a=c.reserve(owner,e)!!
         c.publish(a,first);c.finish(a)
-        val b=c.reserve(owner,e)!!
+        assertTrue(c.mayPrepare(owner))
+        assertNull(c.reserve(owner,e))
         assertSame(first,c.active)
+        assertSame(first,c.remove(owner,e))
+        val b=c.reserve(owner,e)!!
         val candidate=Lease(owner,e)
-        assertSame(first,c.publish(b,candidate))
+        c.publish(b,candidate)
         c.finish(b)
         assertSame(candidate,c.active)
         assertNull(c.remove(owner,Any()))
         assertSame(candidate,c.remove(owner,null))
+    }
+    @Test fun oldHostCleanupCannotRemoveReplacementOnSameDecoder() {
+        val core=DisplayLeaseCore<Lease>({it.owner},{it.engine})
+        val owner=Any();val engine=Any()
+        val first=Lease(owner,engine)
+        val initial=core.reserve(owner,engine)!!
+        core.publish(initial,first)
+        core.finish(initial)
+        assertSame(first,core.remove(owner,engine))
+        val replacement=Lease(owner,engine)
+        val next=core.reserve(owner,engine)!!
+        core.publish(next,replacement)
+        core.finish(next)
+        assertNull(core.remove(owner,engine) { it===first })
+        assertSame(replacement,core.remove(owner,engine) { it===replacement })
     }
 }

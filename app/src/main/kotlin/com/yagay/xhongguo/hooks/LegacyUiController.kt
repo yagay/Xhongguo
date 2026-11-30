@@ -29,7 +29,6 @@ import com.yagay.xhongguo.hooks.OfficialPlaybackProbe
 import com.yagay.xhongguo.BuildConfig
 import com.yagay.xhongguo.UpdateChecker
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Compatibility UI backend. The existing verified native signatures stay
  * isolated here; shared UI scan, visibility ownership and playback events
@@ -68,7 +67,6 @@ internal class LegacyUiController(
     val gVideoPaused:Boolean get()=if(TargetNames.isUniversal(gNames))
         NativePlaybackSession.pausedFor(gCurrentActivity) ?: false else lastAppliedPause
 
-    private val gRightViewAgencies=WeakNativeRegistry<Unit>()
     private val legacyViews=LegacyVisibilityOwners()
     private val bottom=LegacyBottomNavigationCleaner(names,pkg,current,::keepNativeNavigation,
         {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},
@@ -79,7 +77,7 @@ internal class LegacyUiController(
         {gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)},
         ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
 
-    private val pauseRestore=PauseControlRestoreLease()
+    private val nativePauseControls=NativePauseControls(resources,seriesToolbar,::isInsideCurrentActivityDecor)
 
     private val viewport=PlayerViewportController(mainHandler,{gCurrentActivity},{gPkg},
         {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()})
@@ -180,8 +178,6 @@ internal class LegacyUiController(
     fun observeNativeTabTouch(ev:android.view.MotionEvent?,act:Activity?)=navigation.observeNativeTabTouch(ev,act)
     fun nativeTabClickForLabel(act:Activity,label:String)=navigation.nativeTabClickForLabel(act,label)
     private fun isKnownShoppingTabView(view:View?)=navigation.isKnownShoppingTabView(view)
-    private fun isWithinShoppingTab(view:View?)=navigation.isWithinShoppingTab(view)
-    private fun beforeNativeTabClick(view:View?)=navigation.beforeNativeTabClick(view)
 
     private fun shouldCollapseControl(v: View?): Boolean {
         if (v == null) return false
@@ -203,95 +199,14 @@ internal class LegacyUiController(
                 masks.clearEvidence()
         if(count>0)LogUtil.info("restore saved views: "+count)
     }
-    private fun forceOnePauseRestoreView(v:View?) { pauseRestore.reveal(v) }
-
-    private fun scanTreePauseRestore(v: View?) {
-        if (v == null) return
-        try {
-            if (v.id > 0 && resources.pauseIds.contains(v.id)) {
-                forceOnePauseRestoreView(v)
-            }
-        } catch (_: Throwable) {}
-        if (v is ViewGroup) for (i in 0 until v.childCount) scanTreePauseRestore(v.getChildAt(i))
-    }
-
-    private fun forcePauseEpisodeSelector(root: View?) {
-        if (root == null) return
-        if (root is TextView) {
-            val text = try { SeriesEpisodeLabel.nativeText(root).trim() } catch (_: Throwable) { "" }
-            val hit = text.contains("选集") || text.equals("Episodes", true) || text.startsWith("Episode", true)
-            if (hit) {
-                forceOnePauseRestoreView(root)
-
-                var node: View? = root.parent as? View
-                var depth = 0
-                var candidate: View? = null
-                while (node != null && depth++ < 4) {
-                    if (node is ViewGroup && node.width > 0 && node.height > 0) {
-                        val density = try { node.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-                        val h = node.height / density
-                        if (h in 30f..64f) { candidate = node; break }
-                    }
-                    node = node.parent as? View
-                }
-                if (candidate != null) {
-                    forceOnePauseRestoreView(candidate)
-                    seriesToolbar.remember(candidate, 2)
-                }
-            }
-        }
-        if (root is ViewGroup) for (i in 0 until root.childCount) forcePauseEpisodeSelector(root.getChildAt(i))
-    }
-
-    private fun forcePauseRightAgencyTree(agency: Any) {
-        val rightRoot = findFieldValue(agency, "p") as? View ?: return
-        if(!isInsideCurrentActivityDecor(rightRoot))return
-        forceOnePauseRestoreView(rightRoot)
-        scanTreePauseRestore(rightRoot)
-
-        val decor = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null }
-        var node = rightRoot.parent as? View
-        var depth = 0
-        while (node != null && depth++ < 3) {
-            if (node === decor) break
-            val suppressed = try {
-                node.visibility != View.VISIBLE ||
-                    node.alpha < 0.99f ||
-                    java.lang.Math.abs(node.translationX) > 1f ||
-                    java.lang.Math.abs(node.translationY) > 1f
-            } catch (_: Throwable) { false }
-            if (suppressed) forceOnePauseRestoreView(node)
-            node = node.parent as? View
-        }
-    }
-
-    private fun forcePauseRestoreControls() {
-        if (!gMasterOn || !gRestoreControlsOnPause || !gVideoPaused) return
+    private fun forcePauseRestoreControls(ticket:PauseUiStateCore.Ticket<Activity>) {
+        val owner=gCurrentActivity ?: return
+        if(!ticket.paused || !pauseTicketValid(ticket))return
         if(UiWorkBudget.busy()) { requestFullScan();return }
-
-        if (gPlayerOn) {
-            for ((toolbar, _) in seriesToolbar.snapshot()) {
-                if (isInsideCurrentActivityDecor(toolbar)) forceOnePauseRestoreView(toolbar)
-            }
-            val decor = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null }
-            forcePauseEpisodeSelector(decor)
-        }
-
-        if (gControlOn) {
-            for (root in collectAllWindows()) scanTreePauseRestore(root)
-
-            for (agency in rightViewAgencySnapshot()) {
-                try {
-                    forcePauseRightAgencyTree(agency)
-                } catch (_: Throwable) {}
-            }
-        }
+        nativePauseControls.reveal(owner,gPlayerOn,gControlOn) { pauseTicketValid(ticket) }
     }
 
-    private fun restorePauseForcedViews() {
-        val count=pauseRestore.restore()
-        if(count>0)LogUtil.info("pause restore temporary states restored: $count")
-    }
+    private fun restorePauseForcedViews()=nativePauseControls.restore()
 
     private val uiRules by lazy {
         PlayerUiRuleEngine(bottom,masks,refreshCleaner,seriesToolbar,legacyViews,
@@ -303,16 +218,22 @@ internal class LegacyUiController(
     }
     private fun claimLegacyVisibility(view:View,mask:Int)=uiRules.claim(view,mask)
     private fun applyLegacyNode(node:View,active:Int)=uiRules.apply(node,active)
-    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE)=uiRules.scan(root,mask,limit)
+    private fun captureUiRevision():()->Boolean {
+        val owner=gCurrentActivity
+        val config=settings()
+        val playback=NativePlaybackSession.generation()
+        val pauseRevision=pauseState.current()
+        return { gCurrentActivity===owner && settings()===config && NativePlaybackSession.generation()==playback &&
+            pauseState.current()===pauseRevision }
+    }
+    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE,stillCurrent:()->Boolean=captureUiRevision())=
+        uiRules.scan(root,mask,limit,stillCurrent)
     private fun restoreAllControls() {
         restoreFeedViewportBottomMargins(clear = false)
         restoreShortVideoNativeControls()
         restoreKnownLegacyViews(false)
     }
 
-    private fun findFieldValue(instance:Any,fieldName:String):Any?=ContractResolver.legacyReadField(instance,fieldName)
-    private fun registerRightViewAgency(agency:Any?) { gRightViewAgencies.touch(agency) { Unit } }
-    private fun rightViewAgencySnapshot()=gRightViewAgencies.instances()
     fun registerShortSeriesFragment(fragment:Any?)=nativeControls.registerSeries(fragment)
     private fun activityFromFragment(fragment:Any?)=nativeControls.activityFromFragment(fragment)
     private fun detectPausedFromShortVideoHolders()=nativeControls.paused()
@@ -360,7 +281,7 @@ internal class LegacyUiController(
                 if(!pauseTicketValid(ticket))return
                 setVideoToolbarsVisible(true)
                 if(!pauseTicketValid(ticket))return
-                forcePauseRestoreControls()
+                forcePauseRestoreControls(ticket)
             } else {
                 restorePauseForcedViews()
                 if(gPlayerOn && pauseTicketValid(ticket))setVideoToolbarsVisible(false)
@@ -374,7 +295,7 @@ internal class LegacyUiController(
                     if(pauseTicketValid(ticket)) {
                         restoreAllControls()
                         if(pauseTicketValid(ticket))setVideoToolbarsVisible(true)
-                        if(pauseTicketValid(ticket))forcePauseRestoreControls()
+                        if(pauseTicketValid(ticket))forcePauseRestoreControls(ticket)
                     }
                 },delay)
             } else requestFullScan()
@@ -501,12 +422,14 @@ internal class LegacyUiController(
         if(!gMasterOn || gCurrentActivity!==owner)return false
         val started=android.os.SystemClock.uptimeMillis()
         var fallback=false
+        val stillCurrent=captureUiRevision()
         val mask=activeLegacyMask() or seriesToolbar.guardMask()
         for(view in roots) {
-            if(gCurrentActivity!==owner)return false
+            if(!stillCurrent())return gCurrentActivity===owner
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
             resources.resolve(view)
-            if(!scanLegacyRules(view,mask,128))fallback=true
+            if(!scanLegacyRules(view,mask,128,stillCurrent))fallback=true
+            if(!stillCurrent())return gCurrentActivity===owner
             PlayerTimelineOverlay.onViewAdded(view)
         }
         if(gCurrentActivity!==owner)return false
@@ -564,14 +487,18 @@ internal class LegacyUiController(
                         }
                     },
                     UiReconciliationCore.Port("ui-scan-visibility") {
+                        val stillCurrent=captureUiRevision()
                         val mask=activeLegacyMask()
                         val common=mask and LegacyUiRules.TOOLBAR.inv()
                         val toolbar=(mask and LegacyUiRules.TOOLBAR) or seriesToolbar.guardMask()
                         for(root in roots) {
-                            if(gCurrentActivity!==owner)return@Port
-                            scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
+                            if(!scanLegacyRules(root,common or (if(root===decor)toolbar else 0),stillCurrent=stillCurrent)) {
+                                if(gCurrentActivity===owner)requestFullScan()
+                                return@Port
+                            }
                         }
-                        if(toolbar!=0 && roots.none { it===decor } && gCurrentActivity===owner)scanLegacyRules(decor,toolbar)
+                        if(toolbar!=0 && roots.none { it===decor } && gCurrentActivity===owner &&
+                            !scanLegacyRules(decor,toolbar,stillCurrent=stillCurrent))requestFullScan()
                     },
                     UiReconciliationCore.Port("ui-scan-release-claims") {
                         restoreKnownLegacyViews(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused))
@@ -656,205 +583,20 @@ internal class LegacyUiController(
     }
 
 
-    fun installNavigation(module:MainHook,classLoader:ClassLoader,pkg:String,bindingAudit:HookBindingAudit,registrar:NativeHookRegistrar) {
-        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?)=
-            registrar.methods(clazz,methodName,hookId,block)
-        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?)=
-            registrar.constructors(clazz,hookId,block)
-        if (pkg == TargetNames.CN_PACKAGE || pkg == TargetNames.OVERSEA_PACKAGE) {
-            try {
-                val mainClazz = Class.forName("com.dragon.read.pages.main.MainFragmentActivity", false, classLoader)
-                val nativeMethods = when {
-                    TargetNames.isUniversal(gNames) -> listOf("onCreate")
-                    pkg == TargetNames.OVERSEA_PACKAGE -> {
-
-                        listOf("onCreate", "B2", "N1", "f1", "j2")
-                    }
-                    gNames.profileId == "CN-7.3.3.18" -> {
-
-                        listOf("onCreate", "X0", "z2", "M1", "h2")
-                    }
-                    gNames.profileId == "CN-7.3.2.32" -> {
-
-                        listOf("onCreate", "d1", "y2", "L1", "g2")
-                    }
-                    else -> {
-
-                        listOf("onCreate", "d1", "z2", "L1", "g2")
-                    }
-                }
-                for ((index, methodName) in nativeMethods.withIndex()) {
-                    ham(mainClazz, methodName, "nativeBottomFrame_${pkg.hashCode()}_$index") { chain ->
-                        val act = chain.thisObject as? Activity
-                        val result = chain.proceed()
-                        if (act != null && gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                            mainHandler.post { bottom.enforceNativeMainBottomHidden(act) }
-                        }
-                        result
-                    }
-                }
-                LogUtil.info("  ✓ native MainFragmentActivity BottomTabFrameLayout | pkg=$pkg")
-            } catch (e: Throwable) {
-                LogUtil.warn("  native BottomTabFrameLayout Hook 未命中 | pkg=$pkg: $e")
-            }
-
-            try {
-                val bottomFrameClazz = Class.forName("com.dragon.read.widget.BottomTabFrameLayout", false, classLoader)
-                val verifiedBottomMethod = NativeHookContract.methods(bottomFrameClazz,
-                    listOf(NativeHookContract.sig("setBottomTabBackground", "void", "int"))).singleOrNull()
-                if (verifiedBottomMethod != null && bindingAudit.attempt("native-bottom-background", verifiedBottomMethod.toGenericString()) {
-                    NativeHookRegistrar.install(module,verifiedBottomMethod,"nativeBottomBackground_${pkg.hashCode()}",Hooker { chain ->
-                            val frame = chain.thisObject as? View
-                            val result = chain.proceed()
-                            FeatureFaultGuard.run("native-bottom-background") {
-                                if (gMasterOn && gControlOn && !keepNativeNavigation() &&
-                                    !(gRestoreControlsOnPause && gVideoPaused)) bottom.collapseNativeMainBottomFrame(frame)
-                                if (isShoppingMallDisabled()) mainHandler.post {
-                                    scanShoppingTabIfNeeded(gCurrentActivity, force = true)
-                                }
-                            }
-                            result
-                        })
-                }) LogUtil.info("  ✓ verified BottomTabFrameLayout.setBottomTabBackground(int) | pkg=$pkg")
-            } catch (e: Throwable) {
-                LogUtil.warn("  BottomTabFrameLayout 背景 Hook 未命中 | pkg=$pkg: $e")
-            }
-
-            if (!TargetNames.isUniversal(gNames)) try {
-                val maskClassName: String
-                val maskMethodName: String
-                val maskIdName: String
-                when {
-                    pkg == TargetNames.OVERSEA_PACKAGE -> {
-                        maskClassName = "vq3.a"
-                        maskMethodName = "d"
-                        maskIdName = "bottom_tab_mask"
-                    }
-                    gNames.profileId == "CN-7.3.3.18" -> {
-                        maskClassName = "bu3.a"
-                        maskMethodName = "e"
-                        maskIdName = "ar9"
-                    }
-                    else -> {
-
-                        maskClassName = "it3.a"
-                        maskMethodName = "d"
-                        maskIdName = "ar8"
-                    }
-                }
-                val maskController = Class.forName(maskClassName, false, classLoader)
-                val bind = maskController.getDeclaredMethod(maskMethodName, View::class.java)
-                NativeHookRegistrar.install(module,bind,"videoFeedTabBottomMask_${pkg.hashCode()}",Hooker { chain ->
-                        val root = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
-                        val result = chain.proceed()
-                        if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                            try {
-
-                                val controllerMask = findFieldValue(chain.thisObject, "h") as? View
-                                val byId = if (root != null) {
-                                    val id = root.resources.getIdentifier(maskIdName, "id", gPkg)
-                                    if (id != 0) root.findViewById<View>(id) else null
-                                } else null
-                                bottom.collapseNativeVideoFeedBottomMask(controllerMask ?: byId)
-                                bottom.enforceNativeMainBottomHidden(gCurrentActivity)
-                            } catch (_: Throwable) {}
-                        }
-                        result
-                    })
-                LogUtil.info("  ✓ VideoFeedTabBottomMask $maskClassName.$maskMethodName | id=$maskIdName")
-            } catch (e: Throwable) {
-                LogUtil.warn("  VideoFeedTabBottomMask Hook 未命中 | pkg=$pkg: $e")
-            }
-
-            try {
-                val feedClazz = Class.forName(
-                    "com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl",
-                    false,
-                    classLoader,
-                )
-                val layoutMethod = when {
-                    pkg == TargetNames.OVERSEA_PACKAGE -> "Mf"
-                    gNames.profileId == "CN-7.3.3.18" -> "Lg"
-
-                    else -> "Eg"
-                }
-                val layoutHooks = if (TargetNames.isUniversal(gNames)) 0 else
-                    ham(feedClazz, layoutMethod, "feedViewportBottomMargin_${pkg.hashCode()}") { chain ->
-                    val root = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
-                    val exactOldFeed = pkg == TargetNames.CN_PACKAGE &&
-                        (gNames.profileId == "CN-7.3.1.32" || gNames.profileId == "CN-7.3.2.32")
-                    val result=viewport.nativeWrite(exactOldFeed) { chain.proceed() }
-                    if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-
-                        viewport.schedule(root,if(exactOldFeed)longArrayOf(0L,32L,120L) else longArrayOf(0L))
-                    }
-                    result
-                }
-
-                val configHooks = ham(feedClazz, "onConfigurationChanged", "feedViewportConfig_${pkg.hashCode()}") { chain ->
-                    val result = chain.proceed()
-                    if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
-                        val root = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null }
-                        viewport.schedule(root,longArrayOf(0L,24L,90L,180L))
-                    }
-                    result
-                }
-                LogUtil.info("  Feed viewport hooks layout=$layoutHooks config=$configHooks | pkg=$pkg")
-            } catch (e: Throwable) {
-                LogUtil.warn("  VideoFeedTabFragmentImpl bottomMargin Hook 未命中 | pkg=$pkg: $e")
-            }
-
-            if (pkg == TargetNames.CN_PACKAGE &&
-                (gNames.profileId == "CN-7.3.1.32" || gNames.profileId == "CN-7.3.2.32")) {
-                try {
-                    val uiUtils = Class.forName("com.bytedance.common.utility.UIUtils", false, classLoader)
-                    val updateMargin = uiUtils.getDeclaredMethod(
-                        "updateLayoutMargin",
-                        View::class.java,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                    )
-                    NativeHookRegistrar.install(module,updateMargin,"oldFeedBottomMarginWrite_${pkg.hashCode()}",Hooker { chain ->
-                            var replacementArgs: Array<Any?>? = null
-                            if(viewport.intercepting()) {
-                                val view = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
-                                val bottom = try { chain.getArg(4) as? Int } catch (_: Throwable) { null }
-                                if (view != null && bottom != null && bottom > 0) {
-                                    replacementArgs = chain.args.toTypedArray().also { it[4] = 0 }
-                                    viewport.rememberNativeWrite(view,bottom)
-                                    LogUtil.info("旧版首页 bottomMargin 写入已拦截 | profile=${gNames.profileId} | id=${viewEntryName(view)} | ${bottom}px -> 0")
-                                    LogUtil.incr("oldFeedBottomMarginWriteBlock")
-                                }
-                            }
-                            if (replacementArgs != null) chain.proceed(replacementArgs) else chain.proceed()
-                        })
-                    LogUtil.info("  ✓ old CN UIUtils.updateLayoutMargin 精确拦截 | profile=${gNames.profileId}")
-                } catch (e: Throwable) {
-                    LogUtil.warn("  old CN updateLayoutMargin 精确拦截未命中: $e")
-                }
-            }
-        }
-
-        if (gNames.rightViewAgency.isNotBlank() && gNames.rightViewAgencyEventMethod.isNotBlank()) try {
-            val agencyClass = Class.forName(gNames.rightViewAgency, false, classLoader)
-            hac(agencyClass, "rightViewAgencyCtor") { chain ->
-                val result = chain.proceed()
-                registerRightViewAgency(chain.thisObject)
-                result
-            }
-
-            ham(agencyClass, gNames.rightViewAgencyEventMethod, "rightViewAgencyEvent") { chain ->
-                registerRightViewAgency(chain.thisObject)
-                chain.proceed()
-            }
-            LogUtil.info("  ✓ 评论区 Agency ${gNames.rightViewAgency}.${gNames.rightViewAgencyEventMethod}")
-        } catch (e: Throwable) {
-            LogUtil.warn("  评论区 Agency Hook 失败: $e")
-        }
-
+    fun installNavigation(
+        module: MainHook,
+        classLoader: ClassLoader,
+        pkg: String,
+        bindingAudit: HookBindingAudit,
+        registrar: NativeHookRegistrar,
+    ) {
+        NativePlayerNavigationHooks(
+            mainHandler, names, this.pkg, current,
+            { gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) },
+            ::keepNativeNavigation, navigation, bottom, viewport, nativePauseControls::registerRightViewAgency,
+        ).install(module, classLoader, pkg, bindingAudit, registrar)
     }
+
     fun installNativePlayerUi(
         classLoader: ClassLoader,
         registrar: NativeHookRegistrar,
@@ -865,193 +607,116 @@ internal class LegacyUiController(
             .install(classLoader, registrar, scheduleDefaultSpeedApply)
     }
 
-    fun installViewHooks(module:MainHook,classLoader:ClassLoader,bindingAudit:HookBindingAudit,registrar:NativeHookRegistrar) {
-        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?)=
-            registrar.methods(clazz,methodName,hookId,block)
-        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?)=
-            registrar.constructors(clazz,hookId,block)
-        if (gNames.shortHolder.isNotBlank() &&
-            gNames.shortLandscapeMethod.isNotBlank()) try {
-            val c = Class.forName(gNames.shortHolder, false, classLoader);
-            NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java),"fb",Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else NativeHookRegistrar.proceed(chain,FeatureFaultGuard.prepare("legacy-landscape-args") {
-                if(chain.getArg(0)==true)chain.args.toTypedArray().apply { this[0]=false } else null
-            }) }); LogUtil.info("  ✓ ${gNames.shortHolder}.${gNames.shortLandscapeMethod}") } catch (e: Exception) { LogUtil.warn("  ${gNames.shortHolder} 未找到") }
+    fun installViewHooks(
+        module:MainHook,classLoader:ClassLoader,bindingAudit:HookBindingAudit,registrar:NativeHookRegistrar,
+    ) {
+        NativeViewHooks(
+            names,{gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},navigation,
+            ::onViewInflated,::onVisibilityChanged,::onViewAdded,::onRecyclerBound,
+        ).install(module,classLoader,bindingAudit,registrar)
+    }
 
+    private fun onViewInflated(result:Any?) {
+        if (result is ViewGroup && gMasterOn) {
+            if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return }
+            if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return
+            if(UiWorkBudget.fastInteractive()) {
+                UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return
+            }
+            LogUtil.incr("inflate")
+            if(UiWorkBudget.busy()) { requestDirtyRoot(result);return }
+            resources.resolve(result)
+            scanLegacyRules(result,activeLegacyMask() or seriesToolbar.guardMask())
+        }
+    }
+
+    private fun onVisibilityChanged(chain:XposedInterface.Chain):Any? {
+        if (ViewMutationRegistry.isMutating() || Looper.myLooper()!=Looper.getMainLooper()) return chain.proceed()
+        val view = chain.thisObject as? View
+        val targetVisibility = chain.getArg(0) as? Int
+        if(view!=null && targetVisibility!=null) {
+            val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
+            if(replacement!=null && replacement!=targetVisibility) {
+                val args=chain.args.toTypedArray();args[0]=replacement
+                return chain.proceed(args)
+            }
+        }
+
+        if (!gMasterOn) return chain.proceed()
+        if(targetVisibility!=View.VISIBLE || view==null)return chain.proceed()
+        if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
+            !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
+            !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
+            !gDisableShoppingMall)return chain.proceed()
+        if(UiWorkBudget.fastInteractive()) {
+            // Existing registry/shopping ownership was honored above.
+            // Only preserve a previously managed hidden legacy view;
+            // never discover/classify or mutate new views mid-gesture.
+            UiWorkBudget.deferHotPath(0)
+            requestDirtyRoot(view)
+            if(legacyViews.owns(view) && view.visibility!=View.VISIBLE &&
+                (gControlOn || gPlayerOn || gProgressOff || gRefreshOff)) {
+                val args=chain.args.toTypedArray()
+                args[0]=view.visibility
+                return chain.proceed(args)
+            }
+            return chain.proceed()
+        }
+        val mask=activeLegacyMask()
+        if(mask==0)return chain.proceed()
+        val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
+            LogUtil.incr("setVis")
+            val effective=claimLegacyVisibility(view,mask) ?: return@prepare null
+            chain.args.toTypedArray().apply { this[0]=effective }
+        }
+        return NativeHookRegistrar.proceed(chain,changedArgs)
+    }
+
+    private fun onViewAdded(parent:View?,v:View?) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(v);return }
         try {
-            val c = Class.forName("android.view.LayoutInflater", false, classLoader)
-            ham(c, "inflate", "inf") { chain ->
-                val result = chain.proceed()
-                if (result is ViewGroup && gMasterOn) {
-                    if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return@ham result }
-                    if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return@ham result
-                    if(UiWorkBudget.fastInteractive()) {
-                        UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return@ham result
-                    }
-                    LogUtil.incr("inflate")
-                    if(UiWorkBudget.busy()) { requestDirtyRoot(result);return@ham result }
-                    resources.resolve(result)
-                    scanLegacyRules(result,activeLegacyMask() or seriesToolbar.guardMask())
+            if(v!=null) {
+                UiTraversalEngine.current()?.structureChanged(parent)
+                if(gMasterOn && UiWorkBudget.fastInteractive()) {
+                    UiWorkBudget.deferHotPath(1);requestDirtyRoot(v);return
                 }
-                result
+                PlayerTimelineOverlay.onViewAdded(v)
+                if(UiWorkBudget.busy()) { requestDirtyRoot(v);return }
+                if(gMasterOn && gPlayerOn)seriesToolbar.installGuard(v)
+                requestMineWindowScan()
             }
-            LogUtil.info("  ✓ inflate")
-        } catch (e: Exception) { LogUtil.error("inflate", e) }
+            if (!gMasterOn || activeLegacyMask()==0) return
+            LogUtil.incr("addView")
+            if (v != null) {
+                applyLegacyNode(v,activeLegacyMask())
+            }
+        } catch (_: Exception) {}
+    }
 
-        try {
-            val c = Class.forName("android.view.View", false, classLoader)
-            ham(c, "setVisibility", "sv") { chain ->
-                if (ViewMutationRegistry.isMutating() || Looper.myLooper()!=Looper.getMainLooper()) return@ham chain.proceed()
-                val view = chain.thisObject as? View
-                val targetVisibility = chain.getArg(0) as? Int
-                if(view!=null && targetVisibility!=null) {
-                    val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
-                    if(replacement!=null && replacement!=targetVisibility) {
-                        val args=chain.args.toTypedArray();args[0]=replacement
-                        return@ham chain.proceed(args)
-                    }
-                }
-
-                if (!gMasterOn) return@ham chain.proceed()
-                if(targetVisibility!=View.VISIBLE || view==null)return@ham chain.proceed()
-                if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
-                    !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
-                    !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
-                    !gDisableShoppingMall)return@ham chain.proceed()
-                if(UiWorkBudget.fastInteractive()) {
-                    // Existing registry/shopping ownership was honored above.
-                    // Only preserve a previously managed hidden legacy view;
-                    // never discover/classify or mutate new views mid-gesture.
-                    if(targetVisibility==View.VISIBLE && view!=null) {
-                        UiWorkBudget.deferHotPath(0)
-                        requestDirtyRoot(view)
-                        if(legacyViews.owns(view) && view.visibility!=View.VISIBLE &&
-                            (gControlOn || gPlayerOn || gProgressOff || gRefreshOff)) {
-                            val args=chain.args.toTypedArray()
-                            args[0]=view.visibility
-                            return@ham chain.proceed(args)
-                        }
-                    }
-                    return@ham chain.proceed()
-                }
-                val mask=activeLegacyMask()
-                if(mask==0)return@ham chain.proceed()
-                val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
-                    LogUtil.incr("setVis")
-                    val effective=claimLegacyVisibility(view,mask) ?: return@prepare null
-                    chain.args.toTypedArray().apply { this[0]=effective }
-                }
-                NativeHookRegistrar.proceed(chain,changedArgs)
-            }
-            LogUtil.info("  ✓ setVis")
-            // Return false (not consumed by the native click handler) for the
-            // removed shopping-tab item and any of its icon/text descendants.
-            ham(c, "performClick", "shoppingTabPerformClick") { chain ->
-                if (isShoppingMallDisabled() &&
-                    isWithinShoppingTab(chain.thisObject as? View)) {
-                    false
-                } else {
-                    try { beforeNativeTabClick(chain.thisObject as? View) } catch (e: Throwable) {
-                        LogUtil.warn("应用内小窗：点击触发失败 " + e.message)
-                    }
-                    chain.proceed()
+    private fun onRecyclerBound(item:View?) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(item);return }
+        if(gMasterOn && UiWorkBudget.fastInteractive()) {
+            UiWorkBudget.deferHotPath(3);requestDirtyRoot(item);return
+        }
+        requestMineWindowScan()
+        if(UiWorkBudget.busy()) {
+            requestDirtyRoot(item)
+            return
+        }
+        FeatureFaultGuard.run("native-recycler-bind") {
+            val activity = gCurrentActivity
+            if (gMasterOn && activity?.hasWindowFocus() == true) {
+                val view = item
+                if (view != null && view.isAttachedToWindow &&
+                    isInsideCurrentActivityDecor(view)) {
+                    val mask=activeLegacyMask()
+                    if(mask!=0) {
+                        if(!scanLegacyRules(view,mask,128))requestDirtyRoot(view)
+                    } else scanTreeRestore(view)
+                    if(gCurrentActivity===activity)uiScanScheduler.request()
                 }
             }
-            ham(c, "callOnClick", "shoppingTabCallOnClick") { chain ->
-                if (isShoppingMallDisabled() &&
-                    isWithinShoppingTab(chain.thisObject as? View)) {
-                    false
-                } else {
-                    try { beforeNativeTabClick(chain.thisObject as? View) } catch (_: Throwable) {}
-                    chain.proceed()
-                }
-            }
-        } catch (e: Exception) { LogUtil.error("setVis", e) }
-        try {
-            val c = Class.forName("android.view.ViewGroup", false, classLoader)
-            ham(c, "addView", "av") { chain ->
-                val v = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
-
-                val result = chain.proceed()
-                if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(v);return@ham result }
-                try {
-                    if(v!=null) {
-                        UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)
-                        if(gMasterOn && UiWorkBudget.fastInteractive()) {
-                            UiWorkBudget.deferHotPath(1);requestDirtyRoot(v);return@ham result
-                        }
-                        PlayerTimelineOverlay.onViewAdded(v)
-                        if(UiWorkBudget.busy()) { requestDirtyRoot(v);return@ham result }
-                        if(gMasterOn && gPlayerOn)seriesToolbar.installGuard(v)
-                        requestMineWindowScan()
-                    }
-                    if (!gMasterOn || activeLegacyMask()==0) return@ham result
-                    LogUtil.incr("addView")
-                    if (v != null) {
-                        applyLegacyNode(v,activeLegacyMask())
-                    }
-                } catch (_: Exception) {}
-                result
-            }
-            // Structure can also change synchronously during a scan. Only
-            // invalidate a scan-local index, never schedule work for removals.
-            ham(c,"removeView","legacy-structure-remove") { chain->
-                val result=chain.proceed()
-                UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)
-                result
-            }
-            ham(c,"removeAllViews","legacy-structure-remove-all") { chain->
-                val result=chain.proceed()
-                UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)
-                result
-            }
-            LogUtil.info("  ✓ addView")
-        } catch (e: Exception) { LogUtil.error("addView", e) }
-
-        try {
-            val holder = NativeHookContract.load(classLoader, NativeHookContract.HOLDER)
-            val methods = NativeHookContract.methods(holder, NativeHookContract.recyclerBind)
-            for ((index, method) in methods.withIndex()) {
-                bindingAudit.attempt("native-recycler-bind", method.toGenericString()) {
-                    NativeHookRegistrar.install(module,method,"xhRecyclerBind_$index",Hooker { chain ->
-                            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
-                                MineUiCleaner.hasOwnedRows()) {
-                                val mineItem=runCatching {
-                                    chain.thisObject?.let { ClassMemberIndex.publicField(it.javaClass,"itemView")?.get(it) as? View }
-                                }.getOrNull()
-                                MineUiCleaner.beforeBind(mineItem)
-                            }
-                            val result = chain.proceed()
-                            val item=runCatching {
-                                chain.thisObject?.let { ClassMemberIndex.publicField(it.javaClass,"itemView")?.get(it) as? View }
-                            }.getOrNull()
-                            if(gMasterOn && UiWorkBudget.fastInteractive()) {
-                                UiWorkBudget.deferHotPath(3);requestDirtyRoot(item);return@Hooker result
-                            }
-                            requestMineWindowScan()
-                            if(UiWorkBudget.busy()) {
-                                requestDirtyRoot(item)
-                                return@Hooker result
-                            }
-                            FeatureFaultGuard.run("native-recycler-bind") {
-                                val activity = gCurrentActivity
-                                if (gMasterOn && activity?.hasWindowFocus() == true) {
-                                    val view = item
-                                    if (view != null && view.isAttachedToWindow &&
-                                        isInsideCurrentActivityDecor(view)) {
-                                        if(activeLegacyMask()!=0) {
-                                            if(!scanLegacyRules(view,activeLegacyMask(),128))requestDirtyRoot(view)
-                                        } else scanTreeRestore(view)
-                                        uiScanScheduler.request()
-                                    }
-                                }
-                            }
-                            result
-                        })
-                }
-            }
-            LogUtil.info("  ✓ verified recycler bind overloads=" + methods.size)
-        } catch (e: Throwable) { LogUtil.warn("  Native recycler bind unavailable: " + e.javaClass.simpleName) }
-
+        }
     }
 
 }

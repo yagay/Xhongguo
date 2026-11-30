@@ -16,22 +16,17 @@ internal class NativePageControls(
     private val clean:()->Boolean,
     private val masks:LegacyVideoMaskController
 ) {
-    // Each explicit native event or bind gets a new identity even if the
-    // same holder reports the same state after it has been reused.
-    class HolderState internal constructor(val value:Int)
-    private val holders=WeakNativeRegistry<HolderState>()
+    private val holders=NativeHolderStateCore()
     private val series=WeakNativeRegistry<Unit>()
     private val homes=WeakNativeRegistry<Unit>()
     private val n get()=names()
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     private fun field(value:Any,name:String)=ContractResolver.legacyReadField(value,name)
-    fun register(holder:Any?,state:Int?=null):HolderState? {
-        val observed=state?.let(::HolderState)
-        holders.touch(holder) { observed ?: it ?: HolderState(0) }
-        return observed
-    }
-    fun visibleForState(holder:Any,state:HolderState):Boolean =
-        holders.stateOf(holder)===state && visible(holder) && holders.stateOf(holder)===state
+    fun register(holder:Any?)=holders.observe(holder)
+    fun beginState(holder:Any?,state:Int)=holders.begin(holder,state)
+    fun finishState(holder:Any?,ticket:NativeHolderStateCore.Ticket?)=holders.finish(holder,ticket)
+    fun visibleForState(holder:Any,state:NativeHolderStateCore.Ticket):Boolean =
+        holders.current(holder)===state && visible(holder) && holders.current(holder)===state
     fun registerSeries(fragment:Any?) { series.touch(fragment) { Unit } }
     fun registerHome(fragment:Any?) { if(n.packageName==TargetNames.CN_PACKAGE)homes.touch(fragment) { Unit } }
     fun activityFromFragment(fragment:Any?):Activity?=
@@ -58,8 +53,8 @@ internal class NativePageControls(
     private fun visibleHolders()=if(!main())emptyList() else holders.snapshot().asReversed().filter { visible(it.first) }
     fun paused():Boolean? {
         for((holder,state) in visibleHolders()) {
-            if(state.value==1)return false
-            if(state.value==2)return true
+            if(state?.value==1)return false
+            if(state?.value==2)return true
             if(ContractResolver.legacyValue(holder,"isVideoPlaying")==true)return false
         }
         return null
@@ -98,29 +93,38 @@ internal class NativePageControls(
     }
     fun reconcileHomeMasks() { if(shouldClean())homes.instances().asReversed().forEach(::hideHomeMask) }
     fun restoreControls() {
-        for((holder,_) in visibleHolders()) {
-            if(!owns(holder))continue
+        val owner=current() ?: return
+        for((holder,state) in visibleHolders()) {
+            if(current()!==owner)return
+            if(state==null)continue
+            fun stillCurrent()=current()===owner && holders.current(holder)===state && owns(holder)
+            if(!stillCurrent())continue
             runCatching {
                 val manager=field(holder,n.shortCleanManagerField)
                 if(manager!=null)NativeMethodRole.concrete(manager.javaClass,"b",Void.TYPE,Boolean::class.javaPrimitiveType!!).invoke(manager,false)
             }
-            if(!owns(holder))continue
+            if(!stillCurrent())continue
             runCatching {
                 if(n.shortControlsMethod.isNotBlank())
                     holder.javaClass.getMethod(n.shortControlsMethod,Boolean::class.javaPrimitiveType!!,Boolean::class.javaPrimitiveType!!).invoke(holder,false,true)
             }
+            if(!stillCurrent())continue
             restoreMask(holder)
-            if(owns(holder))root(holder)?.requestLayout()
+            if(stillCurrent())root(holder)?.requestLayout()
         }
     }
     private fun refreshHolder(holder:Any,owner:Activity,configuration:Configuration) {
-        if(current()!==owner || !belongs(root(holder),owner))return
+        val state=holders.current(holder) ?: return
+        val originalRoot=root(holder)
+        fun stillCurrent()=current()===owner && holders.current(holder)===state &&
+            root(holder)===originalRoot && belongs(originalRoot,owner)
+        if(!stillCurrent())return
         runCatching {
             if(n.shortConfigMethod.isNotBlank())holder.javaClass.getMethod(n.shortConfigMethod,Configuration::class.java).invoke(holder,configuration)
-            if(current()===owner && belongs(root(holder),owner) && n.shortLayoutResetMethod.isNotBlank())
+            if(stillCurrent() && n.shortLayoutResetMethod.isNotBlank())
                 holder.javaClass.getMethod(n.shortLayoutResetMethod).invoke(holder)
         }
-        if(current()===owner && belongs(root(holder),owner))root(holder)?.requestLayout()
+        if(stillCurrent())originalRoot?.requestLayout()
     }
     fun refreshLayout(owner:Activity) {
         if(!main() || current()!==owner || owner.isFinishing || owner.isDestroyed)return

@@ -39,6 +39,12 @@ internal object FeatureTraceCatalog {
             val feature=com.yagay.xhongguo.hooks.RuntimeSettingsDelta.Feature.valueOf(route.substringAfter(':'))
             SettingsRegistry.allKeys.filterTo(linkedSetOf()) { feature.affected(it) }
         }.getOrDefault(emptySet())
+        route.startsWith("runtime-reconcile:")->runCatching {
+            val group=com.yagay.xhongguo.hooks.RuntimeSettingsDelta.Group.valueOf(route.substringAfter(':'))
+            SettingsRegistry.allKeys.filterTo(linkedSetOf()) {
+                group in com.yagay.xhongguo.hooks.RuntimeSettingsDelta.groups(setOf(it))
+            }
+        }.getOrDefault(emptySet())
         route.startsWith("playback-config:")->setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar")
         route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
         route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
@@ -46,6 +52,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("defaultSpeed")->setOf("default_speed","default_speed_value")
         route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame") || route.startsWith("series-mini-host-")->setOf("in_app_mini_player")
         route=="dex-contract:surface-flag" || route=="continuity-surface-contract"->setOf("in_app_continuous_playback","in_app_mini_player")
+        route in setOf("native-series-page-listener","dynamic-normal-host-observe")->setOf("in_app_continuous_playback","in_app_mini_player")
         route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
         route.startsWith("audioExternalResume")->setOf("audio_external_auto_resume")
         route=="audioFocusInterruption"->setOf("audio_focus_pause")
@@ -53,6 +60,7 @@ internal object FeatureTraceCatalog {
         route=="ui-scan-shopping"->setOf("disable_shopping_mall")
         route=="ui-scan-roots"->MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys+setOf("hide_mine_drawer","hide_mine_shortcuts","ad_hide_mine")
         route=="ui-scan-pause-restore"->setOf("control_hide","player_bar","progress_off","restore_controls_pause")
+        route in setOf("legacy-holder-state-capture","legacy-holder-bind-capture")->setOf("restore_controls_pause","default_speed","default_speed_value")
         route=="ui-scan-visibility" || route=="ui-scan-release-claims"->setOf("control_hide","player_bar","progress_off","pull_refresh","restore_controls_pause")
         route=="ui-scan-independent-controls"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
         route in setOf("ui-scan-series-masks","ui-scan-home-masks","ui-scan-bottom-navigation","ui-scan-viewport")->setOf("control_hide")

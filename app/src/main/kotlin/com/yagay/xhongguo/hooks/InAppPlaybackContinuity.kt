@@ -28,14 +28,18 @@ internal object InAppPlaybackContinuity {
     private val surfaceRestores=SurfaceRestorationCore<SurfaceRetirement>()
     @Volatile var enabled = false
         private set
-    private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field)
-    private var contract: Contract? = null
-    private var dynamicPauseBound=false
-    fun refreshSurfaceContract(loader:ClassLoader) {
+    private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field,
+        val mayBind:(Any)->Boolean={true})
+    @Volatile private var contract: Contract? = null
+    @Volatile private var dynamicPauseBound=false
+    fun refreshDiscoveredSurfaceContract(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
+        if(!dynamicPauseBound && !NativeRuntimeProfile.reference(loader))safely("dynamic-continuity-retry") {
+            installDynamicPause(module,loader,audit,version)
+        }
         if(!onMain() || !dynamicPauseBound || held!=null || contract!=null)return
         val host=NativeHostContractResolver.resolve(loader) ?: return
-        val flag=NativeSurfaceFlagContract.resolve(loader)?.takeIf { it.owner==host.wrapper } ?: return
-        contract=Contract(host.engineRead(),flag.setter,flag.flag)
+        val flag=NativeSurfaceFlagContract.resolveForContinuity(loader)?.takeIf { it.owner==host.wrapper } ?: return
+        contract=Contract(host.engineRead(),flag.setter,flag.flag,flag::canRoundTrip)
     }
     private var wrapperRef = WeakReference<Any>(null)
     private var foreground = WeakReference<Activity>(null)
@@ -50,6 +54,17 @@ internal object InAppPlaybackContinuity {
     private var invisibleDepth = 0
     private val navigationEvidence=ContinuityNavigationEvidence<Activity>()
     private fun clearDetail()=navigationEvidence.clearDetail()
+    private fun returnSeriesPresentation(owner:Activity) {
+        if(!InAppMiniPlayer.displayEnabled ||
+            !(PageMiniPresentation.hasPresentation(owner) || InAppAudioBar.hasPage(owner)))return
+        PageMiniPresentation.returnedToPlayer(owner)
+        InAppAudioBar.returnedToPlayer(owner)
+        clearDetail()
+        if(held?.owner===owner && held?.reason?.startsWith("continuity-series")==true)
+            clear("outer-series-selected")
+        LogUtil.incr("seriesMiniReturnToPlayer")
+        log("全集外层 pager 返回正常播放页，已取消小窗挂载")
+    }
     private var lastPauseTraceAt = 0L
     private data class Retired(
         val engine: WeakReference<Any>, val owner: WeakReference<Activity>,
@@ -289,6 +304,11 @@ internal object InAppPlaybackContinuity {
         val c = contract ?: return
         if (w == null || h.wrapper === w || c.engine.invoke(w) !== h.engine || !onMain()) return
         if(!drainSurfaceRestores())return
+        if(!c.mayBind(w)) {
+            com.yagay.xhongguo.FeatureTrace.route("continuity-surface-contract",
+                com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"live flag baseline diverged")
+            return
+        }
         // Restore an old wrapper before replacing its reversible lease.
         // If ownership changed or release has occurred, never write its flag.
         val applied=h.surface.bind(w,{ target->c.flag.getBoolean(target) },
@@ -752,7 +772,8 @@ internal object InAppPlaybackContinuity {
 
     /** Newer APKs: use the discovered concrete wrapper and its existing engine
      * field. No guessed boolean setter, lazy getter, or Surface reparenting. */
-    private fun installDynamicPause(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
+    @Synchronized private fun installDynamicPause(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
+        if(dynamicPauseBound)return
         val c=NativeHostContractResolver.resolve(loader)
         if(c==null) {
             log("新版持续播放: version=$version 原生包装器未验证，保留通用引擎生命周期保护")
@@ -769,8 +790,8 @@ internal object InAppPlaybackContinuity {
             log("新版持续播放: 未验证 pause()，保留通用引擎生命周期保护")
             return
         }
-        val surfaceContract=NativeSurfaceFlagContract.resolve(loader)?.takeIf { it.owner==c.wrapper }?.let {
-            Contract(c.engineRead(),it.setter,it.flag)
+        val surfaceContract=NativeSurfaceFlagContract.resolveForContinuity(loader)?.takeIf { it.owner==c.wrapper }?.let {
+            Contract(c.engineRead(),it.setter,it.flag,it::canRoundTrip)
         }
         val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
             NativeHookRegistrar.install(module,pause,"xh_continuity_dynamic_wrapper_pause",Hooker { chain ->
@@ -849,18 +870,30 @@ internal object InAppPlaybackContinuity {
         // The actual outer pager selected callback updates the page key and
         // is independent of the inner episode pager/fragment visibility.
         runCatching {
-            val pager=Class.forName(NativeFamilyContract.modern.page.outer,false,loader)
-            val controller=requireNotNull(NativeSeriesPageContract.resolve(loader)).presenter.type
-            val parent=ContractResolver.typedField(pager,controller) ?: error("outer pager owner")
-            val method=pager.getDeclaredMethod("onPageSelected",Integer.TYPE).apply { require(returnType==Void.TYPE) }
+            val listener=requireNotNull(NativeSeriesPageContract.resolveListener(loader))
+            val pages=listener.pages
+            val parent=listener.presenter
+            fun ownerOf(presenter:Any):Activity?=
+                (NativeMetadataAccess.call(presenter,"getActivity") as? Activity)
+                    ?.takeIf { pages.presenter.get(it)===presenter }
+            val method=listener.selected
             audit.attempt("visibility-outer-series-selected",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"xh_visibility_outer_series_selected",Hooker { chain ->
+                        if(onMain())safely("outer-page-return-before") {
+                            val presenter=parent.get(chain.thisObject) ?: return@safely
+                            val index=chain.getArg(0) as? Int ?: return@safely
+                            if(NativeSeriesPageContract.selected(pages,presenter,index)!="page_series")return@safely
+                            val owner=ownerOf(presenter) ?: return@safely
+                            returnSeriesPresentation(owner)
+                        }
                         val result=chain.proceed()
                         if(onMain())safely("outer-page-selected") {
                             UiWorkBudget.navigation("series-outer-page")
-                            val actual=NativeMetadataAccess.call(parent.get(chain.thisObject),"getActivity") as? Activity
-                            if(actual!=null && PageMiniPresentation.selectedPage(actual)=="page_series_detail")
-                                begin(actual,"continuity-series-selected")
+                            val actual=parent.get(chain.thisObject)?.let(::ownerOf)
+                            if(actual!=null)when(PageMiniPresentation.selectedPage(actual)) {
+                                "page_series_detail" -> begin(actual,"continuity-series-selected")
+                                "page_series" -> returnSeriesPresentation(actual)
+                            }
                             PlayerVisibilityController.wake()
                         }
                         result
@@ -1076,37 +1109,29 @@ internal object InAppPlaybackContinuity {
                 // Its selected callback writes presenter.j; restore before the
                 // native series view resumes so it never resumes into mini host.
                 try {
-                    val outer = load(NativeFamilyContract.reference.page.outer)
-                    val pages=requireNotNull(NativeSeriesPageContract.resolve(loader))
+                    val listener=requireNotNull(NativeSeriesPageContract.resolveListener(loader))
+                    val pages=listener.pages
                     val presenter=pages.presenter.type
                     val context=load("g95.a")
-                    val pf=ContractResolver.typedField(outer,presenter) ?: error("outer pager owner")
+                    val pf=listener.presenter
                     val cf=presenter.getDeclaredField("s").apply { require(type==context);isAccessible=true }
                     fun returnIfSeries(obj: Any?, index: Int?) {
                         if (!InAppMiniPlayer.displayEnabled || !onMain() || obj == null) return
                         safely("outer-pager-return") {
                             val pr = pf.get(obj) ?: return@safely
                             val a = NativeMetadataAccess.call(cf.get(pr),"getActivity") as? Activity ?: return@safely
-                            if (NativeSeriesPageContract.selected(pages,pr,index) != "page_series" ||
-                                !(PageMiniPresentation.hasPresentation(a) || InAppAudioBar.hasPage(a))) return@safely
-                            PageMiniPresentation.returnedToPlayer(a)
-                        InAppAudioBar.returnedToPlayer(a)
-                            clearDetail()
-                            if (held?.owner === a &&
-                                held?.reason?.startsWith("continuity-series") == true)
-                                clear("outer-series-selected")
-                            LogUtil.incr("seriesMiniReturnToPlayer")
-                            log("全集外层 pager 返回正常播放页，已取消小窗挂载")
+                            if(NativeSeriesPageContract.selected(pages,pr,index)=="page_series")
+                                returnSeriesPresentation(a)
                         }
                     }
-                    val selected = hook(method(outer,"onPageSelected",Void.TYPE,Int::class.javaPrimitiveType!!),
+                    val selected = hook(listener.selected,
                         "mini-series-outer-page-selected") { chain ->
                         returnIfSeries(chain.thisObject,chain.getArg(0) as? Int)
                         val result = chain.proceed()
                         returnIfSeries(chain.thisObject,chain.getArg(0) as? Int)
                         result
                     }
-                    val idle = hook(method(outer,"onPageScrollStateChanged",Void.TYPE,Int::class.javaPrimitiveType!!),
+                    val idle = hook(listener.idle,
                         "mini-series-outer-page-idle") { chain ->
                         val result = chain.proceed()
                         if (chain.getArg(0) == 0) returnIfSeries(chain.thisObject,null)

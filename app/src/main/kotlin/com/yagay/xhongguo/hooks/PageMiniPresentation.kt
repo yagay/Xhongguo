@@ -21,11 +21,12 @@ internal object PageMiniPresentation {
         var display: Activity? = null,var mini: FrameLayout? = null,
         var fixed:Boolean=false,var returnAttempts:Int=0,
         var extra:ExtraSurfaceMiniBackend.Lease?=null)
-    private var contract: Contract? = null
+    @Volatile private var contract: Contract? = null
     private var lease: Lease? = null
     private val cycle = VideoPresentationCoordinator.Cycle()
     private fun returning(l:Lease?)=l!=null && lease===l && cycle.returning
     private val mountTicket = PresentationTaskScope()
+    private val hostReturnRetries=EpochTaskGroup(main)
     private var deferred: (() -> Unit)? = null
     private data class Pending(val owner:java.lang.ref.WeakReference<Activity>,
         val engine:java.lang.ref.WeakReference<Any>,val generation:Long)
@@ -116,12 +117,12 @@ internal object PageMiniPresentation {
     private fun mayPresent(owner:Activity,target:Activity,engine:Any):Boolean =
         PlayerVisibilityController.resolve(owner,target,engine)==PlayerVisibilityPolicy.State.HIDDEN
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
-    fun install(loader: ClassLoader,pkg: String,version: String?) {
-        if(pkg!=TargetNames.CN_PACKAGE)return
+    @Synchronized fun install(loader: ClassLoader,pkg: String,version: String?) {
+        if(pkg!=TargetNames.CN_PACKAGE || contract!=null)return
         if(NativeRuntimeProfile.modern(loader)) {
             runCatching {
                 val d=NativeHostContractResolver.resolve(loader) ?: error("host")
-                require(d.wrapper.name=="sc5.y")
+                require(d.wrapper.name==NativeFamilyContract.modern.host.wrapper)
                 val e=d.engineRead()
                 val h=d.hostRead()
                 requireNotNull(NativeSeriesPageContract.resolve(loader))
@@ -132,11 +133,11 @@ internal object PageMiniPresentation {
         }
         if(!NativeRuntimeProfile.reference(loader))return
         try {
-            fun load(name: String) = Class.forName(name,false,loader)
             val core=ReferenceHostContract.resolve(loader)
-            contract=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
+            val candidate=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
                 NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core))
             requireNotNull(NativeSeriesPageContract.resolve(loader))
+            contract=candidate
             log("官方视频宿主和外层分页签名已绑定")
         } catch (e: Throwable) { LogUtil.error("V3 页面小窗合同不可用",e) }
     }
@@ -144,6 +145,15 @@ internal object PageMiniPresentation {
     private fun valid(c: Contract,l: Lease) =
         NativeMetadataAccess.call(l.engine,"isReleased") != true &&
             c.engine.invoke(l.wrapper) === l.engine && !NativeSeriesMiniBridge.ownsEngine(l.engine)
+    private fun hostReturn(c:Contract,l:Lease,mini:FrameLayout?):PageMiniHostReturn.Action {
+        if(!c.host.canRead(l.wrapper) || !c.engine.canRead(l.wrapper))return PageMiniHostReturn.Action.WAIT
+        val current=c.host.invoke(l.wrapper)
+        val live=c.engine.invoke(l.wrapper)
+        val playingDecoder=live!=null && NativeMetadataAccess.call(live,"isReleased")!=true
+        return PageMiniHostReturn.decide(current,mini,l.original,playingDecoder && live===l.engine &&
+            !NativeSeriesMiniBridge.ownsEngine(l.engine),playingDecoder,
+            mini!=null && !NativeSeriesMiniBridge.canDetachPageHost(mini))
+    }
     fun schedule(owner: Activity,engine: Any,wrapper: Any,front: () -> Activity?,
                  current: () -> Boolean,reason: String,attempt: Int = 0) {
         if (!InAppMiniPlayer.displayEnabled ||
@@ -193,7 +203,7 @@ internal object PageMiniPresentation {
         },maxOf(if (attempt == 0) 240L else 300L,UiWorkBudget.delay()))
     }
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String,
-                      current:()->Boolean,allowExtra:Boolean=true) {
+                      current:()->Boolean,allowExtra:Boolean=true,placement:InAppMiniPlayer.Placement?=null) {
         val c = contract ?: return
         if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target,engine)) { cancelUncommitted();return }
         try {
@@ -241,11 +251,22 @@ internal object PageMiniPresentation {
                 return
             }
             if (active.mini != null && c.host.invoke(wrapper) !== active.mini) {
-                InAppMiniPlayer.unmountTransferred(engine,active)
-                lease = null
+                hide("native-owner-changed")
                 return
             }
             if (active.display === target && active.mini?.isAttachedToWindow == true) return
+            if(active.mini!=null) {
+                val previousPlacement=InAppMiniPlayer.placement(active)
+                hide("replace-page-display",active.engine,retry=true) {
+                    if(lease==null && pending==null && current() && alive(target) &&
+                        dismissedOwner.get()!==owner && returningOwner.get()!==owner &&
+                        NativePlaybackSession.generation()==gen && mayPresent(owner,target,engine)) {
+                        cycle.leaveNormal()
+                        mount(owner,engine,wrapper,target,gen,reason,current,allowExtra,previousPlacement)
+                    }
+                }
+                return
+            }
             val actions = InAppMiniPlayer.DisplayActions(
                 { NativePlaybackSession.playing(engine) },
                 { toggle(active) }, { expand(active) },
@@ -295,7 +316,7 @@ internal object PageMiniPresentation {
                 })
                 if(extra!=null) {
                     active.extra=extra
-                    val shown=InAppMiniPlayer.mountTransferred(target,engine,active,actions,
+                    val shown=InAppMiniPlayer.mountTransferred(target,engine,active,actions,placement=placement,
                         rollback={ extra.close(); true }) { host ->
                         active.mini=host;active.display=target
                         extra.mount(host)
@@ -314,12 +335,17 @@ internal object PageMiniPresentation {
             }
             val fixed=plan.fixedSize
             active.fixed=fixed!=null
-            val ok = InAppMiniPlayer.mountTransferred(target,engine,active,actions,fixedSize=fixed,
+            val ok = InAppMiniPlayer.mountTransferred(target,engine,active,actions,fixedSize=fixed,placement=placement,
                 rollback={ host ->
-                    if(!NativeVideoHostBridge.bound(wrapper,engine,host))true
-                    else {
-                        active.mini=host;active.display=target
-                        VideoRenderController.restore(wrapper,engine,host,active.snapshot)
+                    when(hostReturn(c,active,host)) {
+                        PageMiniHostReturn.Action.DETACH,PageMiniHostReturn.Action.REPAIR -> true
+                        PageMiniHostReturn.Action.WAIT -> {
+                            active.mini=host;active.display=target;false
+                        }
+                        PageMiniHostReturn.Action.TRANSFER -> {
+                            active.mini=host;active.display=target
+                            VideoRenderController.restore(wrapper,engine,host,active.snapshot) && hostReturn(c,active,host).canDetach
+                        }
                     }
                 }) { host ->
                 val previous = active.mini ?: active.original
@@ -347,7 +373,9 @@ internal object PageMiniPresentation {
             if(hide("mount-exception"))InAppAudioBar.fallback(owner,engine,reason)
         }
     }
-    fun hide(reason: String,expected: Any? = null): Boolean {
+    fun hide(reason: String,expected: Any? = null): Boolean = hide(reason,expected,retry=true)
+
+    private fun hide(reason:String,expected:Any?,retry:Boolean,afterDetach:(()->Unit)?=null):Boolean {
         val l = lease
         if(expected!=null && ((l!=null && l.engine!==expected) ||
             (l==null && pending?.engine?.get()!==expected)))return true
@@ -360,23 +388,37 @@ internal object PageMiniPresentation {
             lease=null
             extra.close()
             InAppMiniPlayer.unmountTransferred(l.engine,l)
+            if(lease!=null || pending!=null)return false
             if(returningOwner.get()===l.owner)returningOwner.clear()
             if(reason!="user-close")cycle.normal()
             log("额外 Surface 关闭，原生宿主无需恢复 reason=$reason")
             return true
         }
+        val mini=l.mini
         val restored = runCatching {
-            if (valid(c,l) && l.mini != null && c.host.invoke(l.wrapper) === l.mini) {
-                VideoRenderController.restore(l.wrapper,l.engine,l.mini,l.snapshot)
-            } else if(valid(c,l) && NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)) {
-                NativeVideoHostBridge.recover(l.wrapper,l.engine,l.snapshot)
-                true
-            } else true
+            when(hostReturn(c,l,mini)) {
+                PageMiniHostReturn.Action.TRANSFER -> VideoRenderController.restore(l.wrapper,l.engine,mini,l.snapshot) &&
+                    hostReturn(c,l,mini).canDetach
+                PageMiniHostReturn.Action.REPAIR -> {
+                    NativeVideoHostBridge.recover(l.wrapper,l.engine,l.snapshot)
+                    hostReturn(c,l,mini).canDetach
+                }
+                PageMiniHostReturn.Action.DETACH -> true
+                PageMiniHostReturn.Action.WAIT -> false
+            }
         }.onFailure { LogUtil.error("V3 页面小窗恢复宿主失败",it) }.getOrDefault(false)
+        if(lease!==l)return lease==null && pending==null
         if (!restored) {
+            if(retry) {
+                hostReturnRetries.cancel()
+                for(delay in longArrayOf(120L,350L,1000L))hostReturnRetries.postDelayed({
+                    if(lease===l)hide(reason,l.engine,retry=false,afterDetach=afterDetach)
+                },delay)
+            }
             log("恢复未确认，保留现有宿主 reason=$reason")
             return false
         }
+        hostReturnRetries.cancel()
         val verifyReturn = reason in setOf("player-visible","original-owner-resumed","expand","home-tab") &&
             NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)
         if (verifyReturn) {
@@ -389,10 +431,11 @@ internal object PageMiniPresentation {
             verifyReturn(l,reason)
         } else {
             lease = null
-            InAppMiniPlayer.unmountTransferred(l.engine,l)
+            InAppMiniPlayer.unmountTransferred(l.engine,l,mini)
             if(returningOwner.get()===l.owner)returningOwner.clear()
             if(reason !in setOf("user-close","mount-failed","surface-unavailable","mount-exception")) cycle.normal()
             log("恢复原生宿主 reason=$reason")
+            if(lease==null && pending==null)afterDetach?.invoke()
         }
         return true
     }

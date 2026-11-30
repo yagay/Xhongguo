@@ -30,16 +30,22 @@ internal class NativePlayerUiHooks(
             try {
                 val c = Class.forName(className, false, classLoader)
                 shortPlaybackHookCount += ham(c, profile.shortStateMethod, "shortState_${classIndex}") { chain ->
+                    val holder=chain.thisObject
+                    val observed=FeatureFaultGuard.prepare("legacy-holder-state-capture") {
+                        val state=chain.args.lastOrNull { it is Int } as? Int
+                        state?.let { nativeControls.beginState(holder,it) }
+                    }
                     val result = chain.proceed()
                     try {
-                        val holder = chain.thisObject
-                        val state = chain.args.lastOrNull { it is Int } as? Int
-                        val observed = nativeControls.register(holder, state)
-                        if (holder != null && observed != null && (state == 1 || state == 2)) {
+                        val state=observed?.value
+                        if(state==null)nativeControls.register(holder)
+                        val committed=nativeControls.finishState(holder,observed)
+                        if (holder != null && observed != null && committed && (state == 1 || state == 2)) {
                             mainHandler.post {
                                 if (nativeControls.visibleForState(holder, observed)) {
                                     setPaused(state == 2, "$className#${profile.shortStateMethod}=$state")
-                                    if (state == 1) scheduleDefaultSpeedApply("$className#${profile.shortStateMethod}=1")
+                                    if (state == 1 && nativeControls.visibleForState(holder, observed))
+                                        scheduleDefaultSpeedApply("$className#${profile.shortStateMethod}=1")
                                 }
                             }
                         }
@@ -59,9 +65,12 @@ internal class NativePlayerUiHooks(
                 result
             }
             ham(c, "onBind", "shortHolderBind") { chain ->
+                val holder=chain.thisObject
+                val binding=FeatureFaultGuard.prepare("legacy-holder-bind-capture") {
+                    nativeControls.beginState(holder,0)
+                }
                 val result = chain.proceed()
-
-                nativeControls.register(chain.thisObject, 0)
+                nativeControls.finishState(holder,binding)
                 if (settings().restorePause) refreshPauseState("short-holder-bind", null)
                 result
             }

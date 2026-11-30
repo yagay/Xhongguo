@@ -22,6 +22,14 @@ class RuntimeSettingsDeltaTest {
         assertEquals(RuntimeSettingsDelta.Feature.entries.toSet(),
             RuntimeSettingsDelta.configure(setOf("legacy_unknown"),false))
     }
+    @Test fun dynamicMineKeysUseTheirRegisteredTypeBeforeLiveDiscovery() {
+        val drawer=com.yagay.xhongguo.MineMenuPolicy.dynamicKey("收藏剧集")
+        val shortcut=com.yagay.xhongguo.MineMenuPolicy.shortcutKey("收藏内容")
+        for(key in listOf(drawer,shortcut)) {
+            assertEquals(setOf(RuntimeSettingsDelta.Feature.MINE),RuntimeSettingsDelta.configure(setOf(key),false))
+            assertEquals(setOf(RuntimeSettingsDelta.Group.CLEANUP),RuntimeSettingsDelta.groups(setOf(key)))
+        }
+    }
     @Test fun removedKeyCountsAsChange() {
         assertEquals(setOf("x"),RuntimeSettingsDelta.changed(mapOf("x" to false),emptyMap<String,Any>()))
     }

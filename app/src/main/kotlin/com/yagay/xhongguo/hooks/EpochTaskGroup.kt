@@ -12,6 +12,8 @@ internal class EpochTaskGroup(private val handler:Handler) {
         generation.incrementAndGet()
         handler.removeCallbacksAndMessages(token)
     }
+    fun epoch():Long=generation.get()
+    fun valid(epoch:Long):Boolean=generation.get()==epoch
     @Synchronized fun postDelayed(block:()->Unit,delay:Long) {
         val ticket=generation.get()
         handler.postAtTime(Runnable { if(generation.get()==ticket)block() },token,

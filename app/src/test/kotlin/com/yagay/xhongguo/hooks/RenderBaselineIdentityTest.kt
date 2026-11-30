@@ -20,4 +20,13 @@ class RenderBaselineIdentityTest {
         assertTrue(RenderBaselineIdentity(w,e,"episode",4).matches(w,e,"episode",null))
         assertFalse(RenderBaselineIdentity(w,e,"episode",4).matches(w,e,null,null))
     }
+
+    @Test fun deferredObservationCannotMoveAcrossAPlaybackRevision() {
+        val wrapper=Any();val engine=Any()
+        val confirmed=RenderBaselineIdentity(wrapper,engine,"episode",3)
+        assertTrue(confirmed.matchesDeferred(wrapper,engine,"episode",3))
+        assertFalse(confirmed.matchesDeferred(wrapper,engine,"episode",4))
+        assertFalse(confirmed.matchesDeferred(wrapper,engine,"episode",null))
+        assertFalse(RenderBaselineIdentity(wrapper,engine,"episode",null).matchesDeferred(wrapper,engine,"episode",3))
+    }
 }

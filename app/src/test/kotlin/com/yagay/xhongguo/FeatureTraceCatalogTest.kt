@@ -25,8 +25,14 @@ class FeatureTraceCatalogTest {
     }
     assertEquals(setOf("player_bar"), FeatureTraceCatalog.routeFeatures("gt7c"))
     assertEquals(setOf("player_bar", "top_zone"), FeatureTraceCatalog.routeFeatures("ctS"))
+    for(route in listOf("legacy-holder-state-capture","legacy-holder-bind-capture")) {
+        assertTrue(FeatureTraceCatalog.routeFeatures(route).contains("restore_controls_pause"))
+    }
  }
  @Test fun dynamicRoutesRetainAnchors() {
+    for(route in listOf("native-series-page-listener","dynamic-normal-host-observe")) {
+        assertEquals(setOf("in_app_continuous_playback","in_app_mini_player"),FeatureTraceCatalog.routeFeatures(route))
+    }
     assertEquals(DanmakuMenuPolicy.keys,FeatureTraceCatalog.routeFeatures("danmaku-click-menu"))
     assertTrue(FeatureTraceCatalog.routeFeatures("video-menu-cleaner").containsAll(VideoMenuPolicy.keys))
     for(k in listOf("timeline_enabled","series_current_episode_label","double_tap_comment","in_app_mini_player"))

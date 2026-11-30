@@ -6,6 +6,15 @@ import com.yagay.xhongguo.MainHook
 /** Installs verified native feature contracts in their original dependency order.
  * Legacy registration and lifecycle ownership remain outside this entry point. */
 internal object NativeFeatureInstaller {
+    fun refreshDiscoveredPresentation(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit) {
+        if(pkg!=TargetNames.CN_PACKAGE)return
+        if(!NativeRuntimeProfile.reference(loader))NativeHostContractResolver.installObserver(module,loader,audit)
+        NativeVideoHostBridge.install(module,loader,pkg,version,audit)
+        PageMiniPresentation.install(loader,pkg,version)
+        NativeHostContractResolver.installDiscoveredNormalObserver(module,loader,audit)
+        NativeSeriesPageContract.observeDiscoveredListener(module,loader,audit)
+        InAppPlaybackContinuity.refreshDiscoveredSurfaceContract(module,loader,audit,version)
+    }
     fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,versionCode:Long,
                 audit:HookBindingAudit,front:()->Activity?,publish:(Any,String,Activity?)->Unit,
                 settingsEnabled:()->Boolean,openSettings:()->Unit):Boolean {

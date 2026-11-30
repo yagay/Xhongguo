@@ -3,6 +3,7 @@ package com.yagay.xhongguo.hooks
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
+import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import io.github.libxposed.api.XposedInterface
@@ -72,42 +73,60 @@ internal object NativeHostContractResolver {
         resolve(loader)?.engineRead(fallback) ?: NativeHostRead(null,fallback)
     fun hostRead(loader:ClassLoader,fallback:Method?=null)=
         resolve(loader)?.hostRead(fallback) ?: NativeHostRead(null,fallback)
-    private data class Observed(val wrapper:WeakReference<Any>,val engine:WeakReference<Any>,
-        val host:WeakReference<FrameLayout>,val videoId:String?)
+    private data class Observed(val wrapper:WeakReference<Any>,val identity:RenderBaselineIdentity,
+        val host:WeakReference<FrameLayout>,val renderer:WeakReference<View>)
     // Preloading can bind several wrappers before the actual video renders.
     // Keep weak records per decoder instead of a global last-bound wrapper.
     private val observed=WeakIdentityStore<Any,Observed>()
     private val main=android.os.Handler(Looper.getMainLooper())
-    private fun remember(c:Contract,wrapper:Any,expected:Any?=null) {
-        if(Looper.myLooper()!=Looper.getMainLooper())return
-        val engine=c.engine.get(wrapper) ?: return
-        if(expected!=null && expected!==engine)return
-        if(!NativePlaybackSession.isEngine(engine))return
-        val host=c.host.get(wrapper) as? FrameLayout ?: return
-        val holder=c.holder.get(wrapper) ?: return
-        val renderer=c.nativeView.invoke(holder) as? View ?: return
+    private fun rendererWithin(c:Contract,wrapper:Any,host:FrameLayout):View? {
+        val holder=c.holder.get(wrapper) ?: return null
+        val renderer=c.nativeView.invoke(holder) as? View ?: return null
         var parent:View?=renderer
-        while(parent!=null && parent!==host)parent=parent.parent as? View
-        if(parent!==host)return
-        val id=PlaybackSdkContract.videoId(engine)
+        repeat(80) {
+            if(parent===host)return renderer
+            parent=parent?.parent as? View ?: return null
+        }
+        return null
+    }
+    private fun renderIdentity(wrapper:Any,engine:Any)=RenderBaselineIdentity(wrapper,engine,
+        NativePlaybackSession.videoId(engine),NativePlaybackSession.identity(engine)?.generation)
+
+    private fun remember(c:Contract,wrapper:Any,expected:Any?=null,expectedHost:FrameLayout?=null):Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper())return false
+        val engine=c.engine.get(wrapper) ?: return false
+        if(expected!=null && expected!==engine)return false
+        if(!NativePlaybackSession.isEngine(engine))return false
+        val host=c.host.get(wrapper) as? FrameLayout ?: return false
+        if(expectedHost!=null && expectedHost!==host)return false
+        val renderer=rendererWithin(c,wrapper,host) ?: return false
+        if(c.engine.get(wrapper)!==engine || c.host.get(wrapper)!==host)return false
+        val video=NativePlaybackSession.videoId(engine)
+        val generation=NativePlaybackSession.identity(engine)?.generation
         val old=observed[engine]
-        if(old?.wrapper?.get()!==wrapper || old?.host?.get()!==host || old?.videoId!=id) {
-            observed[engine]=Observed(WeakReference(wrapper),WeakReference(engine),WeakReference(host),id)
+        if(old==null || old.host.get()!==host || old.renderer.get()!==renderer ||
+            !old.identity.matchesDeferred(wrapper,engine,video,generation)) {
+            observed[engine]=Observed(WeakReference(wrapper),RenderBaselineIdentity(wrapper,engine,video,generation),
+                WeakReference(host),WeakReference(renderer))
             LogUtil.incr("dynamicNativeHostObserved")
             LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
         }
+        return true
     }
     /** Only return an actually observed and still bound native wrapper.
      * Never construct a player or invoke a lazy getter to recover one. */
     fun observedWrapper(engine:Any):Any? {
         if(Looper.myLooper()!=Looper.getMainLooper())return null
         val record=observed[engine] ?: return null
-        if(record.engine.get()!==engine || record.videoId!=PlaybackSdkContract.videoId(engine))return null
         val wrapper=record.wrapper.get() ?: return null
+        if(!record.identity.matches(wrapper,engine,NativePlaybackSession.videoId(engine),
+            NativePlaybackSession.identity(engine)?.generation))return null
         val host=record.host.get() ?: return null
+        val renderer=record.renderer.get() ?: return null
         val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
         return runCatching {
-            wrapper.takeIf { c.engine.get(it)===engine && c.host.get(it)===host }
+            wrapper.takeIf { c.engine.get(it)===engine && c.host.get(it)===host &&
+                rendererWithin(c,it,host)===renderer && c.engine.get(it)===engine && c.host.get(it)===host }
         }.getOrNull()
     }
     fun existingHost(value:Any?,engine:Any):FrameLayout? {
@@ -129,10 +148,37 @@ internal object NativeHostContractResolver {
     fun observeRender(wrapper:Any,engine:Any) {
         val c=resolve(wrapper.javaClass.classLoader ?: return) ?: return
         if(!c.wrapper.isInstance(wrapper))return
-        val work=Runnable {
+        if(Looper.myLooper()==Looper.getMainLooper()) {
             FeatureFaultGuard.run("dynamic-native-host-render") { remember(c,wrapper,engine) }
+            return
         }
-        if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+        val identity=renderIdentity(wrapper,engine)
+        val wrapperRef=WeakReference(wrapper)
+        val engineRef=WeakReference(engine)
+        main.post {
+            FeatureFaultGuard.run("dynamic-native-host-render") {
+                val w=wrapperRef.get() ?: return@run
+                val e=engineRef.get() ?: return@run
+                if(identity.matchesDeferred(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation))
+                    remember(c,w,e)
+            }
+        }
+    }
+    fun installDiscoveredNormalObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        if(NativeRuntimeProfile.family(loader)!=NativeRuntimeProfile.Family.UNKNOWN)return
+        val c=resolve(loader) ?: return
+        val roles=NativeRenderAttachContract.resolve(loader) ?: return
+        if(roles.attach.declaringClass!=c.wrapper)return
+        audit.observers.observe(module,roles.attach,"dynamic-normal-host-observe") { chain->
+            val wrapper=chain.thisObject
+            val host=chain.getArg(0) as? FrameLayout
+            val mode=chain.getArg(1) as? Int
+            if(wrapper==null || host==null || mode==null)null else ({
+                if(Looper.myLooper()==Looper.getMainLooper() && roles.mode.getInt(wrapper)==mode &&
+                    remember(c,wrapper,expectedHost=host))
+                    FeatureTrace.route("dynamic-normal-host-observe",FeatureTrace.Stage.OBSERVED,"native renderer attached to verified host")
+            })
+        }
     }
     fun installObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         val c=resolve(loader) ?: return
@@ -140,7 +186,8 @@ internal object NativeHostContractResolver {
             val wrapper=chain.thisObject
             val host=chain.getArg(0) as? FrameLayout
             if(wrapper==null || host==null)null else ({
-                if(Looper.myLooper()==Looper.getMainLooper() && c.host.get(wrapper)===host)remember(c,wrapper)
+                if(Looper.myLooper()==Looper.getMainLooper())remember(c,wrapper,expectedHost=host)
+                Unit
             })
         }
         runCatching {

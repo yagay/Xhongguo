@@ -753,11 +753,12 @@ internal object SystemMediaBridge {
                     LogUtil.incr("systemMediaNativeBackgroundRecovery")
                     // Genuine process background confirmed; this is not an
                     // in-app navigation to fullscreen/series Activities.
-                    if(!background.begin(videoEngine.get(),recovery=true))return
+                    val recovery=evidence.ticket ?: return
+                    if(!background.begin(recovery.engine.get(),recovery=true))return
                     setNativeBackgroundAllowance(true)
                     LogUtil.info("系统媒体: 当前播放器只恢复一次，后续生命周期 pause" +
                         " 将针对同一引擎阻止；用户暂停仍允许")
-                    requestTransport(true, "native-background-recovery")
+                    requestTransport(true,"native-background-recovery",recovery)
                     background.clearPause()
                 } else {
                     onBackgroundTransition(activity, "Activity.onPause")
@@ -936,9 +937,9 @@ internal object SystemMediaBridge {
                 }
             }
             if(!AudioFocusCoordinator.interrupted() && !userCommandInProgress &&
-                background.scheduleRecovery(videoEngine.get()) {
+                background.scheduleRecovery(videoEngine.get()) { recovery->
                     if(enabled && !knownPlaying && !AudioFocusCoordinator.interrupted())
-                        requestTransport(true,"background-auto-resume")
+                        requestTransport(true,"background-auto-resume",recovery)
                 }) {
                 LogUtil.warn("系统媒体: 后台暂停，单次恢复尝试")
             } else if(requestedBackgroundPlayback && !userCommandInProgress && background.hasProtection()) {
@@ -1114,15 +1115,18 @@ internal object SystemMediaBridge {
     }
 
     internal fun resumeAfterAudioFocus(target: Any) {
-        if (enabled && audioFocusEngine() === target && !AudioFocusCoordinator.interrupted() &&
-            !NativePlaybackSession.playing(target))
-            requestTransport(true, "audio-focus-restored")
+        val recovery=PlaybackTransport.ticket(target) ?: return
+        if (enabled && !AudioFocusCoordinator.interrupted() && !NativePlaybackSession.playing(target))
+            requestTransport(true,"audio-focus-restored",recovery)
     }
 
-    private fun requestTransport(play: Boolean, reason: String) {
+    private fun requestTransport(play: Boolean, reason: String,recovery:PlaybackTransport.Ticket?=null) {
         if (!enabled) return
         val explicit = reason.startsWith("system") || reason == "notification-action"
-        val target = PlaybackTransport.current() ?: return
+        val target=if(explicit)PlaybackTransport.current() else recovery?.engine?.get()?.takeIf {
+            PlaybackTransport.valid(recovery)
+        }
+        if(target==null)return
         if(!play && explicit) {
             background.end()
             nativeAllowance.restore()

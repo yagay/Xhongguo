@@ -114,7 +114,8 @@ object Hooks {
     private data class AppliedSettings(val values:Map<String,*>,val profile:String,val doubleTap:Boolean,val oled:Boolean,val installation:Long)
     private val settingsInstallation=java.util.concurrent.atomic.AtomicLong()
     private var appliedSettings:AppliedSettings?=null
-    private var reconciledSettings:Map<String,*>?=null
+    private val runtimeReconciliation=RuntimeSettingsReconciliation()
+    private var reconciliationSeeded=false
     private var settingsApplying=false
     private var settingsRecheck=false
     private fun initPrefs(ctx:Context,mirror:Boolean=true) {
@@ -164,7 +165,10 @@ object Hooks {
         // Never silently disable user-selected feature preferences based on
         // a missing legacy compatibility entry.
         appliedSettings=snapshot
-        if(reconciledSettings==null)reconciledSettings=snapshot.values
+        if(!reconciliationSeeded) {
+            runtimeReconciliation.seed(snapshot.values)
+            reconciliationSeeded=true
+        }
     }
 
     private fun applyMirroredSettings(context:Context) {
@@ -173,53 +177,57 @@ object Hooks {
         }
         if(settingsApplying) { settingsRecheck=true;return }
         com.yagay.xhongguo.RuntimeStatus.report(context,"settings_sync")
-        val before=reconciledSettings
-        val previousHiddenControls=gMasterOn && gControlOn
-        val previousHiddenPlayer=gMasterOn && gPlayerOn
-        val previousQuality=gMaxQualityOn
-        val previousRestore=gRestoreControlsOnPause
+        val initial=!reconciliationSeeded
         initPrefs(context,mirror=false)
         val after=appliedSettings?.values ?: return
-        val delta=if(before==null)setOf("master_on") else RuntimeSettingsDelta.changed(before,after)
-        val groups=RuntimeSettingsDelta.groups(delta)
-        if(RuntimeSettingsDelta.Group.CLEANUP in groups) {
-            // Reconcile only stale claims on the next scan; do not flash every
-            // already hidden control when an unrelated option changes.
-            if(!gMasterOn || !PlayerControlCleaner.active())PlayerControlCleaner.restore()
-            if(previousRestore!=gRestoreControlsOnPause || "master_on" in delta || "restore_controls_pause" in delta)
-                legacyUi.reconcilePauseRestore()
-            legacyUi.invalidateMineScan()
-            if(legacyUi.isShoppingMallDisabled()) {
-                legacyUi.invalidateShoppingScan()
-                mainHandler.post { legacyUi.scanShoppingTabIfNeeded(gCurrentActivity,force=true) }
-            } else legacyUi.restoreShoppingTabViews()
-            // Compare persisted old flags too: an Activity resume may already
-            // have applied the new snapshot before the observer callback.
-            val wasControls=previousHiddenControls || (before?.get("master_on")==true && before["control_hide"]==true)
-            val wasPlayer=previousHiddenPlayer || (before?.get("master_on")==true && before["player_bar"]==true)
-            if(!gMasterOn || (wasControls && !gControlOn)) {
-                legacyUi.restoreAllSavedViews()
-                legacyUi.restoreShortVideoNativeControls()
-                legacyUi.setVideoToolbarsVisible(true)
-            } else if(wasPlayer && !gPlayerOn) {
-                legacyUi.restoreShortVideoNativeControls()
-                legacyUi.setVideoToolbarsVisible(true)
+        runtimeReconciliation.apply(after,initial,{ group,before,delta->
+            reconcileRuntimeGroup(context,group,before,delta)
+        },{ group,error->
+            FeatureTrace.route("runtime-reconcile:"+group.name,FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
+        })
+    }
+
+    private fun reconcileRuntimeGroup(context:Context,group:RuntimeSettingsDelta.Group,before:Map<String,*>?,delta:Set<String>) {
+        when(group) {
+            RuntimeSettingsDelta.Group.CLEANUP -> {
+                val previous=before?.let { RuntimeFeatureSettings.read(it) }
+                // Reconcile only stale claims on the next scan; do not flash every
+                // already hidden control when an unrelated option changes.
+                if(!gMasterOn || !PlayerControlCleaner.active())PlayerControlCleaner.restore()
+                if(previous?.restorePause!=gRestoreControlsOnPause || "master_on" in delta || "restore_controls_pause" in delta)
+                    legacyUi.reconcilePauseRestore()
+                legacyUi.invalidateMineScan()
+                if(legacyUi.isShoppingMallDisabled()) {
+                    legacyUi.invalidateShoppingScan()
+                    mainHandler.post { legacyUi.scanShoppingTabIfNeeded(gCurrentActivity,force=true) }
+                } else legacyUi.restoreShoppingTabViews()
+                // Compare persisted old flags too: an Activity resume may already
+                // have applied the new snapshot before the observer callback.
+                val wasControls=previous?.let { it.master && it.controls }==true
+                val wasPlayer=previous?.let { it.master && it.player }==true
+                if(!gMasterOn || (wasControls && !gControlOn)) {
+                    legacyUi.restoreAllSavedViews()
+                    legacyUi.restoreShortVideoNativeControls()
+                    legacyUi.setVideoToolbarsVisible(true)
+                } else if(wasPlayer && !gPlayerOn) {
+                    legacyUi.restoreShortVideoNativeControls()
+                    legacyUi.setVideoToolbarsVisible(true)
+                }
+                legacyUi.applyToCurrent()
             }
-            legacyUi.applyToCurrent()
+            RuntimeSettingsDelta.Group.PRESENTATION -> if("mini_audio_bar_theme" in delta)InAppAudioBar.refresh()
+            RuntimeSettingsDelta.Group.WINDOW -> gCurrentActivity?.let { activity ->
+                if(gMasterOn && gStatusOn)applyCleanTop(activity) else showStatusBar(activity)
+                if(gMasterOn && gNavBarOff)applyNavBar(activity) else showNavBar(activity)
+            }
+            RuntimeSettingsDelta.Group.NOTIFICATION -> createNotification(context)
+            RuntimeSettingsDelta.Group.QUALITY -> {
+                if(before?.get("max_quality")==true && !gMaxQualityOn)NativePlaybackQuality.reset()
+                if(gMasterOn && gMaxQualityOn)legacyQuality.applyHighestToKnownEngines()
+            }
+            RuntimeSettingsDelta.Group.SPEED -> scheduleDefaultSpeedApply("module-settings")
+            RuntimeSettingsDelta.Group.OTHER -> Unit
         }
-        if(RuntimeSettingsDelta.Feature.PRESENTATION.affected(delta) && "mini_audio_bar_theme" in delta)InAppAudioBar.refresh()
-        if(RuntimeSettingsDelta.Group.WINDOW in groups)gCurrentActivity?.let { activity ->
-            if(gMasterOn && gStatusOn)applyCleanTop(activity) else showStatusBar(activity)
-            if(gMasterOn && gNavBarOff)applyNavBar(activity) else showNavBar(activity)
-        }
-        if(RuntimeSettingsDelta.Group.NOTIFICATION in groups)createNotification(context)
-        if(RuntimeSettingsDelta.Group.QUALITY in groups) {
-            if((previousQuality || before?.get("max_quality")==true) && !gMaxQualityOn)NativePlaybackQuality.reset()
-            if(gMasterOn && gMaxQualityOn)legacyQuality.applyHighestToKnownEngines()
-        }
-        if(RuntimeSettingsDelta.Group.SPEED in groups)scheduleDefaultSpeedApply("module-settings")
-        reconciledSettings=after
-        LogUtil.info("模块 App 配置已同步到红果进程 groups="+groups.joinToString(","))
     }
 
     private fun savePref(key:String,value:Boolean,context:Context?=appCtx ?: gCurrentActivity?.applicationContext) {
@@ -609,9 +617,8 @@ object Hooks {
                 LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
                 MediaMetadataRepository.installDiscoveredModelChange(module,classLoader,bindingAudit)
                 InAppPlaybackContinuity.installNativeEntry(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
+                NativeFeatureInstaller.refreshDiscoveredPresentation(module,classLoader,pkg,detected.first,bindingAudit)
                 NativeSeriesMiniBridge.install(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
-                NativeVideoHostBridge.installNormalObservation(module,classLoader,bindingAudit)
-                InAppPlaybackContinuity.refreshSurfaceContract(classLoader)
                 NativeTimelineContract.install(module,classLoader,bindingAudit)
                 NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
                     { if(gMasterOn)gCurrentActivity else null },discovered=true)
@@ -623,11 +630,12 @@ object Hooks {
                 methods.forEach(::installDoubleTap)
                 doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
 
-                com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,"double_tap_comment",
-                    com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
+                val doubleTapEvidence=com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
                         if(doubleTapBindingReady)com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL
                         else com.yagay.xhongguo.FeatureAvailabilityPolicy.State.UNKNOWN,
-                        evidence+"；已注册="+installedDoubleTaps.size+"，实际效果待验证"))
+                        evidence+"；已注册="+installedDoubleTaps.size+"，实际效果待验证")
+                com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,
+                    RuntimeCapabilities.presentationEvidence(bindingAudit::count)+("double_tap_comment" to doubleTapEvidence))
             }
         }
 

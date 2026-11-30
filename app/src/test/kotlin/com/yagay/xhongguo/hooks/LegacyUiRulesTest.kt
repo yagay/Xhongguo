@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LegacyUiRulesTest {
+    @Test fun replacementPageStopsTheSamePassBeforeItReadsChildren() {
+        var current=true
+        var readChildren=false
+        val complete=LegacyUiRules.walkChildren("old-page",LegacyUiRules.QUICK,{
+            readChildren=true
+            listOf("replacement-page")
+        },Int.MAX_VALUE,stillCurrent={current}) { _,_->
+            current=false
+            0
+        }
+        assertFalse(complete)
+        assertFalse(readChildren)
+    }
     @Test fun independentRulesPruneOnlyTheirOwnSubtrees() {
         val seen=linkedMapOf<String,Int>()
         val all=LegacyUiRules.QUICK or LegacyUiRules.PROGRESS

@@ -11,9 +11,9 @@ import java.lang.reflect.Modifier
 internal class LegacyQualityController(private val names:()->TargetNames.Names,private val enabled:()->Boolean) {
     private val engines=QualityBindingCore()
     private val controllers=QualityBindingCore()
+    @Volatile private var controllerEngine:java.lang.reflect.Field?=null
     private fun eligible()=enabled() && !NativePlaybackQuality.installed() && !TargetNames.isUniversal(names())
-    fun resolutionRank(resolution:Any?)=ResolutionPolicy.rankLegacy(resolution)
-    fun findHighestResolution(model:Any?):Any?=model?.let {
+    private fun findHighestResolution(model:Any?):Any?=model?.let {
         runCatching { PlaybackSdkContract.highestResolution(it,legacy=true) }.getOrNull()
     }
     private fun liveModel(engine:Any):Any?=runCatching {
@@ -31,15 +31,7 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
         method.invoke(engine,resolution)
         LogUtil.incr("maxQualityApply")
     }
-    fun rememberAndApplyHighestResolution(engine:Any?,model:Any?) {
-        if(engine==null || model==null)return
-        val highest=findHighestResolution(model) ?: return
-        val revision=NativePlaybackQuality.policyRevision()
-        engines.bind(engine,model,highest)
-        if(NativePlaybackQuality.policyValid(revision) && engines.choice(engine,liveModel(engine))===highest)
-            FeatureFaultGuard.run("quality-legacy-engine") { applyEngine(engine,highest) }
-    }
-    fun applyHighestViaController(controller:Any?,highest:Any?):Boolean {
+    private fun applyHighestViaController(controller:Any?,highest:Any?):Boolean {
         if(controller==null || highest==null || !eligible() || names().resolutionApplyMethod.isBlank())return false
         return runCatching {
             var clazz:Class<*>?=controller.javaClass
@@ -59,17 +51,21 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
             true
         }.getOrDefault(false)
     }
+    private fun engine(controller:Any?)=runCatching { controller?.let { controllerEngine?.get(it) } }.getOrNull()
     fun applyHighestToKnownEngines() {
         if(!enabled())return
         if(!eligible()) { NativePlaybackQuality.apply();return }
         val revision=NativePlaybackQuality.policyRevision()
-        for((controller,model,highest) in controllers.snapshot()) {
+        for((controller,_,highest) in controllers.snapshot()) {
             if(!NativePlaybackQuality.policyValid(revision))return
-            if(controllers.choice(controller,model)===highest)applyHighestViaController(controller,highest)
+            val receiver=engine(controller) ?: continue
+            val model=liveModel(receiver)
+            if(controllers.committedChoice(controller,receiver,model)===highest && engine(controller)===receiver)
+                applyHighestViaController(controller,highest)
         }
         for((engine,_,highest) in engines.snapshot()) {
             if(!NativePlaybackQuality.policyValid(revision))return
-            if(engines.choice(engine,liveModel(engine))===highest)
+            if(engines.committedChoice(engine,engine,liveModel(engine))===highest)
                 FeatureFaultGuard.run("quality-legacy-engine") { applyEngine(engine,highest) }
         }
     }
@@ -77,9 +73,10 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
         if(NativePlaybackQuality.installed() || names().resolutionController.isBlank())return
         try {
             val controllerClass=Class.forName(names().resolutionController,false,classLoader)
-            val engineField=controllerClass.getDeclaredField(names().resolutionEngineField).apply { isAccessible=true }
+            controllerEngine=controllerClass.getDeclaredField(names().resolutionEngineField).apply {
+                require(!Modifier.isStatic(modifiers));isAccessible=true
+            }
             val direct=names().resolutionApplyMethod.isBlank()
-            fun engine(controller:Any?)=runCatching { controller?.let(engineField::get) }.getOrNull()
             for((index,name) in names().resolutionModelMethods.withIndex()) {
                 registrar.methods(controllerClass,name,"maxQualityModel_"+index) { chain ->
                     val controller=chain.thisObject
@@ -87,24 +84,37 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
                     val highest=findHighestResolution(model)
                     val revision=NativePlaybackQuality.policyRevision()
                     val before=engine(controller)
-                    val target=if(direct)before else controller
-                    val evidence=if(direct)engines else controllers
-                    val scope=target?.let { evidence.begin(it,model,highest) }
+                    val scope=controller?.let { controllers.begin(it,model,highest) }
+                    val binding=if(direct && before!=null)engines.begin(before,model,highest) else null
                     val result=try { chain.proceed() } catch(error:Throwable) {
-                        if(target!=null && scope!=null)evidence.abort(target,scope)
+                        if(controller!=null && scope!=null)controllers.abort(controller,scope)
+                        if(before!=null && binding!=null)engines.abort(before,binding)
                         throw error
                     }
                     FeatureFaultGuard.run("quality-legacy-model") {
-                        val after=if(direct)engine(controller) else controller
-                        if(target!=null && scope!=null && !evidence.commit(target,scope))return@run
-                        if(after!=null && after!==target) {
-                            if(target!=null)evidence.remove(target)
-                            evidence.bind(after,model,highest)
+                        val receiver=engine(controller)
+                        if(controller==null || scope==null || !controllers.commit(controller,scope,receiver)) {
+                            if(before!=null && binding!=null)engines.abort(before,binding)
+                            return@run
                         }
-                        if(after==null || highest==null || !eligible() || !NativePlaybackQuality.policyValid(revision))return@run
-                        val live=if(direct)liveModel(after) else model
-                        if(evidence.choice(after,live)!==highest)return@run
-                        if(direct)applyEngine(after,highest) else applyHighestViaController(after,highest)
+                        if(direct) {
+                            if(before!=null && binding!=null) {
+                                if(receiver===before) {
+                                    if(!engines.commit(before,binding))return@run
+                                } else engines.abort(before,binding)
+                            }
+                            if(receiver==null)return@run
+                            val live=liveModel(receiver)
+                            if(receiver!==before && (live==null || live===model) && engine(controller)===receiver &&
+                                controllers.committed(controller,scope))engines.bindIfIdle(receiver,model,highest)
+                            if(highest!=null && eligible() && NativePlaybackQuality.policyValid(revision) &&
+                                controllers.committed(controller,scope) &&
+                                engines.committedChoice(receiver,receiver,live)===highest)applyEngine(receiver,highest)
+                        } else if(highest!=null && eligible() && NativePlaybackQuality.policyValid(revision)) {
+                            val live=receiver?.let(::liveModel)
+                            if(engine(controller)===receiver && (live==null || live===model) &&
+                                controllers.committed(controller,scope))applyHighestViaController(controller,highest)
+                        }
                     }
                     result
                 }

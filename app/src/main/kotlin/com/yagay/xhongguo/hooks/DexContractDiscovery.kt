@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v21"
+    private const val CACHE_SCHEMA="native-contract-roles-v22"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -175,6 +175,7 @@ internal object DexContractDiscovery {
         val swipeGeometry=DexCandidatePool("swipe-geometry",8) { it.swipeGeometry }
         val pageActivities=DexCandidatePool("series-page",8) { it.seriesPageEvidence.activities }
         val pagePresenters=DexCandidatePool("series-page",8) { it.seriesPageEvidence.presenters }
+        val pageListeners=DexCandidatePool("series-page-listener",8) { it.seriesPageEvidence.listeners }
         val entryRoles=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.entries }
         val entryAdapters=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.adapters }
         val exitTransfers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.transfers }
@@ -204,6 +205,10 @@ internal object DexContractDiscovery {
                     if(inventory==null) { failed.addAll(active);continue }
                     failed.addAll(inventory.failed)
                     for(pool in pools)if(pool.id in active)pool.collect(inventory,failed)
+                    if("series-page" in active) {
+                        if(!inventory.seriesPageEvidence.listenersComplete)failed.add(pageListeners.id)
+                        pageListeners.collect(inventory,failed)
+                    }
                 }
             }
         }.onFailure { failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
@@ -275,7 +280,8 @@ internal object DexContractDiscovery {
         }
         if("series-page" in requested) {
             val matches=if("series-page" in failed)emptyList() else
-                SeriesPageRoles.join(pageActivities.values(),pagePresenters.values())
+                SeriesPageRoles.join(pageActivities.values(),pagePresenters.values(),
+                    if(pageListeners.id in failed)emptySet() else pageListeners.values())
             seriesPage=matches.singleOrNull()?.takeIf { NativeSeriesPageContract.accept(loader,it) }
             complete("series-page",matches.size!=1 || seriesPage!=null,matches.size,seriesPage!=null)
             FeatureTrace.route("native-series-page-contract",if(seriesPage!=null)Stage.MATCHED else Stage.MISSING,

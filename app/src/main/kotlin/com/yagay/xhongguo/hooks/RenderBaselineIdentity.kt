@@ -11,4 +11,7 @@ internal class RenderBaselineIdentity(wrapper:Any,engine:Any,private val vid:Str
     fun matches(w:Any,e:Any,currentVid:String?,currentGeneration:Long?)=
         owns(w,e) && vid==currentVid &&
             (generation==null || currentGeneration==null || generation==currentGeneration)
+
+    fun matchesDeferred(w:Any,e:Any,currentVid:String?,currentGeneration:Long?)=
+        owns(w,e) && vid==currentVid && generation==currentGeneration
 }

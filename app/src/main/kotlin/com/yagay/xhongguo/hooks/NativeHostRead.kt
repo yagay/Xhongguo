@@ -13,6 +13,8 @@ internal class NativeHostRead(private val field:Field?,private val auditedFallba
         require(auditedFallback==null || (auditedFallback.parameterCount==0 &&
             !Modifier.isStatic(auditedFallback.modifiers)))
     }
+    fun canRead(receiver:Any):Boolean = field?.declaringClass?.isInstance(receiver)==true ||
+        auditedFallback?.declaringClass?.isInstance(receiver)==true
     operator fun invoke(receiver:Any):Any? {
         if(field!=null && field.declaringClass.isInstance(receiver))return field.get(receiver)
         val method=auditedFallback ?: return null

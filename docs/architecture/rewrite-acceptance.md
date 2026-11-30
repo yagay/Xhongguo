@@ -141,3 +141,141 @@ The series manager keeps its audited fallback when a separately discovered
 binding is valid for observation only. Manager writes require the audited manager
 and host types as well as the expected bind and boolean dispatch roles. Unknown
 renderer mutations and real-device acceptance remain open.
+
+## Navigation and renderer restoration follow-up
+
+The native navigation registrar now owns the existing bottom frame, feed viewport,
+and right-agency registrations. Its route IDs, exact-version mappings and
+compatibility callbacks are retained. The 7.4.2.32 and 7.4.7.67 outer-pager listeners
+both declare `onPageSelected(int)` and `onPageScrollStateChanged(int)`. The modern
+presenter inherits `getActivity()` from its native superclass. The modern selected
+callback shares the reference-series presentation return path and checks that the
+Activity still owns the presenter before returning the mini or audio presentation.
+
+Deferred normal-render observations now require the playback generation captured
+at the callback. A matching shared-host observation retains the native bind
+arguments. Manager restore checks the exact visible lease across native callbacks
+and removes only the display tied to the retired host. JVM regression cases cover
+old-host cleanup, render generation changes and playback event isolation.
+Legacy holder state now commits after its native callback returns. A nested state
+change or recycled-holder bind invalidates older pause and speed work. Regression
+cases cover reversed completion order and a state event nested inside a bind.
+`NativePauseControls` now owns the existing episode selector, toolbar and right-side
+pause reveal rules, including the existing resource and dialog-root paths. Repeated
+reveals keep the first native visibility and transform baseline. A reveal during
+restoration supersedes the earlier revision, so the earlier pass cannot overwrite
+the newly revealed controls or drop their restoration record.
+`NativeViewHooks` now owns registration for inflater, visibility, click,
+child changes, landscape state and recycler bind. The existing visibility
+ledger, rule engine and dirty/full scan callbacks remain the effect paths.
+Off-main recycler completion goes through the coalesced dirty/full path.
+
+The outer-pager listener now has a separate DEX role joined by exact presenter,
+adapter field and adapter key/fragment methods. Both audited `onPageSelected`
+bodies load their captured presenter, read the adapter, write the page key and
+compare the two series page markers. Runtime binding verifies the AndroidX
+listener interface and exact methods, including the synthetic presenter field.
+Ambiguous or incomplete listener evidence leaves read-only page lookup intact,
+and audited families retain their exact listener fallback. Unknown families can
+record a verified page observation but still require a separate native mutation
+contract. The discovery cache is v22.
+
+The normal attach callbacks on both audited APKs again show an integer mode
+write followed by the native holder factory and interface mode setter. A
+discovered normal attach can now supply unknown-profile host observation when
+the live mode, host, decoder and renderer ancestry agree. The observation is
+weakly tied to the actual renderer and is revalidated before reuse. Deferred
+render callbacks cannot cross playback revisions. Transfer and restoration
+still use the audited mutation contracts.
+
+Reference and modern native host binds now publish their original flags and mode
+through one observer. Publication checks the live target and decoder and rejects
+an earlier bind superseded by a nested bind on the same physical wrapper. The
+modern surface-change first-frame callback also uses the observer dispatcher.
+Deferred first-frame delivery checks the captured host and playback revision
+before updating the handoff measurement. Both original hook route IDs remain.
+
+The two audited render families now share holder, render-helper and immutable
+mode configuration validation, and a single texture-frame observation path.
+The reference getter fallback and custom mode field remain separate inputs.
+Static APK inspection checked all relevant field and method signatures on
+eight reference classes and seven modern classes, including the exact texture
+listener field and the `(int, Integer, float)` configuration constructor.
+
+Media episode selection now validates the source playback again after native
+list resolution. The transaction can be completed or timed out only by the
+original request. Deferred native playback callbacks retain that request and
+the captured video and generation, while success requires the original series,
+target index and episode ID plus real progress. The native pager, recycler and
+manager entry points remain in place.
+The native audio manager also gates buttons during its in-flight request, keeps
+the exact queue destination and requires progress on the same renderer/decoder
+revision. A timeout refreshes controls without a second native command. Nested
+manager callbacks keep advance protection until the outermost call completes.
+
+Process-background recovery now uses one shared attempt for immediate and
+delayed resume. A repeated process observation does not refill the allowance.
+Both recovery routes pass the original decoder, video, generation and user
+epoch through the media command boundary. Foreground return and interruption
+still retire the existing lease. JVM regression cases cover competing recovery
+paths, retirement and the recovery time window.
+
+Post-configuration UI and playback reconciliation now uses the same ordered
+subscriber executor as runtime feature setup. Each reconciliation group holds
+its last successful settings snapshot, so a failed window, speed or cleanup
+group can retry its original delta without replaying successful groups. A nested
+settings update can supersede work already running. Dynamic Mine drawer and
+shortcut keys share the persisted type registry before they are discovered in
+the UI. The catalog, settings screen definitions and hot-path read model remain
+identical to the test3 baseline.
+
+Navigation continuity can consume a newly discovered no-Surface setter when
+the exact reversible DEX body matches the independently joined native exit role
+and normal attach evidence for the same wrapper. The live wrapper and child
+flags must have the same baseline before the temporary lease starts. Audited
+fallbacks remain available. This authorization covers the scoped flag lease;
+manager transfer and renderer reparenting still require their own contracts.
+
+Presentation registration now retries after DEX discovery. Previously published
+host and page contracts are retained, and incomplete observers can retry through
+the same registration audit. A reference page contract is published only after
+its outer-page validation succeeds. The late availability report includes both
+families' transport routes and continues to distinguish registration and
+observation from device-confirmed effects.
+
+Legacy quality replay now requires the same committed controller, native
+engine and latest model revision. A nested model bind defeats stale completion
+even when the receiver is replaced during the original native call. The direct
+engine and controller methods still select from the existing SDK model's
+supported resolutions, and the modern policy continues to own the active
+revision when the SDK binding is available.
+
+Page mini return now separates transfer, normal-host repair, verified detach
+and native ownership still pending. A changed page does not by itself release
+the renderer. The owning wrapper and manager are checked before detaching;
+unreadable or still-bound state retains the host and retries with a bounded
+budget. Activity destruction cancels overlay control work and leaves native
+restoration to the owning adapter. The existing extra-output close path remains.
+Both presentation adapters now retire an occupied native host before reserving
+a replacement. The shared display lease refuses a second candidate even for
+the same owner and decoder. Page display relocation keeps the existing screen
+position and size, then mounts only after exact old-host detachment. Incomplete
+native rollback retains the only candidate instead of displacing another host.
+
+The two APK fingerprints match the audited baseline. The strict reference symbol
+audit found all 55 expected classes. The revised runtime paths still need Debug and
+signed Release CI and device evidence for both audited APKs.
+
+Pre-publication checks parsed all 399 Kotlin source and test files with no
+syntax errors without compiling the application. The existing signed CI artifact
+for `4208211` can be retrieved and verifies against the same signing certificate
+as the installed module. The two APK files have different hashes. Neither the
+old CI run nor the installed build validates the current worktree.
+
+Cross-version window scans now skip roots whose Activity context or known
+window token proves they belong to another page. The current decor and its
+dialogs remain eligible, as do compatible process overlays without conflicting
+ownership evidence. This applies to the common scan and pause-restore paths.
+The indexed and direct view walks also stop on a page, settings, playback or
+pause revision change. The obsolete pass does not continue into another page's
+children, and the settled path can schedule a fresh pass for the current state.

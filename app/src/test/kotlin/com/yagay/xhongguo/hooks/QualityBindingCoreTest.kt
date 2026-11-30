@@ -17,4 +17,19 @@ class QualityBindingCoreTest {
         c.bind(owner,model,highest);c.bind(owner,model,null)
         assertNull(c.choice(owner,model));assertTrue(c.snapshot().isEmpty())
     }
+    @Test fun deferredSelectionRequiresTheExactCommittedReceiver() {
+        val core=QualityBindingCore()
+        val controller=Any();val engine=Any();val replacement=Any();val model=Any();val highest=Any()
+        val original=core.begin(controller,model,highest)
+        assertTrue(core.commit(controller,original,engine))
+        assertTrue(core.committed(controller,original))
+        assertSame(highest,core.committedChoice(controller,engine,model))
+        assertNull(core.committedChoice(controller,replacement,model))
+        assertNull(core.committedChoice(controller,engine,Any()))
+        val nested=core.begin(controller,model,highest)
+        core.bindIfIdle(controller,model,Any())
+        assertFalse(core.committed(controller,original))
+        assertTrue(core.commit(controller,nested,replacement))
+        assertSame(highest,core.committedChoice(controller,replacement,model))
+    }
 }

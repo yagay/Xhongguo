@@ -34,33 +34,23 @@ internal object EpisodeNavigator {
     )
     private data class Pending(
         val activity: WeakReference<Activity>,
-        val sourceId: String,
-        val destinationId: String,
-        val destinationIndex: Int,
+        val destination: EpisodeNavigationTransaction.Destination,
         val started: Long,
         val direction: Int,
+        val sourceEngine:WeakReference<Any>,
+        val sourceEngineId:String?,
         var sawNativeStart: Boolean = false,
         var observedEngine: WeakReference<Any> = WeakReference(null),
         var observedGeneration:Long=-1L,
         var observedVideoId:String?=null,
-        var sourceEngine: WeakReference<Any> = WeakReference(null),
-        var sourceEngineId: String? = null,
         var initialProgressMs: Long = -1L
     )
-    private var pending: Pending? = null
+    private val transactions=EpisodeNavigationTransaction<Pending>()
+    private val pending get()=transactions.current()
     private var lastUnsupportedAt = 0L
     private var lastCapabilityDiagnosticAt = 0L
     private var lastCapabilityReason = ""
     private var lastViewDiagnosticAt = 0L
-
-    private fun playbackPosition(engine: Any): Long? {
-        // Navigation checks require fresh position, never a UI cached sample.
-        for (name in arrayOf("getCurrentPlaybackTimeAsync", "getCurrentPlaybackTime")) {
-            val number=ContractResolver.legacyValue(engine,name) as? Number
-            if (number != null && number.toLong() >= 0L) return number.toLong()
-        }
-        return null
-    }
 
     private fun reportCapability(
         reason: String, activity: Activity?, engine: Any?,
@@ -249,6 +239,7 @@ internal object EpisodeNavigator {
 
     /** Only the command gateway dispatches an episode transaction. */
     internal fun dispatch(direction: Int, activity: Activity?, engine: Any?): Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper())return false
         invalidateControls()
         if (AudioFocusCoordinator.blocksEpisodeNavigation()) {
             LogUtil.info("系统媒体切集: 音频中断期间禁止切集")
@@ -261,6 +252,7 @@ internal object EpisodeNavigator {
         }
         if(engine==null || PlaybackTransport.current()!==engine || !PlaybackCoordinator.permitsAutomaticPlayback())return false
         if(NativeSeriesMiniBridge.audioOwned(engine))return NativeSeriesMiniBridge.navigateAudioEpisode(direction,engine)
+        val source=PlaybackTransport.ticket(engine) ?: return false
         val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
         val target = resolve(owner, engine)
         if (target == null) {
@@ -279,11 +271,11 @@ internal object EpisodeNavigator {
             LogUtil.info("系统媒体切集: 已到当前全集边界或目标视频未确认")
             return false
         }
-        val p = Pending(WeakReference(target.activity), target.model.currentVideoId,
-            destinationId, destination, SystemClock.uptimeMillis(), direction)
-        p.sourceEngine = WeakReference(engine)
-        p.sourceEngineId=PlaybackSdkContract.videoId(engine)
-        pending = p
+        if(!PlaybackTransport.valid(source) || target.activity.isFinishing || target.activity.isDestroyed)return false
+        val p = Pending(WeakReference(target.activity),
+            EpisodeNavigationTransaction.Destination(target.model.seriesId,destination,destinationId),
+            SystemClock.uptimeMillis(),direction,source.engine,source.videoId)
+        if(!transactions.begin(p))return false
         val dispatched = try {
             when (target.type) {
                 "pager" -> {
@@ -319,7 +311,7 @@ internal object EpisodeNavigator {
             false
         }
         if (!dispatched) {
-            pending = null
+            transactions.finish(p)
             LogUtil.incr("systemMediaEpisodeDispatchFailed")
             return false
         }
@@ -330,27 +322,30 @@ internal object EpisodeNavigator {
         LogUtil.incr("systemMediaEpisodeDispatched")
         // No auto-retry. Verify the target video is really playing before
         // announcing success or modifying the media card's episode metadata.
-        verification.cancel()
-        for(delay in longArrayOf(650L,1700L,3600L,TIMEOUT_MS))
-            verification.postDelayed({ checkPending(p) },delay)
+        if(pending===p) {
+            verification.cancel()
+            for(delay in longArrayOf(650L,1700L,3600L,TIMEOUT_MS))
+                verification.postDelayed({ checkPending(p) },delay)
+        }
         return true
     }
 
     private val verification=EpochTaskGroup(main)
-    private fun settle() {
-        pending=null
+    private fun settle(task:Pending):Boolean {
+        if(!transactions.finish(task))return false
         verification.cancel()
         invalidateControls()
         InAppAudioBar.refresh()
         SystemMediaBridge.onEpisodeNavigationSettled()
+        return true
     }
     private fun checkPending(task: Pending) {
         if (pending !== task) return
         if (task.sawNativeStart && finishIfPlayingTarget(task)) return
         if (SystemClock.uptimeMillis() - task.started >= TIMEOUT_MS) {
-            settle()
+            if(!settle(task))return
             LogUtil.warn("系统媒体切集: 超时，未确认目标视频开始播放" +
-                " targetIndex=${task.destinationIndex} nativeStart=${task.sawNativeStart}")
+                " targetIndex=${task.destination.index} nativeStart=${task.sawNativeStart}")
             LogUtil.incr("systemMediaEpisodeUnconfirmed")
             return
         }
@@ -367,19 +362,18 @@ internal object EpisodeNavigator {
             if(!NativePlaybackSession.matches(engine,engine,task.observedVideoId,task.observedGeneration))return false
         } else if(PlaybackTransport.authoritative() || PlaybackSdkContract.videoId(engine)!=task.observedVideoId)return false
         if (!NativePlaybackSession.playing(engine)) return false
-        val candidate = FullSeriesMediaInfo.navigationCandidate(activity, engine)
-        if (candidate?.currentIndex != task.destinationIndex ||
-            candidate.currentVideoId != task.destinationId) return false
-        val progress = playbackPosition(engine) ?: return false
+        val candidate = FullSeriesMediaInfo.navigationCandidate(activity, engine) ?: return false
+        if(!task.destination.matches(candidate.seriesId,candidate.currentIndex,candidate.currentVideoId))return false
+        val progress = PlaybackSdkContract.freshNavigationPosition(engine) ?: return false
         if (task.initialProgressMs < 0L) {
             task.initialProgressMs = progress
             return false
         }
         if (progress - task.initialProgressMs < 250L) return false
-        settle()
+        if(!settle(task))return false
         LogUtil.info("系统媒体切集: 目标集播放进度确认 " +
             "direction=" + (if (task.direction > 0) "next" else "previous") +
-            " targetIndex=" + task.destinationIndex +
+            " targetIndex=" + task.destination.index +
             " progressDeltaMs=" + (progress - task.initialProgressMs))
         LogUtil.incr("systemMediaEpisodeConfirmed")
         return true
@@ -387,12 +381,25 @@ internal object EpisodeNavigator {
 
     /** Called by the existing native playback observer, not a new global Hook. */
     fun onNativePlayback(activity: Activity?, engine: Any?, playing: Boolean): Boolean {
+        val task=pending ?: return false
+        if(!playing || activity!==task.activity.get() || engine==null)return false
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { onNativePlayback(activity, engine, playing) }
+            val reference=WeakReference(engine)
+            val nativeId=NativePlaybackSession.videoId(engine)
+            val generation=NativePlaybackSession.identity(engine)?.generation
+            main.post {
+                val observed=reference.get() ?: return@post
+                if(pending===task && NativePlaybackSession.videoId(observed)==nativeId &&
+                    NativePlaybackSession.identity(observed)?.generation==generation)
+                    observeNativePlayback(task,observed)
+            }
             return false
         }
-        val task = pending ?: return false
-        if (!playing || activity !== task.activity.get() || engine == null) return false
+        return observeNativePlayback(task,engine)
+    }
+
+    private fun observeNativePlayback(task:Pending,engine:Any):Boolean {
+        if(pending!==task || task.activity.get()==null)return false
         val identity=NativePlaybackSession.identity(engine)
         if(PlaybackTransport.authoritative() && identity==null)return false
         val engineId=identity?.videoId ?: PlaybackSdkContract.videoId(engine)
@@ -412,25 +419,25 @@ internal object EpisodeNavigator {
         task.observedEngine = WeakReference(engine)
         task.observedGeneration=generation
         task.observedVideoId=engineId
-        task.initialProgressMs = playbackPosition(engine) ?: -1L
+        task.initialProgressMs = PlaybackSdkContract.freshNavigationPosition(engine) ?: -1L
         LogUtil.info("系统媒体切集: 已捕获新原生播放" +
             " newEngine=" + newEngine +
             " changedNativeId=" + changedNativeId +
-            " targetIndex=" + task.destinationIndex)
+            " targetIndex=" + task.destination.index)
         return finishIfPlayingTarget(task)
     }
 
     fun onActivityDestroyed(activity:Activity) {
-        if(pending?.activity?.get()===activity) {
+        val task=pending ?: return
+        if(task.activity.get()===activity && transactions.finish(task)) {
             verification.cancel()
-            pending=null
             invalidateControls()
         }
     }
     fun reset() {
         verification.cancel()
         invalidateControls()
-        pending = null
+        transactions.reset()
         lastCapabilityReason = ""
         lastCapabilityDiagnosticAt = 0L
     }

@@ -28,7 +28,8 @@ internal object ExtraSurfaceMiniBackend {
     private var active:Lease?=null
     private var retiring:Lease?=null
 
-    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+    @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        if(contract!=null)return
         runCatching {
             val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
             val surface=Class.forName("com.ss.texturerender.VideoSurface",false,loader)
