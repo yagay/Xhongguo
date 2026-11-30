@@ -21,6 +21,7 @@ import com.yagay.xhongguo.FeatureAvailabilityPolicy
 import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.TimelinePreferences
+import com.yagay.xhongguo.hooks.RuntimeSettingsValues
 
 /** Shared native renderer: settings behavior and layouts cannot diverge between the two hosts. */
 internal class SettingsSurface(
@@ -58,6 +59,8 @@ internal class SettingsSurface(
     private var boundKeys = emptySet<String>()
     private var updating = false
     private var saving = false
+    private var boundSaving=false
+    private var revision=RuntimeSettingsValues(prefs.all)
     private val pendingWrites=linkedMapOf<String,Any>()
     private val pendingSaved=ArrayList<()->Unit>()
     private val history = activity.getSharedPreferences("ui_search_history", Context.MODE_PRIVATE)
@@ -68,7 +71,7 @@ internal class SettingsSurface(
             addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(com.yagay.xhongguo.SettingsConsolidation::primary))
         }
     }
-    private fun rawEnabled(key:String)=prefs.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
+    private fun rawEnabled(key:String)=revision.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
     private fun enabled(key: String): Boolean = when(key) {
         in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(::rawEnabled)
@@ -83,7 +86,7 @@ internal class SettingsSurface(
         else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
     private fun actionMode(key:String)=com.yagay.xhongguo.SettingsConsolidation.mode(rawEnabled(key),
         rawEnabled(com.yagay.xhongguo.SettingsConsolidation.pairs.getValue(key)))
-    private fun int(key: String, fallback: Int = 0) = prefs.getInt(key, fallback)
+    private fun int(key: String, fallback: Int = 0) = revision.getInt(key, fallback)
     private var availability = FeatureAvailabilityRegistry.forUi(activity)
     private fun state(key: String) = availability[FeatureAvailabilityPolicy.key(key)]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
     private fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
@@ -127,22 +130,27 @@ internal class SettingsSurface(
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
     private fun refreshBindings() {
         updating = true
-        try { bindings.toList().forEach { it() } } finally { updating = false }
+        try { bindings.toList().forEach { it() };boundSaving=saving } finally { updating = false }
     }
     fun refresh() {
-        com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys)
-        availability = FeatureAvailabilityRegistry.forUi(activity)
+        val nextRevision=RuntimeSettingsValues(prefs.all)
+        com.yagay.xhongguo.MineMenuPolicy.remember(nextRevision.keys)
+        val nextAvailability=FeatureAvailabilityRegistry.forUi(activity)
+        val stateChanged=revision!=nextRevision || availability!=nextAvailability || boundSaving!=saving
+        revision=nextRevision
+        availability=nextAvailability
         val nextTheme = UiTheme(activity,prefs)
         val keys = SettingsSchema.visibleItems.map { it.key }.toSet()
         val styleChanged = nextTheme.mode != theme.mode || nextTheme.compact != theme.compact ||
             nextTheme.accent != theme.accent || nextTheme.dark != theme.dark || nextTheme.paletteId != theme.paletteId || nextTheme.customRgb != theme.customRgb
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
         if (searching) {
-            if (styleChanged || keys != boundKeys) renderSearch(query) else refreshBindings()
+            if (styleChanged || keys != boundKeys) renderSearch(query)
+            else if(stateChanged) { searchRefresh?.invoke();refreshBindings() }
         } else if (styleChanged || keys != boundKeys) {
             render()
             scroll.post { scroll.scrollTo(0,pos) }
-        } else refreshBindings()
+        } else if(stateChanged)refreshBindings()
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
         val previousPage=page
@@ -207,6 +215,7 @@ internal class SettingsSurface(
         onNavigationChanged(isRoot)
     }
     private fun render() {
+        revision=RuntimeSettingsValues(prefs.all)
         searchRefresh = null
         availability = FeatureAvailabilityRegistry.forUi(activity)
         if (page != SettingsCatalog.Page.HOME && !availablePage(page)) accordion.open(SettingsCatalog.Page.HOME)
@@ -453,10 +462,10 @@ internal class SettingsSurface(
     }
     private fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
         SettingsSchema.Kind.MODE -> arrayOf("关闭","持续播放","迷你播放条","小窗播放")[mode()]
-        SettingsSchema.Kind.SPEED -> "${prefs.getFloat(item.key,1f)}×"
+        SettingsSchema.Kind.SPEED -> "${revision.getFloat(item.key,1f)}×"
         SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","隐藏数字","全部隐藏")[actionMode(item.key)]
         SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray()[qualityMode()]
-        SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${prefs.getFloat("default_speed_value",1f)}×" else "关闭"
+        SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${revision.getFloat("default_speed_value",1f)}×" else "关闭"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
         SettingsSchema.Kind.TIMELINE_PARAMETER -> TimelinePreferences.spec(item.key).let { it.label(int(it.key,it.default)) }
         SettingsSchema.Kind.MINI_AUDIO_THEME -> arrayOf("自动跟随","始终浅色","始终深色")[int(item.key).coerceIn(0,2)]
@@ -568,7 +577,7 @@ internal class SettingsSurface(
         if (remember) rows[item.key]=row
     }
     private fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled("max_quality"),
-        prefs.getBoolean("quality_smooth",false),prefs.getBoolean("quality_balanced",false))
+        revision.getBoolean("quality_smooth",false),revision.getBoolean("quality_balanced",false))
     private fun mode()=com.yagay.xhongguo.AppPlaybackModePolicy.read(
         enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"),
         rawEnabled("in_app_audio_bar"),enabled("in_app_mini_player") && allowed("in_app_mini_player"))
@@ -587,7 +596,7 @@ internal class SettingsSurface(
             }
             SettingsSchema.Kind.SPEED_MODE -> {
                 val options=SettingsSchema.speedOptions
-                val selected=if(!rawEnabled("default_speed"))0 else 1+(options.indices.minByOrNull { kotlin.math.abs(options[it]-prefs.getFloat("default_speed_value",1f)) } ?: 1)
+                val selected=if(!rawEnabled("default_speed"))0 else 1+(options.indices.minByOrNull { kotlin.math.abs(options[it]-revision.getFloat("default_speed_value",1f)) } ?: 1)
                 choices(item.title,arrayOf("关闭")+options.map { "${it}×" }.toTypedArray(),selected) { i ->
                     set(if(i==0)mapOf("default_speed" to false) else mapOf("default_speed" to true,"default_speed_value" to options[i-1]))
                 }
@@ -598,7 +607,7 @@ internal class SettingsSurface(
             }
             SettingsSchema.Kind.SPEED -> {
                 val options = SettingsSchema.speedOptions
-                val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - prefs.getFloat(item.key, 1f)) } ?: 1
+                val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - revision.getFloat(item.key, 1f)) } ?: 1
                 choices(item.title, options.map { "${it}×" }.toTypedArray(), selected) { i -> set(mapOf(item.key to options[i])) }
             }
             SettingsSchema.Kind.DELAY -> {
@@ -736,6 +745,7 @@ internal class SettingsSurface(
     }
     fun showSearch() { rememberPosition();searching = true; query = ""; renderSearch("");UiMotion.enter(content,UiMotion.Route.SEARCH) }
     private fun renderSearch(value: String) {
+        revision=RuntimeSettingsValues(prefs.all)
         if(::content.isInitialized)UiMotion.reset(content)
         expandedBody?.let(UiMotion::reset);expandedBody=null
         theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear()
@@ -790,5 +800,6 @@ internal class SettingsSurface(
         })
         searchRefresh = { results(input.text.toString()) }
         results(value)
+        refreshBindings()
     }
 }

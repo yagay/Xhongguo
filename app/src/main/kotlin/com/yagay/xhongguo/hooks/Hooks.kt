@@ -1097,7 +1097,7 @@ object Hooks {
         NativePlaybackHooks.install(module,classLoader,TargetNames.isUniversal(gNames),
             { gCurrentActivity },::publishNativeEngine,::observeNativeEngine,bindingAudit)
 
-        NativeMetadataHooks.installSeries(module,classLoader) { gMasterOn && (gSystemMediaOn || PlaybackRuntimeConfig.current().continuity || SeriesEpisodeLabel.active()) }
+        NativeMetadataHooks.installSeries(module,classLoader,bindingAudit) { gMasterOn && (gSystemMediaOn || PlaybackRuntimeConfig.current().continuity || SeriesEpisodeLabel.active()) }
 
         // Passive lifecycle registration supplements the manager tree.
         try {
@@ -1128,7 +1128,7 @@ object Hooks {
             LogUtil.info("系统媒体: Fragment lifecycle unavailable=" + e.javaClass.simpleName)
         }
 
-        NativeMetadataHooks.installEntity(module,classLoader)
+        NativeMetadataHooks.installEntity(module,classLoader,bindingAudit)
 
         try {
             val controller = Class.forName(

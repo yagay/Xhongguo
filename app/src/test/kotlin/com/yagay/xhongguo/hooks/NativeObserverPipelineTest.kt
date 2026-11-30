@@ -25,4 +25,18 @@ class NativeObserverPipelineTest {
         assertTrue(failure.isFailure)
         assertFalse(published)
     }
+    @Test fun observersSeeExactNativeResultAndCannotReplayCall() {
+        val seen=mutableListOf<Any?>()
+        val result=Any()
+        var calls=0
+        val observers=listOf<Pair<String,(Unit)->((Any?)->Unit)?>>(
+            "first" to { { value->seen.add(value);Unit } },
+            "bad" to { { _->error("publish") } },
+            "last" to { { value->seen.add(value);Unit } }
+        )
+        assertSame(result,NativeObserverPipeline.invokeResult(observers,Unit,
+            { _,work->work() },{ _,work->runCatching(work) },{ calls++;result }))
+        assertEquals(1,calls)
+        assertEquals(listOf(result,result),seen)
+    }
 }

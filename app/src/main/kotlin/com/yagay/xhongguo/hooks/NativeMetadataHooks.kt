@@ -2,13 +2,11 @@ package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.LogUtil
-import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Verified model observations isolated from UI and transport registration.
  * Reads host DTOs only; original invocation is never replayed. */
 internal object NativeMetadataHooks {
-    fun installSeries(module:MainHook,classLoader:ClassLoader,enabled:()->Boolean) {
+    fun installSeries(module:MainHook,classLoader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
         // Read stable SaasVideoDetailModel objects rather than guessing an
         // obfuscated uo4.y0.x Runnable which is absent in Hongguo 7.3.5.32.
         // Constructor observation is a fallback; Gson.fromJson captures the
@@ -20,18 +18,13 @@ internal object NativeMetadataHooks {
             var modelHooks = 0
             detailClass.declaredConstructors.forEachIndexed { index, ctor ->
                 try {
-                    module.hook(ctor)
-                        .setId("xhMediaSeriesModelCtor_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val result = chain.proceed()
+                    if(!audit.observers.observeAfter(module,ctor,"xhMediaSeriesModelCtor_$index") { chain,result ->
                             if (enabled()) {
                                 try {
                                     FullSeriesMediaInfo.observeDetailModel(chain.thisObject)
                                 } catch (_: Throwable) { }
                             }
-                            result
-                        })
+                        }) return@forEachIndexed
                     modelHooks++
                 } catch (e: Throwable) {
                     LogUtil.warn("系统媒体: 原生详情构造 Hook 失败: " +
@@ -47,18 +40,13 @@ internal object NativeMetadataHooks {
                     "getSmallEpisodesCover") 
             }.forEachIndexed { index, method ->
                 try {
-                    module.hook(method)
-                        .setId("xhMediaSeriesModelAccess_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val result = chain.proceed()
+                    if(!audit.observers.observeAfter(module,method,"xhMediaSeriesModelAccess_$index") { chain,result ->
                             if (enabled()) {
                                 try {
                                     FullSeriesMediaInfo.observeDetailModel(chain.thisObject)
                                 } catch (_: Throwable) { }
                             }
-                            result
-                        })
+                        }) return@forEachIndexed
                     modelHooks++
                 } catch (_: Throwable) { }
             }
@@ -75,11 +63,7 @@ internal object NativeMetadataHooks {
                     it.returnType != Void.TYPE
             }.forEachIndexed { index, method ->
                 try {
-                    module.hook(method)
-                        .setId("xhMediaSeriesGsonResult_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val result = chain.proceed()
+                    if(!audit.observers.observeAfter(module,method,"xhMediaSeriesGsonResult_$index") { chain,result ->
                             // Do not inspect JSON, arguments, requests, or
                             // unrelated DTOs. Only the completed series model.
                             if (enabled() &&
@@ -92,8 +76,7 @@ internal object NativeMetadataHooks {
                                         e.javaClass.simpleName)
                                 }
                             }
-                            result
-                        })
+                        }) return@forEachIndexed
                     installed++
                 } catch (_: Throwable) { }
             }
@@ -163,11 +146,7 @@ internal object NativeMetadataHooks {
                     if (!returnsDetail && !returnsVideo &&
                         !consumesDetail && !consumesVideo) return@forEachIndexed
                     try {
-                        module.hook(member)
-                            .setId("xhNativeSeriesTyped_${classIndex}_${index}")
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(Hooker { chain ->
-                                val result = chain.proceed()
+                        if(!audit.observers.observeAfter(module,member,"xhNativeSeriesTyped_${classIndex}_${index}") { chain,result ->
                                 if (enabled()) {
                                     try {
                                         if (consumesDetail || consumesVideo) {
@@ -188,8 +167,7 @@ internal object NativeMetadataHooks {
                                             e.javaClass.simpleName)
                                     }
                                 }
-                                result
-                            })
+                        }) return@forEachIndexed
                         if (consumesDetail || returnsDetail) detailBindings++
                         if (consumesVideo || returnsVideo) videoBindings++
                     } catch (_: Throwable) { }
@@ -204,7 +182,7 @@ internal object NativeMetadataHooks {
         }
 
     }
-    fun installEntity(module:MainHook,classLoader:ClassLoader) {
+    fun installEntity(module:MainHook,classLoader:ClassLoader,audit:HookBindingAudit) {
         // Capture the original VideoShop PlayEntity model rather than
         // guessing title/episode from currently visible recommendations.
         // The PlayEntity APIs are present in the user's 7.3.5.32 APK.
@@ -217,30 +195,20 @@ internal object NativeMetadataHooks {
             for ((index, method) in NativeHookContract.methods(controllerClass,
                     listOf(NativeHookContract.sig("setPlayEntity", "void", NativeHookContract.ENTITY)))
                 .withIndex()) {
-                module.hook(method)
-                    .setId("xhMediaEntityBound_$index")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        val result = chain.proceed()
+                if(!audit.observers.observeAfter(module,method,"xhMediaEntityBound_$index") { chain,result ->
                         try { NativePlayEntityInfo.remember(chain.getArg(0)) }
                         catch (e: Throwable) {
                             LogUtil.warn("系统媒体: PlayEntity 关联监听异常: " + e.message)
                         }
-                        result
-                    })
+                        }) continue
                 registrations++
             }
             for ((index, method) in NativeHookContract.methods(entityClass, NativeHookContract.entitySetters)
                 .withIndex()) {
-                module.hook(method)
-                    .setId("xhMediaEntityChanged_$index")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
-                        val result = chain.proceed()
+                if(!audit.observers.observeAfter(module,method,"xhMediaEntityChanged_$index") { chain,result ->
                         try { NativePlayEntityInfo.remember(chain.thisObject) }
                         catch (_: Throwable) {}
-                        result
-                    })
+                        }) continue
                 registrations++
             }
             LogUtil.info("  ✓ system media original PlayEntity observers: $registrations")
