@@ -61,9 +61,6 @@ internal class LegacyUiController(
     private fun reapplyAfterWindowModeChange(a:Activity?,reason:String,refresh:Boolean)=windowReapply(a,reason,refresh)
     fun invalidateMineScan() { gNextMineUiScanAt=0L }
     private val navigation=NativeNavigationController(settings,pkg,current)
-    private val bottom=LegacyBottomNavigationCleaner(names,pkg,current,::keepNativeNavigation,
-        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},
-        ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
     private val resources=LegacyResourceContract(names,pkg)
     fun resetResourceIds()=resources.resetResourceIds()
     fun seedResourceIds()=resources.seedResourceIds()
@@ -74,6 +71,9 @@ internal class LegacyUiController(
 
     private val gRightViewAgencies=WeakNativeRegistry<Unit>()
     private val legacyViews=LegacyVisibilityOwners()
+    private val bottom=LegacyBottomNavigationCleaner(names,pkg,current,::keepNativeNavigation,
+        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},
+        ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
     private val masks=LegacyVideoMaskController(legacyViews)
     private val refreshCleaner=RefreshControlCleaner({gMasterOn && gRefreshOff},::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
     private val seriesToolbar=SeriesToolbarController(names,current,{gMasterOn && gPlayerOn},
