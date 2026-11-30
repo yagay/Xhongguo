@@ -322,113 +322,17 @@ internal class LegacyUiController(
         if(count>0)LogUtil.info("pause restore temporary states restored: $count")
     }
 
-    private enum class QuickRule { NATIVE_NAV, NATIVE_MASK, BACKDROP, CONTROL }
-    private fun quickRule(v:View):QuickRule?=when {
-        bottom.isNativeMainBottomFrame(v)->QuickRule.NATIVE_NAV
-        bottom.isNativeVideoFeedBottomMask(v)->QuickRule.NATIVE_MASK
-        bottom.isHomeBottomBackdropMarker(v)->QuickRule.BACKDROP
-        bottom.isKnownBottomBackdrop(v) || bottom.isKnownMainBottomNav(v) || bottom.isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
-        else->null
-    }
-    private fun applyQuickRule(v:View,rule:QuickRule?):Boolean {
-        when(rule) {
-            QuickRule.NATIVE_NAV->bottom.collapseNativeMainBottomFrame(v)
-            QuickRule.NATIVE_MASK->bottom.collapseNativeVideoFeedBottomMask(v)
-            QuickRule.BACKDROP->bottom.collapseHomeBottomBackdrop(v)
-            QuickRule.CONTROL->blindView(v)
-            null->return false
-        }
-        return true
-    }
-    private data class RuleMatch(val quick:QuickRule?,val maskKnown:Boolean,val refresh:Boolean,
-        val toolbar:Int,val progress:Boolean)
-    private fun matchRules(view:View,mask:Int):RuleMatch {
-        val quick=mask and LegacyUiRules.QUICK!=0
-        return RuleMatch(if(quick)quickRule(view) else null,quick && masks.known(view),
-            mask and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(view),
-            if(mask and LegacyUiRules.TOOLBAR!=0)seriesToolbar.kind(view) else 0,
-            mask and LegacyUiRules.PROGRESS!=0 && isProgressBar(view))
-    }
-    /** Before-proceed path shares classification with settled scans, but only
-     * claims constraints: it never recursively invokes the native setter. */
-    private fun claimLegacyVisibility(view:View,mask:Int):Int? {
-        val match=matchRules(view,mask)
-        var effective:Int?=null
-        fun claim(role:LegacyVisibilityRole,visibility:Int) {
-            effective=legacyViews.claim(view,role,visibility,View.VISIBLE) ?: effective
-        }
-        if(mask and LegacyUiRules.QUICK!=0) {
-            if(match.maskKnown)claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
-            when(match.quick) {
-                QuickRule.NATIVE_NAV->{
-                    bottom.rememberNavigation(view)
-                    claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
-                }
-                QuickRule.NATIVE_MASK->{
-                    bottom.rememberBackdrop(view)
-                    requestFullScan()
-                    claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
-                }
-                QuickRule.BACKDROP->{
-                    requestFullScan()
-                    claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
-                }
-                QuickRule.CONTROL->claim(if(bottom.isKnownMainBottomNav(view) || bottom.isKnownBottomBackdrop(view))
-                    LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS,
-                    if(shouldCollapseControl(view))View.GONE else View.INVISIBLE)
-                null->Unit
-            }
-        }
-        if(match.refresh) {
-            refreshCleaner.remember(view)
-            claim(LegacyVisibilityRole.REFRESH,View.GONE)
-        }
-        if(match.toolbar!=0) {
-            seriesToolbar.remember(view,match.toolbar)
-            claim(LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
-        }
-        if(match.progress)
-            claim(LegacyVisibilityRole.PROGRESS,View.GONE)
-        return effective
+    private val uiRules by lazy {
+        PlayerUiRuleEngine(bottom,masks,refreshCleaner,seriesToolbar,legacyViews,
+            ::quickMatch,::blindView,::shouldCollapseControl,::isProgressBar,::requestFullScan)
     }
     private fun activeLegacyMask():Int {
-        if(!gMasterOn)return 0
-        val clean=!(gRestoreControlsOnPause && gVideoPaused)
-        return (if(clean && gControlOn)LegacyUiRules.QUICK else 0) or
-            (if(gRefreshOff)LegacyUiRules.REFRESH else 0) or
-            (if(clean && gPlayerOn)LegacyUiRules.TOOLBAR else 0) or
-            (if(clean && gProgressOff)LegacyUiRules.PROGRESS else 0)
+        val s=settings()
+        return UiRuleActivation.mask(s.master,gVideoPaused,s.restorePause,s.controls,s.player,s.progress,s.refresh)
     }
-    private fun applyLegacyNode(node:View,active:Int):Int {
-            var matched=0
-            // Unlike a hide rule, guard registration must descend even if a
-            // parent matched a separate cleanup rule.
-            if(active and LegacyUiRules.TOOLBAR_GUARD!=0)seriesToolbar.installGuard(node)
-            val match=matchRules(node,active)
-            if(applyQuickRule(node,match.quick))matched=matched or LegacyUiRules.QUICK
-            if(match.toolbar!=0 && seriesToolbar.hideMatched(node,match.toolbar)) {
-                matched=matched or LegacyUiRules.TOOLBAR
-            }
-            if(match.progress) {
-                if(node.visibility==View.VISIBLE || ViewMutationRegistry.desired(node)==View.VISIBLE) {
-                    setModuleVisibility(node,View.GONE,LegacyVisibilityRole.PROGRESS);LogUtil.incr("progressHide")
-                }
-                matched=matched or LegacyUiRules.PROGRESS
-            }
-            if(match.refresh) {
-                refreshCleaner.hide(node);matched=matched or LegacyUiRules.REFRESH
-            }
-            return matched
-    }
-
-    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE):Boolean {
-        if(root==null || mask==0)return true
-        val apply=::applyLegacyNode
-        val index=UiTraversalEngine.current()
-        return if(index!=null)LegacyUiRules.walkChildren(root,mask,index::direct,limit,apply)
-            else LegacyUiRules.walkIndexed(root,mask,{ node->(node as? ViewGroup)?.childCount ?: 0 },
-                { node,i->(node as? ViewGroup)?.getChildAt(i) },limit,apply)
-    }
+    private fun claimLegacyVisibility(view:View,mask:Int)=uiRules.claim(view,mask)
+    private fun applyLegacyNode(node:View,active:Int)=uiRules.apply(node,active)
+    private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE)=uiRules.scan(root,mask,limit)
     private fun scanTreeQuick(v:View?) {
         if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
             scanLegacyRules(v,LegacyUiRules.QUICK)
@@ -809,53 +713,76 @@ internal class LegacyUiController(
     // Every caller, including pause, series-window and settings callbacks,
     // requests the same coalesced pass. There is no synchronous bypass.
     private fun scanAllWindows() { requestFullScan() }
+    private val reconciliation=UiReconciliationCore<Activity>(
+        current={gCurrentActivity},valid={ !it.isDestroyed && !it.isFinishing },
+        isolate={ route,work->FeatureFaultGuard.run(route,work) })
     private fun performFullScan() {
+        val owner=gCurrentActivity ?: return
         val scanStarted=android.os.SystemClock.uptimeMillis()
-        FeatureFaultGuard.run("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(gCurrentActivity) }
         try {
-            if (gCurrentActivity == null) return
             UiTraversalEngine.scoped { index->
-            scanShoppingTabIfNeeded(gCurrentActivity)
-            val allRoots=collectAllWindows()
-            scanMineUiIfNeeded(roots=allRoots)
-            index.nextPhase()
-            val decor = gCurrentActivity!!.window.decorView
-            resources.resolve(decor)
-            if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
-            if(pauseUiPending) {
-                pauseUiPending=false
-                if(gMasterOn && gRestoreControlsOnPause) {
-                    if(gVideoPaused) {
-                        restoreFeedViewportBottomMargins(clear=false)
-                        restoreShortVideoNativeControls()
-                        restoreKnownLegacyViews(false)
-                                    setVideoToolbarsVisible(true)
-                        forcePauseRestoreControls()
-                    } else {
-                        restorePauseForcedViews()
-                        if(gPlayerOn)setVideoToolbarsVisible(false)
-                    }
-                }
+                val decor=owner.window.decorView
+                var roots:List<View> = listOf(decor)
+                val port=UiReconciliationCore.Port<Activity>("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(it) }
+                reconciliation.run(owner,listOf(
+                    port,
+                    UiReconciliationCore.Port("ui-scan-shopping") { scanShoppingTabIfNeeded(it) },
+                    UiReconciliationCore.Port("ui-scan-roots") { a->
+                        val observed=NativeWindowRoots.collect(a)
+                        roots=(if(observed.isEmpty())listOf(decor) else observed).distinct()
+                        scanMineUiIfNeeded(roots=roots)
+                        index.nextPhase()
+                        resources.resolve(decor)
+                    },
+                    UiReconciliationCore.Port("ui-scan-pause-restore") {
+                        if(pauseUiPending) {
+                            pauseUiPending=false
+                            try {
+                                if(gMasterOn && gRestoreControlsOnPause) {
+                                    if(gVideoPaused) {
+                                        restoreFeedViewportBottomMargins(clear=false)
+                                        restoreShortVideoNativeControls()
+                                        restoreKnownLegacyViews(false)
+                                        setVideoToolbarsVisible(true)
+                                        forcePauseRestoreControls()
+                                    } else {
+                                        restorePauseForcedViews()
+                                        if(gPlayerOn)setVideoToolbarsVisible(false)
+                                    }
+                                }
+                            } catch(e:Exception) { pauseUiPending=true;throw e }
+                            catch(e:LinkageError) { pauseUiPending=true;throw e }
+                        }
+                    },
+                    UiReconciliationCore.Port("ui-scan-visibility") {
+                        val mask=activeLegacyMask()
+                        val common=mask and LegacyUiRules.TOOLBAR.inv()
+                        val toolbar=(mask and LegacyUiRules.TOOLBAR) or seriesToolbar.guardMask()
+                        for(root in roots) {
+                            if(gCurrentActivity!==owner)return@Port
+                            scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
+                        }
+                        if(toolbar!=0 && roots.none { it===decor } && gCurrentActivity===owner)scanLegacyRules(decor,toolbar)
+                    },
+                    UiReconciliationCore.Port("ui-scan-release-claims") {
+                        restoreKnownLegacyViews(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused))
+                        index.nextPhase()
+                    },
+                    UiReconciliationCore.Port("ui-scan-independent-controls") { scanIndependentPlayerControls() },
+                    UiReconciliationCore.Port("series-episode-label") { SeriesEpisodeLabel.scan(it) }
+                ))
             }
-            val clean=gMasterOn && !(gRestoreControlsOnPause && gVideoPaused)
-            // A single traversal carries independent subtree rule masks.
-            val mask=activeLegacyMask()
-            val common=mask and LegacyUiRules.TOOLBAR.inv()
-            val toolbar=(mask and LegacyUiRules.TOOLBAR) or seriesToolbar.guardMask()
-            val roots=allRoots.distinct()
-            for(root in roots)scanLegacyRules(root,common or (if(root===decor)toolbar else 0))
-            if(toolbar!=0 && roots.none { it===decor })scanLegacyRules(decor,toolbar)
-            restoreKnownLegacyViews(clean)
-            index.nextPhase()
-            scanIndependentPlayerControls()
-            FeatureFaultGuard.run("series-episode-label") { SeriesEpisodeLabel.scan(gCurrentActivity) }
-            }
-            syncShortVideoMasks()
-            syncCnHomeFragmentMasks()
-            if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
-                bottom.enforceNativeMainBottomHidden(gCurrentActivity)
-            enforceKnownFeedViewportBottomMargin()
-        } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) } finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
+            reconciliation.run(owner,listOf(
+                UiReconciliationCore.Port("ui-scan-series-masks") { syncShortVideoMasks() },
+                UiReconciliationCore.Port("ui-scan-home-masks") { syncCnHomeFragmentMasks() },
+                UiReconciliationCore.Port("ui-scan-bottom-navigation") { a->
+                    if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
+                        bottom.enforceNativeMainBottomHidden(a)
+                },
+                UiReconciliationCore.Port("ui-scan-viewport") { enforceKnownFeedViewportBottomMargin() }
+            ))
+        } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) }
+        finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
     }
 
     private val uiScanScheduler by lazy {
