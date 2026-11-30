@@ -1,5 +1,9 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
@@ -116,4 +120,143 @@ internal class PlayerSpeedController(
             return if(v==v.toInt().toFloat()) "${v.toInt()}.0x" else ("%.2fx".format(java.util.Locale.US,v)).replace("0x","x")
         }
     }
+    fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,names:TargetNames.Names):Boolean {
+        var bound=false
+        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
+            registrar.methods(clazz,methodName,hookId,block)
+        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?) =
+            registrar.constructors(clazz,hookId,block)
+        if (TargetNames.isUniversal(names)) {
+            // PlaybackParams is a stable, inspectable SDK type in 7.3.5.32.
+            // Observe changes rather than guessing percentage-player classes.
+            try {
+                val paramsClass = Class.forName(
+                    "com.ss.ttm.player.PlaybackParams", false, classLoader)
+                module.hook(paramsClass.getDeclaredMethod(
+                    "setSpeed", java.lang.Float.TYPE))
+                    .setId("universalPlaybackParamsSpeed")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        if (!enabled()) return@Hooker chain.proceed()
+                        val requested = chain.getArg(0) as? Float
+                        if (requested == null ||
+                            kotlin.math.abs(requested - speed()) < 0.001f)
+                            chain.proceed()
+                        else {
+                            val args = chain.args.toTypedArray()
+                            args[0] = speed()
+                            LogUtil.incr("defaultSpeedUniversalForce")
+                            chain.proceed(args)
+                        }
+                    })
+                bound = true
+                LogUtil.info("  ✓ 通用默认倍速 PlaybackParams.setSpeed(float)" +
+                    " + VideoContext.setPlayBackParams")
+            } catch (e: Throwable) {
+                LogUtil.warn("  通用默认倍速 Hook 无法绑定: " + e.javaClass.simpleName)
+            }
+        } else try {
+            val isNewCn = names.profileId == "CN-7.3.3.18"
+            val isOversea = names.profileId == "OVERSEA-7.3.1.32"
+
+            val percentPlayerClassName = when {
+                isNewCn -> "nx4.w"
+                isOversea -> "ys4.x"
+                else -> "ov4.x"
+            }
+            val controllerClassName = when {
+                isNewCn -> "com.dragon.read.component.shortvideo.impl.v2.view.adapter.a"
+                isOversea -> "lt4.v"
+                else -> "bw4.v"
+            }
+            val controllerSetMethod = when {
+                isNewCn -> "v2"
+                isOversea -> "u2"
+                else -> "r2"
+            }
+            val controllerCacheMethod = if (isNewCn) "w" else "getCacheVideoSpeed"
+
+            val playerClass = Class.forName(percentPlayerClassName, false, classLoader)
+            hac(playerClass, "defaultSpeedPlayerCtor") { chain ->
+                val result = chain.proceed()
+                try {
+                    onCreated(chain.thisObject,true)
+                } catch (_: Throwable) {}
+                result
+            }
+            val setPlaySpeed = playerClass.getDeclaredMethod("setPlaySpeed", Integer.TYPE)
+            module.hook(setPlaySpeed).setId("defaultSpeedPercentPlayer")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    try { register(chain.thisObject,true) } catch (_: Throwable) {}
+                    if (!enabled()) return@Hooker chain.proceed()
+                    val wanted = percent(speed())
+                    val requested = try { chain.getArg(0) as? Int } catch (_: Throwable) { null }
+                    if (requested == wanted) return@Hooker chain.proceed()
+                    val args = chain.args.toTypedArray()
+                    args[0] = wanted
+                    LogUtil.incr("defaultSpeedPercentForce")
+                    chain.proceed(args)
+                })
+
+            val controllerClass = Class.forName(controllerClassName, false, classLoader)
+            val controllerSetter = controllerClass.getDeclaredMethod(
+                controllerSetMethod,
+                Boolean::class.javaPrimitiveType,
+                java.lang.Float.TYPE,
+                Boolean::class.javaPrimitiveType,
+            )
+            module.hook(controllerSetter).setId("defaultSpeedControllerSet")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    if (!enabled()) return@Hooker chain.proceed()
+                    val args = chain.args.toTypedArray()
+                    args[1] = speed()
+                    LogUtil.incr("defaultSpeedControllerForce")
+                    chain.proceed(args)
+                })
+            val cacheGetter = controllerClass.getDeclaredMethod(controllerCacheMethod, String::class.java)
+            module.hook(cacheGetter).setId("defaultSpeedCacheGetter")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    if (enabled()) speed() else chain.proceed()
+                })
+            val currentGetter = controllerClass.getDeclaredMethod("getCurrentPlaySpeed")
+            module.hook(currentGetter).setId("defaultSpeedCurrentGetter")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    if (enabled()) percent(speed()) else chain.proceed()
+                })
+
+            val autoplayClass = Class.forName("com.dragon.read.component.shortvideo.impl.autoplay.o", false, classLoader)
+            hac(autoplayClass, "defaultSpeedAutoplayCtor") { chain ->
+                val result = chain.proceed()
+                try {
+                    onCreated(chain.thisObject,false)
+                } catch (_: Throwable) {}
+                result
+            }
+            val autoSetSpeed = autoplayClass.getDeclaredMethod("setSpeed", java.lang.Float.TYPE)
+            module.hook(autoSetSpeed).setId("defaultSpeedFloatPlayer")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    try { register(chain.thisObject,false) } catch (_: Throwable) {}
+                    if (!enabled()) return@Hooker chain.proceed()
+                    val requested = try { chain.getArg(0) as? Float } catch (_: Throwable) { null }
+                    if (requested != null && kotlin.math.abs(requested - speed()) < 0.001f) return@Hooker chain.proceed()
+                    val args = chain.args.toTypedArray()
+                    args[0] = speed()
+                    LogUtil.incr("defaultSpeedFloatForce")
+                    chain.proceed(args)
+                })
+
+            bound=true
+            LogUtil.info("  ✓ 默认倍速 | profile=${names.profileId} | player=$percentPlayerClassName.setPlaySpeed | controller=$controllerClassName.$controllerSetMethod/$controllerCacheMethod | autoplay=setSpeed")
+        } catch (e: Throwable) {
+            LogUtil.warn("  默认倍速 Hook 失败 | profile=${names.profileId}: $e")
+        }
+
+        return bound
+    }
+
 }

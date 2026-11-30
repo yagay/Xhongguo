@@ -217,4 +217,31 @@ internal object NativeMetadataHooks {
         }
 
     }
+    fun installFragment(module:MainHook,classLoader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
+        // Passive lifecycle registration supplements the manager tree.
+        try {
+            val fragment = Class.forName(
+                "com.dragon.read.component.shortvideo.impl.v2.ShortSeriesSingleFragment",
+                false, classLoader)
+            var count = 0
+            for ((i, method) in fragment.declaredMethods.filter {
+                it.parameterCount == 0 && it.name in setOf("onResume",
+                    "onVisible", "onDataRefreshed", "onDestroyView")
+            }.withIndex()) {
+                if(audit.observers.observeAfter(module,method,"xhMetadataLifecycle_$i") { chain,_ ->
+                        if (method.name == "onDestroyView")
+                            NativeMetadataAccess.forgetFragment(chain.thisObject)
+                        else if (enabled()) {
+                            NativeMetadataAccess.observeFragment(chain.thisObject)
+                            SystemMediaBridge.onNativeSeriesMetadataAvailable()
+                        }
+                })count++
+            }
+            LogUtil.info("系统媒体: 通用 Fragment 生命周期 hooks=$count")
+        } catch (e: Throwable) {
+            LogUtil.info("系统媒体: Fragment lifecycle unavailable=" + e.javaClass.simpleName)
+        }
+
+    }
+
 }

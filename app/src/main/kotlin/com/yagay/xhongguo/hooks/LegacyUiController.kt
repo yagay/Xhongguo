@@ -1564,12 +1564,12 @@ internal class LegacyUiController(
     private var pauseUiOwner=java.lang.ref.WeakReference<Activity>(null)
     private var pauseUiPending=false
     private val pauseRestoreToken=Any()
-    fun setVideoPaused(paused: Boolean, reason: String = "callback") {
+    fun setVideoPaused(paused: Boolean, reason: String = "callback",force:Boolean=false) {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
             val owner=java.lang.ref.WeakReference(gCurrentActivity)
             val epoch=NativePlaybackSession.generation()
             mainHandler.post {
-                if(owner.get()===gCurrentActivity && epoch==NativePlaybackSession.generation())setVideoPaused(paused,reason)
+                if(owner.get()===gCurrentActivity && epoch==NativePlaybackSession.generation())setVideoPaused(paused,reason,force)
             };return
         }
         val changed=lastAppliedPause!=paused
@@ -1578,7 +1578,7 @@ internal class LegacyUiController(
         if (!gMasterOn || !gRestoreControlsOnPause) return
         val owner=gCurrentActivity
         val ownerChanged=pauseUiOwner.get()!==owner
-        if(!changed && !ownerChanged)return
+        if(!changed && !ownerChanged && !force)return
         mainHandler.removeCallbacksAndMessages(pauseRestoreToken)
         pauseUiOwner=java.lang.ref.WeakReference(owner)
         if(UiWorkBudget.busy()) { pauseUiPending=true;requestFullScan(); return }
@@ -1612,6 +1612,15 @@ internal class LegacyUiController(
             mainHandler.post { scanAllWindows() }
             if (changed) LogUtil.info("video resumed: hide controls, reason=$reason")
         }
+    }
+    fun reconcilePauseRestore() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { reconcilePauseRestore() };return }
+        if(!gMasterOn || !gRestoreControlsOnPause) {
+            mainHandler.removeCallbacksAndMessages(pauseRestoreToken)
+            pauseUiPending=false
+            pauseUiOwner.clear()
+            restorePauseForcedViews()
+        } else setVideoPaused(gVideoPaused,"settings-reconcile",force=true)
     }
     private fun restoreKnownLegacyViews(clean:Boolean) {
         val views=legacyViews.snapshot()

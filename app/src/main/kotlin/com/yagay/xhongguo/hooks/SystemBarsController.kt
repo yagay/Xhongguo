@@ -1,5 +1,9 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
@@ -391,4 +395,154 @@ internal class SystemBarsController(
 internal object WindowFlagPolicy {
     fun restore(current:Int,original:Int,ownedMask:Int)=
         (current and ownedMask.inv()) or (original and ownedMask)
+    fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,legacyUi:LegacyUiController) {
+        fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
+            registrar.methods(clazz,methodName,hookId,block)
+        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?) =
+            registrar.constructors(clazz,hookId,block)
+        try {
+            val c = Class.forName("android.app.Activity", false, classLoader)
+            module.hook(c.getDeclaredMethod("onWindowFocusChanged", Boolean::class.java))
+                .setId("wf")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    val focused = chain.getArg(0) as? Boolean == true
+                    val result = chain.proceed()
+                    if (focused) {
+                        val a = chain.thisObject as? Activity
+                        try {
+                            if (settings().master && settings().status) applyCleanTop(a) else showStatusBar(a)
+                            if (settings().master && settings().navBar) applyNavBar(a) else showNavBar(a)
+                        } catch (_: Exception) {}
+                    }
+                    result
+                })
+            LogUtil.info("  ✓ winFocus")
+        } catch (e: Exception) { LogUtil.error("wf", e) }
+
+        try {
+            val c = Class.forName("android.app.Activity", false, classLoader)
+            ham(c, "onMultiWindowModeChanged", "multiWindow") { chain ->
+                val result = chain.proceed()
+                reapplyAfterWindowModeChange(chain.thisObject as? Activity, "multi-window")
+                result
+            }
+            ham(c, "onPictureInPictureModeChanged", "pictureInPicture") { chain ->
+                val result = chain.proceed()
+                reapplyAfterWindowModeChange(chain.thisObject as? Activity, "picture-in-picture")
+                result
+            }
+            ham(c, "onConfigurationChanged", "windowConfiguration") { chain ->
+                val result = chain.proceed()
+                reapplyAfterWindowModeChange(chain.thisObject as? Activity, "configuration")
+                result
+            }
+            LogUtil.info("  ✓ window mode callbacks")
+        } catch (e: Throwable) { LogUtil.warn("  window mode callbacks missing: $e") }
+
+        val seriesActivityClasses = listOf(
+            "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity",
+            "com.dragon.read.component.shortvideo.impl.seriesdetail.ShortSeriesDetailActivity",
+            "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity",
+        )
+        for ((classIndex, className) in seriesActivityClasses.withIndex()) {
+            try {
+                val c = Class.forName(className, false, classLoader)
+                for (methodName in listOf(
+                    "onCreate",
+                    "onResume",
+                    "onConfigurationChanged",
+                    "onMultiWindowModeChanged",
+                    "onPictureInPictureModeChanged",
+                    "onWindowFocusChanged",
+                )) {
+                    ham(c, methodName, "seriesWindow_${classIndex}_$methodName") { chain ->
+                        val result = chain.proceed()
+
+                        val shouldRefreshLayout = methodName == "onConfigurationChanged" ||
+                            methodName == "onMultiWindowModeChanged" ||
+                            methodName == "onPictureInPictureModeChanged"
+                        legacyUi.reapplySeriesPageState(
+                            chain.thisObject,
+                            "$className#$methodName",
+                            refreshLayout = shouldRefreshLayout,
+                        )
+                        result
+                    }
+                }
+                LogUtil.info("  ✓ series window tracker: $className")
+            } catch (e: Throwable) {
+                LogUtil.warn("  series window tracker missing: $className: $e")
+            }
+        }
+
+        try {
+            val className =
+                "com.dragon.read.component.shortvideo.impl.v2.ShortSeriesSingleFragment"
+            val c = Class.forName(className, false, classLoader)
+            hac(c, "seriesFragmentCtor") { chain ->
+                val result = chain.proceed()
+                legacyUi.registerShortSeriesFragment(chain.thisObject)
+                result
+            }
+            for (methodName in listOf(
+                "onCreateContent",
+                "onResume",
+                "onConfigurationChanged",
+                names().seriesFragmentRefreshMethod,
+            )) {
+                ham(c, methodName, "seriesFragment_$methodName") { chain ->
+                    val result = chain.proceed()
+                    legacyUi.registerShortSeriesFragment(chain.thisObject)
+                    legacyUi.reapplySeriesPageState(
+                        chain.thisObject,
+                        "$className#$methodName",
+                        refreshLayout = methodName != names().seriesFragmentRefreshMethod,
+                    )
+                    result
+                }
+            }
+            LogUtil.info("  ✓ series fragment window tracker")
+        } catch (e: Throwable) {
+            LogUtil.warn("  series fragment window tracker missing: $e")
+        }
+
+        try {
+            val c = Class.forName("com.dragon.read.base.ui.util.StatusBarUtil", false, classLoader)
+            ham(c, "clearFullScreenFlag", "sbC") { chain ->
+                val result = chain.proceed()
+                if (shouldHideStatusBar()) {
+                    val a = chain.getArg(0) as? Activity
+                    main.post { applyCleanTop(a) }
+                }
+                result
+            }
+            ham(c, "hideStatusBar", "sbH") { chain ->
+                val args=FeatureFaultGuard.prepare("status-bar-native-args") {
+                    if(shouldHideStatusBar() && chain.args.size>=2 && chain.getArg(1)==false)
+                        chain.args.toTypedArray().apply { this[1]=true }
+                    else null
+                }
+                NativeHookRegistrar.proceed(chain,args)
+            }
+
+            ham(c, "getStatusHeight", "sbHeight") { chain ->
+                if (shouldHideStatusBar()) 0 else chain.proceed()
+            }
+            LogUtil.info("  ✓ StatusBarUtil")
+        } catch (e: Exception) { LogUtil.warn("  StatusBarUtil 未找到") }
+
+        try {
+            val c = Class.forName("com.bytedance.ies.uikit.statusbar.StatusBarUtils", false, classLoader)
+            module.hook(c.getDeclaredMethod("getStatusBarHeight", Context::class.java))
+                .setId("uikitStatusHeight")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(Hooker { chain ->
+                    if (shouldHideStatusBar()) 0 else chain.proceed()
+                })
+            LogUtil.info("  ✓ UIKit StatusBarUtils")
+        } catch (e: Exception) { LogUtil.warn("  UIKit StatusBarUtils 未找到: $e") }
+
+    }
+
 }
