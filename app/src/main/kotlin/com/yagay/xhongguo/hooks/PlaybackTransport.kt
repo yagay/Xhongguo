@@ -91,7 +91,8 @@ internal object PlaybackTransport {
         return send(engine,play,reason)
     }
     fun send(engine:Any,play:Boolean,reason:Reason):Boolean {
-        if (current() !== engine || !NativePlaybackSession.isEngine(engine) ||
+        if (current() !== engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null) ||
+            !NativePlaybackSession.isEngine(engine) ||
             NativeMetadataAccess.call(engine,"isReleased")==true) return false
         if (play && !PlaybackCoordinator.permitsAutomaticPlayback()) return false
         PlaybackTimelineProvider.invalidate()

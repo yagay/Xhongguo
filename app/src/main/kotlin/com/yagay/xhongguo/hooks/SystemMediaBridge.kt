@@ -75,19 +75,9 @@ internal object SystemMediaBridge {
     private var foregroundActivity = WeakReference<Activity>(null)
     private var lastDiscoveryAt = 0L
     private var lastNativeEngineAt = 0L
-    private var lastLifecyclePauseAt = 0L
-    private var lastPlayerActivityPauseAt = 0L
-    private var lastLifecyclePauseEngine = WeakReference<Any>(null)
-    private var lastLifecyclePauseWasPlaying = false
-    private var lastUserLeaveAt = 0L
-    private var lastUserLeaveWasPlaying = false
-    private var lastUserLeaveEngine = WeakReference<Any>(null)
-    // Prevent the 2026-11-11 07:32:50 home playback feedback loop:
-    // every automatic play used to reset resumeAttempts to zero.
-    private var backgroundResumeBudget = 0
-    private var backgroundPauseGuardEngine = WeakReference<Any>(null)
-    private var backgroundPauseGuardUntil = 0L
-    private var backgroundPauseSuppressed = 0
+    private val background=BackgroundPlaybackLease(handler)
+    private val requestedBackgroundPlayback get()=background.active
+    private var lastPlayerActivityPauseAt=0L
 
     /** Both home and full-series: protect ONLY the active native engine after
      * process importance confirms a genuine background transition. Never
@@ -97,14 +87,10 @@ internal object SystemMediaBridge {
         if (!enabled || candidate == null || userCommandInProgress ||
             AudioFocusCoordinator.blocksPauseProtection(stack) ||
             !requestedBackgroundPlayback || !knownPlaying ||
-            backgroundPauseGuardEngine.get() !== candidate ||
-            videoEngine.get() !== candidate ||
-            SystemClock.uptimeMillis() > backgroundPauseGuardUntil) return false
-        backgroundPauseSuppressed++
-        if (backgroundPauseSuppressed <= 4 || backgroundPauseSuppressed % 20 == 0) {
-            LogUtil.info("系统媒体: 已保护当前后台播放器 pause #" +
-                backgroundPauseSuppressed)
-        }
+            videoEngine.get()!==candidate || !background.protects(candidate))return false
+        val suppressed=background.suppressed()
+        if(suppressed<=4 || suppressed%20==0)
+            LogUtil.info("系统媒体: 已保护当前后台播放器 pause #"+suppressed)
         LogUtil.incr("systemMediaFeedPauseSuppressed")
         return true
     }
@@ -153,12 +139,8 @@ internal object SystemMediaBridge {
     }
 
     @Volatile private var knownPlaying = false
-    @Volatile private var requestedBackgroundPlayback = false
-    @Volatile private var leaveAt = 0L
-    @Volatile private var userCommandInProgress = false
-    private var resumeAttempts = 0
-    private var reportedCard = false
-    private var lastPauseAt = 0L
+    @Volatile private var userCommandInProgress=false
+    private var reportedCard=false
 
     // Native TTVideoEngine values are milliseconds. Unknown duration must NOT
     // be invented: the Android system only shows a usable seek bar when
@@ -655,11 +637,7 @@ internal object SystemMediaBridge {
                 lastVisibleInfoSource = ""
                 currentEngineVideoIdentity = null
                 lastNativeMetaProbeAt = 0L
-                if (backgroundPauseGuardEngine.get() !== candidate) {
-                    backgroundPauseGuardEngine.clear()
-                    backgroundPauseGuardUntil = 0L
-                    backgroundPauseSuppressed = 0
-                }
+                background.onEngineChanged(candidate)
                 LogUtil.info("系统媒体: 原生播放器实例切换" +
                     " sameSeries=$sameSeries posterRetained=" + (coverArt != null))
             }
@@ -679,15 +657,13 @@ internal object SystemMediaBridge {
         // Recovery is allowed only after ActivityManager confirms background.
         if (action == "pause" && PlaybackCoordinator.permitsAutomaticPlayback() &&
             NativeBusinessResolver.page(foregroundActivity.get(), candidate) != NativeBusinessResolver.Page.UNKNOWN) {
-            lastLifecyclePauseAt = SystemClock.uptimeMillis()
-            lastLifecyclePauseEngine = WeakReference(candidate)
-            lastLifecyclePauseWasPlaying = knownPlaying
+            background.notePause(candidate,knownPlaying)
             LogUtil.info("系统媒体: 原生播放器生命周期暂停" +
                 " page=" + (currentMetadataPage ?: "?") +
-                " wasPlaying=" + lastLifecyclePauseWasPlaying)
+                " wasPlaying=" + knownPlaying)
         }
         if (action == "play") {
-            lastLifecyclePauseWasPlaying = false
+            background.clearPause()
             handleNativePlayback(true,"TTVideoEngine#play",candidate)
             if(!deferPresentation()) {
                 captureNativePlayEntity("engine-play")
@@ -785,10 +761,7 @@ internal object SystemMediaBridge {
         captureVisibleMediaInfo(activity)
         val name = activity.javaClass.simpleName
         val isPlayerPage = isPlayerActivity
-        val recentUserLeave = isPlayerPage &&
-            SystemClock.uptimeMillis() - lastUserLeaveAt in 0L..3000L &&
-            lastUserLeaveWasPlaying &&
-            lastUserLeaveEngine.get() === videoEngine.get()
+        val recentUserLeave=isPlayerPage && background.recentLeave(videoEngine.get(),3000L)
         val wasPlayingBeforePause = knownPlaying || recentUserLeave
         LogUtil.info("系统媒体: Activity.onPause $name knownPlaying=$knownPlaying" +
             " recentUserLeave=$recentUserLeave")
@@ -816,37 +789,27 @@ internal object SystemMediaBridge {
         val isBackground=true
         LogUtil.info("系统媒体: 统一后台确认 importance=$importance activity=$name")
         run {
-                val recentPause = SystemClock.uptimeMillis() - lastLifecyclePauseAt in 0L..1900L
-                val sameEngine = lastLifecyclePauseEngine.get() === videoEngine.get() &&
-                    videoEngine.get() != null
-                val shouldRecoverCurrent = PlaybackTransport.valid(evidence.ticket) && isPlayerPage && wasPlayingBeforePause &&
-                    !knownPlaying && lastLifecyclePauseWasPlaying &&
-                    recentPause && sameEngine && !userCommandInProgress
+                val recentPause=background.recentPause(videoEngine.get(),1900L)
+                val shouldRecoverCurrent=PlaybackTransport.valid(evidence.ticket) && isPlayerPage && wasPlayingBeforePause &&
+                    !knownPlaying && recentPause && !userCommandInProgress
                 if (shouldRecoverCurrent) {
                     LogUtil.warn("系统媒体: 后台检测晚于原生 pause，恢复当前播放器" +
                         " page=$name elapsedMs=" +
-                        (SystemClock.uptimeMillis() - lastLifecyclePauseAt))
+                        background.pauseAge())
                     LogUtil.incr("systemMediaNativeBackgroundRecovery")
                     // Genuine process background confirmed; this is not an
                     // in-app navigation to fullscreen/series Activities.
-                    requestedBackgroundPlayback = true
-                    leaveAt = SystemClock.uptimeMillis()
-                    resumeAttempts = 0
-                    backgroundResumeBudget = 0 // one explicit recovery, no retry
-                    backgroundPauseGuardEngine = WeakReference(videoEngine.get())
-                    backgroundPauseGuardUntil = leaveAt + 10L * 60_000L
-                    backgroundPauseSuppressed = 0
+                    if(!background.begin(videoEngine.get(),recovery=true))return
                     setNativeBackgroundAllowance(true)
                     LogUtil.info("系统媒体: 当前播放器只恢复一次，后续生命周期 pause" +
                         " 将针对同一引擎阻止；用户暂停仍允许")
                     requestTransport(true, "native-background-recovery")
-                    lastLifecyclePauseWasPlaying = false
+                    background.clearPause()
                 } else {
                     onBackgroundTransition(activity, "Activity.onPause")
                     LogUtil.info("系统媒体: 后台恢复判定 background=$isBackground" +
                         " playerPage=$isPlayerPage wasPlaying=$wasPlayingBeforePause" +
-                        " knownPlaying=$knownPlaying recentPause=$recentPause" +
-                        " sameEngine=$sameEngine")
+                        " knownPlaying=$knownPlaying recentPause=$recentPause")
                 }
         }
     }
@@ -865,10 +828,7 @@ internal object SystemMediaBridge {
             LogUtil.info("系统媒体: $reason 未检测到真实视频播放，不发布虚假媒体卡片")
             return
         }
-        requestedBackgroundPlayback = true
-        leaveAt = SystemClock.uptimeMillis()
-        resumeAttempts = 0
-        backgroundResumeBudget = 1
+        if(!background.begin(videoEngine.get(),recovery=false))return
         captureVisibleMediaInfo(activity)
         readCurrentTimeline()
         setNativeBackgroundAllowance(true)
@@ -1007,10 +967,8 @@ internal object SystemMediaBridge {
             PlaybackCoordinator.permitsAutomaticPlayback() &&
             videoEngine.get() != null &&
             (SystemClock.uptimeMillis() - lastPlayerActivityPauseAt in 0L..1500L ||
-             SystemClock.uptimeMillis() - lastUserLeaveAt in 0L..1500L)) {
-            lastLifecyclePauseAt = SystemClock.uptimeMillis()
-            lastLifecyclePauseEngine = WeakReference(videoEngine.get())
-            lastLifecyclePauseWasPlaying = true
+             background.recentLeave(videoEngine.get(),1500L))) {
+            background.notePause(videoEngine.get(),true)
             LogUtil.info("系统媒体: 已记录原生播放器暂停事件 source=$source" +
                 " page=" + (currentMetadataPage ?: "?"))
         }
@@ -1023,7 +981,6 @@ internal object SystemMediaBridge {
             foregroundActivity.get(),videoEngine.get(),true)
         if (playing) {
             scheduleTimelinePoll(900L)
-            if (!requestedBackgroundPlayback) resumeAttempts = 0
             // Do not expire background mode after 30 seconds of successful
             // playback. The callback is the live player, not a new session.
             if (stateChanged || !reportedCard) updateMediaNotification(true)
@@ -1033,24 +990,13 @@ internal object SystemMediaBridge {
                 updateSessionMetadata()
                 updateSessionState(false)
             }
-            lastPauseAt = SystemClock.uptimeMillis()
-            if (requestedBackgroundPlayback && backgroundResumeBudget > 0 &&
-                !AudioFocusCoordinator.interrupted() &&
-                lastPauseAt - leaveAt in 0L..4000L &&
-                !userCommandInProgress && backgroundPauseGuardEngine.get() == null) {
-                backgroundResumeBudget--
-                resumeAttempts++
-                LogUtil.warn("系统媒体: 后台暂停，单次恢复尝试 #" + resumeAttempts)
-                val recovery=PlaybackTransport.ticket(videoEngine.get())
-                handler.postDelayed({
-                    if (enabled && requestedBackgroundPlayback && !knownPlaying &&
-                        PlaybackTransport.valid(recovery) && !AudioFocusCoordinator.interrupted() &&
-                        backgroundPauseGuardEngine.get() == null) {
-                        requestTransport(true, "background-auto-resume")
-                    }
-                }, 350L)
-            } else if (requestedBackgroundPlayback && !userCommandInProgress &&
-                backgroundPauseGuardEngine.get() != null) {
+            if(!AudioFocusCoordinator.interrupted() && !userCommandInProgress &&
+                background.scheduleRecovery(videoEngine.get()) {
+                    if(enabled && !knownPlaying && !AudioFocusCoordinator.interrupted())
+                        requestTransport(true,"background-auto-resume")
+                }) {
+                LogUtil.warn("系统媒体: 后台暂停，单次恢复尝试")
+            } else if(requestedBackgroundPlayback && !userCommandInProgress && background.hasProtection()) {
                 LogUtil.warn("系统媒体: 当前后台播放器仍被暂停；不进行重复 play 循环")
                 LogUtil.incr("systemMediaFeedPlaybackStopped")
             }
@@ -1072,9 +1018,7 @@ internal object SystemMediaBridge {
         if (!knownPlaying && nativePlaying != true) return
         // Identical for home and full-series: user-leave hints can also fire
         // for in-app navigation. Defer until the process actually backgrounds.
-        lastUserLeaveAt = SystemClock.uptimeMillis()
-        lastUserLeaveWasPlaying = true
-        lastUserLeaveEngine = WeakReference(videoEngine.get())
+        background.noteLeave(videoEngine.get())
         LogUtil.info("系统媒体: 页面离开事件已记录，等待真实后台确认" +
             " page=" + activity.javaClass.simpleName)
     }
@@ -1086,16 +1030,8 @@ internal object SystemMediaBridge {
         pendingBackground=null
         lastPlayerActivityPauseAt = 0L
         if (!preserveBackground) {
-            lastUserLeaveAt = 0L
-            lastUserLeaveWasPlaying = false
-            lastUserLeaveEngine.clear()
-            if (backgroundPauseGuardEngine.get() != null) {
-                backgroundPauseGuardEngine.clear()
-                backgroundPauseGuardUntil = 0L
-                backgroundPauseSuppressed = 0
-                backgroundResumeBudget = 0
-                LogUtil.info("系统媒体: 红果恢复前台，解除当前播放器暂停保护")
-            }
+            background.clearLeave()
+            if(background.hasProtection())LogUtil.info("系统媒体: 红果恢复前台，解除当前播放器暂停保护")
         } else {
             LogUtil.info("系统媒体: 后台原生全集 Activity.onResume" +
                 " 并非用户返回前台，保留后台媒体状态和暂停保护")
@@ -1117,9 +1053,7 @@ internal object SystemMediaBridge {
         }
         if (requestedBackgroundPlayback && !preserveBackground) {
             LogUtil.info("系统媒体: 返回红果，结束后台暂停保护")
-            requestedBackgroundPlayback = false
-            leaveAt = 0L
-            resumeAttempts = 0
+            background.end()
             if (backgroundFlagApplied && originalBackgroundFlag != null)
                 setNativeBackgroundAllowance(originalBackgroundFlag == true)
             backgroundFlagApplied = false
@@ -1136,10 +1070,11 @@ internal object SystemMediaBridge {
             AudioFocusCoordinator.blocksPauseProtection(stack) ||
             !requestedBackgroundPlayback || !knownPlaying) return false
         val now = SystemClock.uptimeMillis()
-        if (now - leaveAt !in 0L..BACKGROUND_PAUSE_GUARD_MS) return false
+        if(!background.withinLifecycleWindow(videoEngine.get(),now,BACKGROUND_PAUSE_GUARD_MS))return false
         val active = controller.get()
         val context = videoContext.get()
-        if (candidate !== active && candidate !== context) return false
+        if(candidate!==active && candidate!==context)return false
+        if(PlaybackTransport.authoritative() && !NativePlaybackSession.matches(candidate,videoEngine.get() ?: return false))return false
         LogUtil.info("系统媒体: 忽略后台切换引发的 " +
             candidate.javaClass.simpleName + ".pause")
         LogUtil.incr("systemMediaLifecyclePauseGuard")
@@ -1150,7 +1085,7 @@ internal object SystemMediaBridge {
         if (activity == null || !enabled) return
         if (activity.isFinishing && requestedBackgroundPlayback &&
             activity.javaClass.name.contains("ShortSeries")) {
-            requestedBackgroundPlayback = false
+            background.end()
             LogUtil.warn("系统媒体: 全集 Activity 已销毁，原播放器可能已释放")
         }
     }
@@ -1215,14 +1150,9 @@ internal object SystemMediaBridge {
 
     internal fun onAudioInterruption(reason: String) {
         if (!enabled) return
-        backgroundPauseGuardEngine.clear()
-        backgroundPauseGuardUntil = 0L
-        backgroundResumeBudget = 0
-        requestedBackgroundPlayback = false
-        lastLifecyclePauseWasPlaying = false
-        lastLifecyclePauseEngine.clear()
-        lastUserLeaveWasPlaying = false
-        lastUserLeaveEngine.clear()
+        background.end()
+        background.clearPause()
+        background.clearLeave()
         EpisodeNavigator.reset()
         val target = audioFocusEngine()
         // The independent coordinator owns native pause and confirmation.
@@ -1242,17 +1172,14 @@ internal object SystemMediaBridge {
         val explicit = reason.startsWith("system") || reason == "notification-action"
         val target = PlaybackTransport.current() ?: return
         if (!play && explicit) {
-            backgroundPauseGuardEngine.clear()
-            backgroundPauseGuardUntil = 0L
-            backgroundResumeBudget = 0
-            requestedBackgroundPlayback = false
+            background.end()
         }
         userCommandInProgress = true
         try {
             val sent = if (explicit) PlaybackTransport.user(target,play,PlaybackTransport.Reason.MEDIA)
                 else PlaybackTransport.send(target,play,PlaybackTransport.Reason.RECOVERY)
             if (!sent) { LogUtil.incr("systemMediaControlUnavailable"); return }
-            if (!play) requestedBackgroundPlayback = false
+            if(!play)background.end()
             if(!PlaybackTransport.authoritative())nativeIsPlaying(target)?.let { knownPlaying=it;updateMediaNotification(it) }
             val verification=PlaybackTransport.ticket(target)
             if(!PlaybackTransport.authoritative())handler.postDelayed({
@@ -1346,9 +1273,7 @@ internal object SystemMediaBridge {
             setNativeBackgroundAllowance(originalBackgroundFlag == true)
         }
         backgroundFlagApplied = false
-        requestedBackgroundPlayback = false
-        leaveAt = 0L
-        resumeAttempts = 0
+        background.end()
         knownPlaying = false
         reportedCard = false
         notificationRequested=false
@@ -1389,17 +1314,9 @@ internal object SystemMediaBridge {
         artwork.clear()
         lastMetadataSignature = null
         lastMetadataArt = null
-        lastLifecyclePauseAt = 0L
-        lastPlayerActivityPauseAt = 0L
-        lastLifecyclePauseWasPlaying = false
-        lastUserLeaveAt = 0L
-        lastUserLeaveWasPlaying = false
-        lastUserLeaveEngine.clear()
-        backgroundResumeBudget = 0
-        backgroundPauseGuardEngine.clear()
-        backgroundPauseGuardUntil = 0L
-        backgroundPauseSuppressed = 0
-        lastLifecyclePauseEngine.clear()
+        lastPlayerActivityPauseAt=0L
+        background.clearPause()
+        background.clearLeave()
         lastVisibleInfoAt = 0L
         lastVisibleInfoIdentity = ""
         lastVisibleInfoSource = ""
