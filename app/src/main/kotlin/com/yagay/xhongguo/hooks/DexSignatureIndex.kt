@@ -297,6 +297,97 @@ internal object DexSignatureIndex {
             })return null
             return SwipeCode(calls,refs)
         }
+        /** Native feed-to-series handoff roles. Join the entry's symbolic
+         * calls to the adapter cache, pause and restore implementation, rather
+         * than inferring a current player from a pair of same-typed fields. */
+        fun nativeEntryEvidence():NativeEntryRoles.Evidence {
+            val adapter=SwipeReleaseRoles.ADAPTER_DESC
+            val handler=SwipeReleaseRoles.HANDLER_DESC
+            val feed="Lcom/dragon/read/component/shortvideo/impl/v2/view/adapter/e;"
+            val string="Ljava/lang/String;"
+            val context="Landroid/content/Context;"
+            val api="Lcom/dragon/read/component/shortvideo/api/ShortSeriesApi;"
+            val launchArgs="Lcom/dragon/read/component/shortvideo/api/model/ShortSeriesLaunchArgs;"
+            val video="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
+            val cacheArgs=listOf("I",string,string,"Z","Z")
+            val entryArgs=listOf("Z",string,"Landroid/os/Bundle;","Z","Ljava/lang/Integer;","Ljava/lang/Boolean;","Ljava/lang/Boolean;")
+            fun declarations(desc:String):List<Declaration> {
+                val owner=findType(desc) ?: return emptyList()
+                val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
+                val data=u32(off+24)
+                return if(data==0)emptyList() else classMembers(data).declarations.filter {
+                    it.code>0 && it.access and (8 or 0x400 or 0x1000 or 0x40)==0
+                }
+            }
+            fun hasStrings(code:Int,vararg values:String):Boolean {
+                val wanted=findStrings(values.toList()).toSet()
+                if(wanted.size!=values.size)return false
+                val seen=linkedSetOf<Int>()
+                return walkCode(code,8192) { at,_,op->stringOperand(at,op)?.takeIf { it in wanted }?.let(seen::add) } && seen==wanted
+            }
+            fun access(body:SwipeCode,method:String,result:String):NativeEntryRoles.Access? {
+                val getter=body.calls.filter { it.owner==adapter && it.result==handler && it.args.isEmpty() }.distinct().singleOrNull() ?: return null
+                val player=body.fields.filter { it.owner==handler && it.op==0x54 && body.calls.any { c->
+                    c.owner==it.type && c.name==method && c.args.isEmpty() && (result.isEmpty() || c.result==result)
+                } }.distinct().singleOrNull() ?: return null
+                return NativeEntryRoles.Access(getter.name,player.name,player.type)
+            }
+            data class Pause(val name:String,val access:NativeEntryRoles.Access)
+            data class Cache(val name:String,val access:NativeEntryRoles.Access,val entity:String,val repo:String)
+            val pauses=ArrayList<Pause>();val caches=ArrayList<Cache>();val restores=ArrayList<Cache>()
+            for(d in declarations(adapter)) {
+                val m=call(d.index)
+                if(m.result=="V" && m.args.isEmpty()) {
+                    val body=swipeCode(d.code) ?: continue
+                    val a=access(body,"isPlaying","Z") ?: continue
+                    val g=Call(adapter,a.getter,handler,emptyList())
+                    if(body.calls==listOf(g,Call(a.player,"isPlaying","Z",emptyList()),g,Call(a.player,"pause","V",emptyList())))
+                        pauses.add(Pause(m.name,a))
+                } else if(m.result=="V" && m.args==cacheArgs && hasStrings(d.code,"cacheSharePlayerAndUnBindCurPlayer from: ")) {
+                    val body=swipeCode(d.code) ?: continue
+                    val a=access(body,"getSurfaceHolder","") ?: continue
+                    val entity=body.calls.filter { it.name=="<init>" && it.result=="V" &&
+                        it.args==listOf(a.player,"Z","I","I","Z") }.map { it.owner }.distinct().singleOrNull() ?: continue
+                    val repository=body.calls.filter { it.result=="V" && it.args==listOf(string,entity) }
+                        .map { it.owner }.distinct().singleOrNull() ?: continue
+                    caches.add(Cache(m.name,a,entity,repository))
+                } else if(m.result=="Z" && m.args==listOf("Z") && hasStrings(d.code,"resumeSharePlayer:")) {
+                    val body=swipeCode(d.code) ?: continue
+                    val a=access(body,"isPlaying","Z") ?: continue
+                    val entity=body.fields.filter { it.op==0x54 && it.owner!=adapter && it.owner!=handler && it.type==a.player }
+                        .map { it.owner }.distinct().singleOrNull() ?: continue
+                    val repository=body.calls.filter { it.result==entity && it.args==listOf(string) }
+                        .map { it.owner }.distinct().singleOrNull() ?: continue
+                    if(body.fields.none { it.owner==handler && it.name==a.current && it.type==a.player && it.op==0x5b } ||
+                        body.calls.none { it.owner==repository && it.result=="V" && it.args==listOf(string) } ||
+                        listOf("getDuration","getCurrentPlaybackTime").any { Call(a.player,it,"I",emptyList()) !in body.calls })continue
+                    restores.add(Cache(m.name,a,entity,repository))
+                }
+                require(pauses.size<=8 && caches.size<=8 && restores.size<=8)
+            }
+            val adapterEvidence=ArrayList<NativeEntryRoles.Adapter>()
+            for(p in pauses)for(c in caches)for(r in restores) {
+                if(p.access==c.access && c.access==r.access && c.entity==r.entity && c.repo==r.repo)
+                    adapterEvidence.add(NativeEntryRoles.Adapter(p.name,c.name,r.name,p.access))
+                require(adapterEvidence.size<=8)
+            }
+            val entries=ArrayList<NativeEntryRoles.Entry>()
+            for(d in declarations(feed)) {
+                val m=call(d.index)
+                if(m.result!="V" || m.args!=entryArgs ||
+                    !hasStrings(d.code,"share_current_player","[tryShareCurrentPlayer] fail, vid not same!"))continue
+                val body=swipeCode(d.code) ?: continue
+                val a=access(body,"isPlaying","Z") ?: continue
+                if(body.fields.none { it.owner==video && it.name=="vid" && it.type==string && it.op==0x54 })continue
+                val ctx=body.fields.filter { it.owner==adapter && it.type==context && it.op==0x54 }.distinct().singleOrNull() ?: continue
+                val cache=body.calls.filter { it.owner==adapter && it.result=="V" && it.args==cacheArgs }.distinct().singleOrNull() ?: continue
+                val launch=body.calls.indices.filter { body.calls[it]==Call(api,"openShortSeriesActivityForResult","V",listOf(launchArgs)) }.singleOrNull() ?: continue
+                for(pause in body.calls.drop(launch+1).filter { it.owner==adapter && it.result=="V" && it.args.isEmpty() }.distinct())
+                    entries.add(NativeEntryRoles.Entry(m.name,pause.name,cache.name,a,ctx.name))
+                require(entries.size<=8)
+            }
+            return NativeEntryRoles.Evidence(entries,adapterEvidence)
+        }
         /** The exact Activity back entry and presenter body may be in
          * different DEX files. Export symbolic role evidence separately. */
         fun seriesPageEvidence():SeriesPageRoles.Evidence {
@@ -929,7 +1020,8 @@ internal object DexSignatureIndex {
         val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList(),
         val swipeGeometry:List<SwipeGeometryRoles.Match> = emptyList(),
         val swipeEvidence:SwipeReleaseRoles.Evidence=SwipeReleaseRoles.Evidence(emptyList(),emptyList()),
-        val seriesPageEvidence:SeriesPageRoles.Evidence=SeriesPageRoles.Evidence(emptyList(),emptyList()))
+        val seriesPageEvidence:SeriesPageRoles.Evidence=SeriesPageRoles.Evidence(emptyList(),emptyList()),
+        val nativeEntryEvidence:NativeEntryRoles.Evidence=NativeEntryRoles.Evidence(emptyList(),emptyList()))
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -951,7 +1043,9 @@ internal object DexSignatureIndex {
             SwipeReleaseRoles.join(swipeEvidence.resets,swipeEvidence.switches),
             query("swipe-geometry") { reader.swipeGeometry() },swipeEvidence,
             query("series-page") { listOf(reader.seriesPageEvidence()) }.singleOrNull()
-                ?: SeriesPageRoles.Evidence(emptyList(),emptyList()))
+                ?: SeriesPageRoles.Evidence(emptyList(),emptyList()),
+            query("native-entry") { listOf(reader.nativeEntryEvidence()) }.singleOrNull()
+                ?: NativeEntryRoles.Evidence(emptyList(),emptyList()))
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

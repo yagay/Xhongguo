@@ -70,21 +70,22 @@ internal object InAppPlaybackContinuity {
         return MediaMetadataRepository.seriesId(owner,engine)
     }
 
+    @Volatile private var nativeEntryReady=false
+    private var nativeEntryBinding:NativeEntryContract.Binding?=null
     /** Independent of optional visibility hooks. No static singleton reads. */
-    fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
+    @Synchronized fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                            publish: (Any,String,Activity?) -> Unit) {
         if(pkg!=TargetNames.CN_PACKAGE)return
-        val modern=NativeRuntimeProfile.modern(loader)
-        if(!modern && !NativeRuntimeProfile.reference(loader))return
+        if(nativeEntryReady)return
+        val binding=NativeEntryContract.resolve(loader) ?: return
+        if(nativeEntryBinding!=null && nativeEntryBinding!=binding) {
+            com.yagay.xhongguo.FeatureTrace.route("continuity-native-entry-contract",com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"conflicting registered contract")
+            return
+        }
+        nativeEntryBinding=binding
         try {
-            fun load(s: String) = Class.forName(s,false,loader)
-            fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>) =
-                type.getDeclaredMethod(name,*args).apply { require(returnType == result); isAccessible = true }
-            val base = "com.dragon.read.component.shortvideo.impl.v2.view.adapter."
-            val access=requireNotNull(NativeAdapterContract.resolve(loader))
+            val access=binding.access
             val adapter=access.adapter
-            val feed=load(base+"e")
-            val wrapper=access.wrapper
             val getHandler=access.getHandler
             val adapterContext=access.context
             fun activityOf(obj: Any?): Activity? {
@@ -100,15 +101,11 @@ internal object InAppPlaybackContinuity {
                 return null
             }
             val wrapperField=access.activeWrapper
-            val getEngine=NativeHostContractResolver.engineRead(loader,
-                if(modern)null else ReferenceHostContract.resolve(loader,true).engine)
-            val bool = Boolean::class.javaPrimitiveType!!
-            val int = Int::class.javaPrimitiveType!!
-            val entry = method(feed,requireNotNull(NativeFamilyContract.resolve(loader)).entry.open,Void.TYPE,bool,String::class.java,android.os.Bundle::class.java,
-                bool,java.lang.Integer::class.java,java.lang.Boolean::class.java,java.lang.Boolean::class.java)
-            val pause = method(adapter,requireNotNull(NativeFamilyContract.resolve(loader)).entry.pause,Void.TYPE)
-            val cache = method(adapter,requireNotNull(NativeFamilyContract.resolve(loader)).entry.cache,Void.TYPE,int,String::class.java,String::class.java,bool,bool)
-            val restore = method(adapter,"Y4",bool,bool)
+            val getEngine=binding.engine
+            val entry=binding.open
+            val pause=binding.pause
+            val cache=binding.cache
+            val restore=binding.restore
             fun actual(obj: Any?): Any? = runCatching {
                 if (obj == null || !adapter.isInstance(obj)) null
                 else wrapperField.get(getHandler.invoke(obj))?.let { getEngine.invoke(it) }
@@ -117,10 +114,9 @@ internal object InAppPlaybackContinuity {
                 audit.attempt(name,m.toGenericString()) {
                     NativeHookRegistrar.install(module,m,name,Hooker { chain -> block(chain) })
                 }
-            var ready = false
             val e = hook(entry,"continuity-native-series-entry") { chain ->
                 val obj = chain.thisObject
-                if (!ready || !enabled || !onMain() || obj == null) chain.proceed()
+                if (!nativeEntryReady || !enabled || !onMain() || obj == null) chain.proceed()
                 else {
                     val previous = nativeEntry.get()
                     val scope = NativeEntry(obj,actual(obj))
@@ -138,7 +134,7 @@ internal object InAppPlaybackContinuity {
             }
             val q = hook(pause,"continuity-native-adapter-pause") { chain ->
                 val scope = nativeEntry.get()
-                val selected = ready && enabled && scope != null && scope.adapter === chain.thisObject
+                val selected = nativeEntryReady && enabled && scope != null && scope.adapter === chain.thisObject
                 if (!selected) chain.proceed()
                 else {
                     val old = actual(chain.thisObject)
@@ -159,7 +155,7 @@ internal object InAppPlaybackContinuity {
             }
             val z = hook(cache,"continuity-native-share-cache") { chain ->
                 val scope = nativeEntry.get()
-                val selected = ready && enabled && scope != null && scope.adapter === chain.thisObject &&
+                val selected = nativeEntryReady && enabled && scope != null && scope.adapter === chain.thisObject &&
                     chain.getArg(1) == "share_current_player"
                 val result = chain.proceed()
                 if (selected && scope != null) {
@@ -171,7 +167,7 @@ internal object InAppPlaybackContinuity {
             }
             val y = hook(restore,"continuity-native-share-restore") { chain ->
                 val result = chain.proceed()
-                if (ready && PlaybackCoordinator.continuityRequested() && result == true && onMain()) {
+                if (nativeEntryReady && PlaybackCoordinator.continuityRequested() && result == true && onMain()) {
                     val obj = chain.thisObject
                     val candidate = actual(obj)
                     val owner = activityOf(obj)
@@ -189,8 +185,8 @@ internal object InAppPlaybackContinuity {
                 }
                 result
             }
-            ready = e && q && z && y
-            log("官方刷剧进入全集交接合同 version=$version ready=$ready")
+            nativeEntryReady = e && q && z && y
+            log("官方刷剧进入全集交接合同 version=$version ready=$nativeEntryReady")
         } catch (e: Throwable) { LogUtil.error("官方刷剧进入全集交接合同绑定失败",e) }
     }
 

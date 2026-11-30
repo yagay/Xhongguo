@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v17"
+    private const val CACHE_SCHEMA="native-contract-roles-v18"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -141,6 +141,9 @@ internal object DexContractDiscovery {
         var seriesPage=pageCached?.let(SeriesPageRoles.Match::decode)
             ?.takeIf { NativeSeriesPageContract.accept(loader,it) }
         if(pageCached!=null && seriesPage==null)invalid.add("series-page")
+        val entryCached=encoded("native_entry","native-entry")
+        var nativeEntry=entryCached?.let(NativeEntryRoles.Match::decode)?.takeIf { NativeEntryContract.accept(loader,it) }
+        if(entryCached!=null && nativeEntry==null)invalid.add("native-entry")
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live,
@@ -163,8 +166,10 @@ internal object DexContractDiscovery {
         val swipeGeometry=DexCandidatePool("swipe-geometry",8) { it.swipeGeometry }
         val pageActivities=DexCandidatePool("series-page",8) { it.seriesPageEvidence.activities }
         val pagePresenters=DexCandidatePool("series-page",8) { it.seriesPageEvidence.presenters }
+        val entryRoles=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.entries }
+        val entryAdapters=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.adapters }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
-            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters)
+            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -261,6 +266,13 @@ internal object DexContractDiscovery {
             FeatureTrace.route("native-series-page-contract",if(seriesPage!=null)Stage.MATCHED else Stage.MISSING,
                 "outer page back-entry and key roles")
         }
+        if("native-entry" in requested) {
+            val matches=if("native-entry" in failed)emptyList() else NativeEntryRoles.join(entryRoles.values(),entryAdapters.values())
+            nativeEntry=matches.singleOrNull()?.takeIf { NativeEntryContract.accept(loader,it) }
+            complete("native-entry",matches.size!=1 || nativeEntry!=null,matches.size,nativeEntry!=null)
+            FeatureTrace.route("continuity-native-entry-contract",if(nativeEntry!=null)Stage.MATCHED else Stage.MISSING,
+                "entry/cache/restore/current-player DEX")
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
@@ -274,7 +286,7 @@ internal object DexContractDiscovery {
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
             .putString("swipe_release",swipe?.encode())
             .putString("swipe_geometry",geometry?.encode())
-            .putString("series_page",seriesPage?.encode()).apply()
+            .putString("series_page",seriesPage?.encode()).putString("native_entry",nativeEntry?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
             if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done

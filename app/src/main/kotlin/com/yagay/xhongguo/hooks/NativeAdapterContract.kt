@@ -13,7 +13,10 @@ internal object NativeAdapterContract {
     data class Binding(val adapter:Class<*>,val handler:Class<*>,val wrapper:Class<*>,
                        val getHandler:Method,val activeWrapper:Field,val context:Field)
     private val key=NativeContractRegistry.Key("native-adapter",Binding::class.java)
+    private val semantic=NativeContractRegistry.Key("native-adapter-dex",Binding::class.java)
+    fun publish(loader:ClassLoader,binding:Binding) { NativeContractRegistry.put(loader,semantic,binding) }
     @Synchronized fun resolve(loader:ClassLoader):Binding? {
+        NativeContractRegistry.get(loader,semantic)?.let { return it }
         NativeContractRegistry.get(loader,key)?.let { return it }
         val result=runCatching {
             val profile=NativeRuntimeProfile.family(loader)

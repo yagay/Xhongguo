@@ -14,7 +14,7 @@ internal object DexRoleCache {
         matched->Outcome.MATCHED
         else->Outcome.DEFERRED
     }
-    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","live-feed","sidebar","model-binding","swipe-release","swipe-geometry","series-page")
+    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","live-feed","sidebar","model-binding","swipe-release","swipe-geometry","series-page","native-entry")
     fun reusable(completed:Set<String>,invalid:Set<String>):Set<String> {
         val result=(completed intersect roles)-invalid
         return if("selector" !in result)result-"controller" else result
