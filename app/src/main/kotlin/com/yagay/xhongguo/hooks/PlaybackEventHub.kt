@@ -58,12 +58,12 @@ internal object PlaybackEventHub {
         PlaybackDisplaySnapshot.invalidate()
         FeatureFaultGuard.run("timeline-resume") { PlayerTimelineOverlay.resume(a) }
         FeatureFaultGuard.run("series-episode-label-resume") { SeriesEpisodeLabel.resume(a) }
-        PlaybackCoordinator.onActivityResumed(preserveBackground)
-        SystemMediaBridge.onActivityResumed(a,preserveBackground)
+        FeatureFaultGuard.run("lifecycle-process-resume") { PlaybackCoordinator.onActivityResumed(preserveBackground) }
+        FeatureFaultGuard.run("lifecycle-media-resume") { SystemMediaBridge.onActivityResumed(a,preserveBackground) }
         if(!preserveBackground) {
-            InAppPlaybackContinuity.onResumed(a)
-            NativeSeriesMiniBridge.onResumed(a)
-            InAppAudioBar.onResumed(a)
+            FeatureFaultGuard.run("lifecycle-continuity-resume") { InAppPlaybackContinuity.onResumed(a) }
+            FeatureFaultGuard.run("lifecycle-manager-resume") { NativeSeriesMiniBridge.onResumed(a) }
+            FeatureFaultGuard.run("audio-bar-resume") { InAppAudioBar.onResumed(a) }
         }
     }
     fun pausing(a:Activity?) {

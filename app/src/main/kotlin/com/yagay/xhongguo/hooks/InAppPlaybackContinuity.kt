@@ -36,13 +36,8 @@ internal object InAppPlaybackContinuity {
     private var internalUntil = 0L
     private var userLeaving = false
     private var invisibleDepth = 0
-    private var detailFragment = WeakReference<Any>(null)
-    private var detailEngine = WeakReference<Any>(null)
-    private fun clearDetail() { detailFragment.clear(); detailEngine.clear() }
-    private var drawerOwner = WeakReference<Activity>(null)
-    private var drawerEngine = WeakReference<Any>(null)
-    private var drawerEpoch = 0L
-    private var drawerOpenedAt = 0L
+    private val navigationEvidence=ContinuityNavigationEvidence<Activity>()
+    private fun clearDetail()=navigationEvidence.clearDetail()
     private var lastPauseTraceAt = 0L
     private data class Retired(
         val engine: WeakReference<Any>, val owner: WeakReference<Activity>,
@@ -143,7 +138,7 @@ internal object InAppPlaybackContinuity {
                 else {
                     val old = actual(chain.thisObject)
                     if (held?.engine === old) clear("official-adapter-q")
-                    if (drawerEngine.get() === old) clearDrawer()
+                    if (navigationEvidence.drawerEngine() === old) clearDrawer()
                     val previousBusiness=nativeBusinessPause.get()
                     nativeBusinessPause.set(true)
                     try {
@@ -202,7 +197,7 @@ internal object InAppPlaybackContinuity {
         if (!PlaybackCoordinator.continuityRequested() || !onMain() || previous == null || previous === next ||
             !NativePlaybackSession.isEngine(previous) || NativeSeriesMiniBridge.ownsEngine(previous)) return
         if (held?.engine === previous) clear("confirmed-player-replacement")
-        if (drawerEngine.get() === previous) clearDrawer()
+        if (navigationEvidence.drawerEngine() === previous) clearDrawer()
         val record = Retired(WeakReference(previous),WeakReference(previousOwner),
             WeakReference(next),WeakReference(nextOwner),previousVideoId)
         retiredTasks.cancel()
@@ -245,11 +240,11 @@ internal object InAppPlaybackContinuity {
         log("阻止已交接的旧页面延迟恢复播放 engine=" + System.identityHashCode(candidate))
         return true
     }
-    private fun clearDrawer() {
-        drawerOwner.clear()
-        drawerEngine.clear()
-        drawerOpenedAt = 0L
-        ++drawerEpoch
+    private fun clearDrawer()=navigationEvidence.clearDrawer()
+    private fun openDrawer(owner:Activity,engine:Any?) {
+        val at=SystemClock.uptimeMillis()
+        navigationEvidence.openDrawer(owner,engine,at)
+        internalUntil=at+2500L
     }
 
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
@@ -483,7 +478,7 @@ internal object InAppPlaybackContinuity {
             InAppAudioBar.onPageDestroyed(a)
         }
         if (foreground.get() === a) foreground.clear()
-        if (drawerOwner.get() === a) clearDrawer()
+        if (navigationEvidence.drawerOwner() === a) clearDrawer()
         if (held?.owner === a) { clearDetail(); clear("owner-destroyed") }
     }
     fun cancelAudioRecovery() { clearDetail(); clearDrawer(); clear("audio-interruption") }
@@ -532,10 +527,10 @@ internal object InAppPlaybackContinuity {
             log("已确认持续播放会话 owner=" + activity.javaClass.simpleName +
                 " generation=" + NativePlaybackSession.generation())
         }
-        if ((action == "play" || action == "start") && drawerEngine.get() !== engine) clearDrawer()
-        if (drawerEngine.get() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))) clearDrawer()
-        if (detailEngine.get() != null && ((action == "play" && detailEngine.get() !== engine) ||
-                (detailEngine.get() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))))) clearDetail()
+        if ((action == "play" || action == "start") && navigationEvidence.drawerEngine() !== engine) clearDrawer()
+        if (navigationEvidence.drawerEngine() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))) clearDrawer()
+        if (navigationEvidence.detailEngine() != null && ((action == "play" && navigationEvidence.detailEngine() !== engine) ||
+                (navigationEvidence.detailEngine() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))))) clearDetail()
         val h = held ?: return
         if ((action == "play" || action == "start") && engine !== h.engine) clear("new-engine")
         if (engine === h.engine && (action == "pause" || action == "stop" || action.startsWith("release")))
@@ -633,7 +628,7 @@ internal object InAppPlaybackContinuity {
             !it.className.startsWith("java.") && !it.className.startsWith("android.os.") &&
                 !it.className.startsWith("com.yagay.")
         }.take(24).joinToString(" <- ") { it.className + "." + it.methodName }
-        log("原生暂停放行 drawer=" + (drawerEngine.get() === candidate) +
+        log("原生暂停放行 drawer=" + (navigationEvidence.drawerEngine() === candidate) +
             " hold=" + (held?.engine === candidate) + " stack=" + trace)
     }
 
@@ -669,11 +664,7 @@ internal object InAppPlaybackContinuity {
                         PlaybackCoordinator.permitsAutomaticPlayback()
                     if(!eligible || a==null || e==null || obj==null)chain.proceed()
                     else {
-                        clearDrawer()
-                        drawerOwner=WeakReference(a)
-                        drawerEngine=WeakReference(e)
-                        drawerOpenedAt=SystemClock.uptimeMillis()
-                        internalUntil=drawerOpenedAt+2500L
+                        openDrawer(a,e)
                         safely("modern-main-drawer-begin") { begin(a,"native-main-drawer") }
                         val scoped=held?.engine===e && held?.owner===a
                         if(scoped)invisibleDepth++
@@ -695,7 +686,7 @@ internal object InAppPlaybackContinuity {
         val closeBound=audit.attempt("continuity-main-drawer-close-74767",closed.toGenericString()) {
             NativeHookRegistrar.install(module,closed,"xh_continuity_main_drawer_close_74767",Hooker { chain ->
                     val a=runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
-                    val selected=ready && onMain() && a!=null && drawerOwner.get()===a
+                    val selected=ready && onMain() && a!=null && navigationEvidence.drawerOwner()===a
                     try { chain.proceed() }finally {
                         if(selected && a!=null) {
                             clearDrawer()
@@ -781,11 +772,7 @@ internal object InAppPlaybackContinuity {
                             UiWorkBudget.navigation(route)
                             safely(route) {
                                 if(drawer) {
-                                    clearDrawer()
-                                    drawerOwner=WeakReference(a)
-                                    drawerEngine=WeakReference(currentEngine(a))
-                                    drawerOpenedAt=SystemClock.uptimeMillis()
-                                    internalUntil=drawerOpenedAt+2500L
+                                    openDrawer(a,currentEngine(a))
                                 }
                                 begin(a,if(drawer)"feed-drawer" else route)
                             }
@@ -921,11 +908,7 @@ internal object InAppPlaybackContinuity {
                     PlaybackCoordinator.permitsAutomaticPlayback() && !AudioFocusCoordinator.blocksPauseProtection()
                 if (!allowed || a == null || e == null) chain.proceed()
                 else {
-                    clearDrawer()
-                    drawerOwner = WeakReference(a)
-                    drawerEngine = WeakReference(e)
-                    drawerOpenedAt = SystemClock.uptimeMillis()
-                    internalUntil = drawerOpenedAt + 2500L
+                    openDrawer(a,e)
                     safely("drawer-open") { begin(a,"feed-drawer") }
                     log("刷剧原生侧栏展开 df，保护当前播放会话")
                     LogUtil.incr("continuityFeedDrawerOpen")
@@ -935,7 +918,7 @@ internal object InAppPlaybackContinuity {
             }
             val drawerClose = hook(method(feed,"E4",Void.TYPE),"continuity-feed-drawer-close") { chain ->
                 val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
-                val selected = onMain() && a != null && drawerOwner.get() === a
+                val selected = onMain() && a != null && navigationEvidence.drawerOwner() === a
                 if (selected) invisibleDepth++
                 try { chain.proceed() } finally {
                     if (selected) {
@@ -965,11 +948,7 @@ internal object InAppPlaybackContinuity {
                         !AudioFocusCoordinator.blocksPauseProtection() && PlaybackCoordinator.permitsAutomaticPlayback()
                     if (!can || a == null || e == null) chain.proceed()
                     else {
-                        clearDrawer()
-                        drawerOwner = WeakReference(a)
-                        drawerEngine = WeakReference(e)
-                        drawerOpenedAt = SystemClock.uptimeMillis()
-                        internalUntil = drawerOpenedAt + 2500L
+                        openDrawer(a,e)
                         safely("actual-drawer-open") { begin(a,"native-main-drawer") }
                         invisibleDepth++
                         try {
@@ -990,7 +969,7 @@ internal object InAppPlaybackContinuity {
                     "continuity-main-drawer-close") { chain ->
                     val a = runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
                     try { chain.proceed() } finally {
-                        if (a != null && drawerOwner.get() === a) {
+                        if (a != null && navigationEvidence.drawerOwner() === a) {
                             clearDrawer()
                             PageMiniPresentation.returnedToPlayer(a)
                         InAppAudioBar.returnedToPlayer(a)
@@ -1009,7 +988,7 @@ internal object InAppPlaybackContinuity {
                 val sv = hook(method(fragment,"onVisible",Void.TYPE),"continuity-series-fragment-visible") { chain ->
                     val a = NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
                     val result = chain.proceed()
-                    if (detailFragment.get() === chain.thisObject) clearDetail()
+                    if (navigationEvidence.detailOwner() === chain.thisObject) clearDetail()
                     if (a != null) {
                         PageMiniPresentation.returnedToPlayer(a)
                         InAppAudioBar.returnedToPlayer(a)
@@ -1037,8 +1016,7 @@ internal object InAppPlaybackContinuity {
                     else {
                         safely("series-detail-pager") { begin(a,"continuity-series-detail-pager") }
                         if (held?.engine === engine) {
-                            detailFragment = WeakReference(obj)
-                            detailEngine = WeakReference(engine)
+                            navigationEvidence.openDetail(obj,engine)
                             invisibleDepth++
                             try {
                                 LogUtil.incr("continuitySeriesDetailPager")

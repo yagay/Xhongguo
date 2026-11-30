@@ -11,6 +11,10 @@ internal object VideoPresentationCoordinator {
             private set
         private var wantsMini=false
         private var suppressed=false
+        var userDismissed=false
+            private set
+        val returning get()=state==State.RESTORING
+        fun clearDismissal() { userDismissed=false }
         fun leaveNormal() {
             wantsMini=true
             if(state==State.NORMAL || state==State.FAILED) {
@@ -34,7 +38,7 @@ internal object VideoPresentationCoordinator {
             return again
         }
         fun normal() { wantsMini=false; suppressed=false; state=State.NORMAL }
-        fun dismiss() { wantsMini=false; suppressed=true; state=State.AUDIO_ONLY }
+        fun dismiss() { wantsMini=false; suppressed=true;userDismissed=true; state=State.AUDIO_ONLY }
         fun fail() { wantsMini=false; state=State.FAILED }
     }
 }

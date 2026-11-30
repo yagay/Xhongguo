@@ -36,18 +36,15 @@ internal object NativeSeriesMiniBridge {
     }
     private fun beginReturn(a:Active) {
         cancelReturnTasks()
-        a.returning=true
         a.presentation.requestNormal()
         a.presentation.beginRestore()
     }
     private fun finishReturn(a:Active,failed:Boolean=false,resetDismissal:Boolean=false) {
         cancelReturnTasks()
-        a.returning=false
-        if(resetDismissal)a.dismissed=false
+        if(resetDismissal)a.presentation.clearDismissal()
         if(failed)a.presentation.fail() else a.presentation.normal()
     }
     private fun dismiss(a:Active) {
-        a.dismissed=true
         a.presentation.dismiss()
     }
     private data class Contract(val managerField: Field, val wrapper: Field, val model: Field,
@@ -61,12 +58,15 @@ internal object NativeSeriesMiniBridge {
     }
     private data class Exit(val owner: Activity, val engine: Any, val audioOnly: Boolean)
     private data class Active(val task: Int, val packageName: String, val seriesClass: Class<*>,
-        val seriesId: String?, val queueVids: Set<String>, var wrapper: Any, var engine: Any, val audioOnly: Boolean, var returning: Boolean = false,
+        val seriesId: String?, val queueVids: Set<String>, var wrapper: Any, var engine: Any, val audioOnly: Boolean,
         var advancing: Boolean = false, var display: WeakReference<Activity> = WeakReference<Activity>(null),
         var hiddenHost: FrameLayout? = null, var visibleHost: FrameLayout? = null,
         var hiddenSnapshot: NativeVideoHostBridge.Snapshot? = null,
-        var dismissed: Boolean = false, var feedTakeover:Boolean=false, val mountEpoch: PresentationTaskScope = PresentationTaskScope(),
-        val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle())
+        var feedTakeover:Boolean=false, val mountEpoch: PresentationTaskScope = PresentationTaskScope(),
+        val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle()) {
+        val returning get()=presentation.returning
+        val dismissed get()=presentation.userDismissed
+    }
     private var contract: Contract? = null
     private var previousEpisodeReady=false
     private var exit: Exit? = null
