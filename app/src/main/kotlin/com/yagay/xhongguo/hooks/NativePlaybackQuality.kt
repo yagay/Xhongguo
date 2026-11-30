@@ -18,10 +18,10 @@ internal object NativePlaybackQuality {
     const val HIGHEST=1
     const val SMOOTH=2
     const val HIGHEST_BALANCED=3
-    @Volatile private var mode=OFFICIAL
-    @Volatile private var policyEpoch=0L
+    private val policyState=QualityPolicyCore(OFFICIAL)
+    private val mode get()=policyState.current().mode
+    private val policyEpoch get()=policyState.current().epoch
     private fun highestPolicy(p:Int)=p==HIGHEST || p==HIGHEST_BALANCED
-    private val decisionLock=Any()
     private fun readDecision(model:Any)=VideoStreamRepository.read(model,policyEpoch)
     private fun recordDecision(model:Any,epoch:Long,stage:Int,resolution:Any,info:Any):Boolean =
         VideoStreamRepository.record(model,epoch,stage,resolution,info)
@@ -50,11 +50,12 @@ internal object NativePlaybackQuality {
             val c=preparedContract(loader,owner) ?: continue
             if(audit.attempt("quality-prepared-video-info",c.method.toGenericString()) {
                 NativeHookRegistrar.install(module,c.method,"xh_quality_prepared_"+preparedInstalled.size,Hooker { chain->
-                        val epoch=policyEpoch
-                        val policy=mode
+                        val revision=policyState.current()
+                        val epoch=revision.epoch
+                        val policy=revision.mode
                         val model=chain.getArg(0)
                         val original=chain.proceed()
-                        if(policy!=OFFICIAL && mode==policy && epoch==policyEpoch && model!=null && original!=null) {
+                        if(policy!=OFFICIAL && policyState.valid(revision) && model!=null && original!=null) {
                             FeatureFaultGuard.run("quality-prepared-video-info") {
                                 val list=c.list.invoke(model) as? List<*> ?: return@run
                                 if(list.none { it===original })return@run
@@ -163,9 +164,7 @@ internal object NativePlaybackQuality {
     private var lastVideoId:String?=null
     fun configure(master:Boolean,highest:Boolean,smooth:Boolean,balanced:Boolean=false) {
         val next=com.yagay.xhongguo.QualityModePolicy.read(master,highest,smooth,balanced)
-        synchronized(decisionLock) {
-            if(next!=mode) { policyEpoch++;VideoStreamRepository.reset(policyEpoch);mode=next }
-        }
+        policyState.update(next,VideoStreamRepository::reset)
     }
     fun installed()=modelHooks>0
     fun modelBindingCount()=modelHooks
@@ -305,10 +304,11 @@ internal object NativePlaybackQuality {
         val installed=java.util.concurrent.atomic.AtomicBoolean(false)
         fun hook(m:Method,preload:Boolean)=audit.attempt(if(preload)"quality-native-preload" else "quality-native-play",m.toGenericString()) {
             NativeHookRegistrar.install(module,m,if(preload)"xh_quality_preload" else "xh_quality_play",Hooker { chain->
-                    val policy=mode
-                    val epoch=policyEpoch
+                    val revision=policyState.current()
+                    val policy=revision.mode
+                    val epoch=revision.epoch
                     val original=chain.proceed()
-                    if(!installed.get() || policy==OFFICIAL || original==null || policy!=mode || epoch!=policyEpoch)
+                    if(!installed.get() || policy==OFFICIAL || original==null || !policyState.valid(revision))
                         return@Hooker original
                     val scope=if(!preload && highestPolicy(policy))nativeScope.get() else null
                     if(highestPolicy(policy)) {
@@ -377,12 +377,13 @@ internal object NativePlaybackQuality {
                         // resolution; never rely on an enum or cached VID alone.
                         val info=infoFor(chosen) ?: return@prepare null
                         if(c.infoResolution.invoke(info)!==chosen)return@prepare null
-                        if(policy!=mode || epoch!=policyEpoch)return@prepare null
+                        if(!policyState.valid(revision))return@prepare null
                         if(recordDecision(model,epoch,if(preload)0 else 2,chosen,info)) {
                             LogUtil.info("画质V4: "+(if(preload)"preload" else "play")+" policy=$policy original=$original selected=$chosen highest=$highest prepared="+prior?.prepared)
                             if(chosen!==original)LogUtil.incr(if(preload)"qualityNativePreloadSelected" else "qualityNativePlaySelected")
                         }
-                        chosen
+                        // Do not substitute a choice that was calculated under an obsolete setting.
+                        chosen.takeIf { policyState.valid(revision) }
                     } ?: original
                 })
         }
