@@ -65,7 +65,8 @@ internal class LegacyUiController(
     fun resetResourceIds()=resources.resetResourceIds()
     fun seedResourceIds()=resources.seedResourceIds()
     fun invalidateShoppingScan()=navigation.invalidateShoppingScan()
-    @Volatile private var lastAppliedPause=false
+    private val pauseState=PauseUiStateCore<Activity>()
+    private val lastAppliedPause get()=pauseState.paused
     val gVideoPaused:Boolean get()=if(TargetNames.isUniversal(gNames))
         NativePlaybackSession.pausedFor(gCurrentActivity) ?: false else lastAppliedPause
 
@@ -521,9 +522,10 @@ internal class LegacyUiController(
     private val pauseProbeTask=Runnable {
         val probe=pendingPauseProbe ?: return@Runnable
         pendingPauseProbe=null
-        if(probe.owner.get()!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return@Runnable
+        val owner=probe.owner.get() ?: return@Runnable
+        if(owner!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return@Runnable
         val universal=TargetNames.isUniversal(gNames)
-        val nativePaused=if(universal)NativePlaybackSession.pausedFor(gCurrentActivity) else null
+        val nativePaused=if(universal)NativePlaybackSession.pausedFor(owner) else null
         val shortState=if(!universal)detectPausedFromShortVideoHolders() else null
         val detected=if(universal)nativePaused else shortState ?: nativeToolbar.detectPaused() ?: probe.fallback
         if(detected!=null) {
@@ -532,70 +534,81 @@ internal class LegacyUiController(
         } else LogUtil.warn("video state undetermined: "+probe.reason)
     }
     fun refreshVideoPauseState(reason:String,fallback:Boolean?=null) {
-        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
-            mainHandler.post { refreshVideoPauseState(reason,fallback) };return
+        val owner=gCurrentActivity ?: return
+        val probe=PauseProbe(java.lang.ref.WeakReference(owner),NativePlaybackSession.generation(),reason,fallback)
+        fun enqueue() {
+            if(probe.owner.get()!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return
+            pendingPauseProbe=probe
+            if(!mainHandler.hasCallbacks(pauseProbeTask))mainHandler.postDelayed(pauseProbeTask,60L)
         }
-        pendingPauseProbe=PauseProbe(java.lang.ref.WeakReference(gCurrentActivity),NativePlaybackSession.generation(),reason,fallback)
-        if(!mainHandler.hasCallbacks(pauseProbeTask))mainHandler.postDelayed(pauseProbeTask,60L)
+        if(Looper.myLooper()==mainHandler.looper)enqueue() else mainHandler.post { enqueue() }
     }
-
-
-    private var pauseUiOwner=java.lang.ref.WeakReference<Activity>(null)
-    private var pauseUiPending=false
+    private val pauseUiPending get()=pauseState.pending
     private val pauseRestoreTasks=EpochTaskGroup(mainHandler)
-    fun setVideoPaused(paused: Boolean, reason: String = "callback",force:Boolean=false) {
-        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+    private fun pauseTicketValid(ticket:PauseUiStateCore.Ticket<Activity>)=
+        gMasterOn && gRestoreControlsOnPause && pauseState.valid(ticket,gCurrentActivity,NativePlaybackSession.generation()) &&
+            ticket.paused==gVideoPaused
+    private fun applyPauseTicket(ticket:PauseUiStateCore.Ticket<Activity>,reason:String) {
+        if(!pauseTicketValid(ticket))return
+        if(UiWorkBudget.busy()) { requestFullScan();return }
+        try {
+            if(ticket.paused) {
+                restoreAllControls()
+                if(!pauseTicketValid(ticket))return
+                setVideoToolbarsVisible(true)
+                if(!pauseTicketValid(ticket))return
+                forcePauseRestoreControls()
+            } else {
+                restorePauseForcedViews()
+                if(gPlayerOn && pauseTicketValid(ticket))setVideoToolbarsVisible(false)
+            }
+            if(!pauseTicketValid(ticket))return
+            pauseState.applied(ticket)
+            if(ticket.paused) {
+                val delays=if(gNames.profileId=="CN-7.3.2.32")longArrayOf(120L,360L,720L) else longArrayOf(120L,360L)
+                pauseRestoreTasks.cancel()
+                for(delay in delays)pauseRestoreTasks.postDelayed({
+                    if(pauseTicketValid(ticket)) {
+                        restoreAllControls()
+                        if(pauseTicketValid(ticket))setVideoToolbarsVisible(true)
+                        if(pauseTicketValid(ticket))forcePauseRestoreControls()
+                    }
+                },delay)
+            } else requestFullScan()
+            LogUtil.info("pause control transaction applied paused="+ticket.paused+" reason="+reason)
+        } catch(e:Exception) {
+            requestFullScan();throw e
+        } catch(e:LinkageError) {
+            requestFullScan();throw e
+        }
+    }
+    fun setVideoPaused(paused:Boolean,reason:String="callback",force:Boolean=false) {
+        if(Looper.myLooper()!=mainHandler.looper) {
             val owner=java.lang.ref.WeakReference(gCurrentActivity)
             val epoch=NativePlaybackSession.generation()
             mainHandler.post {
                 if(owner.get()===gCurrentActivity && epoch==NativePlaybackSession.generation())setVideoPaused(paused,reason,force)
             };return
         }
-        val changed=lastAppliedPause!=paused
-        lastAppliedPause=paused
-
-        if (!gMasterOn || !gRestoreControlsOnPause) return
         val owner=gCurrentActivity
-        val ownerChanged=pauseUiOwner.get()!==owner
-        if(!changed && !ownerChanged && !force)return
-        pauseRestoreTasks.cancel()
-        pauseUiOwner=java.lang.ref.WeakReference(owner)
-        if(UiWorkBudget.busy()) { pauseUiPending=true;requestFullScan(); return }
-        pauseUiPending=false
-        if (paused) {
-            restoreAllControls()
-            setVideoToolbarsVisible(true)
-            forcePauseRestoreControls()
-
-            val pauseRestoreDelays = if (gNames.profileId == "CN-7.3.2.32") {
-                longArrayOf(120L, 360L, 720L)
-            } else {
-                longArrayOf(120L, 360L)
-            }
-            val epoch=NativePlaybackSession.generation()
-            val ref=java.lang.ref.WeakReference(owner)
-            for(delay in pauseRestoreDelays)pauseRestoreTasks.postDelayed({
-                if(gMasterOn && gRestoreControlsOnPause && gVideoPaused &&
-                    ref.get()===gCurrentActivity && epoch==NativePlaybackSession.generation()) {
-                    restoreAllControls()
-                    setVideoToolbarsVisible(true)
-                    forcePauseRestoreControls()
-                }
-            },delay)
-            if (changed) LogUtil.info("video paused: restore controls, reason=$reason")
-        } else {
+        val generation=NativePlaybackSession.generation()
+        val previous=pauseState.current()
+        val ticket=pauseState.update(owner,generation,paused,gMasterOn && gRestoreControlsOnPause,force)
+        if(previous!=null && (ticket==null && !pauseState.valid(previous,owner,generation) ||
+                ticket!=null && !previous.sameSession(ticket))) {
+            pauseRestoreTasks.cancel()
             restorePauseForcedViews()
-            if (gPlayerOn) setVideoToolbarsVisible(false)
-            mainHandler.post { scanAllWindows() }
-            if (changed) LogUtil.info("video resumed: hide controls, reason=$reason")
         }
+        if(ticket==null)return
+        pauseRestoreTasks.cancel()
+        if(UiWorkBudget.busy())requestFullScan()
+        else FeatureFaultGuard.run("ui-scan-pause-restore") { applyPauseTicket(ticket,reason) }
     }
     fun reconcilePauseRestore() {
-        if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { reconcilePauseRestore() };return }
+        if(Looper.myLooper()!=mainHandler.looper) { mainHandler.post { reconcilePauseRestore() };return }
         if(!gMasterOn || !gRestoreControlsOnPause) {
             pauseRestoreTasks.cancel()
-            pauseUiPending=false
-            pauseUiOwner.clear()
+            pauseState.cancel()
             restorePauseForcedViews()
         } else setVideoPaused(gVideoPaused,"settings-reconcile",force=true)
     }
@@ -738,22 +751,13 @@ internal class LegacyUiController(
                     },
                     UiReconciliationCore.Port("ui-scan-pause-restore") {
                         if(pauseUiPending) {
-                            pauseUiPending=false
-                            try {
-                                if(gMasterOn && gRestoreControlsOnPause) {
-                                    if(gVideoPaused) {
-                                        restoreFeedViewportBottomMargins(clear=false)
-                                        restoreShortVideoNativeControls()
-                                        restoreKnownLegacyViews(false)
-                                        setVideoToolbarsVisible(true)
-                                        forcePauseRestoreControls()
-                                    } else {
-                                        restorePauseForcedViews()
-                                        if(gPlayerOn)setVideoToolbarsVisible(false)
-                                    }
-                                }
-                            } catch(e:Exception) { pauseUiPending=true;throw e }
-                            catch(e:LinkageError) { pauseUiPending=true;throw e }
+                            val ticket=pauseState.current()
+                            if(ticket!=null && pauseTicketValid(ticket))applyPauseTicket(ticket,"settled-scan")
+                            else {
+                                pauseState.cancel()
+                                pauseRestoreTasks.cancel()
+                                restorePauseForcedViews()
+                            }
                         }
                     },
                     UiReconciliationCore.Port("ui-scan-visibility") {
@@ -807,6 +811,11 @@ internal class LegacyUiController(
     fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
     fun stopPeriodicScan() {
         uiScanScheduler.stop()
+        pendingPauseProbe=null
+        mainHandler.removeCallbacks(pauseProbeTask)
+        pauseRestoreTasks.cancel()
+        pauseState.cancel()
+        restorePauseForcedViews()
         viewport.cancel()
         seriesLayoutTasks.cancel()
         cleanupCoordinator.cancel()

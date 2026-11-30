@@ -2,18 +2,17 @@ package com.yagay.xhongguo.hooks
 
 import android.os.Looper
 import android.view.View
-import java.util.WeakHashMap
 
 /** Temporary reveal of native controls during pause. Never overrides independent
  * visibility claims. Restore only fields still equal to the applied value. */
 internal class PauseControlRestoreLease {
     private data class State(val visibility:Int,val alpha:Float,val x:Float,val y:Float)
-    private val states=WeakHashMap<View,State>()
+    private val states=WeakIdentityStore<View,State>()
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     fun reveal(view:View?) {
         if(!main() || view==null || ViewMutationRegistry.owns(view))return
         runCatching {
-            states.getOrPut(view) { State(view.visibility,view.alpha,view.translationX,view.translationY) }
+            if(!states.containsKey(view))states[view]=State(view.visibility,view.alpha,view.translationX,view.translationY)
             ViewMutationRegistry.mutate {
                 if(!ViewMutationRegistry.owns(view))view.visibility=View.VISIBLE
                 view.alpha=1f
@@ -25,8 +24,8 @@ internal class PauseControlRestoreLease {
     }
     fun restore():Int {
         if(!main())return 0
-        val snapshot=states.entries.map { it.key to it.value }
-        states.clear()
+        val snapshot=states.snapshot()
+        var restored=0
         for((view,state) in snapshot)runCatching {
             ViewMutationRegistry.mutate {
                 if(!ViewMutationRegistry.owns(view) && view.visibility==View.VISIBLE)view.visibility=state.visibility
@@ -35,7 +34,9 @@ internal class PauseControlRestoreLease {
                 if(view.translationY==0f)view.translationY=state.y
             }
             view.requestLayout()
+            states.remove(view)
+            restored++
         }
-        return snapshot.size
+        return restored
     }
 }
