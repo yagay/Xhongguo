@@ -181,18 +181,17 @@ internal object MediaMetadataRepository {
         }
     }
     private fun nativeInfo(engine:Any):Pair<String,FullSeriesMediaInfo.Info>? {
-        val b=bindings.firstOrNull { it.engine.get()===engine } ?: return null
-        val w=b.wrapper.get()
-        val m=b.model.get()
-        if(b.engineId!=NativePlaybackSession.videoId(engine) ||
-            (w!=null && !runCatching { b.engineField.get(w)===engine && identity(b.modelField.get(w))==b.businessId }.getOrDefault(false))) {
+        if(bindings.none { it.engine.get()===engine })return null
+        val b=verifiedBinding(engine)
+        val model=b?.model?.get()
+        if(b==null || model==null) {
             forget(engine)
             if(NativePlaybackSession.engine()===engine)awaitingRender=WeakReference(engine)
+            com.yagay.xhongguo.FeatureTrace.route("media-native-render-model",
+                com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"native metadata binding no longer verified")
             return null
         }
-        if(m==null || w==null)return b.businessId to b.info
-        val currentModel=runCatching { b.modelField.get(w) }.getOrNull() ?: m
-        val updated=FullSeriesMediaInfo.infoForVideoData(currentModel)
+        val updated=FullSeriesMediaInfo.infoForVideoData(model)
         return b.businessId to updated.copy(title=updated.title ?: b.info.title,
             episode=updated.episode ?: b.info.episode,artworkUrl=updated.artworkUrl ?: b.info.artworkUrl,
             seriesId=updated.seriesId ?: b.info.seriesId,source="native-render-bound-model")
@@ -257,20 +256,7 @@ internal object MediaMetadataRepository {
         if(NativePlaybackSession.engine()===engine)read(activity,engine,false,null,null,null)
     }
     fun selectEpisodeLabel(fullSeries: String?, other: String?): String? {
-        if (fullSeries == null) return other
-        val hasCurrent = fullSeries.trim().startsWith("第") ||
-            fullSeries.trim().startsWith("EP", ignoreCase = true)
-        if (hasCurrent) return fullSeries
-        // A verified total ("全80集") must not obscure an exact episode
-        // found on the same active player via its UI or PlayEntity.
-        val alternative = other?.trim()
-        if (alternative != null && (alternative.startsWith("第") ||
-                alternative.startsWith("EP", ignoreCase = true))) {
-            return if (fullSeries.startsWith("全") &&
-                !alternative.contains("全")) alternative + " · " + fullSeries
-                else alternative
-        }
-        return fullSeries
+        return MetadataSelectionCore.episode(fullSeries,other)
     }
 
     fun seriesId(activity:Activity?,engine:Any):String? {
@@ -296,7 +282,8 @@ internal object MediaMetadataRepository {
             return retain(engine,nativeInfo(engine)?.first,Snapshot(true,NativePlaybackSession.videoId(engine),info.title,info.episode,
                 info.artworkUrl,info.seriesId,info.source,info,FullSeriesMediaInfo.Info(),FullSeriesMediaInfo.Info()))
         }
-        val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
+        val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine }
+            ?: activity?.takeIf { !PlaybackTransport.authoritative() || NativePlaybackSession.currentFor(it)===engine }
         val native=nativeInfo(engine)
         if(native==null && awaitingRender.get()===engine) {
             val empty=FullSeriesMediaInfo.Info()
@@ -317,21 +304,12 @@ internal object MediaMetadataRepository {
         val observed = FullSeriesMediaInfo.observedForEngine(engine)
         val play = NativePlayEntityInfo.readForEngine(engine,context,controller,layer)
         val ui = if(includeUi && owner===activity && owner?.hasWindowFocus()==true) NativeMediaInfo.read(owner) else NativeMediaInfo.Info()
-        val title = if(isFullSeries) full.title ?: observed.title ?: ui.title ?: play.title
-            else home.title ?: observed.title ?: play.title ?: ui.title
-        val episode = selectEpisodeLabel(full.episode ?: home.episode ?: observed.episode,play.episode ?: ui.episode)
-        val artwork = full.artworkUrl ?: home.artworkUrl ?: observed.artworkUrl ?: play.artworkUrl
-        val seriesId = full.seriesId ?: home.seriesId ?: observed.seriesId
-        val source = when {
-            full.title != null || full.episode != null ||
-                full.artworkUrl != null -> full.source
-            home.title != null || home.artworkUrl != null -> home.source
-            observed.title != null || observed.artworkUrl != null ->
-                observed.source
-            play.title != null || play.episode != null ||
-                play.artworkUrl != null -> play.source
-            else -> ui.source
-        }
-        return retain(engine,null,Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),title,episode,artwork,seriesId,source,full,home,observed))
+        fun candidate(info:FullSeriesMediaInfo.Info)=MetadataSelectionCore.Candidate(
+            info.title,info.episode,info.artworkUrl,info.seriesId,info.source)
+        val selected=MetadataSelectionCore.select(isFullSeries,candidate(full),candidate(home),candidate(observed),
+            MetadataSelectionCore.Candidate(play.title,play.episode,play.artworkUrl,null,play.source),
+            MetadataSelectionCore.Candidate(ui.title,ui.episode,null,null,ui.source))
+        return retain(engine,null,Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),selected.title,
+            selected.episode,selected.artwork,selected.seriesId,selected.source,full,home,observed))
     }
 }

@@ -51,3 +51,6 @@ Transient focus/call recovery retains its authorization until the exact delayed 
 
 ## Legacy quality execution migration
 The compatibility bridge uses the common policy revision and identity-bound model transactions. Stale or failed model binding cannot publish its cached selection, native config interception proceeds exactly once, and modern SDK authority disables the legacy mutation path. The documented legacy fallback remains for audited profiles without modern SDK binding. Actual source/decoder and device verification remain required.
+
+## Native media selection migration
+Metadata source priority and episode selection now live in a pure shared core. Conflicting known series identifiers cannot contribute title, artwork or episode fields to the same card. Render-bound metadata uses the same strict live engine/model verification as shared metadata and navigation identity. Under confirmed playback authority, an unrelated foreground activity is not used as a source. JVM tests cover source priority, conflicting series and total/current episode selection. Native media artwork and device navigation remain unverified.
