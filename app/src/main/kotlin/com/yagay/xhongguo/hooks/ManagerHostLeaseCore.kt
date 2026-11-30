@@ -14,10 +14,13 @@ internal class ManagerHostLeaseCore<H:Any,S:Any>(wrapper:Any,engine:Any) {
         private set
     var visible:Visible<H>?=null
         private set
+    private var candidate:Visible<H>?=null
+    fun mountPending()=candidate!=null
     fun owns(value:Owner)=owner===value
     fun observe(wrapper:Any,engine:Any,host:H?,oldVisibleStillBound:Boolean,miniHost:Boolean):Change<H> {
         val changed=owner.wrapper!==wrapper || owner.engine!==engine
         if(changed) { owner=Owner(wrapper,engine);baseline=null }
+        if(candidate!=null)return Change(changed,null,false)
         val old=visible
         if(old!=null && (host===old.host || oldVisibleStillBound)) {
             return Change(changed,null,old.owner===owner && baseline!=null && host===old.host)
@@ -37,11 +40,21 @@ internal class ManagerHostLeaseCore<H:Any,S:Any>(wrapper:Any,engine:Any) {
         baseline=current.copy(snapshot=snapshot)
         return snapshot!=null
     }
+    fun reserve(expected:Owner,host:H):Visible<H>? {
+        if(candidate!=null || owner!==expected || baseline?.owner!==expected || baseline?.snapshot==null || visible!=null)return null
+        return Visible(expected,host).also { candidate=it }
+    }
+    fun settle(expected:Visible<H>,held:Boolean):Boolean {
+        if(candidate!==expected)return false
+        candidate=null
+        // A partially bound or unknown native host is retained for
+        // explicit restoration even if the owner changed during bind.
+        if(held)visible=expected
+        return held && expected.owner===owner
+    }
     fun mount(expected:Owner,host:H):Boolean {
-        if(owner!==expected || baseline?.owner!==expected || baseline?.snapshot==null)return false
-        if(visible?.let { it.owner!==expected }==true)return false
-        visible=Visible(expected,host)
-        return true
+        val ticket=reserve(expected,host) ?: return false
+        return settle(ticket,true)
     }
     fun clearVisible(expected:Visible<H>):Boolean {
         if(visible!==expected)return false

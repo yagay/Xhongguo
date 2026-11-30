@@ -75,3 +75,5 @@ Runtime configuration and post-mirror reconciliation now execute on the main loo
 
 ## Manager display ownership migration
 The manager now tracks a single exact native wrapper/engine owner revision, a separately verified native restoration baseline, and a mounted host tied to its original owner. A decoder or wrapper replacement cannot reuse another owner's host snapshot. A visible host still held by native code blocks unsafe detachment and new transfers; the adapter waits for verified native host settlement. Episode, render and audio confirmation use the same reconciliation path. JVM tests cover owner replacement, still-live hosts and safe reattachment. Real manager handoff, native ownership loss, close and orientation behavior still require device validation.
+
+Manager display reservation follow-up: a reentrant native callback cannot drop the in-flight candidate or capture it as a baseline. Partial or unconfirmed native host binding is retained for explicit restoration; a replacement window first restores the prior host. Added transaction reentry coverage and stable trace mapping. No device-level success is claimed.

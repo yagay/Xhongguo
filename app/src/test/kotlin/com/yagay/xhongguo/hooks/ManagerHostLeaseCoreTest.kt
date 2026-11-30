@@ -17,6 +17,20 @@ class ManagerHostLeaseCoreTest {
         assertTrue(settled.usable);assertSame(old,settled.detached?.owner)
         assertTrue(c.capture(w,next,newHidden,Any()))
     }
+    @Test fun reentrantObservationDoesNotEraseNativeCandidate() {
+        val w=Any();val e=Any();val hidden=Any();val mini=Any();val next=Any()
+        val c=ManagerHostLeaseCore<Any,Any>(w,e)
+        c.observe(w,e,hidden,false,false);c.capture(w,e,hidden,Any())
+        val owner=c.owner;val ticket=c.reserve(owner,mini)!!
+        assertFalse(c.observe(w,e,mini,true,true).usable)
+        assertNotNull(c.baseline)
+        assertFalse(c.observe(w,next,mini,true,true).usable)
+        assertNull(c.baseline)
+        assertFalse(c.settle(ticket,true))
+        assertSame(mini,c.visible?.host);assertSame(owner,c.visible?.owner)
+        assertFalse(c.mountPending())
+        assertFalse(c.settle(ticket,false))
+    }
     @Test fun sameOwnerCanRestoreAndReattachWithoutNewBaseline() {
         val w=Any();val e=Any();val hidden=Any();val mini=Any();val snapshot=Any()
         val c=ManagerHostLeaseCore<Any,Any>(w,e)

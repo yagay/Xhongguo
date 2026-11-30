@@ -128,6 +128,7 @@ internal object NativeSeriesMiniBridge {
         val a=active ?: return true
         val c=contract ?: return false
         a.mountEpoch.next()
+        if(a.hosts.mountPending())return false
         val visible=a.hosts.visible ?: return true
         var restored=false
         guarded("hide-display") {
@@ -141,12 +142,13 @@ internal object NativeSeriesMiniBridge {
             val baseline=a.hosts.baseline
             // Only a verified, matching owner can restore its native host.
             // Do not detach a still-live host simply because ownership changed.
-            if(w!==lease.owner.wrapper || actual!==lease.owner.engine ||
+            if(w==null || actual==null || w!==lease.owner.wrapper || actual!==lease.owner.engine ||
                 baseline==null || !a.hosts.owns(baseline.owner) || baseline.snapshot==null ||
                 c.host.invoke(w)!==lease.host) {
                 val detached=runCatching {
                     c.host.invoke(lease.owner.wrapper)!==lease.host ||
-                        NativeMetadataAccess.call(lease.owner.engine,"isReleased")==true
+                        (engine(c,lease.owner.wrapper)==null ||
+                            NativeMetadataAccess.call(engine(c,lease.owner.wrapper),"isReleased")==true)
                 }.getOrDefault(false)
                 if(detached && (w==null || c.host.invoke(w)!==lease.host)) {
                     a.hosts.clearVisible(lease)
@@ -691,6 +693,15 @@ internal object NativeSeriesMiniBridge {
                     if (attempt < 4) scheduleMount(a,attempt+1)
                     return@guarded
                 }
+                if(a.visibleHost!=null) {
+                    // Only one module host can be live while replacing an
+                    // Activity/window. Restore the old one before allocating a candidate.
+                    if(!hideDisplay("replace-manager-display"))return@guarded
+                    a.display=WeakReference(activity)
+                    a.presentation.leaveNormal()
+                    scheduleMount(a,attempt)
+                    return@guarded
+                }
                 val hidden=a.hiddenHost ?: return@guarded
                 if(a.hiddenSnapshot==null && a.visibleHost==null)
                     a.hosts.capture(a.wrapper,actual,hidden,NativeVideoHostBridge.snapshot(a.wrapper,actual,hidden))
@@ -707,12 +718,19 @@ internal object NativeSeriesMiniBridge {
                     return@guarded
                 }
                 val nativeOwner=a.hosts.owner
-                val mounted = InAppMiniPlayer.mountTransferred(activity,actual,a,fixedSize=plan.fixedSize,
+                fun hostStillHeld(host:FrameLayout):Boolean=runCatching {
+                    val currentWrapper=wrapper(c)
+                    (currentWrapper!=null && c.host.invoke(currentWrapper)===host) ||
+                        (c.host.invoke(nativeOwner.wrapper)===host &&
+                            engine(c,nativeOwner.wrapper)?.let { NativeMetadataAccess.call(it,"isReleased")!=true }==true)
+                }.getOrDefault(true)
+                val mounted=InAppMiniPlayer.mountTransferred(activity,actual,a,fixedSize=plan.fixedSize,
                     rollback={ host ->
-                        if(!NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))true
-                        else if(!a.hosts.owns(nativeOwner))false
+                        if(!hostStillHeld(host)) {
+                            a.hosts.visible?.takeIf { it.host===host }?.let(a.hosts::clearVisible)
+                            true
+                        } else if(!a.hosts.owns(nativeOwner) || !NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))false
                         else runCatching {
-                            a.hosts.mount(nativeOwner,host)
                             c.withoutSurface.invoke(nativeOwner.wrapper,true)
                             c.audioMode.invoke(nativeOwner.wrapper,true)
                             VideoRenderController.restore(nativeOwner.wrapper,actual,host,snapshot).also { restored->
@@ -720,24 +738,27 @@ internal object NativeSeriesMiniBridge {
                             }
                         }.getOrDefault(false)
                     }) { host ->
-                    runCatching {
-                        // Same official changePlayerHost signature as ph(), but attach to
-                        // an Activity-owned visible host. Native code manages Surface lifetime.
-                        require(a.hosts.owns(nativeOwner))
+                    val reservation=a.hosts.reserve(nativeOwner,host) ?: return@mountTransferred false
+                    try {
+                        require(active===a && a.hosts.owns(nativeOwner) &&
+                            wrapper(c)===nativeOwner.wrapper && engine(c,nativeOwner.wrapper)===actual)
                         c.withoutSurface.invoke(nativeOwner.wrapper,true)
-                        val previous = a.visibleHost ?: hidden
-                        val mounted = VideoRenderController.mount(a,nativeOwner.wrapper,actual,previous,host,snapshot,plan)
-                        if (mounted || NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))
-                            a.hosts.mount(nativeOwner,host)
-                        require(mounted && a.hosts.owns(nativeOwner))
+                        val bound=VideoRenderController.mount(a,nativeOwner.wrapper,actual,hidden,host,snapshot,plan)
+                        require(bound && a.hosts.owns(nativeOwner) && wrapper(c)===nativeOwner.wrapper &&
+                            NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))
                         c.audioMode.invoke(nativeOwner.wrapper,false)
-                        log("应用内视频宿主已绑定 page=" + activity.javaClass.simpleName)
+                        require(a.hosts.owns(nativeOwner) && wrapper(c)===nativeOwner.wrapper &&
+                            NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))
+                        log("应用内视频宿主已绑定 page="+activity.javaClass.simpleName)
                         true
-                    }.onFailure {
-                        LogUtil.error("剧集小窗原生宿主绑定失败",it)
-                        // The shared display transaction rolls back before
-                        // detaching its candidate host.
-                    }.getOrDefault(false)
+                    } catch(error:Throwable) {
+                        LogUtil.error("剧集小窗原生宿主绑定失败",error)
+                        false
+                    } finally {
+                        // A reentrant engine callback cannot erase the
+                        // candidate before native binding has settled.
+                        a.hosts.settle(reservation,hostStillHeld(host))
+                    }
                 }
                 if (!mounted) {
                     if (a.audioOnly) { a.presentation.fail(); if(hideDisplay("host-bind-failed"))InAppAudioBar.fallback(null,actual,"manager-host-bind-failed") }
@@ -745,8 +766,8 @@ internal object NativeSeriesMiniBridge {
                 } else {
                     val expected=actual
                     val targetHost=a.visibleHost
-                    VideoRenderController.mountedMini(a.presentation,a.wrapper,expected,targetHost,"manager-mini",plan,snapshot,
-                        { active===a && a.engine===expected && a.display.get()===activity &&
+                    VideoRenderController.mountedMini(a.presentation,nativeOwner.wrapper,expected,targetHost,"manager-mini",plan,snapshot,
+                        { active===a && a.hosts.owns(nativeOwner) && a.engine===expected && a.display.get()===activity &&
                             a.mountEpoch.valid(ticket) && a.visibleHost===targetHost && !a.returning }) {
                         a.presentation.fail()
                         if(hideDisplay("surface-unavailable"))InAppAudioBar.fallback(null,expected,"manager-surface-unavailable")

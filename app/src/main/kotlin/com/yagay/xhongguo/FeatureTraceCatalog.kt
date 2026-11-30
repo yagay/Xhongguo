@@ -43,7 +43,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
         route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")
         route.startsWith("defaultSpeed")->setOf("default_speed","default_speed_value")
-        route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame")->setOf("in_app_mini_player")
+        route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame") || route.startsWith("series-mini-host-")->setOf("in_app_mini_player")
         route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
         route.startsWith("audioExternalResume")->setOf("audio_external_auto_resume")
         route=="audioFocusInterruption"->setOf("audio_focus_pause")
