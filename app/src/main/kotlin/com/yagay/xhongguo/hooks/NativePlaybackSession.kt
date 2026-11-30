@@ -13,13 +13,12 @@ import com.yagay.xhongguo.LogUtil
  */
 internal object NativePlaybackSession {
     private const val ENGINE = "com.ss.ttvideoengine.TTVideoEngine"
-    private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
-    private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     private val main = Handler(Looper.getMainLooper())
-    private data class Snapshot(val engine: WeakReference<Any>,
-        val owner: WeakReference<Activity>, val videoId: String?, val playing: Boolean,
-        val generation: Long, val ownership: Ownership = Ownership.PAGE)
     enum class Ownership { PAGE, SHARED_ADAPTER, AUDIO_MANAGER }
+    private val core=PlaybackStateCore<Activity,Ownership>(Ownership.PAGE)
+    private val current get()=core.current
+    private val pending get()=core.pending
+    private val verification=EpochTaskGroup(main)
     fun ownership(): Ownership? = current?.ownership
     /** UI readers use the already committed event, not independent SDK polling.
      * This deliberately does not authorize native transport. */
@@ -45,11 +44,9 @@ internal object NativePlaybackSession {
             NativeMetadataAccess.call(candidate,"isReleased") == true) return false
         if (before.owner.get() === activity && before.ownership != Ownership.AUDIO_MANAGER) return true
         if (!NativeSeriesMiniBridge.onSharedAdapterReturn(candidate)) return false
-        advanceSerial()
-        clearPending()
-        val actual = playing(candidate)
-        current = before.copy(owner=WeakReference(activity), playing=actual,
-            ownership=Ownership.SHARED_ADAPTER)
+        verification.cancel()
+        val actual=playing(candidate)
+        core.reown(candidate,activity,actual,Ownership.SHARED_ADAPTER) ?: return false
         LogUtil.incr("nativeSharedSessionOwnerChanged")
         LogUtil.info("播放会话: 官方共享所有权转移 generation=" + before.generation +
             " page=" + activity.javaClass.simpleName + " engine=" + System.identityHashCode(candidate) +
@@ -58,18 +55,6 @@ internal object NativePlaybackSession {
         else if (before.playing) emit(candidate,"pause",activity)
         return true
     }
-    @Volatile private var current: Snapshot? = null
-    private var serial = 0L
-    private data class Pending(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,val videoId:String?,
-        var confirmation:Runnable?=null)
-    private var pending:Pending?=null
-    private fun cancelConfirmation() {
-        pending?.confirmation?.let { main.removeCallbacks(it) }
-        pending?.confirmation=null
-    }
-    private fun advanceSerial():Long { cancelConfirmation();return ++serial }
-    private fun clearPending() { cancelConfirmation();pending=null }
-
     fun isEngine(candidate: Any?): Boolean = candidate != null &&
         NativeMetadataAccess.extendsType(candidate.javaClass, ENGINE)
     fun state(candidate: Any?): Int? {
@@ -124,11 +109,9 @@ internal object NativePlaybackSession {
         val vid = videoId(candidate)
         if (before?.engine?.get() === candidate && before.ownership == Ownership.AUDIO_MANAGER &&
             before.playing && before.videoId == vid) return
-        advanceSerial()
-        clearPending()
-        val epoch = ConfirmedVideoIdentity.generation(before?.engine?.get(),before?.videoId,before?.generation,
-            candidate,vid,serial)
-        current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch,Ownership.AUDIO_MANAGER)
+        verification.cancel()
+        val change=core.transfer(candidate,null,vid,Ownership.AUDIO_MANAGER) ?: return
+        val epoch=change.after?.generation ?: return
         FeatureFaultGuard.run("continuity-handoff") {
             PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                 candidate,null,before?.videoId)
@@ -163,83 +146,52 @@ internal object NativePlaybackSession {
                 previous.playing && previous.videoId == id && playing(candidate)) return
             // Repeated start callbacks for the exact pending decoder must
             // not continually reset its bounded verification deadline.
-            if(pending?.engine?.get()===candidate && pending?.owner?.get()===page && pending?.videoId==id &&
-                pending?.confirmation!=null && !playing(candidate))return
+            val outstanding=pending
+            if(outstanding?.engine?.get()===candidate && outstanding.owner.get()===page &&
+                outstanding.videoId==id && !playing(candidate))return
             UiWorkBudget.episodeRequested(candidate,id,previous?.engine?.get(),previous?.videoId)
-            val ticket = advanceSerial()
-            val request=Pending(WeakReference(candidate),WeakReference(page),id)
-            pending=request
-            val weak=request.engine
-            val weakPage=request.owner
-            fun check() {
-                if (ticket != serial) return
-                val actual = weak.get() ?: return
-                val a = weakPage.get() ?: return
-                if (!player(a, actual)) return
-                val front = foreground()
-                if (front !== a && (engine() !== actual || player(front, actual))) return
-                if (!playing(actual)) return
-                val before = current
-                val vid = videoId(actual)
-                val same = before?.engine?.get() === actual &&
-                    before.owner.get() === a && before.videoId == vid && before.playing
-                clearPending()
-                advanceSerial()
-                if (same) return
-                // A pause/resume of the same native video is not a new
-                // identity. Outstanding recovery checks survive only that case.
-                val epoch = ConfirmedVideoIdentity.generation(before?.engine?.get(),before?.videoId,before?.generation,
-                    actual,vid,serial)
-                val kind = if (before?.engine?.get() === actual && before.owner.get() === a)
-                    before.ownership else Ownership.PAGE
-                current = Snapshot(WeakReference(actual), WeakReference(a), vid, true, epoch,kind)
+            verification.cancel()
+            val request=core.request(candidate,page,id)
+            fun check():Boolean {
+                if(!core.matches(request))return true
+                val actual=request.engine.get() ?: return false
+                val a=request.owner.get() ?: return false
+                if(!player(a,actual))return false
+                val front=foreground()
+                if(front!==a && (engine()!==actual || player(front,actual)))return false
+                if(!playing(actual))return false
+                val vid=videoId(actual)
+                val change=core.confirm(request,vid)
+                verification.cancel()
+                if(change==null)return true
+                val before=change.before
+                val epoch=change.after?.generation ?: return true
                 UiWorkBudget.episodeConfirmed(actual,vid)
                 FeatureFaultGuard.run("continuity-handoff") {
                     PlaybackCoordinator.onConfirmedReplacement(before?.engine?.get(),before?.owner?.get(),
                         actual,a,before?.videoId)
                 }
-                LogUtil.info("播放会话: confirmed generation=$epoch page=" + a.javaClass.simpleName +
-                    " engine=" + System.identityHashCode(actual))
-                emit(actual, "play", a)
+                LogUtil.info("播放会话: confirmed generation=$epoch page="+a.javaClass.simpleName+
+                    " engine="+System.identityHashCode(actual))
+                emit(actual,"play",a)
+                return true
             }
-            check()
-            // One outstanding retry per play request; superseded requests
-            // stop before allocating another timer. Native callbacks can
-            // confirm earlier and invalidate this request by serial.
-            // Native onPlaybackStateChanged/render callbacks are primary.
-            // Slow polling remains only while the exact request is pending.
             val delays=longArrayOf(180L,420L,900L,2000L)
-            fun schedule(index:Int) {
-                if(ticket!=serial)return
-                if(index>=delays.size) {
-                    clearPending()
-                    return
-                }
-                val task=Runnable {
-                    if(pending!==request || ticket!=serial)return@Runnable
-                    request.confirmation=null
-                    check();schedule(index+1)
-                }
-                request.confirmation=task
-                main.postDelayed(task,delays[index])
+            fun attempt(index:Int) {
+                if(check())return
+                if(index>=delays.size) { core.cancel(request);return }
+                verification.postDelayed({ attempt(index+1) },delays[index])
             }
-            schedule(0)
+            attempt(0)
             return
         }
         if(action!="pause" && action!="stop" && action!="releaseAsync" && action!="release")return
-        if (pending?.engine?.get() === candidate) {
-            advanceSerial()
-            clearPending()
-        }
-        val active = current ?: return
-        if (active.engine.get() !== candidate) return
+        if(pending?.engine?.get()===candidate)verification.cancel()
+        val change=core.end(candidate,action.startsWith("release")) ?: return
+        val active=change.before ?: return
         if ((action=="pause" || action=="stop" || action.startsWith("release")) &&
             active.owner.get()?.hasWindowFocus()==true)
             UiWorkBudget.navigation("active-engine-"+action)
-        if (action.startsWith("release")) {
-            // Keep optional UI work out of the old-release/new-play gap.
-            current = null
-        } else current = active.copy(playing = false)
         if (action != "pause" || active.playing)
             emit(candidate, action, active.owner.get())
     }
@@ -277,10 +229,8 @@ internal object NativePlaybackSession {
 
     fun onDestroyed(activity: Activity?) {
         if (activity == null) return
-        if (pending?.owner?.get() === activity) {
-            advanceSerial()
-            clearPending()
-        }
+        if(pending?.owner?.get()===activity)verification.cancel()
+        core.ownerDestroyed(activity)
         // A live audio engine may outlive its Activity; do not release it.
         if (current?.owner?.get() === activity)
             LogUtil.info("播放会话: 原页面销毁，等待原生引擎释放")
