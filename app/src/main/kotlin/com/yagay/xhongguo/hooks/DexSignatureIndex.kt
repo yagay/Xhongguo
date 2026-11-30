@@ -317,7 +317,7 @@ internal object DexSignatureIndex {
                     val body=swipeCode(back.code)
                     val presenter=body?.calls?.filter { it.name=="onBackPress" && it.result=="Z" && it.args.isEmpty() }?.distinct()?.singleOrNull()
                     val field=body?.fields?.filter { it.owner==activity && it.type==presenter?.owner && it.op==0x54 }?.distinct()?.singleOrNull()
-                    if(presenter!=null && field!=null && body.calls.size==1)
+                    if(body!=null && presenter!=null && field!=null && body.calls.size==1)
                         activityEvidence.add(SeriesPageRoles.ActivityEvidence(field.name,javaName(presenter.owner)))
                 }
             }
