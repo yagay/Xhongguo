@@ -1029,7 +1029,7 @@ internal object SystemMediaBridge {
     fun onActivityDestroyed(activity: Activity?) {
         if (activity == null || !enabled) return
         if(pendingBackground?.owner?.get()===activity)pendingBackground=null
-        val ownsPlayback=NativePlaybackSession.owner()===activity
+        val ownsPlayback=NativePlaybackSession.ownsForRetirement(activity,videoEngine.get())
         if(foregroundActivity.get()===activity)foregroundActivity.clear()
         // A retired Activity may be destroyed after its decoder has already
         // moved to the native manager or to another page. Do not end that session.

@@ -23,10 +23,10 @@ internal object NativeSeriesExitContract {
     private val key=NativeContractRegistry.Key("series-exit-dex",Binding::class.java)
     private val fallback=NativeContractRegistry.Key("series-exit-audited",Binding::class.java)
     private fun load(loader:ClassLoader,desc:String)=Class.forName(desc.removePrefix("L").removeSuffix(";").replace('/','.'),false,loader)
-    private fun method(type:Class<*>,name:String,result:Class<*>,vararg args:Class<*>)=type.getDeclaredMethod(name,*args).apply {
-        require(returnType==result && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers) && !isBridge && !isSynthetic)
-        isAccessible=true
-    }
+    private fun method(type:Class<*>,name:String,result:Class<*>,vararg args:Class<*>)=
+        NativeMethodRole.concrete(type,name,result,*args)
+    private fun dispatch(type:Class<*>,name:String,result:Class<*>,vararg args:Class<*>)=
+        NativeMethodRole.interfaceDispatch(type,name,result,*args)
     private fun field(type:Class<*>,name:String,expected:Class<*>,static:Boolean=false)=type.getDeclaredField(name).apply {
         require(this.type==expected && Modifier.isStatic(modifiers)==static && !isSynthetic);isAccessible=true
     }
@@ -57,12 +57,12 @@ internal object NativeSeriesExitContract {
             (t.exitResult=="Z")==modern
         return Binding(field(manager,mg.singleton,manager,true),field(manager,mg.wrapper,player,true),field(manager,mg.model,video,true),
             NativeHostContractResolver.engineRead(loader,ref?.engine),NativeHostContractResolver.hostRead(loader,ref?.host),
-            method(player,t.radio,Void.TYPE,bool),method(player,t.noSurface,Void.TYPE,bool),
+            dispatch(player,t.radio,Void.TYPE,bool),dispatch(player,t.noSurface,Void.TYPE,bool),
             method(manager,"pause",Void.TYPE),method(manager,"resume",Void.TYPE),method(manager,"release",Void.TYPE),
             method(fragment,t.adapter,seriesAdapter),method(adapter,t.getter,handler),field(handler,t.current,player),
             field(video,"vid",String::class.java),field(video,"seriesId",String::class.java),field(video,"episodesId",String::class.java),
             field(manager,mg.queue,List::class.java,true),method(series,"finish",Void.TYPE),method(fragment,t.prepare,Void.TYPE),
-            field(base,ctx.field,context),method(contextOwner,ctx.accessor,contextResult),field(bundleOwner,ctx.bundleField,Bundle::class.java),
+            field(base,ctx.field,context),if(contextOwner.isInterface)dispatch(contextOwner,ctx.accessor,contextResult) else method(contextOwner,ctx.accessor,contextResult),field(bundleOwner,ctx.bundleField,Bundle::class.java),
             method(series,m.extras,Bundle::class.java),method(fragment,t.exit,if(t.exitResult=="Z")bool else Void.TYPE),method(fragment,t.canExit,bool),
             method(manager,"playNext",Void.TYPE),if(modern)m.previous?.let { method(manager,it,Void.TYPE) } else null,modern,safe)
     }
@@ -71,6 +71,7 @@ internal object NativeSeriesExitContract {
         NativeContractRegistry.put(loader,key,b)
         return true
     }
+    fun semanticNoSurface(loader:ClassLoader):Method?=NativeContractRegistry.get(loader,key)?.withoutSurface
     fun resolve(loader:ClassLoader):Binding? {
         NativeContractRegistry.get(loader,key)?.let { return it.takeIf { b->b.mutationSafe } }
         NativeContractRegistry.get(loader,fallback)?.let { return it }

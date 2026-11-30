@@ -30,7 +30,7 @@ internal object FeatureTraceCatalog {
             val item=byKey[key]
             val definition=SettingsCatalog.definition(key)
             val values=if(item!=null)SettingsSchema.defaults(item) else mapOf(key to
-                (defaults[key] ?: if(key in ModuleSettingsStore.BOOLEANS)ModuleSettingsStore.defaultBoolean(key) else "unknown_default"))
+                (defaults[key] ?: SettingsRegistry.defaultValue(key) ?: "unknown_default"))
             Feature(key,item?.title?:key,definition.page.title,definition.parentKeys,values,contract(key))
         }
     }
@@ -39,11 +39,13 @@ internal object FeatureTraceCatalog {
             val feature=com.yagay.xhongguo.hooks.RuntimeSettingsDelta.Feature.valueOf(route.substringAfter(':'))
             SettingsRegistry.allKeys.filterTo(linkedSetOf()) { feature.affected(it) }
         }.getOrDefault(emptySet())
+        route.startsWith("playback-config:")->setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar")
         route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
         route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
         route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")
         route.startsWith("defaultSpeed")->setOf("default_speed","default_speed_value")
         route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame") || route.startsWith("series-mini-host-")->setOf("in_app_mini_player")
+        route=="dex-contract:surface-flag" || route=="continuity-surface-contract"->setOf("in_app_continuous_playback","in_app_mini_player")
         route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
         route.startsWith("audioExternalResume")->setOf("audio_external_auto_resume")
         route=="audioFocusInterruption"->setOf("audio_focus_pause")
@@ -83,7 +85,6 @@ internal object FeatureTraceCatalog {
         route.startsWith("adIcon")->setOf("ad_hide_icon")
         route.startsWith("adCoin")->setOf("ad_hide_coin")
         route.startsWith("dynamic-native-host")->setOf("in_app_continuous_playback","in_app_mini_player","system_media_playback")
-        route.startsWith("continuity-")->setOf("in_app_continuous_playback")
         route=="native-series-mini-contract" || route=="dex-contract:series-exit"->setOf("in_app_mini_player","in_app_continuous_playback")
         route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")
         route=="native-series-page-contract" || route=="dex-contract:series-page"->setOf("in_app_mini_player","in_app_continuous_playback")

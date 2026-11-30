@@ -35,4 +35,15 @@ class ReversibleSurfaceLeaseTest {
         lease.restore({_,_->fail("unowned write")},{false})
         assertNull(lease.wrapper)
     }
+    @Test fun successfulNativeObservationUpdatesOnlyMatchingBaseline() {
+        val lease=ReversibleSurfaceLease()
+        val owner=Any();val other=Any()
+        var value=false
+        lease.bind(owner,{value},{_,v->value=v},{true})
+        lease.updateBaseline(other,false)
+        lease.updateBaseline(owner,true)
+        lease.restore({_,v->value=v},{true})
+        assertTrue(value)
+        assertNull(lease.wrapper)
+    }
 }

@@ -46,4 +46,17 @@ class PlaybackStateCoreTest {
         c.ownerDestroyed(owner)
         assertNull(c.confirm(r,"1"))
     }
+    @Test fun retiringOwnerMustMatchExactProjectedDecoder() {
+        val c=PlaybackStateCore<Any,String>("page")
+        val a=Any();val b=Any();val e=Any()
+        c.confirm(c.request(e,a,"episode"),"episode")
+        assertTrue(c.ownsForRetirement(a,e))
+        assertFalse(c.ownsForRetirement(a,Any()))
+        assertFalse(c.ownsForRetirement(b,e))
+        c.reown(e,b,true,"shared")
+        assertFalse(c.ownsForRetirement(a,e))
+        assertTrue(c.ownsForRetirement(b,e))
+        c.transfer(e,null,"episode","manager")
+        assertFalse(c.ownsForRetirement(b,e))
+    }
 }

@@ -7,7 +7,6 @@ import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import java.util.WeakHashMap
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 
@@ -15,7 +14,7 @@ import java.lang.reflect.Field
  * Track its actual initialized FrameLayout; do not discover a root by dimensions. */
 internal object NativeRightControls {
     const val TYPE="com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
-    private val managers=WeakHashMap<View,WeakReference<Any>>()
+    private val managers=WeakIdentityStore<View,WeakReference<Any>>()
     private const val AVATAR="com.dragon.read.compose.AvatarComposeComponent"
     private data class AvatarContract(val path:List<Field>)
     private var avatarContract:AvatarContract?=null
@@ -67,6 +66,7 @@ internal object NativeRightControls {
                 }
                 // Exact audited 74767 fallback only, never a guessed path.
                 val verified=path ?: run {
+                    require(NativeRuntimeProfile.modern(loader))
                     val assembly=Class.forName("com.dragon.read.component.shortvideo.impl.rightview.b",false,loader)
                     val delegate=Class.forName("t95.n",false,loader)
                     listOf(ContractResolver.typedField(owner,assembly) ?: error("assembly"),

@@ -52,11 +52,9 @@ internal class LegacyUiController(
     private val gPlayerOn get()=settings().player
     private val gAdOn get()=settings().ads
     private val gRefreshOff get()=settings().refresh
-    private val gNavBarOff get()=settings().navBar
     private val gProgressOff get()=settings().progress
     private val gRestoreControlsOnPause get()=settings().restorePause
     private var gNextMineUiScanAt=0L
-    private fun dp(ctx:Context,value:Float)=(value*ctx.resources.displayMetrics.density+0.5f).toInt()
     private fun keepNativeNavigation()=nativeNavigation()
     private fun reapplyAfterWindowModeChange(a:Activity?,reason:String,refresh:Boolean)=windowReapply(a,reason,refresh)
     fun invalidateMineScan() { gNextMineUiScanAt=0L }
@@ -92,9 +90,7 @@ internal class LegacyUiController(
     private fun registerVideoToolbarLayer(layer:Any?)=nativeToolbar.register(layer)
     private fun registerToolbarBaseLayer(layer:Any?)=nativeToolbar.registerBase(layer)
     fun setVideoToolbarsVisible(visible:Boolean)=nativeToolbar.setVisible(visible)
-    private val gShortVideoHolders=WeakNativeRegistry<Int>()
-    private val gShortSeriesFragments=WeakNativeRegistry<Unit>()
-    private val gCnHomeFragments=WeakNativeRegistry<Unit>()
+    private val nativeControls=NativePageControls(names,current,{gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},masks)
 
 
     private fun quickMatch(v: View?): Boolean {
@@ -200,31 +196,6 @@ internal class LegacyUiController(
         return bottom.isMainBottomNavContainer(v)
     }
 
-    private fun setModuleVisibility(v:View,visibility:Int,role:LegacyVisibilityRole) {
-        legacyViews.hide(v,role,visibility)
-    }
-
-    private fun blindView(v: View?) {
-        if (v == null || !gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) return
-        try {
-
-            if(v.visibility!=View.VISIBLE && ViewMutationRegistry.desired(v)!=View.VISIBLE)return
-            val before=v.visibility
-
-            val collapse=shouldCollapseControl(v)
-            val role=if(bottom.isKnownMainBottomNav(v) || bottom.isKnownBottomBackdrop(v) ||
-                bottom.isNativeMainBottomFrame(v) || bottom.isNativeVideoFeedBottomMask(v))LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS
-            setModuleVisibility(v,if(collapse)View.GONE else View.INVISIBLE,role)
-            if(before!=v.visibility) {
-                if(collapse) {
-                    ViewLayoutMutation.ensureLayout(v,true)
-                    LogUtil.incr("collapseControl")
-                }
-                LogUtil.incr("blindOK")
-            }
-        } catch (_: Exception) {}
-    }
-
     private fun restoreView(v:View?,role:LegacyVisibilityRole) { if(v!=null)legacyViews.restore(v,role) }
 
     fun restoreAllSavedViews() {
@@ -276,6 +247,7 @@ internal class LegacyUiController(
 
     private fun forcePauseRightAgencyTree(agency: Any) {
         val rightRoot = findFieldValue(agency, "p") as? View ?: return
+        if(!isInsideCurrentActivityDecor(rightRoot))return
         forceOnePauseRestoreView(rightRoot)
         scanTreePauseRestore(rightRoot)
 
@@ -325,7 +297,7 @@ internal class LegacyUiController(
 
     private val uiRules by lazy {
         PlayerUiRuleEngine(bottom,masks,refreshCleaner,seriesToolbar,legacyViews,
-            ::quickMatch,::blindView,::shouldCollapseControl,::isProgressBar,::requestFullScan)
+            ::quickMatch,::shouldCollapseControl,::isProgressBar,::requestFullScan)
     }
     private fun activeLegacyMask():Int {
         val s=settings()
@@ -334,188 +306,25 @@ internal class LegacyUiController(
     private fun claimLegacyVisibility(view:View,mask:Int)=uiRules.claim(view,mask)
     private fun applyLegacyNode(node:View,active:Int)=uiRules.apply(node,active)
     private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE)=uiRules.scan(root,mask,limit)
-    private fun scanTreeQuick(v:View?) {
-        if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
-            scanLegacyRules(v,LegacyUiRules.QUICK)
-    }
     private fun restoreAllControls() {
         restoreFeedViewportBottomMargins(clear = false)
         restoreShortVideoNativeControls()
         restoreKnownLegacyViews(false)
     }
 
-    private fun registerShortVideoHolder(holder:Any?,playbackState:Int?=null) {
-        gShortVideoHolders.touch(holder) { previous->playbackState ?: previous ?: 0 }
-    }
-    private fun shortVideoHolderSnapshot()=gShortVideoHolders.snapshot()
-
-    private fun findFieldValue(instance: Any, fieldName: String): Any? =
-        ContractResolver.legacyReadField(instance,fieldName)
-
+    private fun registerShortVideoHolder(holder:Any?,playbackState:Int?=null)=nativeControls.register(holder,playbackState)
+    private fun findFieldValue(instance:Any,fieldName:String):Any?=ContractResolver.legacyReadField(instance,fieldName)
     private fun registerRightViewAgency(agency:Any?) { gRightViewAgencies.touch(agency) { Unit } }
     private fun rightViewAgencySnapshot()=gRightViewAgencies.instances()
-    fun registerShortSeriesFragment(fragment:Any?) { gShortSeriesFragments.touch(fragment) { Unit } }
-    private fun shortSeriesFragmentSnapshot()=gShortSeriesFragments.instances()
-
-    private fun activityFromFragment(fragment: Any?): Activity? {
-        if (fragment == null) return null
-        return ContractResolver.legacyValue(fragment,"getActivity") as? Activity
-    }
-
-    private fun shortVideoHolderRoot(holder: Any): View? {
-        return ContractResolver.legacyValue(holder,"getRootView") as? View
-            ?: findFieldValue(holder,"itemView") as? View
-    }
-
-    private fun isShortVideoHolderVisible(holder: Any): Boolean {
-        val root = shortVideoHolderRoot(holder) ?: return false
-        return try {
-            if (!root.isShown || root.windowToken == null || root.width <= 0 || root.height <= 0) return false
-            val visible = Rect()
-            if (!root.getGlobalVisibleRect(visible)) return false
-            val visibleArea = visible.width().toLong() * visible.height().toLong()
-            val totalArea = root.width.toLong() * root.height.toLong()
-            visibleArea * 4L >= totalArea
-        } catch (_: Throwable) { false }
-    }
-
-    private fun detectPausedFromShortVideoHolders(): Boolean? {
-        for ((holder, state) in shortVideoHolderSnapshot().asReversed()) {
-            if (!isShortVideoHolderVisible(holder)) continue
-            when (state) {
-                1 -> return false
-                2 -> return true
-            }
-            if(ContractResolver.legacyValue(holder,"isVideoPlaying")==true)return false
-        }
-        return null
-    }
-
-    private fun shouldForceShortVideoCleanMask(): Boolean {
-        return gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)
-    }
-
-    private fun rememberAndForceShortVideoMaskInvisible(holder: Any) {
-        try {
-            val mask = findFieldValue(holder, gNames.shortMaskField) as? View ?: return
-            if (mask.visibility != View.VISIBLE) return
-            masks.hide(mask,true)
-            LogUtil.incr("shortMaskDirectFallback")
-        } catch (e: Throwable) {
-            LogUtil.warn("force short-video mask invisible failed: ${holder.javaClass.name}: $e")
-        }
-    }
-
-    private fun restoreForcedShortVideoMask(holder: Any) {
-        try {
-            val mask = findFieldValue(holder, gNames.shortMaskField) as? View ?: return
-            if(!masks.restoreHolder(mask))return
-            LogUtil.incr("shortMaskDirectRestore")
-        } catch (e: Throwable) {
-            LogUtil.warn("restore short-video mask failed: ${holder.javaClass.name}: $e")
-        }
-    }
-
-    private fun setOneShortVideoMaskClear(holder: Any, clear: Boolean) {
-        try {
-
-            if (clear) rememberAndForceShortVideoMaskInvisible(holder)
-            else restoreForcedShortVideoMask(holder)
-        } catch (e: Throwable) {
-            LogUtil.warn("set short-video mask clear=$clear failed: ${holder.javaClass.name}: $e")
-        }
-    }
-
-    private fun syncShortVideoMasks() {
-        val holders = shortVideoHolderSnapshot().asReversed()
-        if (shouldForceShortVideoCleanMask()) {
-            var handledVisibleHolder = false
-            for ((holder, _) in holders) {
-                if (!isShortVideoHolderVisible(holder)) continue
-                setOneShortVideoMaskClear(holder, true)
-                handledVisibleHolder = true
-            }
-
-            if (!handledVisibleHolder) holders.firstOrNull()?.first?.let {
-                setOneShortVideoMaskClear(it, true)
-            }
-            return
-        }
-
-        if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) {
-            for ((holder, _) in holders) restoreForcedShortVideoMask(holder)
-        }
-    }
-
-    private fun registerCnHomeFragment(fragment:Any?) {
-        if(gPkg==TargetNames.CN_PACKAGE)gCnHomeFragments.touch(fragment) { Unit }
-    }
-    private fun cnHomeFragmentSnapshot()=gCnHomeFragments.instances()
-
-    private fun forceCnHomeFragmentMaskInvisible(fragment: Any) {
-        if (gPkg != "com.phoenix.read" || !shouldForceShortVideoCleanMask()) return
-        try {
-            val fieldName = gNames.homeFragmentMaskField
-            if (fieldName.isBlank()) return
-            val mask = findFieldValue(fragment, fieldName) as? View ?: return
-            if (mask.visibility != View.VISIBLE) return
-
-            masks.hide(mask,false)
-            LogUtil.incr("homeFragmentMaskHide")
-        } catch (e: Throwable) {
-            LogUtil.warn("home fragment mask hide failed: $e")
-        }
-    }
-
-    private fun syncCnHomeFragmentMasks() {
-        if (gPkg != "com.phoenix.read" || !shouldForceShortVideoCleanMask()) return
-        for (fragment in cnHomeFragmentSnapshot().asReversed()) {
-            forceCnHomeFragmentMaskInvisible(fragment)
-        }
-    }
-
-    private fun setOneShortVideoControlsVisible(holder: Any, visible: Boolean) {
-        if (!visible) return
-        var managerHandled = false
-        try {
-            val cleanScreenManager = findFieldValue(holder, gNames.shortCleanManagerField)
-            if (cleanScreenManager != null) {
-                cleanScreenManager.javaClass.getDeclaredMethod("b", Boolean::class.java).apply {
-                    isAccessible = true
-                }.invoke(cleanScreenManager, false)
-                managerHandled = true
-            }
-        } catch (e: Throwable) {
-            LogUtil.warn("exit short-video clean screen failed: $e")
-        }
-
-        try {
-            holder.javaClass.getMethod(gNames.shortControlsMethod, Boolean::class.java, Boolean::class.java)
-                .invoke(holder, false, true)
-        } catch (e: Throwable) {
-            if (!managerHandled) {
-                LogUtil.warn("show short-video controls failed: ${holder.javaClass.name}: $e")
-            }
-        }
-    }
-
-    fun restoreShortVideoNativeControls() {
-        val holders = shortVideoHolderSnapshot().asReversed()
-        var restoredVisibleHolder = false
-        for ((holder, _) in holders) {
-            if (!isShortVideoHolderVisible(holder)) continue
-            setOneShortVideoControlsVisible(holder, true)
-            restoreForcedShortVideoMask(holder)
-            shortVideoHolderRoot(holder)?.requestLayout()
-            restoredVisibleHolder = true
-        }
-
-        if (!restoredVisibleHolder) holders.firstOrNull()?.first?.let {
-            setOneShortVideoControlsVisible(it, true)
-            restoreForcedShortVideoMask(it)
-        }
-    }
-
+    fun registerShortSeriesFragment(fragment:Any?)=nativeControls.registerSeries(fragment)
+    private fun activityFromFragment(fragment:Any?)=nativeControls.activityFromFragment(fragment)
+    private fun isShortVideoHolderVisible(holder:Any)=nativeControls.visible(holder)
+    private fun detectPausedFromShortVideoHolders()=nativeControls.paused()
+    private fun shouldForceShortVideoCleanMask()=nativeControls.shouldClean()
+    private fun syncShortVideoMasks()=nativeControls.reconcileMasks()
+    private fun registerCnHomeFragment(fragment:Any?)=nativeControls.registerHome(fragment)
+    private fun syncCnHomeFragmentMasks()=nativeControls.reconcileHomeMasks()
+    fun restoreShortVideoNativeControls()=nativeControls.restoreControls()
     private data class PauseProbe(val owner:java.lang.ref.WeakReference<Activity>,val generation:Long,
         val reason:String,val fallback:Boolean?)
     private var pendingPauseProbe:PauseProbe?=null
@@ -830,41 +639,7 @@ internal class LegacyUiController(
     }
 
 
-    private fun refreshOneShortVideoHolder(
-        holder: Any,
-        configuration: android.content.res.Configuration,
-    ) {
-        try {
-            holder.javaClass.getMethod(gNames.shortConfigMethod, android.content.res.Configuration::class.java)
-                .invoke(holder, configuration)
-
-            holder.javaClass.getMethod(gNames.shortLayoutResetMethod).invoke(holder)
-        } catch (_: Throwable) {}
-        shortVideoHolderRoot(holder)?.requestLayout()
-    }
-
-    fun refreshShortVideoWindowLayout(act: Activity) {
-        val configuration = act.resources.configuration
-
-        for (fragment in shortSeriesFragmentSnapshot().asReversed()) {
-            if (activityFromFragment(fragment) !== act) continue
-            for (fieldName in gNames.seriesLayoutFields) {
-                val view = findFieldValue(fragment, fieldName) as? View ?: continue
-                try { view.requestLayout() } catch (_: Throwable) {}
-            }
-            try {
-                val pager = fragment.javaClass.getMethod(gNames.seriesPagerGetter).invoke(fragment) ?: continue
-                val holder = pager.javaClass.getMethod(gNames.seriesHolderGetter).invoke(pager) ?: continue
-                registerShortVideoHolder(holder)
-                refreshOneShortVideoHolder(holder, configuration)
-            } catch (_: Throwable) {}
-        }
-
-        for ((holder, _) in shortVideoHolderSnapshot().asReversed()) {
-            if (!isShortVideoHolderVisible(holder)) continue
-            refreshOneShortVideoHolder(holder, configuration)
-        }
-    }
+    fun refreshShortVideoWindowLayout(act:Activity)=nativeControls.refreshLayout(act)
 
     fun reapplySeriesPageState(
         owner: Any?,
@@ -1105,7 +880,7 @@ internal class LegacyUiController(
                         registerShortVideoHolder(holder, state)
                         if (state == 1 || state == 2) {
                             mainHandler.post {
-                                if (isShortVideoHolderVisible(holder)) {
+                                if (holder!=null && isShortVideoHolderVisible(holder)) {
                                     setVideoPaused(state == 2, "$className#${gNames.shortStateMethod}=$state")
                                     if (state == 1) scheduleDefaultSpeedApply("$className#${gNames.shortStateMethod}=1")
                                 }
@@ -1141,17 +916,13 @@ internal class LegacyUiController(
                     Boolean::class.java,
                 )
                 NativeHookRegistrar.install(module,nativeClean,"shortNativeClean",Hooker { chain ->
-                        if (!shouldForceShortVideoCleanMask()) return@Hooker chain.proceed()
-                        try {
-                            val requested = chain.getArg(0) as? Boolean
-                            if (requested == false) {
-                                val args = chain.args.toTypedArray()
-                                args[0] = true
+                        val args=FeatureFaultGuard.prepare("legacy-native-clean-args") {
+                            if(shouldForceShortVideoCleanMask() && nativeControls.owns(chain.thisObject) && chain.getArg(0)==false) {
                                 LogUtil.incr("shortNativeCleanForce")
-                                return@Hooker chain.proceed(args)
-                            }
-                        } catch (_: Throwable) {}
-                        chain.proceed()
+                                chain.args.toTypedArray().apply { this[0]=true }
+                            } else null
+                        }
+                        NativeHookRegistrar.proceed(chain,args)
                     })
                 LogUtil.info("  ✓ native clean-screen ${gNames.shortHolder}.${gNames.shortControlsMethod}")
             } catch (e: Throwable) {
@@ -1160,7 +931,7 @@ internal class LegacyUiController(
 
             NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.shortMaskMethod, Boolean::class.java),"shortMask",Hooker { chain ->
                     val result = chain.proceed()
-                    if (shouldForceShortVideoCleanMask()) rememberAndForceShortVideoMaskInvisible(chain.thisObject)
+                    if (shouldForceShortVideoCleanMask()) chain.thisObject?.let(nativeControls::hideMask)
                     result
                 })
         } catch (_: Throwable) {}
@@ -1183,13 +954,13 @@ internal class LegacyUiController(
                         registerCnHomeFragment(chain.thisObject)
 
                         val args=FeatureFaultGuard.prepare("home-mask-native-args") {
-                            if(shouldForceShortVideoCleanMask() && chain.getArg(0)==false) {
+                            if(shouldForceShortVideoCleanMask() && nativeControls.ownsFragment(chain.thisObject) && chain.getArg(0)==false) {
                                 LogUtil.incr("homeNativeCleanForce")
                                 chain.args.toTypedArray().apply { this[0]=true }
                             } else null
                         }
                         val result=NativeHookRegistrar.proceed(chain,args)
-                        FeatureFaultGuard.run("home-mask-native-after") { forceCnHomeFragmentMaskInvisible(chain.thisObject) }
+                        FeatureFaultGuard.run("home-mask-native-after") { chain.thisObject?.let(nativeControls::hideHomeMask) }
                         result
                     })
                 LogUtil.info("  ✓ CN home fragment mask ${gNames.homeFragmentMaskMethod}/${gNames.homeFragmentMaskField}")
@@ -1252,11 +1023,13 @@ internal class LegacyUiController(
                 result
             }
             ham(c, "setCanPlayBackground", "xhNativeVideoBackgroundPermission") { chain ->
-                try {
-                    SystemMediaBridge.rememberOriginalBackgroundSetting(
-                        chain.thisObject, chain.getArg(0) as? Boolean)
-                } catch (_: Throwable) {}
-                chain.proceed()
+                val owner=chain.thisObject
+                val value=chain.getArg(0) as? Boolean
+                val result=chain.proceed()
+                FeatureFaultGuard.run("native-background-flag-observe") {
+                    SystemMediaBridge.rememberOriginalBackgroundSetting(owner,value)
+                }
+                result
             }
             LogUtil.info("  ✓ video command detector + native background allowance observer")
         } catch (e: Throwable) { LogUtil.warn("  video command detector missing: $e") }
@@ -1318,6 +1091,7 @@ internal class LegacyUiController(
             ham(c, "inflate", "inf") { chain ->
                 val result = chain.proceed()
                 if (result is ViewGroup && gMasterOn) {
+                    if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return@ham result }
                     if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return@ham result
                     if(UiWorkBudget.fastInteractive()) {
                         UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return@ham result
@@ -1335,7 +1109,7 @@ internal class LegacyUiController(
         try {
             val c = Class.forName("android.view.View", false, classLoader)
             ham(c, "setVisibility", "sv") { chain ->
-                if (ViewMutationRegistry.isMutating()) return@ham chain.proceed()
+                if (ViewMutationRegistry.isMutating() || Looper.myLooper()!=Looper.getMainLooper()) return@ham chain.proceed()
                 val view = chain.thisObject as? View
                 val targetVisibility = chain.getArg(0) as? Int
                 if(view!=null && targetVisibility!=null) {
@@ -1407,6 +1181,7 @@ internal class LegacyUiController(
                 val v = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
 
                 val result = chain.proceed()
+                if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(v);return@ham result }
                 try {
                     if(v!=null) {
                         UiTraversalEngine.current()?.structureChanged(chain.thisObject as? View)

@@ -26,6 +26,7 @@ internal object NativeTimelineContract {
     }
     private val eligible=java.util.WeakHashMap<Class<*>,Boolean>()
     fun supports(v:View):Boolean {
+        if(!installed)return false
         val base=type ?: return false
         if(length==null || !base.isInstance(v))return false
         return eligible.getOrPut(v.javaClass) {
@@ -77,7 +78,7 @@ internal object NativeTimelineContract {
                         result
                     })
             }
-            installed=audit.attempt("timeline.contract",draw.toGenericString()) {
+            val drawn=audit.attempt("timeline.contract",draw.toGenericString()) {
                 NativeHookRegistrar.install(module,draw,"xh_timeline_v4_draw",Hooker { chain->
                         // Original always executes once. Module code is isolated
                         // and never wraps or retries the official draw.
@@ -90,7 +91,8 @@ internal object NativeTimelineContract {
                         result
                     })
             }
-            FeatureTrace.feature("timeline_enabled",if(installed && measured)Stage.MATCHED else Stage.OBSERVED,
+            installed=drawn && measured
+            FeatureTrace.feature("timeline_enabled",if(installed)Stage.MATCHED else Stage.OBSERVED,
                 "SDK signatures validated; native callbacks are observations, not rendering dependencies","timeline.contract")
         }catch(e:Exception) {
             FeatureTrace.feature("timeline_enabled",Stage.MISSING,e.javaClass.name,"timeline.contract")

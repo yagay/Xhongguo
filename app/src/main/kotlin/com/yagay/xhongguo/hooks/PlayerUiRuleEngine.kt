@@ -14,7 +14,6 @@ internal class PlayerUiRuleEngine(
     private val seriesToolbar:SeriesToolbarController,
     private val legacyViews:LegacyVisibilityOwners,
     private val quickMatch:(View?)->Boolean,
-    private val blindView:(View?)->Unit,
     private val shouldCollapseControl:(View?)->Boolean,
     private val isProgressBar:(View?)->Boolean,
     private val requestFullScan:()->Unit
@@ -29,12 +28,29 @@ internal class PlayerUiRuleEngine(
         bottom.isKnownBottomBackdrop(v) || bottom.isKnownMainBottomNav(v) || bottom.isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
         else->null
     }
+    private data class ControlEffect(val role:LegacyVisibilityRole,val visibility:Int)
+    private fun controlEffect(v:View)=ControlEffect(
+        if(bottom.isKnownMainBottomNav(v) || bottom.isKnownBottomBackdrop(v) || bottom.isMainBottomNavContainer(v))
+            LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS,
+        if(shouldCollapseControl(v))View.GONE else View.INVISIBLE)
     private fun applyQuickRule(v:View,rule:QuickRule?):Boolean {
         when(rule) {
             QuickRule.NATIVE_NAV->bottom.collapseNativeMainBottomFrame(v)
             QuickRule.NATIVE_MASK->bottom.collapseNativeVideoFeedBottomMask(v)
             QuickRule.BACKDROP->bottom.collapseHomeBottomBackdrop(v)
-            QuickRule.CONTROL->blindView(v)
+            QuickRule.CONTROL->{
+                if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
+                    val before=v.visibility
+                    val effect=controlEffect(v)
+                    setModuleVisibility(v,effect.visibility,effect.role)
+                    if(before!=v.visibility) {
+                        if(effect.visibility==View.GONE) {
+                            ViewLayoutMutation.ensureLayout(v,true);LogUtil.incr("collapseControl")
+                        }
+                        LogUtil.incr("blindOK")
+                    }
+                }
+            }
             null->return false
         }
         return true
@@ -72,9 +88,7 @@ internal class PlayerUiRuleEngine(
                     requestFullScan()
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
-                QuickRule.CONTROL->claim(if(bottom.isKnownMainBottomNav(view) || bottom.isKnownBottomBackdrop(view))
-                    LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS,
-                    if(shouldCollapseControl(view))View.GONE else View.INVISIBLE)
+                QuickRule.CONTROL->controlEffect(view).let { claim(it.role,it.visibility) }
                 null->Unit
             }
         }

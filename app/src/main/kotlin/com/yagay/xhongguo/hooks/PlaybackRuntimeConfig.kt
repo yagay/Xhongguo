@@ -10,9 +10,26 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
     val videoMini get()=master && mode==Mode.MINI
     val audioBar get()=master && mode==Mode.AUDIO_BAR
     val background get()=master && systemMedia
+    enum class Port { STOP_POLICY, RATIO, AUDIO_BAR, CONTINUITY, PAGE_DISPLAY, MANAGER_DISPLAY, MEDIA }
     companion object {
         @Volatile private var desired=PlaybackRuntimeConfig(false,Mode.OFF,false)
-        private var applied:PlaybackRuntimeConfig?=null
+        private var requested:PlaybackRuntimeConfig?=null
+        private val execution=SettingsExecutionCore(Port.entries.toList(),mapOf(
+            Port.PAGE_DISPLAY to setOf(Port.CONTINUITY),
+            Port.MANAGER_DISPLAY to setOf(Port.CONTINUITY)
+        ))
+        fun changes(old:PlaybackRuntimeConfig?,next:PlaybackRuntimeConfig,force:Boolean=false):Set<Port> {
+            if(force || old==null)return Port.entries.toSet()
+            val mode=old.mode!=next.mode || old.master!=next.master
+            return buildSet {
+                if(mode || old.protectUnknownPause!=next.protectUnknownPause || old.protectUnknownStop!=next.protectUnknownStop)add(Port.STOP_POLICY)
+                if(old.miniRatio!=next.miniRatio)add(Port.RATIO)
+                if(mode || old.miniFallback!=next.miniFallback)add(Port.AUDIO_BAR)
+                if(old.continuity!=next.continuity)add(Port.CONTINUITY)
+                if(mode) { add(Port.PAGE_DISPLAY);add(Port.MANAGER_DISPLAY) }
+                if(old.background!=next.background)add(Port.MEDIA)
+            }
+        }
         fun current()=desired
         fun read(prefs:RuntimeSettingsValues):PlaybackRuntimeConfig {
             fun b(key:String)=prefs.getBoolean(key)
@@ -22,27 +39,28 @@ internal data class PlaybackRuntimeConfig(val master:Boolean,val mode:Mode,val s
                 b("continuity_protect_unknown_pause"),b("continuity_protect_unknown_stop"),b("mini_fallback_bar"))
         }
         fun apply(ctx:Context,c:PlaybackRuntimeConfig,force:Boolean=false) {
-            val old=applied
-            // Publish the immutable mode before adapters reconcile. Consumers
-            // read this snapshot instead of independent preference booleans.
+            val ports=changes(requested,c,force)
+            // One immutable publication. Every pending consumer receives the
+            // newest snapshot, even after another port failed.
             desired=c
-            val all=force || old==null
-            val modeChanged=all || old?.mode!=c.mode || old?.master!=c.master
-            if(modeChanged || old?.protectUnknownPause!=c.protectUnknownPause ||
-                old?.protectUnknownStop!=c.protectUnknownStop)
-                PlaybackCoordinator.configureStopPolicy(c.master && c.mode!=Mode.OFF && c.protectUnknownPause,
-                    c.master && c.mode!=Mode.OFF && c.protectUnknownStop)
-             if(all || old?.miniRatio!=c.miniRatio)InAppMiniPlayer.configureRatio(c.miniRatio)
-            if(modeChanged || old?.miniFallback!=c.miniFallback)InAppAudioBar.configure(c.audioBar,c.miniFallback)
-            if(all || (old?.let { it.master && it.mode!=Mode.OFF })!=(c.master && c.mode!=Mode.OFF))
-                InAppPlaybackContinuity.configure(ctx,c.continuity)
-            if(modeChanged) {
-                InAppPlaybackContinuity.onDisplayModeChanged()
-                NativeSeriesMiniBridge.onModeChanged()
-            }
-            if(all || (old?.let { it.master && it.systemMedia })!=(c.master && c.systemMedia))
-                SystemMediaBridge.configure(ctx,c.background)
-            applied=c
+            requested=c
+            execution.apply(ports,{ port->
+                when(port) {
+                    Port.STOP_POLICY->PlaybackCoordinator.configureStopPolicy(c.continuity && c.protectUnknownPause,c.continuity && c.protectUnknownStop)
+                    Port.RATIO->InAppMiniPlayer.configureRatio(c.miniRatio)
+                    Port.AUDIO_BAR->InAppAudioBar.configure(c.audioBar,c.miniFallback)
+                    Port.CONTINUITY->InAppPlaybackContinuity.configure(ctx,c.continuity)
+                    Port.PAGE_DISPLAY->InAppPlaybackContinuity.onDisplayModeChanged()
+                    Port.MANAGER_DISPLAY->NativeSeriesMiniBridge.onModeChanged()
+                    Port.MEDIA->SystemMediaBridge.configure(ctx,c.background)
+                }
+            },{ port,error->
+                com.yagay.xhongguo.FeatureTrace.route("playback-config:"+port.name,
+                    com.yagay.xhongguo.FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
+            })
+            // RuntimeSettingsEngine retains the parent subscriber if any
+            // child is pending; unrelated child routes do not get repeated.
+            check(!execution.hasPending()) { "playback configuration pending" }
         }
     }
 }

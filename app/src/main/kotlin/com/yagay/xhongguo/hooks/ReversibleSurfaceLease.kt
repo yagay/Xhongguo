@@ -17,6 +17,11 @@ internal class ReversibleSurfaceLease {
         write(target,true)
         return true
     }
+    /** Only a successful native observation can replace the baseline. */
+    fun updateBaseline(target:Any,value:Boolean) {
+        val record=saved ?: return
+        if(record.ref.get()===target)saved=record.copy(previous=value)
+    }
     fun restore(write:(Any,Boolean)->Unit,owns:(Any)->Boolean) {
         val record=saved ?: return
         val target=record.ref.get()

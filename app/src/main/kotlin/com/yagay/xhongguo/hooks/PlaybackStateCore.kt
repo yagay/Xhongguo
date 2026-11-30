@@ -67,6 +67,11 @@ internal class PlaybackStateCore<O:Any,K:Any>(private val pageKind:K) {
         current=after
         return Change(before,after)
     }
+    /** Raw committed owner, including a finishing page. Only terminal cleanup uses it. */
+    fun ownsForRetirement(owner:O,engine:Any?):Boolean {
+        val record=current ?: return false
+        return engine!=null && record.engine.get()===engine && record.owner.get()===owner && current===record
+    }
     fun ownerDestroyed(owner:O) {
         if(pending?.owner?.get()===owner)cancel()
         // Native audio can survive its owner; do not invent a release.

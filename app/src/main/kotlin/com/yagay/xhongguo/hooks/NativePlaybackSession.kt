@@ -66,6 +66,7 @@ internal object NativePlaybackSession {
         NativeMetadataAccess.call(it, "isReleased") != true
     }
     fun owner(): Activity? = current?.owner?.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
+    fun ownsForRetirement(activity:Activity,engine:Any?)=core.ownsForRetirement(activity,engine)
     fun currentFor(activity:Activity?):Any? {
         val s=current ?: return null
         if(activity==null || s.owner.get()!==activity || activity.isDestroyed || activity.isFinishing)return null

@@ -1,48 +1,75 @@
 package com.yagay.xhongguo.hooks
 
-import java.lang.ref.WeakReference
+import android.os.Handler
+import android.os.Looper
 import com.yagay.xhongguo.LogUtil
 
-/** Native background flag lease. Restore only the exact host changed by us,
- * never apply an old host's baseline to a replacement layer. */
+/** One reversible boolean lease shared with the native no-Surface path.
+ * A failed native restoration is retained and blocks replacement mutation. */
 internal class NativeBackgroundAllowance {
-    private val observed=WeakNativeRegistry<Boolean>()
-    private var host=WeakReference<Any>(null)
-    private var baseline:Boolean?=null
+    private val observed=WeakIdentityStore<Any,Boolean>()
+    private val lease=ReversibleSurfaceLease()
     private val writing=ThreadLocal<Boolean>()
-    val applied get()=host.get()!=null
+    private val main=Handler(Looper.getMainLooper())
+    private var retryBudget=0
+    private var retryPending=false
+    private var retryEpoch=0L
+    private var clearAfterRestore=false
+    val applied get()=lease.wrapper!=null
     fun observe(candidate:Any?,value:Boolean?) {
         if(candidate==null || value==null || writing.get()==true)return
-        observed.touch(candidate) { value }
-        if(host.get()===candidate)baseline=value
+        observed[candidate]=value
     }
-    private fun write(target:Any,value:Boolean):Boolean {
-        val method=ContractResolver.method(target.javaClass,"setCanPlayBackground","void","boolean") ?: return false
-        if(!HookBindingAudit.instanceVoid(method,"boolean"))return false
+    private fun write(target:Any,value:Boolean) {
+        val method=ContractResolver.method(target.javaClass,"setCanPlayBackground","void","boolean")
+        require(method!=null && HookBindingAudit.instanceVoid(method,"boolean"))
         val prior=writing.get();writing.set(true)
-        return try {
+        try {
             method.invoke(target,value)
             LogUtil.incr("systemMediaNativeBackgroundFlag")
             LogUtil.info("系统媒体: 原生 setCanPlayBackground($value) 已调用")
-            true
-        } catch(e:Throwable) {
-            LogUtil.warn("系统媒体: 原生后台播放开关不可用 "+e.javaClass.simpleName)
-            false
         } finally { if(prior==null)writing.remove() else writing.set(prior) }
     }
     fun apply(candidate:Any) {
-        if(host.get()===candidate)return
-        restore()
-        val original=observed.snapshot().lastOrNull { it.first===candidate }?.second ?: return
-        // Without a verified baseline there is no reversible mutation.
-        if(original || !write(candidate,true))return
-        host=WeakReference(candidate);baseline=original
+        if(Looper.myLooper()!=main.looper)return
+        if(lease.wrapper===candidate)return
+        if(!restoreNow()) { scheduleRetry();return }
+        val original=observed[candidate] ?: return
+        if(original)return
+        retryBudget=0
+        runCatching { lease.bind(candidate,{original},::write,{ it===candidate }) }
+            .onFailure {
+                LogUtil.warn("系统媒体: 原生后台开关失败 "+it.javaClass.simpleName)
+                restore()
+            }
+    }
+    private fun restoreNow():Boolean {
+        return runCatching {
+            lease.wrapper?.let { target-> observed[target]?.let { lease.updateBaseline(target,it) } }
+            lease.restore(::write,{true})
+            retryBudget=0
+            retryEpoch++;retryPending=false
+            if(clearAfterRestore) { clearAfterRestore=false;observed.clear() }
+            true
+        }.onFailure { LogUtil.warn("系统媒体: 后台标记恢复未确认 "+it.javaClass.simpleName) }.getOrDefault(false)
+    }
+    private fun scheduleRetry() {
+        if(retryPending || retryBudget>=4)return
+        retryPending=true;retryBudget++
+        val epoch=retryEpoch
+        main.postDelayed({
+            if(epoch!=retryEpoch)return@postDelayed
+            retryPending=false
+            if(!restoreNow())scheduleRetry()
+        },250L)
     }
     fun restore() {
-        val target=host.get()
-        val original=baseline
-        host.clear();baseline=null
-        if(target!=null && original!=null)write(target,original)
+        if(Looper.myLooper()!=main.looper) { main.post { restore() };return }
+        if(!restoreNow())scheduleRetry()
     }
-    fun clearEvidence() { restore();observed.clear() }
+    fun clearEvidence() {
+        if(Looper.myLooper()!=main.looper) { main.post { clearEvidence() };return }
+        clearAfterRestore=true
+        restore()
+    }
 }

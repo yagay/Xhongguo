@@ -30,6 +30,13 @@ internal object InAppPlaybackContinuity {
         private set
     private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field)
     private var contract: Contract? = null
+    private var dynamicPauseBound=false
+    fun refreshSurfaceContract(loader:ClassLoader) {
+        if(!onMain() || !dynamicPauseBound || held!=null || contract!=null)return
+        val host=NativeHostContractResolver.resolve(loader) ?: return
+        val flag=NativeSurfaceFlagContract.resolve(loader)?.takeIf { it.owner==host.wrapper } ?: return
+        contract=Contract(host.engineRead(),flag.setter,flag.flag)
+    }
     private var wrapperRef = WeakReference<Any>(null)
     private var foreground = WeakReference<Activity>(null)
     private data class Hold(val engine: Any, val owner: Activity, val reason: String,
@@ -762,16 +769,9 @@ internal object InAppPlaybackContinuity {
             log("新版持续播放: 未验证 pause()，保留通用引擎生命周期保护")
             return
         }
-        // The 74767 APK directly writes wrapper.U and holder.i in Z(boolean);
-        // F() is a field read, unlike the lazy getTTVideoEngine(). Only lease
-        // this flag after validating the known implementation and signatures.
-        val surfaceContract=if(NativeRuntimeProfile.modern(loader) && c.wrapper.name==NativeFamilyContract.modern.host.wrapper) runCatching {
-            val bool=Boolean::class.javaPrimitiveType!!
-            val read=c.engineRead()
-            val set=c.wrapper.getDeclaredMethod("Z",bool).apply { require(returnType==Void.TYPE);isAccessible=true }
-            val flag=c.wrapper.getDeclaredField("U").apply { require(type==bool && !java.lang.reflect.Modifier.isStatic(modifiers));isAccessible=true }
-            Contract(read,set,flag)
-        }.getOrNull() else null
+        val surfaceContract=NativeSurfaceFlagContract.resolve(loader)?.takeIf { it.owner==c.wrapper }?.let {
+            Contract(c.engineRead(),it.setter,it.flag)
+        }
         val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
             NativeHookRegistrar.install(module,pause,"xh_continuity_dynamic_wrapper_pause",Hooker { chain ->
                     val obj=chain.thisObject
@@ -793,6 +793,7 @@ internal object InAppPlaybackContinuity {
                     }else chain.proceed()
                 })
         }
+        dynamicPauseBound=bound
         if(bound && surfaceContract!=null)contract=surfaceContract
         log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound surfaceLease="+(contract!=null))
         // The named fragment is stable across versions. Obfuscated callbacks
@@ -885,8 +886,9 @@ internal object InAppPlaybackContinuity {
             val core=ReferenceHostContract.resolve(loader)
             val w=core.wrapper
             val bool=Boolean::class.javaPrimitiveType!!
-            val c=Contract(NativeHostContractResolver.engineRead(loader,core.engine),method(w,"W",Void.TYPE,bool),
-                w.getDeclaredField("S").apply { require(type == bool); isAccessible = true })
+            val surface=requireNotNull(NativeSurfaceFlagContract.resolve(loader))
+            require(surface.owner==w)
+            val c=Contract(NativeHostContractResolver.engineRead(loader,core.engine),surface.setter,surface.flag)
             val feed = load("com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl")
             val series = load("j65.v1")
             val fragment = load(NativeHookContract.FRAGMENT)

@@ -297,6 +297,34 @@ internal object DexSignatureIndex {
             })return null
             return SwipeCode(calls,refs)
         }
+        /** Exact null-guarded boolean propagation: iput-boolean argument
+         * into wrapper, iget-object holder, if-eqz holder, iput-boolean the
+         * SAME argument into holder, return-void. No arbitrary setter guess. */
+        fun surfaceFlag(owner:String):List<SurfaceFlagRoles.Match> {
+            val desc="L"+owner.replace('.','/')+";"
+            val type=findType(desc) ?: return emptyList()
+            val off=classesFor(listOf(type)).singleOrNull() ?: return emptyList()
+            val data=u32(off+24);if(data==0)return emptyList()
+            val found=ArrayList<SurfaceFlagRoles.Match>()
+            for(d in classMembers(data).declarations) {
+                if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)continue
+                val m=call(d.index)
+                if(m.result!="V" || m.args!=listOf("Z"))continue
+                range(d.code,1,16)
+                if(u32(d.code+12)!=9 || u16(d.code+6)!=0)continue
+                range(d.code+16,9,2)
+                val words=IntArray(9) { u16(d.code+16+it*2) }
+                if(!SurfaceFlagRoles.exactBody(u16(d.code),u16(d.code+2),words))continue
+                val b=swipeCode(d.code) ?: continue
+                if(b.calls.isNotEmpty() || b.fields.size!=3)continue
+                val (flag,holder,child)=b.fields
+                if(flag.owner!=desc || flag.type!="Z" || holder.owner!=desc ||
+                    !holder.type.startsWith("L") || child.owner!=holder.type || child.type!="Z")continue
+                found.add(SurfaceFlagRoles.Match(owner,m.name,flag.name,holder.name,holder.type,child.name))
+                require(found.size<=8)
+            }
+            return found.distinct()
+        }
         /** Both native attach paths use the same holder factory and mode setter.
          * The ordinary path also writes the saved display mode. */
         fun renderAttach(owner:String):List<NativeRenderAttachContract.Match> {
@@ -1195,7 +1223,8 @@ internal object DexSignatureIndex {
         val seriesPageEvidence:SeriesPageRoles.Evidence=SeriesPageRoles.Evidence(emptyList(),emptyList()),
         val nativeEntryEvidence:NativeEntryRoles.Evidence=NativeEntryRoles.Evidence(emptyList(),emptyList()),
         val seriesExitEvidence:SeriesExitRoles.Evidence=SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()),
-        val renderAttach:List<NativeRenderAttachContract.Match> = emptyList())
+        val renderAttach:List<NativeRenderAttachContract.Match> = emptyList(),
+        val surfaceFlags:List<SurfaceFlagRoles.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -1222,7 +1251,8 @@ internal object DexSignatureIndex {
                 ?: NativeEntryRoles.Evidence(emptyList(),emptyList()),
             query("series-exit") { listOf(reader.seriesExitEvidence()) }.singleOrNull()
                 ?: SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()),
-            if(hostOwner==null)emptyList() else query("render-attach") { reader.renderAttach(hostOwner) })
+            if(hostOwner==null)emptyList() else query("render-attach") { reader.renderAttach(hostOwner) },
+            if(hostOwner==null)emptyList() else query("surface-flag") { reader.surfaceFlag(hostOwner) })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
