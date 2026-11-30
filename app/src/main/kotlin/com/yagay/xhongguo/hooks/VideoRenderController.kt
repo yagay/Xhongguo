@@ -28,9 +28,10 @@ internal object VideoRenderController {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() || transaction.get()!=null)return false
         transaction.set(engine)
         try {
-            val ok=block()
-            if(ok)advance(engine)
-            return ok
+            // A partially completed native bind can already invalidate an
+            // earlier verification even when the operation returns false.
+            advance(engine)
+            return block()
         } finally { transaction.remove() }
     }
     fun plan(snapshot:NativeVideoHostBridge.Snapshot,engine:Any,target:Activity):Plan {
@@ -45,7 +46,8 @@ internal object VideoRenderController {
     }
     fun mount(owner:Any,wrapper:Any,engine:Any,from:FrameLayout?,host:FrameLayout,
               snapshot:NativeVideoHostBridge.Snapshot,plan:Plan):Boolean {
-        if(!InAppMiniPlayer.binding(owner,engine) || (plan.requiresFixed && plan.fixedSize==null))return false
+        if(!InAppMiniPlayer.binding(owner,engine) || !NativeVideoHostBridge.baselineCurrent(snapshot,wrapper,engine) ||
+            (plan.requiresFixed && plan.fixedSize==null))return false
         return mutate(engine) { NativeVideoHostBridge.mount(wrapper,engine,from,host,
             fixedOriginal=snapshot.takeIf { plan.requiresFixed }) }
     }

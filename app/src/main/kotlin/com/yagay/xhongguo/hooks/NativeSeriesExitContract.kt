@@ -32,11 +32,12 @@ internal object NativeSeriesExitContract {
     }
     private fun build(loader:ClassLoader,m:SeriesExitRoles.Match):Binding {
         val t=m.transfer;val mg=t.manager;val ctx=t.context
-        val host=requireNotNull(NativeHostContractResolver.resolve(loader))
+        val host=NativeHostContractResolver.resolve(loader)
         val profile=NativeFamilyContract.resolve(loader)
         val modern=NativeRuntimeProfile.modern(loader)
+        val ref=if(profile!=null && !modern)ReferenceHostContract.resolve(loader,true) else null
         val player=load(loader,mg.player)
-        require(player==host.wrapperInterface && t.bind==host.interfaceBind.name)
+        require(player==(host?.wrapperInterface ?: ref?.wrapper) && t.bind==(host?.interfaceBind?.name ?: ref?.bind?.name))
         val manager=load(loader,mg.owner)
         val series=Class.forName(NativeHookContract.SERIES,false,loader)
         val fragment=Class.forName(NativeHookContract.FRAGMENT,false,loader)
@@ -50,13 +51,12 @@ internal object NativeSeriesExitContract {
         require(contextOwner.isAssignableFrom(context) && bundleOwner.isAssignableFrom(contextResult) &&
             adapter.isAssignableFrom(seriesAdapter) && base.isAssignableFrom(fragment))
         val bool=Boolean::class.javaPrimitiveType!!
-        val ref=if(profile!=null && !modern)ReferenceHostContract.resolve(loader,true) else null
         // The two boolean writes are only authorized by an audited host
         // family, not simply by appearing in order in an unknown APK.
         val safe=profile!=null && t.radio==profile.series.radio && t.noSurface==profile.series.noSurface &&
             (t.exitResult=="Z")==modern
         return Binding(field(manager,mg.singleton,manager,true),field(manager,mg.wrapper,player,true),field(manager,mg.model,video,true),
-            host.engineRead(ref?.engine),host.hostRead(ref?.host),
+            NativeHostContractResolver.engineRead(loader,ref?.engine),NativeHostContractResolver.hostRead(loader,ref?.host),
             method(player,t.radio,Void.TYPE,bool),method(player,t.noSurface,Void.TYPE,bool),
             method(manager,"pause",Void.TYPE),method(manager,"resume",Void.TYPE),method(manager,"release",Void.TYPE),
             method(fragment,t.adapter,seriesAdapter),method(adapter,t.getter,handler),field(handler,t.current,player),
