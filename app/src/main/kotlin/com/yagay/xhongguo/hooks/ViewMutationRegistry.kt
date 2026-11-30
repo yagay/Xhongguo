@@ -7,10 +7,7 @@ import java.util.WeakHashMap
 /** A single host-requested visibility, independently owned module constraints.
  * Layout and text restoration remain with the feature that changed them. */
 internal object ViewMutationRegistry {
-    private data class Entry(var desired:Int,val owners:MutableMap<String,Int>)
-    private val entries=WeakHashMap<View,Entry>()
-    // Derived membership index is maintained only here, with the constraint.
-    private val members=WeakOwnerIndex<View>()
+    private val ledger=VisibilityLedger<View>(View.VISIBLE,VisibilityConstraints::resolve)
     private val mutating=ThreadLocal<Boolean>()
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     fun isMutating()=mutating.get()==true
@@ -24,42 +21,28 @@ internal object ViewMutationRegistry {
         mutating.set(true)
         return try { block() } finally { if(prior==null)mutating.remove() else mutating.set(prior) }
     }
-    private fun effective(e:Entry):Int=VisibilityConstraints.resolve(e.desired,e.owners.values)
-    fun owns(v:View):Boolean=main() && entries[v]?.owners?.isNotEmpty()==true
-    fun owns(v:View,owner:String):Boolean=main() && entries[v]?.owners?.containsKey(owner)==true
-    fun desired(v:View):Int?=if(main())entries[v]?.desired else null
-    fun active(owner:String):Boolean=main() && members.active(owner)
-    fun snapshot(owner:String):List<View> = if(main())members.snapshot(owner) else emptyList()
+    fun owns(v:View):Boolean=main() && ledger.owns(v)
+    fun owns(v:View,owner:String):Boolean=main() && ledger.owns(v,owner)
+    fun desired(v:View):Int?=if(main())ledger.desired(v) else null
+    fun active(owner:String):Boolean=main() && ledger.active(owner)
+    fun snapshot(owner:String):List<View> = if(main())ledger.snapshot(owner) else emptyList()
     fun claim(v:View,owner:String,visibility:Int,desired:Int=v.visibility) {
-        if(!main())return
-        val e=entries.getOrPut(v) { Entry(desired,linkedMapOf()) }
-        e.owners[owner]=visibility
-        members.add(owner,v)
+        if(main())ledger.claim(v,owner,visibility,desired)
     }
     fun hide(v:View,owner:String,apply:(Int)->Unit)=hide(v,owner,View.GONE,v.visibility,apply)
     fun hide(v:View,owner:String,visibility:Int,desired:Int,apply:(Int)->Unit) {
-        // Never mutate an Android View outside its owning main thread.
         if(!main())return
-        claim(v,owner,visibility,desired)
-        entries[v]?.let { write(v,effective(it),apply) }
+        write(v,ledger.claim(v,owner,visibility,desired),apply)
     }
     fun release(v:View,owner:String,apply:(Int)->Unit):Boolean {
         if(!main())return false
-        val e=entries[v] ?: return false
-        if(e.owners.remove(owner)==null)return false
-        members.remove(owner,v)
-        if(e.owners.isEmpty())entries.remove(v)
-        // Host may have changed a property outside the intercepted setter.
-        // Do not replace an independently visible host with a stale restore.
-        if(e.owners.isNotEmpty() || v.visibility!=View.VISIBLE)write(v,effective(e),apply)
+        val released=ledger.release(v,owner,v.visibility) ?: return false
+        released.restore?.let { write(v,it,apply) }
         return true
     }
-    fun hostVisibility(v:View,desired:Int):Int? {
-        if(isMutating() || !main())return null
-        val e=entries[v] ?: return null
-        e.desired=desired
-        return effective(e)
-    }
+    fun hostVisibility(v:View,desired:Int):Int? =
+        if(isMutating() || !main())null else ledger.hostRequested(v,desired)
+
 }
 internal object VisibilityConstraints {
     fun resolve(desired:Int,owners:Collection<Int>):Int {
