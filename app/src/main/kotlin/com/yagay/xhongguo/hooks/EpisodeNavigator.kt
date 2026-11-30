@@ -41,6 +41,8 @@ internal object EpisodeNavigator {
         val direction: Int,
         var sawNativeStart: Boolean = false,
         var observedEngine: WeakReference<Any> = WeakReference(null),
+        var observedGeneration:Long=-1L,
+        var observedVideoId:String?=null,
         var sourceEngine: WeakReference<Any> = WeakReference(null),
         var sourceEngineId: String? = null,
         var initialProgressMs: Long = -1L
@@ -280,8 +282,7 @@ internal object EpisodeNavigator {
         val p = Pending(WeakReference(target.activity), target.model.currentVideoId,
             destinationId, destination, SystemClock.uptimeMillis(), direction)
         p.sourceEngine = WeakReference(engine)
-        p.sourceEngineId = call(engine, "getVideoID")?.toString()
-            ?.takeIf { it.isNotBlank() && it != "null" }
+        p.sourceEngineId=PlaybackSdkContract.videoId(engine)
         pending = p
         val dispatched = try {
             when (target.type) {
@@ -360,8 +361,11 @@ internal object EpisodeNavigator {
         if (pending !== task || !task.sawNativeStart) return false
         val activity = task.activity.get() ?: return false
         val engine = task.observedEngine.get() ?: return false
-        val confirmed = NativePlaybackSession.engine()
-        if (confirmed != null && confirmed !== engine) return false
+        val confirmed=NativePlaybackSession.engine()
+        if(confirmed!=null && confirmed!==engine)return false
+        if(task.observedGeneration>=0) {
+            if(!NativePlaybackSession.matches(engine,engine,task.observedVideoId,task.observedGeneration))return false
+        } else if(PlaybackTransport.authoritative() || PlaybackSdkContract.videoId(engine)!=task.observedVideoId)return false
         if (!NativePlaybackSession.playing(engine)) return false
         val candidate = FullSeriesMediaInfo.navigationCandidate(activity, engine)
         if (candidate?.currentIndex != task.destinationIndex ||
@@ -389,8 +393,10 @@ internal object EpisodeNavigator {
         }
         val task = pending ?: return false
         if (!playing || activity !== task.activity.get() || engine == null) return false
-        val engineId = call(engine, "getVideoID")?.toString()
-            ?.takeIf { it.isNotBlank() && it != "null" }
+        val identity=NativePlaybackSession.identity(engine)
+        if(PlaybackTransport.authoritative() && identity==null)return false
+        val engineId=identity?.videoId ?: PlaybackSdkContract.videoId(engine)
+        val generation=identity?.generation ?: -1L
         val newEngine = engine !== task.sourceEngine.get()
         val changedNativeId = engineId != null && task.sourceEngineId != null &&
             engineId != task.sourceEngineId
@@ -399,10 +405,13 @@ internal object EpisodeNavigator {
         if (!newEngine && !changedNativeId) return false
         // Repeated native callbacks from one target must not keep resetting
         // the baseline; verify an actual progress delta over time.
-        if (task.sawNativeStart && task.observedEngine.get() === engine)
+        if(task.sawNativeStart && task.observedEngine.get()===engine &&
+            task.observedGeneration==generation && task.observedVideoId==engineId)
             return finishIfPlayingTarget(task)
         task.sawNativeStart = true
         task.observedEngine = WeakReference(engine)
+        task.observedGeneration=generation
+        task.observedVideoId=engineId
         task.initialProgressMs = playbackPosition(engine) ?: -1L
         LogUtil.info("系统媒体切集: 已捕获新原生播放" +
             " newEngine=" + newEngine +
@@ -411,6 +420,13 @@ internal object EpisodeNavigator {
         return finishIfPlayingTarget(task)
     }
 
+    fun onActivityDestroyed(activity:Activity) {
+        if(pending?.activity?.get()===activity) {
+            verification.cancel()
+            pending=null
+            invalidateControls()
+        }
+    }
     fun reset() {
         verification.cancel()
         invalidateControls()

@@ -88,6 +88,7 @@ internal object PlaybackEventHub {
         FeatureFaultGuard.run("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(a) }
     }
     fun destroyed(a:Activity) {
+        FeatureFaultGuard.run("episode-navigation-destroy") { EpisodeNavigator.onActivityDestroyed(a) }
         if(pendingOwner.get()===a) { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_LABEL);pendingOwner.clear() }
         FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
         FeatureFaultGuard.run("series-episode-label-destroy") { SeriesEpisodeLabel.leave(a) }

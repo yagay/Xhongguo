@@ -48,13 +48,7 @@ internal object SystemMediaBridge {
     @Volatile private var session: MediaSession? = null
     // Single serial publisher. Only immutable media data crosses this boundary.
     // No Activity/View/engine reflection or native transport runs on it.
-    private val publicationLife=java.util.concurrent.atomic.AtomicLong()
-    private val publisher by lazy {
-        val thread=android.os.HandlerThread("xh-media-publisher",android.os.Process.THREAD_PRIORITY_BACKGROUND)
-        thread.start()
-        Handler(thread.looper)
-    }
-    private val publication=LatestMediaPublication()
+    private val publication=MediaPublicationController<CardContent>()
     private val dtoMetadataTasks=EpochTaskGroup(handler)
     private val transportVerificationTasks=EpochTaskGroup(handler)
     private val lateMetadataTasks=EpochTaskGroup(handler)
@@ -63,13 +57,11 @@ internal object SystemMediaBridge {
     private var legacyStartCandidate=WeakReference<Any>(null)
     private data class CardContent(val life:Long,val epoch:Long,val title:String,val subtitle:String,
         val artwork:Bitmap?,val playing:Boolean,val previous:Boolean,val next:Boolean)
-    // Publisher-thread confined; successful posts only, never suppress a failed post.
-    private val recentCards=RecentPublication<CardContent>(1200L)
     private var notificationRequested=false
     private var metadataRequest=0L
     private var lastMetadataQueuedEpoch=-1L
     private fun validPublication(media:MediaSession,life:Long)=
-        enabled && session===media && publicationLife.get()==life
+        enabled && session===media && publication.current(life)
     private var lastEpisodeControls = EpisodeNavigator.Controls()
     private var controller = WeakReference<Any>(null)
     private var layer = WeakReference<Any>(null)
@@ -122,10 +114,10 @@ internal object SystemMediaBridge {
         if (!schedule) return
         val candidate=videoEngine.get() ?: return
         val generation=NativePlaybackSession.generation()
-        val life=publicationLife.get()
+        val life=publication.life()
         dtoMetadataTasks.cancel()
         dtoMetadataTasks.postDelayed({
-            if (!enabled || publicationLife.get()!=life || videoEngine.get()!==candidate ||
+            if (!enabled || publication.life()!=life || videoEngine.get()!==candidate ||
                 NativePlaybackSession.generation()!=generation) return@postDelayed
             captureNativePlayEntity("dto-observed")
             updateSessionMetadata()
@@ -176,13 +168,13 @@ internal object SystemMediaBridge {
     private fun queuePresentation(delay:Long=32L) {
         if(presentationQueued)return
         presentationQueued=true
-        val life=publicationLife.get()
+        val life=publication.life()
         val task=object:Runnable {
             override fun run() {
                 if(pendingPresentation!==this)return
                 pendingPresentation=null
                 presentationQueued=false
-                if(publicationLife.get()==life)flushPresentation()
+                if(publication.life()==life)flushPresentation()
             }
         }
         pendingPresentation=task
@@ -347,9 +339,9 @@ internal object SystemMediaBridge {
             lastMetadataQueuedEpoch==epoch)return
         lastMetadataSignature=signature;lastMetadataArt=artwork;lastMetadataQueuedEpoch=epoch
         val ticket=++metadataRequest
-        val life=publicationLife.get()
+        val life=publication.life()
         val context=appContext
-        publication.offer(publisher,LatestMediaPublication.Slot.METADATA) {
+        publication.offer(LatestMediaPublication.Slot.METADATA) {
             var success=false
             val started=SystemClock.uptimeMillis()
             try {
@@ -1170,9 +1162,9 @@ internal object SystemMediaBridge {
             val episode = controls ?: PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
             val state=MediaPlaybackStateFactory.build(playing,canSeek,positionMs,bufferedMs,actualPlaybackSpeed,episode,
                 SystemClock.elapsedRealtime())
-            val life=publicationLife.get()
+            val life=publication.life()
             val epoch=presentationEpoch
-            publication.offer(publisher,LatestMediaPublication.Slot.STATE) {
+            publication.offer(LatestMediaPublication.Slot.STATE) {
                 if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
                 val started=SystemClock.uptimeMillis()
                 try { media.setPlaybackState(state) }
@@ -1200,20 +1192,20 @@ internal object SystemMediaBridge {
         val subtitle=episodeTitle ?: if(playing)"正在播放 · 点击返回红果" else "已暂停 · 点击返回红果"
         val artwork=coverArt
         val token=media.sessionToken
-        val life=publicationLife.get()
+        val life=publication.life()
         val epoch=presentationEpoch
         notificationRequested=true
         val content=CardContent(life,epoch,title,subtitle,artwork,playing,episode.previous,episode.next)
-        publication.offer(publisher,LatestMediaPublication.Slot.NOTIFICATION) {
+        publication.offer(LatestMediaPublication.Slot.NOTIFICATION) {
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             val started=SystemClock.uptimeMillis()
-            if(recentCards.matches(content,started))return@offer
+            if(publication.matches(content,started))return@offer
             try {
             val notification=MediaNotificationFactory.build(ctx,CHANNEL,token,title,subtitle,artwork,
                 playing,episode,MediaSessionPlatform.launchIntent(ctx),TOGGLE_ACTION,PREVIOUS_ACTION,NEXT_ACTION)
             if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
             manager.notify(NOTIFICATION_ID, notification)
-            recentCards.published(content,SystemClock.uptimeMillis())
+            publication.published(content,SystemClock.uptimeMillis())
             handler.post {
                 if(validPublication(media,life) && presentationEpoch==epoch && !reportedCard) {
                     reportedCard=true
@@ -1251,20 +1243,13 @@ internal object SystemMediaBridge {
         lastEpisodeControls = EpisodeNavigator.Controls()
         val retired=session
         val manager=notificationManager
-        publicationLife.incrementAndGet()
         session=null
         notificationManager=null
         lastMetadataQueuedEpoch=-1L
-        if(retired!=null || manager!=null) {
-            publication.clear(publisher)
-            // Retirement follows any in-flight publish on the same worker.
-            // New-session jobs are enqueued after this retirement.
-            publisher.post {
-                recentCards.clear()
-                runCatching { manager?.cancel(NOTIFICATION_ID) }
-                runCatching { retired?.isActive=false;retired?.release() }
-            }
-        }
+        publication.retire(if(retired==null && manager==null)null else ({
+            runCatching { manager?.cancel(NOTIFICATION_ID) }
+            runCatching { retired?.isActive=false;retired?.release() }
+        }))
         platform.detachReceiver()
         handler.removeCallbacks(timelineTicker)
         if(Looper.myLooper()==Looper.getMainLooper())RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_TICK)
