@@ -39,3 +39,6 @@ Status: INCOMPLETE. Unit tests and static DEX evidence are not an end-to-end dev
 
 ## Display transaction follow-up
 The rewrite display lease now permits exactly one publication per reservation. UI failure after native commit cannot republish the same candidate or detach its renderer. A failed normal restore blocks deferred mini requests; stale mounts cannot change failed or cancelled state. Manager release captures the exact active lease. Added JVM tests for one-shot publication, late mount, and failed restore. Native rollback, rotation and real playback remain open device gates.
+
+## Settings execution migration
+The settings executor now owns ordered subscribers, isolates module-owned configuration exceptions, and retains unsuccessful subscribers for a later settings/lifecycle pass. Mine cleanup waits for its ad-category dependency. Unknown compatibility keys request full configuration instead of only full UI reconciliation. Persisted keys, defaults and backup remain unchanged. No device-level effects are inferred from successful configuration.

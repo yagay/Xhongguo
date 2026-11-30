@@ -25,6 +25,8 @@ internal object RuntimeSettingsDelta {
     }
     fun configure(keys:Set<String>,full:Boolean):Set<Feature> =
         if(full || "master_on" in keys)Feature.entries.toSet()
+        else if(keys.any { key->key !in com.yagay.xhongguo.SettingsRegistry.allKeys &&
+            !com.yagay.xhongguo.MineMenuPolicy.isDynamicKey(key) })Feature.entries.toSet()
         else Feature.entries.filterTo(linkedSetOf()) { it.affected(keys) }
     fun changed(before:Map<String,*>,after:Map<String,*>)=
         (before.keys+after.keys).filterTo(linkedSetOf()) { before[it]!=after[it] || before.containsKey(it)!=after.containsKey(it) }

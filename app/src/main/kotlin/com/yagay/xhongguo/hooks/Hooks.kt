@@ -126,7 +126,7 @@ object Hooks {
         OfficialPlaybackProbe.attach(ctx.applicationContext)
         val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady)
         val previous=appliedSettings
-        if(previous==snapshot)return
+        if(previous==snapshot && !RuntimeSettingsEngine.hasPending())return
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || "master_on" in changed

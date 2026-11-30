@@ -18,6 +18,10 @@ class RuntimeSettingsDeltaTest {
             assertEquals(setOf(RuntimeSettingsDelta.Group.QUALITY),RuntimeSettingsDelta.groups(setOf(key)))
         }
     }
+    @Test fun unknownCompatibilityKeyReconfiguresEverySubscriber() {
+        assertEquals(RuntimeSettingsDelta.Feature.entries.toSet(),
+            RuntimeSettingsDelta.configure(setOf("legacy_unknown"),false))
+    }
     @Test fun removedKeyCountsAsChange() {
         assertEquals(setOf("x"),RuntimeSettingsDelta.changed(mapOf("x" to false),emptyMap<String,Any>()))
     }
