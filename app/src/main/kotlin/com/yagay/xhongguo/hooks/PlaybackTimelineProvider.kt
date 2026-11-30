@@ -42,10 +42,11 @@ internal object PlaybackTimelineProvider {
         }
         val duration=PlaybackSdkContract.duration(engine) ?: return null
         val position=PlaybackSdkContract.position(engine,duration) ?: return null
+        val playing=NativePlaybackSession.playing(engine)
         val verified=NativePlaybackSession.identity(engine) ?: return null
         if (generation!=verified.generation || id!=verified.videoId || duration !in 1000L..86_400_000L ||
             position !in 0L..(duration + 5000L)) return null
-        val result=Sample(generation, id, position.coerceAtMost(duration), duration, NativePlaybackSession.playing(engine))
+        val result=Sample(generation, id, position.coerceAtMost(duration), duration, playing)
         if(onMain && id!=null && !PlaybackTransport.inProgress())cached=Cached(java.lang.ref.WeakReference(engine),now,result)
         return result
     }

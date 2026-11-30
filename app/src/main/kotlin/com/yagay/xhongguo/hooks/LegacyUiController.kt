@@ -251,7 +251,14 @@ internal class LegacyUiController(
             val desc = try { v.contentDescription?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
             if (desc.isNotEmpty()) out.add(desc)
             if (v is ViewGroup) {
-                for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
+                val index=UiTraversalEngine.current()
+                if(index!=null)for(child in index.direct(v)) {
+                    if(out.size>=24)break
+                    walk(child,depth+1)
+                } else for(i in 0 until v.childCount) {
+                    if(out.size>=24)break
+                    walk(v.getChildAt(i),depth+1)
+                }
             }
         }
         walk(root, 0)

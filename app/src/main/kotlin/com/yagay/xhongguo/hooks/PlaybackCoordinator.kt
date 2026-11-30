@@ -53,8 +53,7 @@ internal object PlaybackCoordinator {
     fun continuityRequested() = InAppPlaybackContinuity.enabled || SystemMediaBridge.enabled
 
     fun isTransitionPause(candidate: Any?): Boolean =
-        NativeTransitionContext.matches(candidate) || InAppPlaybackContinuity.isNativeBusinessPause() ||
-            InAppPlaybackContinuity.isHandoffPause(candidate)
+        NativeTransitionContext.matches(candidate) || InAppPlaybackContinuity.isNativeBusinessPause()
 
     /** All native pause and stop entry points share one permission decision.
      * UI navigation hooks only establish presentation/ownership evidence. */

@@ -30,6 +30,10 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
     fun rememberAndApplyHighestResolution(engine: Any?, model: Any?) {
         if (engine == null || model == null) return
         val highest = findHighestResolution(model) ?: return
+        rememberAndApply(engine,highest)
+    }
+
+    private fun rememberAndApply(engine:Any,highest:Any) {
         try {
             engineResolutions[engine] = highest
             LogUtil.info("最高画质：检测到 ${highest} rank=${resolutionRank(highest)}")
@@ -135,7 +139,7 @@ internal class LegacyQualityController(private val names:()->TargetNames.Names,p
                                     if (enabled()) applyHighestViaController(controller, highest)
                                 } else {
                                     val engine = if (controller != null) engineField.get(controller) else null
-                                    rememberAndApplyHighestResolution(engine, model)
+                                    if(engine!=null)rememberAndApply(engine,highest)
                                 }
                             }
                         } catch (e: Throwable) {

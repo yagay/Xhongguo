@@ -364,9 +364,10 @@ internal object InAppMiniPlayer {
     }
     private fun updateMedia(s:Session) {
         if(session!==s || NativePlaybackSession.engine()!==s.engine)return
-        updatePlayButton(s)
         val owner=NativePlaybackSession.owner()
-        val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine)
+        val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine) ?: return
+        if(session!==s)return
+        updatePlayButton(s)
         val controls=snapshot.controls
         s.prev?.let { it.isEnabled=controls.previous;it.alpha=if(controls.previous)1f else .32f }
         s.next?.let { it.isEnabled=controls.next;it.alpha=if(controls.next)1f else .32f }

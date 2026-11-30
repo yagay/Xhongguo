@@ -55,6 +55,8 @@ internal object SystemMediaBridge {
         Handler(thread.looper)
     }
     private val publication=LatestMediaPublication()
+    private val dtoMetadataTasks=EpochTaskGroup(handler)
+    private val transportVerificationTasks=EpochTaskGroup(handler)
     private val lateMetadataTasks=EpochTaskGroup(handler)
     private val resumeMetadataTasks=EpochTaskGroup(handler)
     private val legacyStartTasks=EpochTaskGroup(handler)
@@ -120,7 +122,8 @@ internal object SystemMediaBridge {
         val candidate=videoEngine.get() ?: return
         val generation=NativePlaybackSession.generation()
         val life=publicationLife.get()
-        handler.postDelayed({
+        dtoMetadataTasks.cancel()
+        dtoMetadataTasks.postDelayed({
             if (!enabled || publicationLife.get()!=life || videoEngine.get()!==candidate ||
                 NativePlaybackSession.generation()!=generation) return@postDelayed
             captureNativePlayEntity("dto-observed")
@@ -1170,7 +1173,8 @@ internal object SystemMediaBridge {
             if(!play)background.end()
             if(!PlaybackTransport.authoritative())nativeIsPlaying(target)?.let { knownPlaying=it;updateMediaNotification(it) }
             val verification=PlaybackTransport.ticket(target)
-            if(!PlaybackTransport.authoritative())handler.postDelayed({
+            transportVerificationTasks.cancel()
+            if(!PlaybackTransport.authoritative())transportVerificationTasks.postDelayed({
                 if(PlaybackTransport.valid(verification))
                     nativeIsPlaying(target)?.let { onNativePlayback(it,"transport-confirm:$reason",target) }
             },280L)
@@ -1249,6 +1253,7 @@ internal object SystemMediaBridge {
     fun stop() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { handler.post { stop() };return }
         pendingBackground=null
+        dtoMetadataTasks.cancel();transportVerificationTasks.cancel()
         seekVerification.cancel()
         resumeMetadataTasks.cancel()
         lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()

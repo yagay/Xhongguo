@@ -25,6 +25,14 @@ internal object NativeSeriesMiniBridge {
     private const val SHARE = "key_enable_share_player_when_exit"
     private const val AUDIO = "key_exit_with_audio_player"
     private val main = Handler(Looper.getMainLooper())
+    private val audioConfirmation=EpochTaskGroup(main)
+    private val noHostTimeout=EpochTaskGroup(main)
+    private val returnTimeout=EpochTaskGroup(main)
+    private val returnOwnerTimeout=EpochTaskGroup(main)
+    private fun cancelLeaseTasks() {
+        audioConfirmation.cancel();noHostTimeout.cancel()
+        returnTimeout.cancel();returnOwnerTimeout.cancel()
+    }
     private data class Contract(val managerField: Field, val wrapper: Field, val model: Field,
         val engine: NativeHostRead, val host: NativeHostRead, val bind: Method, val audioMode: Method,
         val withoutSurface: Method, val pause: Method, val resume: Method, val release: Method,
@@ -226,7 +234,8 @@ internal object NativeSeriesMiniBridge {
     fun nextAudioEpisode()=navigateAudioEpisode(1,managerEngine())
     private fun confirmAudio(a: Active, attempt: Int = 0) {
         if (!a.audioOnly) return
-        main.postDelayed({
+        audioConfirmation.cancel()
+        audioConfirmation.postDelayed({
             if (active !== a || !enabledFor(a)) return@postDelayed
             val actual = managerEngine()
             if (actual != null && NativePlaybackSession.playing(actual)) {
@@ -461,6 +470,7 @@ internal object NativeSeriesMiniBridge {
                                 if (InAppMiniPlayer.displayEnabled)
                                     a.hiddenSnapshot = a.hiddenHost?.let { NativeVideoHostBridge.snapshot(w,e.engine,it) }
                                 active?.mountEpoch?.invalidate()
+                                cancelLeaseTasks()
                                 active = a
                                 log("原生共享播放器交接成功 audioOnly=" + a.audioOnly)
                                 LogUtil.incr("seriesMiniNativeTransfer")
@@ -472,7 +482,7 @@ internal object NativeSeriesMiniBridge {
                                     if (NativePlaybackSession.playing(e.engine))
                                         publisher?.let { NativePlaybackSession.confirmTransferred(e.engine,it) }
                                     confirmAudio(a)
-                                } else main.postDelayed({
+                                } else noHostTimeout.postDelayed({
                                     if (active === a && a.display.get() == null) close("no-resumed-host")
                                 },5000L)
                             } else log("原生共享交接未确认，保留官方退出")
@@ -550,7 +560,8 @@ internal object NativeSeriesMiniBridge {
             if (a.returning) {
                 // Native series startup consumes the audio/shared wrapper itself.
                 InAppMiniPlayer.unmountTransferred(null,a)
-                main.postDelayed({
+                returnOwnerTimeout.cancel()
+                returnOwnerTimeout.postDelayed({
                     if (active === a && a.returning) {
                         val c = contract ?: return@postDelayed
                         if (NativePlaybackSession.currentFor(activity) === a.engine) forget("returned-same-engine")
@@ -731,6 +742,7 @@ internal object NativeSeriesMiniBridge {
                 .putExtra("material_id",vid).putExtra("short_series_id",sid)
                 .putExtra("is_from_outside_push",1)
                 .putExtra(SHARE,true).putExtra(AUDIO,true)
+            returnTimeout.cancel();returnOwnerTimeout.cancel()
             a.returning = true
             InAppAudioBar.hideWindow()
             a.presentation.requestNormal()
@@ -746,7 +758,7 @@ internal object NativeSeriesMiniBridge {
                 scheduleMount(a,0)
                 throw e
             }
-            main.postDelayed({
+            returnTimeout.postDelayed({
                 if (active === a && a.returning) {
                     val front = foreground.get()
                     if(nativeStillOwns(a)==false) {
@@ -769,6 +781,7 @@ internal object NativeSeriesMiniBridge {
     }
     private fun forget(reason: String) {
         val old = active
+        cancelLeaseTasks()
         active = null
         if(old!=null) {
             old.mountEpoch.invalidate()

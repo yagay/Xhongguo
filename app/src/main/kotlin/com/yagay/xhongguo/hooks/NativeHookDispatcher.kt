@@ -9,7 +9,7 @@ import java.lang.reflect.Method
 /** One native invocation for read-only observers including DTO results and
  * constructors. Mutating interceptors deliberately remain separate. */
 internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
-    private class Route(val physicalId:String) {
+    private class Route(val ownerRouteId:String) {
         @Volatile var observers:List<Pair<String,(XposedInterface.Chain)->((Any?)->Unit)?>> = emptyList()
     }
     private val routes=HashMap<Executable,Route>()
@@ -29,7 +29,7 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
         routes[member]?.let { route->
             if(route.observers.any { it.first==id })return true
             route.observers=route.observers+(id to capture)
-            audit.shared(id,signature,route.physicalId)
+            audit.shared(id,signature,route.ownerRouteId)
             return true
         }
         val route=Route(id)

@@ -21,6 +21,8 @@ import java.lang.reflect.Field
  */
 internal object InAppPlaybackContinuity {
     private val main = Handler(Looper.getMainLooper())
+    private val retiredTasks=EpochTaskGroup(main)
+    private val wrapperTasks=EpochTaskGroup(main)
     @Volatile var enabled = false
         private set
     private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field)
@@ -204,6 +206,7 @@ internal object InAppPlaybackContinuity {
         if (drawerEngine.get() === previous) clearDrawer()
         val record = Retired(WeakReference(previous),WeakReference(previousOwner),
             WeakReference(next),WeakReference(nextOwner),previousVideoId)
+        retiredTasks.cancel()
         retired = record
         fun pausePrevious() {
             if (!PlaybackCoordinator.continuityRequested() || retired !== record || NativePlaybackSession.engine() !== next ||
@@ -221,7 +224,7 @@ internal object InAppPlaybackContinuity {
         pausePrevious()
         // One bounded confirmation/retry for asynchronous native pause. Never
         // keep pausing an engine after ownership changed again.
-        main.postDelayed({
+        retiredTasks.postDelayed({
             if (retired !== record || NativePlaybackSession.engine() !== next) return@postDelayed
             if (NativePlaybackSession.playing(previous)) pausePrevious()
             log("播放器交接确认 oldState=" + NativePlaybackSession.state(previous) +
@@ -265,6 +268,7 @@ internal object InAppPlaybackContinuity {
         if (enabled && !requested) {
             clear("disabled")
             clearDetail()
+            retiredTasks.cancel()
             retired = null
             clearDrawer()
             wrapperRef.clear()
@@ -287,6 +291,7 @@ internal object InAppPlaybackContinuity {
         log("已开启原生无 Surface 播放 reason=" + h.reason + " previous=$old")
     }
     private fun clear(reason: String) {
+        wrapperTasks.cancel()
         if(reason!="native-pause" && reason!="audio-interruption")PlayerVisibilityController.cancel()
         if(reason!="native-pause" && reason!="audio-interruption")
             InAppAudioBar.clearPage(reason)
@@ -373,13 +378,16 @@ internal object InAppPlaybackContinuity {
         if(wrapper==null) {
             // Tab touch can arrive before the first confirmed wrapper/frame.
             // Don't lock this navigation into audio-only on the first miss.
-            if(attempt<4) main.postDelayed({
+            if(attempt<4) {
+                wrapperTasks.cancel()
+                wrapperTasks.postDelayed({
                 if(held===h && enabled && !userLeaving && NativePlaybackSession.engine()===h.engine)
                     presentHidden(h,attempt+1)
-            },180L)
-            else InAppAudioBar.fallback(h.owner,h.engine,h.reason)
+                },180L)
+            } else InAppAudioBar.fallback(h.owner,h.engine,h.reason)
             return
         }
+        wrapperTasks.cancel()
         safely("late-wrapper") { bindWrapper(h,wrapper) }
         PageMiniPresentation.schedule(h.owner,h.engine,wrapper,
             { foreground.get() ?: h.owner },
@@ -457,7 +465,7 @@ internal object InAppPlaybackContinuity {
     fun onResumed(a: Activity?) {
         if (a == null) return
         foreground = WeakReference(a)
-        if (retired?.owner?.get() === a) retired = null
+        if (retired?.owner?.get() === a) { retiredTasks.cancel(); retired = null }
         userLeaving = false
         if (!enabled) return
         if(NativePlaybackSession.confirmedPlaying(NativePlaybackSession.currentFor(a)))

@@ -34,7 +34,8 @@ internal class UiVisibilityOwner(private val id:String) {
     }
     fun hostRequested(view:View,desired:Int):Int? {
         if(!owns(view))return null
-        ViewMutationRegistry.claim(view,id,View.GONE,desired)
+        // Preserve the original feature constraint (GONE or INVISIBLE).
+        // Registry already owns the membership and desired visibility.
         return ViewMutationRegistry.hostVisibility(view,desired)
     }
     fun restoreAll():Int {
