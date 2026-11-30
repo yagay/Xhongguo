@@ -610,6 +610,7 @@ object Hooks {
                 MediaMetadataRepository.installDiscoveredModelChange(module,classLoader,bindingAudit)
                 InAppPlaybackContinuity.installNativeEntry(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
                 NativeSeriesMiniBridge.install(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
+                NativeVideoHostBridge.installNormalObservation(module,classLoader,bindingAudit)
                 NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
                     { if(gMasterOn)gCurrentActivity else null },discovered=true)
                 if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {

@@ -186,37 +186,6 @@ internal object NativeVideoHostBridge {
                         }
                     }
                 }.onFailure { LogUtil.warn("74767 首帧观察不可用 "+it.javaClass.simpleName) }
-                // DEX A(host,mode,model): iput A; a0(host); holder.a(mode);
-                // wc5.i.k(holder,mode). This is the normal attach/pre-attach
-                // entry, not the shared-host change e() used on exit.
-                val model=Class.forName(NativeHookContract.VIDEO,false,loader)
-                val attach=d.wrapper.getDeclaredMethod("A",FrameLayout::class.java,Integer.TYPE,model).apply {
-                    require(returnType==Void.TYPE);isAccessible=true
-                }
-                val modeField=d.wrapper.getDeclaredField("A").apply { require(type==Integer.TYPE);isAccessible=true }
-                fun captureAttach(w:Any,e:Any,host:FrameLayout,mode:Int) {
-                    if(c.engine.invoke(w)!==e || c.host.invoke(w)!==host || modeField.getInt(w)!=mode)return
-                    val view=renderer(c,w) ?: return
-                    if(!within(view,host))return
-                    val shared=observed[w]
-                    if(shared?.host?.get()===host && matches(shared.identity,w,e))return
-                    observed[w]=Args(WeakReference(host),false,false,false,mode,identity(w,e))
-                    log("74767 正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
-                }
-                val attached=audit.attempt("unified-native-host-normal-attach",attach.toGenericString()) {
-                    NativeHookRegistrar.install(module,attach,"xh_unified_native_host_normal_attach",Hooker { chain ->
-                            val w=chain.thisObject;val target=chain.getArg(0) as? FrameLayout
-                            val mode=chain.getArg(1) as? Int
-                            val result=chain.proceed()
-                            if(w!=null && target!=null && mode!=null && Looper.myLooper()==Looper.getMainLooper())
-                                FeatureFaultGuard.run("native-normal-host-capture") {
-                                    observed.remove(w)
-                                    val live=c.engine.invoke(w)
-                                    if(live!=null)captureAttach(w,live,target,mode)
-                                }
-                            result
-                        })
-                }
                 // The SDK callback is distinct from synthetic onRenderStart and Surface creation.
                 runCatching {
                     val first=d.wrapper.getDeclaredMethod("OnFirstFrameAfterSurfaceChange",d.engine.type).apply {
@@ -241,27 +210,59 @@ internal object NativeVideoHostBridge {
                             })
                     }
                 }.onFailure { LogUtil.warn("全集真实首帧观察不可用 "+it.javaClass.simpleName) }
-                // If the initial attach ran off main or before decoder
-                // creation, read its actual stored mode on the confirmed frame.
-                val render=d.wrapper.getDeclaredMethod("onRenderStart",d.engine.type)
-                val rendered=audit.observers.observe(module,render,"unified-native-host-render-mode") { chain ->
-                            val w=chain.thisObject;val e=chain.getArg(0)
-                            ({
-                            if(w!=null && e!=null) {
-                                val work=Runnable {
-                                    FeatureFaultGuard.run("native-render-host-capture") {
-                                        val actual=c.host.invoke(w) as? FrameLayout ?: return@run
-                                        captureAttach(w,e,actual,modeField.getInt(w))
-                                    }
-                                }
-                                if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
-                            }
-                        Unit
-                    })
-            }
-                log("74767 原生宿主合同 normalAttach=$attached render=$rendered shared=$ok")
+                installNormalObservation(module,loader,audit)
+                log("74767 原生宿主合同 shared=$ok")
             }
         }.onFailure { LogUtil.error("74767 视频宿主验证失败",it) }
+    }
+    private var normalBinding:NativeRenderAttachContract.Binding?=null
+    fun installNormalObservation(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val c=contract?.takeIf { it.modern } ?: return
+        val d=NativeHostContractResolver.resolve(loader) ?: return
+        val roles=NativeRenderAttachContract.resolve(loader) ?: return
+        if(roles.setter!=c.setMode || d.bind!=c.bind)return
+        if(normalBinding!=null && normalBinding!=roles) {
+            LogUtil.warn("正常宿主动态合同与已注册合同冲突，保留原合同")
+            return
+        }
+        normalBinding=roles
+        fun captureAttach(w:Any,e:Any,host:FrameLayout,mode:Int) {
+            if(c.engine.invoke(w)!==e || c.host.invoke(w)!==host || roles.mode.getInt(w)!=mode)return
+            val view=renderer(c,w) ?: return
+            if(!within(view,host))return
+            val shared=observed[w]
+            if(shared!=null && shared.host.get()===host && matches(shared.identity,w,e))return
+            observed[w]=Args(WeakReference(host),false,false,false,mode,identity(w,e))
+            log("正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
+        }
+        val attached=audit.observers.observe(module,roles.attach,"unified-native-host-normal-attach") { chain->
+            val w=chain.thisObject;val target=chain.getArg(0) as? FrameLayout;val mode=chain.getArg(1) as? Int
+            if(w==null || target==null || mode==null || Looper.myLooper()!=Looper.getMainLooper())null else ({
+                FeatureFaultGuard.run("native-normal-host-capture") {
+                    observed.remove(w)
+                    val live=c.engine.invoke(w)
+                    if(live!=null)captureAttach(w,live,target,mode)
+                }
+                Unit
+            })
+        }
+        val rendered=runCatching {
+            val render=d.wrapper.getDeclaredMethod("onRenderStart",d.engine.type)
+            audit.observers.observe(module,render,"unified-native-host-render-mode") { chain->
+                val w=chain.thisObject;val e=chain.getArg(0)
+                if(w==null || e==null)null else ({
+                    val work=Runnable {
+                        FeatureFaultGuard.run("native-render-host-capture") {
+                            val actual=c.host.invoke(w) as? FrameLayout ?: return@run
+                            captureAttach(w,e,actual,roles.mode.getInt(w))
+                        }
+                    }
+                    if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                    Unit
+                })
+            }
+        }.getOrDefault(false)
+        log("原生正常宿主合同 attach=$attached render=$rendered")
     }
     fun available()=contract!=null
     private fun identity(w:Any,e:Any)=RenderBaselineIdentity(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation)

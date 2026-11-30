@@ -297,6 +297,37 @@ internal object DexSignatureIndex {
             })return null
             return SwipeCode(calls,refs)
         }
+        /** Both native attach paths use the same holder factory and mode setter.
+         * The ordinary path also writes the saved display mode. */
+        fun renderAttach(owner:String):List<NativeRenderAttachContract.Match> {
+            val desc="L"+owner.replace('.','/')+";"
+            val type=findType(desc) ?: return emptyList()
+            val off=classesFor(listOf(type)).singleOrNull() ?: return emptyList()
+            val data=u32(off+24);if(data==0)return emptyList()
+            val frame="Landroid/widget/FrameLayout;"
+            val video="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
+            val bodies=classMembers(data).declarations.mapNotNull { d->
+                if(d.code==0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)return@mapNotNull null
+                val m=call(d.index)
+                if(m.result!="V" || !(m.args==listOf(frame,"I",video) ||
+                    (m.args.size==6 && m.args.first()==frame && m.args.drop(2)==listOf("Z","Z","Z","Ljava/lang/Integer;"))))return@mapNotNull null
+                swipeCode(d.code)?.let { m to it }
+            }
+            val result=ArrayList<NativeRenderAttachContract.Match>()
+            for((bind,b) in bodies) {
+                if(bind.args.size!=6)continue
+                val holder=bind.args[1]
+                for((attach,a) in bodies) {
+                    if(attach.args!=listOf(frame,"I",video))continue
+                    val shared=a.calls.toSet().intersect(b.calls.toSet())
+                    val factory=shared.singleOrNull { it.owner==desc && it.result==holder && it.args==listOf(frame) } ?: continue
+                    val setter=shared.singleOrNull { it.owner==holder && it.result=="V" && it.args==listOf("I") } ?: continue
+                    val mode=a.fields.filter { it.op==0x59 && it.owner==desc && it.type=="I" }.map { it.name }.distinct().singleOrNull() ?: continue
+                    result.add(NativeRenderAttachContract.Match(owner,bind.name,attach.name,mode,factory.name,setter.name))
+                }
+            }
+            return result.distinct()
+        }
         /** Native feed-to-series handoff roles. Join the entry's symbolic
          * calls to the adapter cache, pause and restore implementation, rather
          * than inferring a current player from a pair of same-typed fields. */
@@ -1163,7 +1194,8 @@ internal object DexSignatureIndex {
         val swipeEvidence:SwipeReleaseRoles.Evidence=SwipeReleaseRoles.Evidence(emptyList(),emptyList()),
         val seriesPageEvidence:SeriesPageRoles.Evidence=SeriesPageRoles.Evidence(emptyList(),emptyList()),
         val nativeEntryEvidence:NativeEntryRoles.Evidence=NativeEntryRoles.Evidence(emptyList(),emptyList()),
-        val seriesExitEvidence:SeriesExitRoles.Evidence=SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()))
+        val seriesExitEvidence:SeriesExitRoles.Evidence=SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()),
+        val renderAttach:List<NativeRenderAttachContract.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -1189,7 +1221,8 @@ internal object DexSignatureIndex {
             query("native-entry") { listOf(reader.nativeEntryEvidence()) }.singleOrNull()
                 ?: NativeEntryRoles.Evidence(emptyList(),emptyList()),
             query("series-exit") { listOf(reader.seriesExitEvidence()) }.singleOrNull()
-                ?: SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()))
+                ?: SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()),
+            if(hostOwner==null)emptyList() else query("render-attach") { reader.renderAttach(hostOwner) })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

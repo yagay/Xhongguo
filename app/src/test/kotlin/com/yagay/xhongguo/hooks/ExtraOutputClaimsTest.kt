@@ -13,6 +13,16 @@ class ExtraOutputClaimsTest {
         c.finish(c.begin(ExtraOutputClaims.output(1),false),true)
         assertFalse(c.busy())
     }
+    @Test fun inFlightOlderEnableBlocksEvenAfterNewerClear() {
+        val c=ExtraOutputClaims();val ch=ExtraOutputClaims.output(1)
+        val enable=c.begin(ch,true)
+        c.finish(c.begin(ch,false),true)
+        assertTrue(c.busy())
+        c.finish(enable,true)
+        assertTrue(c.busy())
+        c.finish(c.begin(ch,false),true)
+        assertFalse(c.busy())
+    }
     @Test fun olderAndFailedClearsNeverAuthorizeOverlay() {
         val c=ExtraOutputClaims()
         val ch=ExtraOutputClaims.output(1)

@@ -91,7 +91,7 @@ internal object ExtraSurfaceMiniBackend {
         } finally {
             synchronized(lock) {
                 claims.finish(ticket,completed)
-                if(!claims.busy())foreign.remove(surface)
+                if(!claims.busy() && foreign[surface]===claims)foreign.remove(surface)
             }
         }
     }

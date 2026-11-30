@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v19"
+    private const val CACHE_SCHEMA="native-contract-roles-v20"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -147,6 +147,9 @@ internal object DexContractDiscovery {
         val exitCached=encoded("series_exit","series-exit")
         var seriesExit=exitCached?.let(SeriesExitRoles.Match::decode)?.takeIf { NativeSeriesExitContract.accept(loader,it) }
         if(exitCached!=null && seriesExit==null)invalid.add("series-exit")
+        val renderCached=encoded("render_attach","render-attach")
+        var renderAttach=renderCached?.let(NativeRenderAttachContract.Match::decode)?.takeIf { NativeRenderAttachContract.accept(loader,it) }
+        if("render-attach" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner || (renderCached!=null && renderAttach==null)))invalid.add("render-attach")
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live,
@@ -174,9 +177,10 @@ internal object DexContractDiscovery {
         val exitTransfers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.transfers }
         val exitManagers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.managers }
         val exitExtras=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.extras }
+        val renderAttaches=DexCandidatePool("render-attach",8) { it.renderAttach }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
-            exitTransfers,exitManagers,exitExtras)
+            exitTransfers,exitManagers,exitExtras,renderAttaches)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -287,6 +291,11 @@ internal object DexContractDiscovery {
             FeatureTrace.route("native-series-mini-contract",if(seriesExit!=null)Stage.MATCHED else Stage.MISSING,
                 "exit/prepare/manager/transport DEX")
         }
+        if("render-attach" in requested) {
+            renderAttach=renderAttaches.unique(failed) { NativeRenderAttachContract.accept(loader,it) }
+            complete("render-attach",renderAttaches.size()!=1 || renderAttach!=null,renderAttaches.size(),renderAttach!=null)
+            FeatureTrace.route("unified-native-host-normal-attach",if(renderAttach!=null)Stage.MATCHED else Stage.MISSING,"shared factory and mode roles DEX")
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
@@ -301,7 +310,7 @@ internal object DexContractDiscovery {
             .putString("swipe_release",swipe?.encode())
             .putString("swipe_geometry",geometry?.encode())
             .putString("series_page",seriesPage?.encode()).putString("native_entry",nativeEntry?.encode())
-            .putString("series_exit",seriesExit?.encode()).apply()
+            .putString("series_exit",seriesExit?.encode()).putString("render_attach",renderAttach?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
             if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done

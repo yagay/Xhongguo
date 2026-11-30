@@ -105,3 +105,6 @@ Native host observations and renderer snapshots now carry weak physical wrapper/
 
 ## Extra output native arbitration
 Native option 141 and individual extra-output indices now have independent, revisioned claims keyed by renderer identity. A native clear is not permission to mount until the original command succeeds; a failed or superseded clear cannot clear a newer claim or a different output. Native handoff continues to displace an experimental overlay before its original command. Tests exercise overlapping channels and failed/reordered completion. Actual render-thread retirement and frame behavior remain device gates.
+
+## Native normal-render attach contract
+Independent instruction analysis found exactly one shared factory/mode-setter and normal mode-write role in each audited APK: 74232 classes4.dex l65.x z/E/y/d0/a; 74767 classes19.dex sc5.y e/A/A/a0/a. DEX inventory now resolves that role, caches and revalidates its physical methods and field. Modern normal-attach/frame observation consumes this contract and supports a late registration retry; conflicting physical registrations are rejected. Known-family startup fallback and reference behavior remain intact. Extra-output arbitration also retains overlapping in-flight commands and rejects stale renderer-map cleanup. Device frame/geometry evidence and unknown renderer mutation support remain open.

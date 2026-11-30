@@ -4,17 +4,21 @@ package com.yagay.xhongguo.hooks
  * The caller serializes access alongside lease reservation. */
 internal class ExtraOutputClaims {
     data class Ticket(val channel:Long,val serial:Long,val enable:Boolean)
-    private data class Claim(val serial:Long,val busy:Boolean)
+    private data class Claim(var serial:Long,var busy:Boolean,val pending:MutableSet<Long>)
     private var serial=0L
     private val claims=HashMap<Long,Claim>()
     fun begin(channel:Long,enable:Boolean):Ticket {
         val t=Ticket(channel,++serial,enable)
-        claims[channel]=Claim(t.serial,true)
+        val c=claims.getOrPut(channel) { Claim(t.serial,true,linkedSetOf()) }
+        c.serial=t.serial;c.busy=true;c.pending.add(t.serial)
         return t
     }
     fun finish(t:Ticket,success:Boolean) {
-        if(claims[t.channel]?.serial!=t.serial)return
-        if(success && !t.enable)claims.remove(t.channel)
+        val c=claims[t.channel] ?: return
+        if(!c.pending.remove(t.serial))return
+        if(c.serial==t.serial)c.busy=!success || t.enable
+        else if(!success || t.enable)c.busy=true
+        if(!c.busy && c.pending.isEmpty())claims.remove(t.channel)
     }
     fun busy()=claims.isNotEmpty()
     companion object {
