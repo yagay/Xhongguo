@@ -42,7 +42,9 @@ internal object PlayerControlCleaner {
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
-    private data class Saved(val scope:Scope,val item: Item)
+    private data class Saved(val scope:Scope,val item: Item) {
+        val owner get()="player-control:"+PlayerControlPolicy.Option(scope,item).key
+    }
     private val saved = WeakHashMap<View, Saved>()
     private val logged = mutableSetOf<String>()
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
@@ -98,7 +100,7 @@ internal object PlayerControlCleaner {
     }
     private fun release(v:View,old:Saved) {
         val desired=ViewMutationRegistry.desired(v)
-        val restored=ViewMutationRegistry.release(v,"player-control") { state -> setVisibility(v,state) }
+        val restored=ViewMutationRegistry.release(v,old.owner) { state -> setVisibility(v,state) }
         if(restored && !ViewMutationRegistry.owns(v) && desired==v.visibility)
             FeatureTrace.feature(PlayerControlPolicy.Option(old.scope,old.item).key,Stage.RESTORED,v.javaClass.name)
     }
@@ -520,8 +522,10 @@ internal object PlayerControlCleaner {
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD) {
-                saved[v]=Saved(scope,item)
-                ViewMutationRegistry.hide(v,"player-control") { state -> setVisibility(v,state) }
+                val next=Saved(scope,item)
+                val old=saved.put(v,next)
+                ViewMutationRegistry.hide(v,next.owner) { state -> setVisibility(v,state) }
+                if(old!=null && old!=next)release(v,old)
                 if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
             }

@@ -15,7 +15,6 @@ import java.lang.reflect.Field
  * Track its actual initialized FrameLayout; do not discover a root by dimensions. */
 internal object NativeRightControls {
     const val TYPE="com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
-    private val roots=WeakHashMap<View,Boolean>()
     private val managers=WeakHashMap<View,WeakReference<Any>>()
     private const val AVATAR="com.dragon.read.compose.AvatarComposeComponent"
     private data class AvatarContract(val path:List<Field>)
@@ -50,7 +49,7 @@ internal object NativeRightControls {
     }
     fun avatarView(root:View):View?=authorBinding(root)?.avatar
     fun isRoot(v:View)=NativeMetadataAccess.extendsType(v.javaClass,TYPE) ||
-        (Looper.myLooper()==Looper.getMainLooper() && roots.containsKey(v))
+        (Looper.myLooper()==Looper.getMainLooper() && managers.containsKey(v))
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         runCatching {
             val owner=Class.forName(TYPE,false,loader)
@@ -85,8 +84,7 @@ internal object NativeRightControls {
                 if(value==null || !owner.isInstance(value) || Looper.myLooper()!=Looper.getMainLooper())return
                 FeatureFaultGuard.run("right-controls-root") {
                     val view=root.get(value) as? FrameLayout ?: return@run
-                    managers[view]=WeakReference(value)
-                    if(roots.put(view,true)==null)
+                    if(managers.put(view,WeakReference(value))==null)
                         LogUtil.info("播放器右侧: 原生管理器容器已注册 "+view.javaClass.name)
                 }
             }

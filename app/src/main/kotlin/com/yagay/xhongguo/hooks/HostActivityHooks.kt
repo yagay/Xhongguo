@@ -134,6 +134,7 @@ internal object HostActivityHooks {
                 NativeHookRegistrar.install(module,c.getDeclaredMethod("onDestroy"),"inAppMiniActivityDestroy",Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
                             NativeNavigationIndex.clear(activity)
+                            settingsEntry.onDestroyed(activity)
                             PlaybackEventHub.destroyed(activity)
                             if(current()===activity) {
                                 resumeTasks.cancel();pauseTasks.cancel()

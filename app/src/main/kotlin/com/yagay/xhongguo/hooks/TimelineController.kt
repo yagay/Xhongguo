@@ -100,7 +100,12 @@ internal object TimelineController {
             previousData=null
             report("timeline.lifecycle",Stage.CONFIG,"enabled="+config.enabled+" "+config.appearance)
             if(config.enabled) { request();startData() }
-            else { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_DATA);RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE) }
+            else {
+                clearNativeViews()
+                lastDiscovery=0L
+                RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_DATA)
+                RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE)
+            }
         }
     }
     private fun request(delay:Long=40L) {
@@ -113,9 +118,14 @@ internal object TimelineController {
         if(config.enabled && activity.get()!=null && !RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.TIMELINE_DATA))
             RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_DATA,0L,dataTask)
     }
+    private fun clearNativeViews() {
+        for(view in nativeViews.keys.toList())view.removeOnAttachStateChangeListener(attach)
+        nativeViews.clear()
+    }
     private fun detachRoot() {
         root.get()?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(global)
         root.clear()
+        clearNativeViews()
     }
     fun resume(a:Activity) {
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post { resume(a) };return}
@@ -162,6 +172,7 @@ internal object TimelineController {
         return (!touching || now-lastTouch>10000L) && now-lastTouch>=150L && !v.isPressed
     }
     private fun register(v:View,source:String="native callback") {
+        if(Looper.myLooper()!=Looper.getMainLooper() || activity.get()==null || !config.enabled)return
         if(!NativeUiContract.isVideoSeekBar(v))return
         if(!NativeTimelineContract.supports(v)) {
             if(rejectedTypes.add(v.javaClass.name))report("timeline.anchor",Stage.BLOCKED,"unsupported native subtype "+v.javaClass.name)

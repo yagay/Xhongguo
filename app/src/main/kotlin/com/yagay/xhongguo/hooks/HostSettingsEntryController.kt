@@ -303,6 +303,24 @@ internal class HostSettingsEntryController(
     // --- Native video long-press menu entry ---
     // Observe the original touch handling and native popup; never consume a gesture.
     private val VIDEO_LONG_PRESS_SETTINGS_TAG = "XHONGGUO_VIDEO_MENU_SETTINGS"
+    private val holdTasks=EpochTaskGroup(mainHandler)
+    private val menuTasks=EpochTaskGroup(mainHandler)
+    private val settingsTasks=EpochTaskGroup(mainHandler)
+    private val scheduledMenuRoots=java.util.WeakHashMap<View,Long>()
+    private var scheduledFallbackPress=-1L
+    private fun resetMenuTasks() {
+        holdTasks.cancel();menuTasks.cancel()
+        scheduledMenuRoots.clear();scheduledFallbackPress=-1L
+    }
+    fun onDestroyed(a:Activity) {
+        if(gVideoLongPressOwner?.get()===a) {
+            resetMenuTasks()
+            gVideoLongPressOwner=null
+            gVideoPressActive=false
+            gVideoLongPressMenuUntil=0L
+        }
+        if(settingsActivity.get()===a) { settingsTasks.cancel();settingsActivity.clear() }
+    }
     private var gVideoPressActive = false
     private var gVideoPressDownAt = 0L
     private var gVideoPressX = 0f
@@ -370,6 +388,7 @@ internal class HostSettingsEntryController(
         val timeout = android.view.ViewConfiguration.getLongPressTimeout().toLong()
         when (action) {
             android.view.MotionEvent.ACTION_DOWN -> {
+                resetMenuTasks()
                 gVideoPressActive = true
                 gVideoPressDownAt = now
                 gVideoPressX = ev.x
@@ -380,12 +399,13 @@ internal class HostSettingsEntryController(
                 // Set the candidate slightly BEFORE the native long-press menu
                 // opens. On fullscreen playback it often CANCELs the touch
                 // immediately after opening, before our old delayed callback.
-                mainHandler.postDelayed({
-                    if (gVideoPressActive && gVideoPressDownAt == captured &&
-                        gVideoLongPressOwner?.get() === activity) {
-                        markVideoLongPressCandidate(activity, "hold")
-                    }
-                }, (timeout - 55L).coerceAtLeast(100L))
+                val owner=java.lang.ref.WeakReference(activity)
+                holdTasks.postDelayed({
+                    val a=owner.get() ?: return@postDelayed
+                    if(gVideoPressActive && gVideoPressDownAt==captured &&
+                        gVideoLongPressOwner?.get()===a && current()===a && !a.isDestroyed && !a.isFinishing)
+                        markVideoLongPressCandidate(a,"hold")
+                },(timeout-55L).coerceAtLeast(100L))
             }
             android.view.MotionEvent.ACTION_MOVE -> {
                 val slop = try {
@@ -395,6 +415,7 @@ internal class HostSettingsEntryController(
                     kotlin.math.abs(ev.x - gVideoPressX) > slop ||
                     kotlin.math.abs(ev.y - gVideoPressY) > slop) {
                     gVideoPressActive = false
+                    holdTasks.cancel()
                 }
             }
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
@@ -403,8 +424,9 @@ internal class HostSettingsEntryController(
                         android.view.MotionEvent.ACTION_CANCEL) "native-cancel" else "release")
                 }
                 gVideoPressActive = false
+                holdTasks.cancel()
             }
-            android.view.MotionEvent.ACTION_POINTER_DOWN -> gVideoPressActive = false
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> { gVideoPressActive=false;holdTasks.cancel() }
         }
     }
 
@@ -412,7 +434,7 @@ internal class HostSettingsEntryController(
         // Native data insertion is preferred; a verified vertical popup is the only fallback.
         if (!longPressEnabled() || !isLikelyVideoScreen(current())) return false
         val owner = gVideoLongPressOwner?.get() ?: return false
-        if (owner !== current() || owner.isFinishing) return false
+        if (owner !== current() || owner.isFinishing || owner.isDestroyed) return false
         val now = android.os.SystemClock.uptimeMillis()
         if (now <= gVideoLongPressMenuUntil) return true
         // Native fullscreen menus may show before long-press ACTION_CANCEL,
@@ -567,13 +589,23 @@ internal class HostSettingsEntryController(
         val delays = if (audited) longArrayOf(190L, 420L, 760L) else longArrayOf(0L, 70L, 190L, 420L, 760L)
         val press=gVideoPressDownAt
         val owner=gVideoLongPressOwner?.get() ?: return
-        for (delay in delays) {
-            mainHandler.postDelayed({
-                if(gVideoPressDownAt!=press || gVideoLongPressOwner?.get()!==owner ||
-                    !isInLongPressMenuWindow()) return@postDelayed
-                if (VideoMenuCleaner.hasNativeEntrySince(gVideoPressDownAt)) return@postDelayed
-                if (preferredRoot != null &&
-                    injectLongPressMenuRoot(preferredRoot, dismissMenu)) return@postDelayed
+        if(preferredRoot!=null) {
+            if(scheduledMenuRoots[preferredRoot]==press)return
+            scheduledMenuRoots[preferredRoot]=press
+        } else {
+            if(scheduledFallbackPress==press)return
+            scheduledFallbackPress=press
+        }
+        val ownerRef=java.lang.ref.WeakReference(owner)
+        val rootRef=java.lang.ref.WeakReference(preferredRoot)
+        for(delay in delays) {
+            menuTasks.postDelayed({
+                val a=ownerRef.get() ?: return@postDelayed
+                if(gVideoPressDownAt!=press || gVideoLongPressOwner?.get()!==a ||
+                    !isInLongPressMenuWindow())return@postDelayed
+                if(VideoMenuCleaner.hasNativeEntrySince(press))return@postDelayed
+                val root=rootRef.get()
+                if(root!=null && injectLongPressMenuRoot(root,dismissMenu))return@postDelayed
                 if (audited) return@postDelayed
                 for (root in collectAllWindows()) {
                     if (injectLongPressMenuRoot(root, dismissMenu)) break
@@ -669,6 +701,8 @@ internal class HostSettingsEntryController(
         if (!isLikelySettingsActivity(act)) return
         val a = act ?: return
         remember(a)
+        settingsTasks.cancel()
+        val ref=java.lang.ref.WeakReference(a)
 
         val attempts = arrayOf(
             150L to false,
@@ -678,10 +712,11 @@ internal class HostSettingsEntryController(
             4600L to true,
         )
         for ((delay, allowFallback) in attempts) {
-            mainHandler.postDelayed({
-                if (!a.isFinishing && !a.isDestroyed && current() === a &&
-                    isLikelySettingsActivity(a)) injectSettingsButton(a, allowFallback)
-            }, delay)
+            settingsTasks.postDelayed({
+                val owner=ref.get() ?: return@postDelayed
+                if(!owner.isFinishing && !owner.isDestroyed && current()===owner &&
+                    isLikelySettingsActivity(owner))injectSettingsButton(owner,allowFallback)
+            },delay)
         }
     }
 
@@ -699,10 +734,7 @@ internal class HostSettingsEntryController(
                 settingsClass.declaredMethods
                     .filter { it.name in settingsSpec.listMethods && java.util.List::class.java.isAssignableFrom(it.returnType) }
                     .forEachIndexed { methodIndex, method ->
-                        module.hook(method)
-                            .setId("nativeSettingsList_${classIndex}_$methodIndex")
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,method,"nativeSettingsList_${classIndex}_$methodIndex",Hooker { chain ->
                                 val result = chain.proceed()
                                 injectNativeSettingsList(result, classLoader, settingsSpec)
                                 result
@@ -716,10 +748,7 @@ internal class HostSettingsEntryController(
         if (settingsSpec.clickClass.isNotBlank()) try {
             val clickClass = Class.forName(settingsSpec.clickClass, false, classLoader)
             clickClass.declaredMethods.filter { it.name == "onClick" }.forEachIndexed { index, method ->
-                module.hook(method)
-                    .setId("nativeSettingsClick_$index")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"nativeSettingsClick_$index",Hooker { chain ->
                         val host = chain.thisObject
                         if (host != null && boundSettingsTitle(host) == "模块设置") {
                             LogUtil.info("点击原生模块设置项 | ${settingsSpec.clickClass}")
@@ -737,10 +766,7 @@ internal class HostSettingsEntryController(
             try {
                 val checkedClass = Class.forName(checkedClassName, false, classLoader)
                 checkedClass.declaredMethods.filter { it.name == "onCheckedChanged" }.forEachIndexed { index, method ->
-                    module.hook(method)
-                        .setId("nativeSettingsChecked_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,method,"nativeSettingsChecked_$index",Hooker { chain ->
                             val host = chain.thisObject
                             if (host != null && boundSettingsTitle(host) == "模块设置") {
                                 val checked = try { chain.getArg(1) as? Boolean } catch (_: Throwable) { null }
@@ -769,10 +795,7 @@ internal class HostSettingsEntryController(
         ).withIndex()) {
             try {
                 val c = Class.forName(settingsClassName, false, classLoader)
-                module.hook(c.getDeclaredMethod("onCreate", android.os.Bundle::class.java))
-                    .setId("st$index")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"st$index",Hooker { chain ->
                         val a = chain.thisObject as? Activity
                         remember(a)
                         val r = chain.proceed()
