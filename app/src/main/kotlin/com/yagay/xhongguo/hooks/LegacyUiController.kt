@@ -61,21 +61,10 @@ internal class LegacyUiController(
     private fun reapplyAfterWindowModeChange(a:Activity?,reason:String,refresh:Boolean)=windowReapply(a,reason,refresh)
     fun invalidateMineScan() { gNextMineUiScanAt=0L }
     private val navigation=NativeNavigationController(settings,pkg,current)
+    private val resources=LegacyResourceContract(names,pkg)
+    fun resetResourceIds()=resources.resetResourceIds()
+    fun seedResourceIds()=resources.seedResourceIds()
     fun invalidateShoppingScan()=navigation.invalidateShoppingScan()
-    fun resetResourceIds() {
-        gTargetIdSet.clear()
-        gProgressIdSet.clear()
-        gPauseRestoreIdSet.clear()
-    }
-    fun seedResourceIds() {
-        if (gNames.useLegacySeedIds) seedIds.forEach { gTargetIdSet.add(it) }
-        gNames.staticHideIds.forEach { gTargetIdSet.add(it) }
-        gNames.staticProgressIds.forEach { gProgressIdSet.add(it) }
-        gNames.pauseRestoreIds.forEach { gPauseRestoreIdSet.add(it) }
-        LogUtil.info("资源兼容：hideIds=${gTargetIdSet.joinToString { "0x%08X".format(it) }} | progressIds=${gProgressIdSet.joinToString { "0x%08X".format(it) }} | pauseIds=${gPauseRestoreIdSet.joinToString { "0x%08X".format(it) }}")
-
-    }
-
     @Volatile private var lastAppliedPause=false
     val gVideoPaused:Boolean get()=if(TargetNames.isUniversal(gNames))
         NativePlaybackSession.pausedFor(gCurrentActivity) ?: false else lastAppliedPause
@@ -86,6 +75,7 @@ internal class LegacyUiController(
     )
 
     private val legacyViews=LegacyVisibilityOwners()
+    private val refreshCleaner=RefreshControlCleaner({gMasterOn && gRefreshOff},::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
 
     private val pauseRestore=PauseControlRestoreLease()
 
@@ -103,10 +93,6 @@ internal class LegacyUiController(
 
     private val gKnownSeriesToolbars = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Int>()
-    )
-
-    private val gKnownRefreshAccessoryViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
     )
 
     private val gKnownMainBottomNavViews = java.util.Collections.synchronizedMap(
@@ -129,39 +115,6 @@ internal class LegacyUiController(
     private val gCnHomeFragments=WeakNativeRegistry<Unit>()
 
 
-    private val gTargetIdSet = mutableSetOf<Int>()
-    private val gProgressIdSet = mutableSetOf<Int>()
-    private val gPauseRestoreIdSet = mutableSetOf<Int>()
-    private val hideClasses: List<String> get() = listOf(gNames.hideView1, gNames.hideView2).filter { it.isNotBlank() }
-
-    private val seedIds = intArrayOf(
-        0x7F0B03E3, 0x7F0B071E, 0x7F0B0412,
-        0x7F0B0BCB, 0x7F0A00D2, 0x7F0B0C6A,
-    )
-
-
-    private fun resolveEntryId(
-        entry: String,
-        root: View?,
-        targetSet: MutableSet<Int> = gTargetIdSet,
-        logPrefix: String = "资源",
-    ) {
-        if (root == null) return
-        try {
-            val id=ResourceNameIndex.id(root.resources,gPkg,entry)
-            if (id > 0 && targetSet.add(id)) LogUtil.info("$logPrefix $entry ID: $id")
-        } catch (_: Exception) {}
-    }
-    private fun resolvePauseRestoreIds(root: View?) {
-        if (root == null) return
-        when (gNames.profileId) {
-            "OVERSEA-7.3.1.32" -> {
-                resolveEntryId("right_interact_container", root, gPauseRestoreIdSet, "暂停恢复资源")
-                resolveEntryId("ly_tools_bar_icon", root, gPauseRestoreIdSet, "暂停恢复资源")
-            }
-            "CN-7.3.3.18" -> resolveEntryId("fxu", root, gPauseRestoreIdSet, "暂停恢复资源")
-        }
-    }
     private fun quickMatch(v: View?): Boolean {
         if (v == null) return false
         if (keepNativeNavigation()) {
@@ -171,8 +124,8 @@ internal class LegacyUiController(
                 entry == "bottom_tab_mask" || entry == "ar8" || entry == "ar9") return false
         }
         LogUtil.incr("matchCall")
-        try { val id = v.id; if (id > 0 && gTargetIdSet.contains(id)) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
-        try { if (v.javaClass.name in hideClasses) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
+        try { val id = v.id; if (id > 0 && resources.hideIds.contains(id)) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
+        try { if (v.javaClass.name in resources.hideClasses) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
         if (isFullscreenWatchControl(v)) { LogUtil.incr("matchHit"); return true }
         if (isKnownFullSeriesEntry(v) || isHomeFullSeriesEntry(v)) { LogUtil.incr("matchHit"); return true }
         if (isKnownBottomBackdrop(v) || isHomeBottomBackdropMarker(v)) { LogUtil.incr("matchHit"); return true }
@@ -236,54 +189,6 @@ internal class LegacyUiController(
         }
         walk(root, 0)
         return out
-    }
-
-    private fun isRefreshText(text: String): Boolean {
-        val t = text.lowercase()
-        return text.contains("下拉刷新") || text.contains("刷新内容") || text.contains("松开刷新") ||
-            text.contains("正在刷新") || t.contains("pull to refresh") || t.contains("release to refresh") ||
-            t.contains("refreshing")
-    }
-
-    private fun isRefreshAccessoryContainer(v: View?): Boolean {
-        if (v !is ViewGroup || !isInsideCurrentActivityDecor(v)) return false
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 39f..56f) return false
-        val screenW = try { v.resources.displayMetrics.widthPixels } catch (_: Throwable) { width }
-        if (screenW > 0 && width.toFloat() / screenW.toFloat() < 0.93f) return false
-
-        if (collectUiTexts(v, 4).any(::isRefreshText)) return true
-        val idName = viewEntryName(v)
-        if (idName == "root_layout") {
-            val parent = v.parent as? View
-            if (collectUiTexts(parent, 3).any(::isRefreshText)) return true
-        }
-        return false
-    }
-
-    private fun hideRefreshAccessory(v: View?) {
-        if (v == null || !gMasterOn || !gRefreshOff) return
-        try {
-            synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[v] = true }
-            if(v.visibility!=View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
-
-                setModuleVisibility(v,View.GONE,LegacyVisibilityRole.REFRESH)
-                v.requestLayout()
-                (v.parent as? View)?.requestLayout()
-                LogUtil.incr("refreshAccessoryHide")
-            }
-        } catch (_: Throwable) {}
-    }
-
-
-    private fun restoreRefreshAccessories() {
-        synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews.clear() }
-        val count=legacyViews.restore(LegacyVisibilityRole.REFRESH)
-        if(count>0)LogUtil.info("restore refresh accessories: $count")
     }
 
     private fun isHomeFullSeriesEntry(v: View?): Boolean {
@@ -712,7 +617,7 @@ internal class LegacyUiController(
     private fun scanTreePauseRestore(v: View?) {
         if (v == null) return
         try {
-            if (v.id > 0 && gPauseRestoreIdSet.contains(v.id)) {
+            if (v.id > 0 && resources.pauseIds.contains(v.id)) {
                 forceOnePauseRestoreView(v)
             }
         } catch (_: Throwable) {}
@@ -814,9 +719,6 @@ internal class LegacyUiController(
         }
         return true
     }
-    private fun refreshRule(v:View)=synchronized(gKnownRefreshAccessoryViews) {
-        gKnownRefreshAccessoryViews.containsKey(v)
-    } || isRefreshAccessoryContainer(v)
     /** Before-proceed path shares classification with settled scans, but only
      * claims constraints: it never recursively invokes the native setter. */
     private fun claimLegacyVisibility(view:View):Int? {
@@ -848,8 +750,8 @@ internal class LegacyUiController(
                 null->Unit
             }
         }
-        if(mask and LegacyUiRules.REFRESH!=0 && refreshRule(view)) {
-            synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[view]=true }
+        if(mask and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(view)) {
+            refreshCleaner.remember(view)
             claim(LegacyVisibilityRole.REFRESH,View.GONE)
         }
         if(mask and LegacyUiRules.TOOLBAR!=0) {
@@ -886,8 +788,8 @@ internal class LegacyUiController(
                 }
                 matched=matched or LegacyUiRules.PROGRESS
             }
-            if(active and LegacyUiRules.REFRESH!=0 && refreshRule(node)) {
-                hideRefreshAccessory(node);matched=matched or LegacyUiRules.REFRESH
+            if(active and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(node)) {
+                refreshCleaner.hide(node);matched=matched or LegacyUiRules.REFRESH
             }
             return matched
     }
@@ -1267,7 +1169,7 @@ internal class LegacyUiController(
         if(!clean || !gControlOn || keepNativeNavigation())legacyViews.restore(LegacyVisibilityRole.NAVIGATION)
         if(!clean || !gPlayerOn)legacyViews.restore(LegacyVisibilityRole.TOOLBAR)
         if(!clean || !gProgressOff)legacyViews.restore(LegacyVisibilityRole.PROGRESS)
-        if(!gMasterOn || !gRefreshOff)restoreRefreshAccessories()
+        if(!gMasterOn || !gRefreshOff)refreshCleaner.restore()
     }
     private fun scanTreeRestore(v:View?) {
         if(v==null)return
@@ -1282,7 +1184,7 @@ internal class LegacyUiController(
         "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity")
     private fun isProgressBar(v: View?): Boolean {
         if (v == null) return false
-        try { val id = v.id; if (id > 0 && gProgressIdSet.contains(id)) return true } catch (_: Exception) {}
+        try { val id = v.id; if (id > 0 && resources.progressIds.contains(id)) return true } catch (_: Exception) {}
         try { if (v.javaClass.name == gNames.progressBar) return true } catch (_: Exception) {}
         if (!TargetNames.isUniversal(gNames)) return false
         val activity = gCurrentActivity ?: return false
@@ -1347,8 +1249,7 @@ internal class LegacyUiController(
         val mask=activeLegacyMask() or toolbarGuardMask()
         for(view in roots) {
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
-            gNames.hideIdNames.forEach { resolveEntryId(it,view) }
-            gNames.progressIdNames.forEach { resolveEntryId(it,view,gProgressIdSet,"进度条资源") }
+            resources.resolve(view)
             if(!scanLegacyRules(view,mask,128))fallback=true
             PlayerTimelineOverlay.onViewAdded(view)
         }
@@ -1384,9 +1285,7 @@ internal class LegacyUiController(
             scanMineUiIfNeeded(roots=allRoots)
             index.nextPhase()
             val decor = gCurrentActivity!!.window.decorView
-            gNames.hideIdNames.forEach { resolveEntryId(it, decor) }
-            gNames.progressIdNames.forEach { resolveEntryId(it, decor, gProgressIdSet, "进度条资源") }
-            resolvePauseRestoreIds(decor)
+            resources.resolve(decor)
             if (allRoots.isEmpty() && decor != null) allRoots.add(decor)
             if(pauseUiPending) {
                 pauseUiPending=false
@@ -1952,9 +1851,7 @@ internal class LegacyUiController(
                     }
                     LogUtil.incr("inflate")
                     if(UiWorkBudget.busy()) { requestDirtyRoot(result);return@ham result }
-                    gNames.hideIdNames.forEach { resolveEntryId(it, result) }
-                    gNames.progressIdNames.forEach { resolveEntryId(it, result, gProgressIdSet, "进度条资源") }
-                    resolvePauseRestoreIds(result)
+                    resources.resolve(result)
                     scanLegacyRules(result,activeLegacyMask() or toolbarGuardMask())
                 }
                 result
