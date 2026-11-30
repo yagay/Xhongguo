@@ -51,11 +51,16 @@ internal object DexContractDiscovery {
                 result.popup?.encode().orEmpty())
             LogUtil.info("动态合同: "+result.evidence)
             Handler(Looper.getMainLooper()).post {
+                var publicationFailed=false
                 try {
                     selected.complete(app,result.methods,result.popup,result.quality,result.controller,result.prepared,result.live,result.evidence)
+                } catch(e:Throwable) {
+                    publicationFailed=true
+                    LogUtil.warn("动态合同发布失败: "+e.javaClass.simpleName)
+                    FeatureTrace.route("dex-contract-publication",Stage.ERROR,e.javaClass.simpleName)
                 } finally {
                     val retry=synchronized(this) {
-                        running=false;finished=!result.retry || attempts>=3
+                        running=false;finished=(!result.retry && !publicationFailed) || attempts>=3
                         nextAttempt=SystemClock.uptimeMillis()+15000L
                         !finished
                     }

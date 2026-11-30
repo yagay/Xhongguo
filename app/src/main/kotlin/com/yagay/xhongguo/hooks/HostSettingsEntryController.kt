@@ -9,6 +9,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Owns module entry discovery/injection in native settings and video menus.
  * The shared SettingsSurface remains the only settings UI. No player or
@@ -683,4 +686,104 @@ internal class HostSettingsEntryController(
     }
 
 
+
+    fun install(module:MainHook,classLoader:ClassLoader,saveMaster:(Boolean)->Unit) {
+        val settingsSpec = nativeSettingsSpec()
+        var nativeSettingsListHookCount = 0
+        for ((classIndex, settingsClassName) in listOf(
+            "com.dragon.read.component.biz.impl.mine.settings.SettingsActivity",
+            "com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity",
+        ).withIndex()) {
+            try {
+                val settingsClass = Class.forName(settingsClassName, false, classLoader)
+                settingsClass.declaredMethods
+                    .filter { it.name in settingsSpec.listMethods && java.util.List::class.java.isAssignableFrom(it.returnType) }
+                    .forEachIndexed { methodIndex, method ->
+                        module.hook(method)
+                            .setId("nativeSettingsList_${classIndex}_$methodIndex")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(Hooker { chain ->
+                                val result = chain.proceed()
+                                injectNativeSettingsList(result, classLoader, settingsSpec)
+                                result
+                            })
+                        nativeSettingsListHookCount++
+                        LogUtil.info("  ✓ native settings list $settingsClassName.${method.name} -> ${settingsSpec.itemClass}")
+                    }
+            } catch (_: Throwable) {}
+        }
+
+        if (settingsSpec.clickClass.isNotBlank()) try {
+            val clickClass = Class.forName(settingsSpec.clickClass, false, classLoader)
+            clickClass.declaredMethods.filter { it.name == "onClick" }.forEachIndexed { index, method ->
+                module.hook(method)
+                    .setId("nativeSettingsClick_$index")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        val host = chain.thisObject
+                        if (host != null && boundSettingsTitle(host) == "模块设置") {
+                            LogUtil.info("点击原生模块设置项 | ${settingsSpec.clickClass}")
+                            mainHandler.post { showPanel(activity() ?: current()) }
+                            null
+                        } else chain.proceed()
+                    })
+            }
+            LogUtil.info("  ✓ native settings click ${settingsSpec.clickClass}")
+        } catch (e: Throwable) {
+            LogUtil.warn("  ${settingsSpec.clickClass} 设置点击 Hook 失败: $e")
+        }
+
+        settingsSpec.checkedClass?.let { checkedClassName ->
+            try {
+                val checkedClass = Class.forName(checkedClassName, false, classLoader)
+                checkedClass.declaredMethods.filter { it.name == "onCheckedChanged" }.forEachIndexed { index, method ->
+                    module.hook(method)
+                        .setId("nativeSettingsChecked_$index")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(Hooker { chain ->
+                            val host = chain.thisObject
+                            if (host != null && boundSettingsTitle(host) == "模块设置") {
+                                val checked = try { chain.getArg(1) as? Boolean } catch (_: Throwable) { null }
+                                if (checked != null) {
+                                    saveMaster(checked)
+                                    LogUtil.info("原生设置项同步模块总开关 -> $checked")
+                                }
+                            }
+                            chain.proceed()
+                        })
+                }
+                LogUtil.info("  ✓ native settings checked $checkedClassName")
+            } catch (e: Throwable) {
+                LogUtil.warn("  $checkedClassName 设置开关 Hook 失败: $e")
+            }
+        }
+
+        if (nativeSettingsListHookCount == 0) {
+            LogUtil.warn("  原生设置列表 Hook 未找到 | profile=${names().profileId} | methods=${settingsSpec.listMethods}")
+        }
+
+        var settingsHookCount = 0
+        for ((index, settingsClassName) in listOf(
+            "com.dragon.read.component.biz.impl.mine.settings.SettingsActivity",
+            "com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity",
+        ).withIndex()) {
+            try {
+                val c = Class.forName(settingsClassName, false, classLoader)
+                module.hook(c.getDeclaredMethod("onCreate", android.os.Bundle::class.java))
+                    .setId("st$index")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(Hooker { chain ->
+                        val a = chain.thisObject as? Activity
+                        remember(a)
+                        val r = chain.proceed()
+                        if (a != null) scheduleSettingsEntryInjection(a)
+                        r
+                    })
+                settingsHookCount++
+                LogUtil.info("  ✓ settings $settingsClassName")
+            } catch (_: Throwable) {}
+        }
+        if (settingsHookCount == 0) LogUtil.warn("  设置页 Activity 未找到")
+
+    }
 }
