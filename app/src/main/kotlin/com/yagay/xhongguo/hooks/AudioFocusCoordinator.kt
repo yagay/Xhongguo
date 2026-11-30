@@ -802,9 +802,7 @@ internal object AudioFocusCoordinator {
             if (!HookBindingAudit.instanceVoid(method, "int")) return false
             synchronized(hooked) {
                 if (method in hooked) return true
-                module.hook(method).setId("xhAudioFocusListener_" + method.declaringClass.name.hashCode())
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xhAudioFocusListener_" + method.declaringClass.name.hashCode(),Hooker { chain ->
                         val change = chain.getArg(0) as? Int
                         if (enabled && change != null) {
                             val isCurrent = synchronized(focusLock) {
@@ -833,9 +831,7 @@ internal object AudioFocusCoordinator {
                 it.name == "setOnAudioFocusChangeListener" && it.parameterTypes.firstOrNull() ==
                     AudioManager.OnAudioFocusChangeListener::class.java
             }.withIndex()) {
-                module.hook(method).setId("xhAudioFocusBuilder_$i")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xhAudioFocusBuilder_$i",Hooker { chain ->
                         val result = chain.proceed()
                         val owner = chain.thisObject
                         val listener = chain.getArg(0)
@@ -845,9 +841,7 @@ internal object AudioFocusCoordinator {
                         result
                     })
             }
-            module.hook(builder.getDeclaredMethod("build")).setId("xhAudioFocusBuild")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,builder.getDeclaredMethod("build"),"xhAudioFocusBuild",Hooker { chain ->
                     val result = chain.proceed()
                     val owner = chain.thisObject
                     if (owner != null && result != null) synchronized(requestListeners) {
@@ -856,10 +850,7 @@ internal object AudioFocusCoordinator {
                     result
                 })
             val audio = AudioManager::class.java
-            module.hook(audio.getDeclaredMethod("requestAudioFocus", AudioFocusRequest::class.java))
-                .setId("xhNativeAudioFocusRequest")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,audio.getDeclaredMethod("requestAudioFocus", AudioFocusRequest::class.java),"xhNativeAudioFocusRequest",Hooker { chain ->
                     val request = chain.getArg(0) as? AudioFocusRequest
                     if (internalRequest.get() == true || request == null ||
                         request.audioAttributes.usage != AudioAttributes.USAGE_MEDIA) return@Hooker chain.proceed()
@@ -897,19 +888,13 @@ internal object AudioFocusCoordinator {
                     } else if (enabled) LogUtil.warn("音频协调: 旧式焦点未观察到有效批准 result=$result")
                     result
                 })
-            module.hook(audio.getDeclaredMethod("abandonAudioFocusRequest", AudioFocusRequest::class.java))
-                .setId("xhNativeAudioFocusAbandon")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,audio.getDeclaredMethod("abandonAudioFocusRequest", AudioFocusRequest::class.java),"xhNativeAudioFocusAbandon",Hooker { chain ->
                     val request = chain.getArg(0)
                     val result = chain.proceed()
                     if (internalRequest.get() != true && result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) unregisterGranted(request)
                     result
                 })
-            module.hook(audio.getDeclaredMethod("abandonAudioFocus", AudioManager.OnAudioFocusChangeListener::class.java))
-                .setId("xhLegacyAudioFocusAbandon")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,audio.getDeclaredMethod("abandonAudioFocus", AudioManager.OnAudioFocusChangeListener::class.java),"xhLegacyAudioFocusAbandon",Hooker { chain ->
                     val listener = chain.getArg(0)
                     val result = chain.proceed()
                     if (internalRequest.get() != true && result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) unregisterGranted(listener)

@@ -112,8 +112,7 @@ internal object NativeVideoHostBridge {
                     val render=field(listener,"b",load(NativeFamilyContract.reference.render.texture))
                     val updated=method(listener,"onSurfaceTextureUpdated",Void.TYPE,android.graphics.SurfaceTexture::class.java)
                     frameHook=audit.attempt("native-mini-frame-observe",updated.toGenericString()) {
-                        module.hook(updated).setId("native-mini-frame-observe")
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,updated,"native-mini-frame-observe",Hooker { chain ->
                                 val result=chain.proceed()
                                 if (Looper.myLooper()==Looper.getMainLooper() && frameWatches.isNotEmpty())
                                     runCatching { (render.get(chain.thisObject) as? View)?.let { frameWatches[it]?.let { watch -> watch.count++ } } }
@@ -179,8 +178,7 @@ internal object NativeVideoHostBridge {
                 for(type in listOf(q,t)) runCatching {
                     val measure=type.getDeclaredMethod("onMeasure",i,i)
                     audit.attempt("render-measure-"+type.simpleName,measure.toGenericString()) {
-                        module.hook(measure).setId("xh_render_measure_"+type.simpleName)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,measure,"xh_render_measure_"+type.simpleName,Hooker { chain ->
                                 val view=chain.thisObject as? View
                                 val width=chain.getArg(0) as? Int;val height=chain.getArg(1) as? Int
                                 val result=chain.proceed()
@@ -198,8 +196,7 @@ internal object NativeVideoHostBridge {
                     val render=field(listener,"b",t)
                     val updated=listener.getDeclaredMethod("onSurfaceTextureUpdated",android.graphics.SurfaceTexture::class.java)
                     frameHook=audit.attempt("modern-mini-frame-observe",updated.toGenericString()) {
-                        module.hook(updated).setId("xh_modern_mini_frame_observe")
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,updated,"xh_modern_mini_frame_observe",Hooker { chain ->
                                 val result=chain.proceed()
                                 if(Looper.myLooper()==Looper.getMainLooper() && frameWatches.isNotEmpty())runCatching {
                                     (render.get(chain.thisObject) as? View)?.let { frameWatches[it]?.let { watch->watch.count++ } }
@@ -226,8 +223,7 @@ internal object NativeVideoHostBridge {
                     log("74767 正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
                 }
                 val attached=audit.attempt("unified-native-host-normal-attach",attach.toGenericString()) {
-                    module.hook(attach).setId("xh_unified_native_host_normal_attach")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,attach,"xh_unified_native_host_normal_attach",Hooker { chain ->
                             val w=chain.thisObject;val target=chain.getArg(0) as? FrameLayout
                             val mode=chain.getArg(1) as? Int
                             val result=chain.proceed()
@@ -246,8 +242,7 @@ internal object NativeVideoHostBridge {
                         require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
                     }
                     audit.attempt("native-series-surface-first-frame",first.toGenericString()) {
-                        module.hook(first).setId("xh_series_surface_first_frame").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(Hooker { chain ->
+                        NativeHookRegistrar.install(module,first,"xh_series_surface_first_frame",Hooker { chain ->
                                 val w=chain.thisObject;val e=chain.getArg(0)
                                 val result=chain.proceed()
                                 if(w!=null && e!=null) {

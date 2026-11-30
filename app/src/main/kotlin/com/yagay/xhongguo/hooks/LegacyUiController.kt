@@ -1953,9 +1953,7 @@ internal class LegacyUiController(
                 val verifiedBottomMethod = NativeHookContract.methods(bottomFrameClazz,
                     listOf(NativeHookContract.sig("setBottomTabBackground", "void", "int"))).singleOrNull()
                 if (verifiedBottomMethod != null && bindingAudit.attempt("native-bottom-background", verifiedBottomMethod.toGenericString()) {
-                    module.hook(verifiedBottomMethod).setId("nativeBottomBackground_${pkg.hashCode()}")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,verifiedBottomMethod,"nativeBottomBackground_${pkg.hashCode()}",Hooker { chain ->
                             val frame = chain.thisObject as? View
                             val result = chain.proceed()
                             FeatureFaultGuard.run("native-bottom-background") {
@@ -1996,9 +1994,7 @@ internal class LegacyUiController(
                 }
                 val maskController = Class.forName(maskClassName, false, classLoader)
                 val bind = maskController.getDeclaredMethod(maskMethodName, View::class.java)
-                module.hook(bind).setId("videoFeedTabBottomMask_${pkg.hashCode()}")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,bind,"videoFeedTabBottomMask_${pkg.hashCode()}",Hooker { chain ->
                         val root = try { chain.getArg(0) as? View } catch (_: Throwable) { null }
                         val result = chain.proceed()
                         if (gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
@@ -2092,10 +2088,7 @@ internal class LegacyUiController(
                         Int::class.javaPrimitiveType,
                         Int::class.javaPrimitiveType,
                     )
-                    module.hook(updateMargin)
-                        .setId("oldFeedBottomMarginWrite_${pkg.hashCode()}")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,updateMargin,"oldFeedBottomMarginWrite_${pkg.hashCode()}",Hooker { chain ->
                             var replacementArgs: Array<Any?>? = null
                             if (gInsideFeedBottomMarginWrite.get() == true &&
                                 gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)) {
@@ -2190,10 +2183,7 @@ internal class LegacyUiController(
                     Boolean::class.java,
                     Boolean::class.java,
                 )
-                module.hook(nativeClean)
-                    .setId("shortNativeClean")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,nativeClean,"shortNativeClean",Hooker { chain ->
                         if (!shouldForceShortVideoCleanMask()) return@Hooker chain.proceed()
                         try {
                             val requested = chain.getArg(0) as? Boolean
@@ -2211,10 +2201,7 @@ internal class LegacyUiController(
                 LogUtil.warn("  native clean-screen hook missing: $e")
             }
 
-            module.hook(c.getDeclaredMethod(gNames.shortMaskMethod, Boolean::class.java))
-                .setId("shortMask")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.shortMaskMethod, Boolean::class.java),"shortMask",Hooker { chain ->
                     val result = chain.proceed()
                     if (shouldForceShortVideoCleanMask()) rememberAndForceShortVideoMaskInvisible(chain.thisObject)
                     result
@@ -2235,10 +2222,7 @@ internal class LegacyUiController(
                 }
                 val homeMaskMethod = gNames.homeFragmentMaskMethod
                 if (homeMaskMethod.isBlank()) throw NoSuchMethodException("homeFragmentMaskMethod blank")
-                module.hook(homeFragment.getDeclaredMethod(homeMaskMethod, Boolean::class.java))
-                    .setId("cnHomeMask")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,homeFragment.getDeclaredMethod(homeMaskMethod, Boolean::class.java),"cnHomeMask",Hooker { chain ->
                         registerCnHomeFragment(chain.thisObject)
 
                         val args=FeatureFaultGuard.prepare("home-mask-native-args") {
@@ -2348,12 +2332,12 @@ internal class LegacyUiController(
             LogUtil.info("  ✓ playerTop") } catch (e: Exception) { LogUtil.warn("  CustomizeToolbarLayer 未找到") }
 
         if (gNames.customizeToolbarApplyMethod.isNotBlank()) try { val c = Class.forName("com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer", false, classLoader)
-            module.hook(c.getDeclaredMethod(gNames.customizeToolbarApplyMethod, Boolean::class.java, Boolean::class.java, Boolean::class.java)).setId("ctS").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-topBlock") { chain.getArg(0)==true }) { LogUtil.incr("topBlock");null } else chain.proceed() })
+            NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.customizeToolbarApplyMethod, Boolean::class.java, Boolean::class.java, Boolean::class.java),"ctS",Hooker { chain -> trackLayerFromCall(chain); if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-topBlock") { chain.getArg(0)==true }) { LogUtil.incr("topBlock");null } else chain.proceed() })
             LogUtil.info("  ✓ CustomizeToolbarLayer.${gNames.customizeToolbarApplyMethod}") } catch (e: Exception) { LogUtil.warn("  CustomizeToolbarLayer.${gNames.customizeToolbarApplyMethod} 未找到") }
 
         if (gNames.toolbarBase.isNotBlank()) try { val c = Class.forName(gNames.toolbarBase, false, classLoader)
             hac(c, "toolbarBaseCtor") { chain -> val r = chain.proceed(); registerToolbarBaseLayer(chain.thisObject); r }
-            module.hook(c.getDeclaredMethod("a", Boolean::class.java)).setId("gt7c").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("a", Boolean::class.java),"gt7c",Hooker { chain ->
                 registerToolbarBaseLayer(chain.thisObject)
                 if (!gMasterOn || !gPlayerOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else if(FeatureFaultGuard.test("legacy-toolbar-toolbarBlock") { chain.getArg(0)==true }) { LogUtil.incr("toolbarBlock");null } else chain.proceed()
             })
@@ -2368,7 +2352,7 @@ internal class LegacyUiController(
         if (gNames.shortHolder.isNotBlank() &&
             gNames.shortLandscapeMethod.isNotBlank()) try {
             val c = Class.forName(gNames.shortHolder, false, classLoader);
-            module.hook(c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java)).setId("fb").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else NativeHookRegistrar.proceed(chain,FeatureFaultGuard.prepare("legacy-landscape-args") {
+            NativeHookRegistrar.install(module,c.getDeclaredMethod(gNames.shortLandscapeMethod, Boolean::class.java),"fb",Hooker { chain -> if (!gMasterOn || !gControlOn || (gRestoreControlsOnPause && gVideoPaused)) chain.proceed() else NativeHookRegistrar.proceed(chain,FeatureFaultGuard.prepare("legacy-landscape-args") {
                 if(chain.getArg(0)==true)chain.args.toTypedArray().apply { this[0]=false } else null
             }) }); LogUtil.info("  ✓ ${gNames.shortHolder}.${gNames.shortLandscapeMethod}") } catch (e: Exception) { LogUtil.warn("  ${gNames.shortHolder} 未找到") }
 
@@ -2536,9 +2520,7 @@ internal class LegacyUiController(
             val methods = NativeHookContract.methods(holder, NativeHookContract.recyclerBind)
             for ((index, method) in methods.withIndex()) {
                 bindingAudit.attempt("native-recycler-bind", method.toGenericString()) {
-                    module.hook(method).setId("xhRecyclerBind_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,method,"xhRecyclerBind_$index",Hooker { chain ->
                             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
                                 MineUiCleaner.hasOwnedRows()) {
                                 val mineItem=runCatching {

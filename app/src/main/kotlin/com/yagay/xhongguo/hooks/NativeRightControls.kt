@@ -91,17 +91,13 @@ internal object NativeRightControls {
                 }
             }
             audit.attempt("right-control-manager",ctor.toGenericString()) {
-                module.hook(ctor).setId("xh_right_control_manager")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain->val result=chain.proceed();observe(chain.thisObject);result })
+                NativeHookRegistrar.install(module,ctor,"xh_right_control_manager",Hooker { chain->val result=chain.proceed();observe(chain.thisObject);result })
             }
             // Native callback covers a reattached or rebuilt container.
             val attach=owner.declaredMethods.singleOrNull { it.name=="onAttachedToWindow" &&
                 HookBindingAudit.instanceVoid(it) }
             if(attach!=null)audit.attempt("right-control-manager-attach",attach.toGenericString()) {
-                module.hook(attach).setId("xh_right_control_manager_attach")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain->val result=chain.proceed();observe(chain.thisObject);result })
+                NativeHookRegistrar.install(module,attach,"xh_right_control_manager_attach",Hooker { chain->val result=chain.proceed();observe(chain.thisObject);result })
             }
         }.onFailure { LogUtil.warn("播放器右侧管理器合同未绑定 "+it.javaClass.simpleName) }
     }

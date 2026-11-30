@@ -342,8 +342,7 @@ internal object NativeSeriesMiniBridge {
             val release = c.release
             fun hook(m: Method, name: String, block: (XposedInterface.Chain) -> Any?): Boolean =
                 audit.attempt(name,m.toGenericString()) {
-                    module.hook(m).setId(name).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain -> block(chain) })
+                    NativeHookRegistrar.install(module,m,name,Hooker { chain -> block(chain) })
                 }
             fun hookEpisode(m:Method,label:String)=hook(m,label) { chain ->
                     val a = active

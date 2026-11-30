@@ -112,8 +112,7 @@ internal object NativeMineMenu {
                     !it.isSynthetic && !it.isBridge
             }.apply { isAccessible=true }
             drawerBound = audit.attempt("mine-native-drawer", method.toGenericString()) {
-                module.hook(method).setId("xh_mine_native_drawer").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xh_mine_native_drawer",Hooker { chain ->
                         val original = chain.proceed()
                         FeatureFaultGuard.prepare("mine-sidebar-model") {
                             val list=original as? List<*> ?: return@prepare null

@@ -68,9 +68,7 @@ internal object NativeTimelineContract {
                 touch.returnType==Boolean::class.javaPrimitiveType && track.returnType==Float::class.javaPrimitiveType)
             type=owner;length=track
             val measured=audit.attempt("timeline.measure",measure.toGenericString()) {
-                module.hook(measure).setId("xh_timeline_v4_measure")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain->
+                NativeHookRegistrar.install(module,measure,"xh_timeline_v4_measure",Hooker { chain->
                         val result=chain.proceed()
                         if(Looper.myLooper()==Looper.getMainLooper()) {
                             val v=chain.thisObject as? View
@@ -80,9 +78,7 @@ internal object NativeTimelineContract {
                     })
             }
             installed=audit.attempt("timeline.contract",draw.toGenericString()) {
-                module.hook(draw).setId("xh_timeline_v4_draw")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain->
+                NativeHookRegistrar.install(module,draw,"xh_timeline_v4_draw",Hooker { chain->
                         // Original always executes once. Module code is isolated
                         // and never wraps or retries the official draw.
                         val result=chain.proceed()

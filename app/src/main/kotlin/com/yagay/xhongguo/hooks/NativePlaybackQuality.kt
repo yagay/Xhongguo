@@ -49,8 +49,7 @@ internal object NativePlaybackQuality {
             if(owner in preparedInstalled)continue
             val c=preparedContract(loader,owner) ?: continue
             if(audit.attempt("quality-prepared-video-info",c.method.toGenericString()) {
-                module.hook(c.method).setId("xh_quality_prepared_"+preparedInstalled.size)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                NativeHookRegistrar.install(module,c.method,"xh_quality_prepared_"+preparedInstalled.size,Hooker { chain->
                         val epoch=policyEpoch
                         val policy=mode
                         val model=chain.getArg(0)
@@ -127,8 +126,7 @@ internal object NativePlaybackQuality {
         val c=resolveController(loader,entry,selector) ?: return false
         val prepares=c.prepares.mapIndexed { index,method->
             audit.attempt("quality-controller-prepare",method.toGenericString()) {
-            module.hook(method).setId("xh_quality_controller_prepare_"+index)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+            NativeHookRegistrar.install(module,method,"xh_quality_controller_prepare_"+index,Hooker { chain->
                     val owner=chain.thisObject
                     val model=chain.getArg(0)
                     if(!controllerArmed || !highestPolicy(mode) || owner==null || model==null)return@Hooker chain.proceed()
@@ -143,8 +141,7 @@ internal object NativePlaybackQuality {
             }
         }
         val configure=audit.attempt("quality-controller-model",c.model.toGenericString()) {
-            module.hook(c.model).setId("xh_quality_controller_model")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+            NativeHookRegistrar.install(module,c.model,"xh_quality_controller_model",Hooker { chain->
                     val scope=nativeScope.get()
                     if(!controllerArmed || !highestPolicy(mode) || scope==null || scope.owner!==chain.thisObject ||
                         scope.model!==chain.getArg(0))return@Hooker chain.proceed()
@@ -202,9 +199,7 @@ internal object NativePlaybackQuality {
         }
         for((index,method) in methods.withIndex()) {
             if(audit.attempt("quality-sdk-model-binding",method.toGenericString()) {
-                module.hook(method).setId("xh_quality_main_model_"+index)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xh_quality_main_model_"+index,Hooker { chain ->
                         val candidate=chain.thisObject
                         if(mode!=HIGHEST || candidate==null)return@Hooker chain.proceed()
                         val native=nativeScope.get()
@@ -310,8 +305,7 @@ internal object NativePlaybackQuality {
         // Arm the pair atomically. A partially installed pair is read-only.
         val installed=java.util.concurrent.atomic.AtomicBoolean(false)
         fun hook(m:Method,preload:Boolean)=audit.attempt(if(preload)"quality-native-preload" else "quality-native-play",m.toGenericString()) {
-            module.hook(m).setId(if(preload)"xh_quality_preload" else "xh_quality_play")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+            NativeHookRegistrar.install(module,m,if(preload)"xh_quality_preload" else "xh_quality_play",Hooker { chain->
                     val policy=mode
                     val epoch=policyEpoch
                     val original=chain.proceed()
