@@ -44,16 +44,15 @@ internal object NativeSeriesPageContract {
         return NativeContractRegistry.put(loader,slot,found)
     }
     private fun audited(loader:ClassLoader):Binding?=runCatching {
-        val modern=NativeRuntimeProfile.modern(loader)
-        require(modern || NativeRuntimeProfile.reference(loader))
+        val page=requireNotNull(NativeFamilyContract.resolve(loader)).page
         fun load(n:String)=Class.forName(n,false,loader)
-        val presenter=load(requireNotNull(NativeFamilyContract.resolve(loader)).page.presenter)
-        val adapter=load(requireNotNull(NativeFamilyContract.resolve(loader)).page.adapter)
+        val presenter=load(page.presenter)
+        val adapter=load(page.adapter)
         fun field(type:Class<*>,name:String,value:Class<*>)=type.getDeclaredField(name).apply {
             require(this.type==value && !Modifier.isStatic(modifiers));isAccessible=true
         }
         Binding(field(load(NativeHookContract.SERIES),"a",presenter),
-            field(presenter,"h",load(requireNotNull(NativeFamilyContract.resolve(loader)).page.pager)),field(presenter,"i",adapter),
+            field(presenter,"h",load(page.pager)),field(presenter,"i",adapter),
             adapter.getDeclaredMethod("c",Integer.TYPE).apply {
                 require(returnType==String::class.java && !Modifier.isStatic(modifiers));isAccessible=true
             })

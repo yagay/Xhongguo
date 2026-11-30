@@ -33,19 +33,21 @@ internal object NativeHostContractResolver {
             val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
             fun wrapperInterface(t:Class<*>):Boolean {
                 if(!t.isInterface)return false
-                fun method(name:String,result:Class<*>)=t.methods.any { it.name==name &&
+                val methods=ClassMemberIndex.publicMethods(t)
+                fun method(name:String,result:Class<*>)=methods.any { it.name==name &&
                     it.returnType==result && it.parameterCount==0 && !Modifier.isStatic(it.modifiers) }
                 return method("pause",Void.TYPE) && method("resume",Void.TYPE) &&
                     method("isPlaying",Boolean::class.javaPrimitiveType!!) &&
                     method("getDuration",Integer.TYPE) &&
-                    t.methods.any { it.returnType==engine && it.parameterCount==0 &&
+                    methods.any { it.returnType==engine && it.parameterCount==0 &&
                         !Modifier.isStatic(it.modifiers) } &&
-                    t.methods.any { it.name=="getSurfaceHolder" && it.parameterCount==0 && it.returnType.isInterface }
+                    methods.any { it.name=="getSurfaceHolder" && it.parameterCount==0 && it.returnType.isInterface }
             }
-            val iface=handler.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
+            val iface=ClassMemberIndex.fields(handler).filterNot { Modifier.isStatic(it.modifiers) }
                 .map { it.type }.distinct().filter(::wrapperInterface).single()
-            val holder=iface.methods.single { it.name=="getSurfaceHolder" && it.parameterCount==0 }.returnType
-            val impl=handler.declaredMethods.filter { m->m.parameterCount==0 && m.returnType!=iface &&
+            val interfaceMethods=ClassMemberIndex.publicMethods(iface)
+            val holder=interfaceMethods.single { it.name=="getSurfaceHolder" && it.parameterCount==0 }.returnType
+            val impl=ClassMemberIndex.declaredMethods(handler).filter { m->m.parameterCount==0 && m.returnType!=iface &&
                 iface.isAssignableFrom(m.returnType) && !m.returnType.isInterface &&
                 !Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic }.map { it.returnType }.distinct().single()
             val ef=ContractResolver.typedField(impl,engine) ?: error("engine field ambiguous")
@@ -53,7 +55,7 @@ internal object NativeHostContractResolver {
             val sf=ContractResolver.typedField(impl,holder) ?: error("holder field ambiguous")
             val bool=Boolean::class.javaPrimitiveType!!
             val params=listOf(FrameLayout::class.java,holder,bool,bool,bool,java.lang.Integer::class.java)
-            val signature=iface.methods.single { it.returnType==Void.TYPE && it.parameterTypes.toList()==params }
+            val signature=interfaceMethods.single { it.returnType==Void.TYPE && it.parameterTypes.toList()==params }
             val bind=impl.getDeclaredMethod(signature.name,*params.toTypedArray()).apply {
                 require(returnType==Void.TYPE && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers))
                 isAccessible=true
