@@ -587,11 +587,11 @@ internal object InAppPlaybackContinuity {
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
         return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }
-    fun keepLifecyclePause(candidate:Any?,decision:PauseDecisionContext,stack:Array<StackTraceElement>):Boolean {
+    fun keepLifecyclePause(candidate:Any?,decision:PauseDecisionContext):Boolean {
         val allowUnclassified=decision.permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION
         if(!decision.permission.protect || decision.generation!=NativePlaybackSession.generation() ||
             !enabled || !onMain() || nativeEntry.get()!=null || isNativeBusinessPause() || isHandoffPause(candidate) ||
-            candidate==null || !PlaybackCoordinator.permitsAutomaticPlayback() ||
+            candidate==null || AudioFocusCoordinator.interrupted() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
             PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive() ||
             (!allowUnclassified && !decision.evidence.lifecycle))return false
         // Revalidate live engine identity, not the already evaluated stack.

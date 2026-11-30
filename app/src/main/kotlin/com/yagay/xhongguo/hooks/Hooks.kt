@@ -262,11 +262,12 @@ object Hooks {
         } catch (_: Throwable) { false }
     }
     private fun publishNativeEngine(engine: Any, action: String, activity: Activity?) {
-        PlaybackEventHub.publish(engine,action,activity)
+        val event=PlaybackEvent.capture(engine,action,activity)
+        PlaybackEventHub.publish(event)
         if (action == "play") com.yagay.xhongguo.RuntimeStatus.report(activity ?: appCtx, "playback")
         if (TargetNames.isUniversal(gNames)) {
             if (gCurrentActivity === activity) {
-                when(PlaybackEventKind.from(action)) {
+                when(event.kind) {
                     PlaybackEventKind.PLAY -> {
                         legacyUi.setVideoPaused(false,"confirmed-native-engine")
                         scheduleDefaultSpeedApply("confirmed-native-engine")

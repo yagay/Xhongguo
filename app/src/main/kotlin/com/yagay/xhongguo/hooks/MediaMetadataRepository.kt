@@ -219,39 +219,41 @@ internal object MediaMetadataRepository {
         retained=Retained(WeakReference(engine),gen,sdk,businessId ?: previous?.businessId,output)
         return output
     }
-    private var pendingCaptureEngine=WeakReference<Any>(null)
-    private var pendingCaptureOwner=WeakReference<Activity>(null)
-    private var pendingCaptureGeneration=-1L
+    private data class Capture(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,val generation:Long)
+    private var capture:Capture?=null
     private val pendingCapture=Runnable { captureLatest() }
     private fun captureLatest() {
-        val engine=pendingCaptureEngine.get() ?: return
-        if(NativePlaybackSession.engine()!==engine || NativePlaybackSession.generation()!=pendingCaptureGeneration)return
+        val request=capture ?: return
+        val engine=request.engine.get()
+        if(engine==null || NativePlaybackSession.engine()!==engine || NativePlaybackSession.generation()!=request.generation) {
+            capture=null;return
+        }
         val delay=UiWorkBudget.optionalDelay()
         if(delay>0L) { RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.METADATA_CAPTURE,delay,pendingCapture);return }
+        capture=null
         val started=android.os.SystemClock.uptimeMillis()
         try {
             FeatureFaultGuard.run("media-session-capture") {
-                read(NativePlaybackSession.owner() ?: pendingCaptureOwner.get(),engine,false,null,null,null)
+                read(NativePlaybackSession.owner() ?: request.owner.get(),engine,false,null,null,null)
             }
         } finally {
             UiWorkBudget.record("metadata-capture-settled",started)
         }
     }
-    fun onPlaybackEvent(engine:Any,action:String,activity:Activity?) {
-        if(action=="stop" || action.startsWith("release")) {
-            if(pendingCaptureEngine.get()===engine) {
+    fun onPlaybackEvent(event:PlaybackEvent) {
+        val engine=event.engine
+        if(event.kind.terminal) {
+            if(capture?.engine?.get()===engine) {
                 RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.METADATA_CAPTURE)
-                pendingCaptureEngine.clear();pendingCaptureOwner.clear()
+                capture=null
             }
             forget(engine)
             if(awaitingRender.get()===engine)awaitingRender.clear()
             return
         }
-        if(action!="play" || NativePlaybackSession.engine()!==engine)return
-        val owner=NativePlaybackSession.owner() ?: activity
-        pendingCaptureEngine=WeakReference(engine)
-        pendingCaptureOwner=WeakReference(owner)
-        pendingCaptureGeneration=NativePlaybackSession.generation()
+        if(event.kind!=PlaybackEventKind.PLAY || NativePlaybackSession.engine()!==engine)return
+        val owner=NativePlaybackSession.owner() ?: event.owner
+        capture=Capture(WeakReference(engine),WeakReference(owner),event.generation)
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.METADATA_CAPTURE,60L,pendingCapture)
     }
     fun beforeNavigation(activity:Activity?,engine:Any) {

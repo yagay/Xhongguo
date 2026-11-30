@@ -11,24 +11,31 @@ internal object PlaybackEventHub {
         finally { UiWorkBudget.record("playback-event:"+route,started) }
     }
     private val main=android.os.Handler(android.os.Looper.getMainLooper())
-    private var pendingOwner=java.lang.ref.WeakReference<Activity>(null)
-    private var pendingGeneration=-1L
+    private data class UiRefresh(val owner:java.lang.ref.WeakReference<Activity>,val generation:Long)
+    private var pendingUi:UiRefresh?=null
     private val uiRefresh=Runnable {
-        val a=pendingOwner.get() ?: return@Runnable
+        val request=pendingUi ?: return@Runnable
+        pendingUi=null
+        val a=request.owner.get() ?: return@Runnable
         if(a.isFinishing || a.isDestroyed || !a.hasWindowFocus() ||
-            pendingGeneration!=NativePlaybackSession.generation())return@Runnable
+            request.generation!=NativePlaybackSession.generation())return@Runnable
         timed("timeline-event") { PlayerTimelineOverlay.onPlaybackEvent(a) }
         timed("series-episode-label-event") { SeriesEpisodeLabel.onPlaybackEvent(a) }
     }
     private fun queueUi(activity:Activity?,generation:Long) {
         if(activity==null || generation!=NativePlaybackSession.generation())return
-        pendingOwner=java.lang.ref.WeakReference(activity)
-        pendingGeneration=generation
+        pendingUi=UiRefresh(java.lang.ref.WeakReference(activity),generation)
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_LABEL,32L,uiRefresh)
     }
-    fun publish(engine:Any,action:String,activity:Activity?) {
-        val generation=NativePlaybackSession.generation()
-        val kind=PlaybackEventKind.from(action)
+    fun publish(event:PlaybackEvent) {
+        val engine=event.engine
+        val action=event.action
+        val activity=event.owner
+        val generation=event.generation
+        val kind=event.kind
+        // Release events deliberately carry the retiring engine even after the
+        // current session is cleared. Never reject cleanup by current VID.
+        if(kind==PlaybackEventKind.PLAY && event.identity!=null && !PlaybackDisplaySnapshot.valid(event.identity))return
         PlaybackDisplaySnapshot.invalidate()
         if(kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
         if(kind==PlaybackEventKind.RELEASE) {
@@ -37,7 +44,7 @@ internal object PlaybackEventHub {
         }
         LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
             " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
-        timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(engine,action,activity) }
+        timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(event) }
         if(kind==PlaybackEventKind.PLAY)timed("episode-confirmation") {
             EpisodeNavigator.onNativePlayback(activity,engine,true)
         }
@@ -89,7 +96,7 @@ internal object PlaybackEventHub {
     }
     fun destroyed(a:Activity) {
         FeatureFaultGuard.run("episode-navigation-destroy") { EpisodeNavigator.onActivityDestroyed(a) }
-        if(pendingOwner.get()===a) { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_LABEL);pendingOwner.clear() }
+        if(pendingUi?.owner?.get()===a) { RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.TIMELINE_LABEL);pendingUi=null }
         FeatureFaultGuard.run("timeline-destroy") { PlayerTimelineOverlay.leave(a) }
         FeatureFaultGuard.run("series-episode-label-destroy") { SeriesEpisodeLabel.leave(a) }
         FeatureFaultGuard.run("lifecycle-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }

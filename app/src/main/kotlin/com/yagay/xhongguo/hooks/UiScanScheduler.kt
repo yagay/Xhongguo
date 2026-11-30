@@ -58,7 +58,7 @@ internal class UiScanScheduler(private val handler: Handler,
         observer = a.window.decorView.viewTreeObserver
         observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
         request()
-        if(enabled())handler.postDelayed(fallback,2000L)
+        if(enabled() && !handler.hasCallbacks(fallback))handler.postDelayed(fallback,2000L)
     }
     fun request() {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {

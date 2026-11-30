@@ -58,8 +58,9 @@ internal object SystemMediaBridge {
     private data class CardContent(val life:Long,val epoch:Long,val title:String,val subtitle:String,
         val artwork:Bitmap?,val playing:Boolean,val previous:Boolean,val next:Boolean)
     private var notificationRequested=false
-    private var metadataRequest=0L
-    private var lastMetadataQueuedEpoch=-1L
+    private val metadataRevision=PublicationRevision<MediaCardSnapshot> { a,b->
+        a.title==b.title && a.subtitle==b.subtitle && a.durationMs==b.durationMs && a.artwork===b.artwork
+    }
     private fun validPublication(media:MediaSession,life:Long)=
         enabled && session===media && publication.current(life)
     private var lastEpisodeControls = EpisodeNavigator.Controls()
@@ -150,8 +151,6 @@ internal object SystemMediaBridge {
     private val artwork=MediaArtworkBinding({ appContext },{ enabled },{ videoEngine.get() },
         { updateSessionMetadata();updateMediaNotification(knownPlaying) })
     private val coverArt:Bitmap? get()=artwork.bitmap
-    private var lastMetadataSignature: String? = null
-    private var lastMetadataArt: Bitmap? = null
     private var collectingPresentation=false
     private var publishingPresentation=false
     private var nativeEventDepth=0
@@ -242,9 +241,8 @@ internal object SystemMediaBridge {
         // The ShortSeriesActivity's model often arrives AFTER the initial
         // engine.play / notification. Publish the settled metadata once more,
         // keeping the same MediaSession and notification ID.
-        updateSessionMetadata()
         if (reportedCard || notificationRequested) updateMediaNotification(knownPlaying)
-        else updateSessionState(knownPlaying)
+        else { updateSessionMetadata();updateSessionState(knownPlaying) }
         // The serial publisher records successful platform publication.
         // Avoid synchronous MediaController readback on the UI thread.
     }
@@ -263,12 +261,11 @@ internal object SystemMediaBridge {
             }
             captureNativePlayEntity("periodic")
             readCurrentTimeline(fresh=false)
-            updateSessionMetadata()
             val available = PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (available != lastEpisodeControls && reportedCard) {
                 lastEpisodeControls = available
                 updateMediaNotification(knownPlaying,available)
-            } else updateSessionState(knownPlaying,available)
+            } else { updateSessionMetadata();updateSessionState(knownPlaying,available) }
             val activeActivity = foregroundActivity.get()
             val now = SystemClock.uptimeMillis()
             if (knownPlaying && activeActivity?.hasWindowFocus() == true &&
@@ -333,12 +330,8 @@ internal object SystemMediaBridge {
         val media=session ?: return
         val artwork=coverArt
         val snapshot=MediaCardSnapshot(seriesTitle ?: "红果短剧",episodeTitle ?: "正在播放的视频",durationMs,artwork)
-        val signature=snapshot.signature
         val epoch=presentationEpoch
-        if(!force && signature==lastMetadataSignature && artwork===lastMetadataArt &&
-            lastMetadataQueuedEpoch==epoch)return
-        lastMetadataSignature=signature;lastMetadataArt=artwork;lastMetadataQueuedEpoch=epoch
-        val ticket=++metadataRequest
+        val ticket=metadataRevision.offer(snapshot,epoch,force) ?: return
         val life=publication.life()
         val context=appContext
         publication.offer(LatestMediaPublication.Slot.METADATA) {
@@ -356,9 +349,8 @@ internal object SystemMediaBridge {
             finally {
                 UiWorkBudget.record("media-worker-metadata",started)
                 handler.post {
-                    if(session===media && metadataRequest==ticket) {
-                        if(!success) { lastMetadataSignature=null;lastMetadataArt=null }
-                        else if(validPublication(media,life)) {
+                    if(session===media && metadataRevision.complete(ticket,success)) {
+                        if(success && validPublication(media,life)) {
                             if(!force) {
                                 handler.removeCallbacks(delayedMetadataSync)
                                 handler.postDelayed(delayedMetadataSync,850L)
@@ -417,8 +409,7 @@ internal object SystemMediaBridge {
             episodeTitle = null
             currentSeriesIdentity=null
             artwork.transition(false)
-            lastMetadataArt = null
-            lastMetadataSignature = null
+            metadataRevision.invalidate()
         }
         if (resolvedSeriesId != null) currentSeriesIdentity = resolvedSeriesId
         if (activity != null) currentMetadataPage =
@@ -485,7 +476,7 @@ internal object SystemMediaBridge {
             }
             artwork.transition(sameSeries)
             handler.removeCallbacks(delayedMetadataSync)
-            lastMetadataSignature=null;lastMetadataArt=null
+            metadataRevision.invalidate()
             lastProgressDiagnosticAt=0L
             lastVisibleInfoAt=0L;lastVisibleInfoIdentity="";lastVisibleInfoSource=""
             lastNativeMetaProbeAt=0L;lastSharedMediaRevision=-1L;lastSharedBusinessId=null
@@ -1239,13 +1230,12 @@ internal object SystemMediaBridge {
         knownPlaying = false
         reportedCard = false
         notificationRequested=false
-        metadataRequest++
+        metadataRevision.invalidate()
         lastEpisodeControls = EpisodeNavigator.Controls()
         val retired=session
         val manager=notificationManager
         session=null
         notificationManager=null
-        lastMetadataQueuedEpoch=-1L
         publication.retire(if(retired==null && manager==null)null else ({
             runCatching { manager?.cancel(NOTIFICATION_ID) }
             runCatching { retired?.isActive=false;retired?.release() }
@@ -1263,8 +1253,6 @@ internal object SystemMediaBridge {
         currentSeriesIdentity = null
         currentMetadataPage = null
         artwork.clear()
-        lastMetadataSignature = null
-        lastMetadataArt = null
         lastPlayerActivityPauseAt=0L
         background.clearPause()
         background.clearLeave()
