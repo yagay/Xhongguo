@@ -8,6 +8,7 @@ internal class VisibilityLedger<V:Any>(private val visible:Int,
     data class Released(val restore:Int?)
     private val records=WeakIdentityStore<V,Record>()
     private val membership=WeakOwnerIndex<V>()
+    private val releasing=WeakIdentityStore<V,Record>()
     fun owns(view:V)=records[view]?.claims?.isNotEmpty()==true
     fun owns(view:V,owner:String)=records[view]?.claims?.containsKey(owner)==true
     fun desired(view:V)=records[view]?.desired
@@ -16,7 +17,7 @@ internal class VisibilityLedger<V:Any>(private val visible:Int,
     private fun effective(r:Record)=resolve(r.desired,r.claims.values)
     fun claim(view:V,owner:String,constraint:Int,desired:Int):Int {
         val before=records[view] ?: Record(desired,emptyMap())
-        if(before.claims[owner]==constraint)return effective(before)
+        if(before.claims[owner]==constraint && releasing[view]!==before)return effective(before)
         val after=before.copy(claims=before.claims+(owner to constraint))
         records[view]=after
         membership.add(owner,view)
@@ -28,14 +29,20 @@ internal class VisibilityLedger<V:Any>(private val visible:Int,
         records[view]=after
         return effective(after)
     }
-    fun release(view:V,owner:String,actual:Int):Released? {
+    fun release(view:V,owner:String,actual:Int,apply:(Int)->Boolean={true}):Released? {
         val before=records[view] ?: return null
-        if(owner !in before.claims)return null
+        if(owner !in before.claims || releasing.containsKey(view))return null
         val after=before.copy(claims=before.claims-owner)
-        membership.remove(owner,view)
-        if(after.claims.isEmpty())records.remove(view) else records[view]=after
-        // A native independent visible write wins over stale restoration when
-        // the final owner is removed; remaining claims must still be enforced.
-        return Released(if(after.claims.isNotEmpty() || actual!=visible)effective(after) else null)
+        // Retain the original claim until the native setter confirms its result.
+        // Reentrant claims/host changes invalidate the prepared restoration.
+        val restore=if(after.claims.isNotEmpty() || actual!=visible)effective(after) else null
+        releasing[view]=before
+        try {
+            if(restore!=null && !apply(restore))return null
+            if(records[view]!==before)return null
+            membership.remove(owner,view)
+            if(after.claims.isEmpty())records.remove(view) else records[view]=after
+            return Released(restore)
+        } finally { releasing.remove(view) }
     }
 }

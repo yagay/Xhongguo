@@ -37,7 +37,6 @@ internal class UiVisibilityOwner(private val id:String) {
     fun restoreAll():Int {
         if(!main())return 0
         val snapshot=snapshot()
-        for(view in snapshot)runCatching { restore(view) }
-        return snapshot.size
+        return snapshot.count { view->runCatching { restore(view) }.getOrDefault(false) }
     }
 }
