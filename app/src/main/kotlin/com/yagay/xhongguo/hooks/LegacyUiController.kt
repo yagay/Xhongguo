@@ -878,13 +878,70 @@ internal class LegacyUiController(
         if(count>0)LogUtil.info("pause restore temporary states restored: $count")
     }
 
+    private enum class QuickRule { NATIVE_NAV, NATIVE_MASK, BACKDROP, CONTROL }
+    private fun quickRule(v:View):QuickRule?=when {
+        isNativeMainBottomFrame(v)->QuickRule.NATIVE_NAV
+        isNativeVideoFeedBottomMask(v)->QuickRule.NATIVE_MASK
+        isHomeBottomBackdropMarker(v)->QuickRule.BACKDROP
+        isKnownBottomBackdrop(v) || isKnownMainBottomNav(v) || isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
+        else->null
+    }
     private fun applyQuickRule(v:View):Boolean {
-        if(isNativeMainBottomFrame(v))collapseNativeMainBottomFrame(v)
-        else if(isNativeVideoFeedBottomMask(v))collapseNativeVideoFeedBottomMask(v)
-        else if(isHomeBottomBackdropMarker(v))collapseHomeBottomBackdrop(v)
-        else if(isKnownBottomBackdrop(v) || isMainBottomNavContainer(v) || quickMatch(v))blindView(v)
-        else return false
+        when(quickRule(v)) {
+            QuickRule.NATIVE_NAV->collapseNativeMainBottomFrame(v)
+            QuickRule.NATIVE_MASK->collapseNativeVideoFeedBottomMask(v)
+            QuickRule.BACKDROP->collapseHomeBottomBackdrop(v)
+            QuickRule.CONTROL->blindView(v)
+            null->return false
+        }
         return true
+    }
+    private fun refreshRule(v:View)=synchronized(gKnownRefreshAccessoryViews) {
+        gKnownRefreshAccessoryViews.containsKey(v)
+    } || isRefreshAccessoryContainer(v)
+    /** Before-proceed path shares classification with settled scans, but only
+     * claims constraints: it never recursively invokes the native setter. */
+    private fun claimLegacyVisibility(view:View):Int? {
+        val mask=activeLegacyMask()
+        var effective:Int?=null
+        fun claim(role:LegacyVisibilityRole,visibility:Int) {
+            effective=legacyViews.claim(view,role,visibility,View.VISIBLE) ?: effective
+        }
+        if(mask and LegacyUiRules.QUICK!=0) {
+            if(synchronized(gCleanMaskViews) { gCleanMaskViews.containsKey(view) })
+                claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
+            when(quickRule(view)) {
+                QuickRule.NATIVE_NAV->{
+                    synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[view]=true }
+                    claim(LegacyVisibilityRole.CONTROLS,View.GONE)
+                }
+                QuickRule.NATIVE_MASK->{
+                    synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[view]=true }
+                    requestFullScan()
+                    claim(LegacyVisibilityRole.CONTROLS,View.GONE)
+                }
+                QuickRule.BACKDROP->{
+                    requestFullScan()
+                    claim(LegacyVisibilityRole.CONTROLS,View.GONE)
+                }
+                QuickRule.CONTROL->claim(LegacyVisibilityRole.CONTROLS,if(shouldCollapseControl(view))View.GONE else View.INVISIBLE)
+                null->Unit
+            }
+        }
+        if(mask and LegacyUiRules.REFRESH!=0 && refreshRule(view)) {
+            synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[view]=true }
+            claim(LegacyVisibilityRole.REFRESH,View.GONE)
+        }
+        if(mask and LegacyUiRules.TOOLBAR!=0) {
+            val kind=seriesToolbarKind(view)
+            if(kind!=0) {
+                rememberSeriesToolbar(view,kind)
+                claim(LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
+            }
+        }
+        if(mask and LegacyUiRules.PROGRESS!=0 && isProgressBar(view))
+            claim(LegacyVisibilityRole.PROGRESS,View.GONE)
+        return effective
     }
     private fun activeLegacyMask():Int {
         if(!gMasterOn)return 0
@@ -909,7 +966,7 @@ internal class LegacyUiController(
                 }
                 matched=matched or LegacyUiRules.PROGRESS
             }
-            if(active and LegacyUiRules.REFRESH!=0 && isRefreshAccessoryContainer(node)) {
+            if(active and LegacyUiRules.REFRESH!=0 && refreshRule(node)) {
                 hideRefreshAccessory(node);matched=matched or LegacyUiRules.REFRESH
             }
             return matched
@@ -2045,43 +2102,8 @@ internal class LegacyUiController(
                 }
                 val changedArgs=FeatureFaultGuard.prepare("legacy-view-visibility") {
                     LogUtil.incr("setVis")
-                    if (targetVisibility == View.VISIBLE && view != null) {
-                        val rule = when {
-                            shouldForceShortVideoCleanMask() && synchronized(gCleanMaskViews) { gCleanMaskViews.containsKey(view) } -> LegacyVisibilityRole.MASK to View.INVISIBLE
-                            gRefreshOff && (synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews.containsKey(view) } || isRefreshAccessoryContainer(view)) -> {
-                                synchronized(gKnownRefreshAccessoryViews) { gKnownRefreshAccessoryViews[view] = true }
-                                LegacyVisibilityRole.REFRESH to View.GONE
-                            }
-                            gControlOn && isNativeMainBottomFrame(view) -> {
-                                synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[view] = true }
-                                LegacyVisibilityRole.CONTROLS to View.GONE
-                            }
-                            gControlOn && isNativeVideoFeedBottomMask(view) -> {
-                                synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[view] = true }
-                                mainHandler.post { enforceNativeMainBottomHidden(gCurrentActivity) }
-                                LegacyVisibilityRole.CONTROLS to View.GONE
-                            }
-                            gControlOn && isHomeBottomBackdropMarker(view) -> {
-                                mainHandler.post { collapseHomeBottomBackdrop(view) }
-                                LegacyVisibilityRole.CONTROLS to View.GONE
-                            }
-                            gControlOn && (quickMatch(view) || isKnownMainBottomNav(view) || isMainBottomNavContainer(view) || isKnownBottomBackdrop(view)) ->
-                                LegacyVisibilityRole.CONTROLS to (if (shouldCollapseControl(view)) View.GONE else View.INVISIBLE)
-                            gPlayerOn && seriesToolbarKind(view) != 0 -> {
-                                rememberSeriesToolbar(view, seriesToolbarKind(view))
-                                LegacyVisibilityRole.TOOLBAR to View.INVISIBLE
-                            }
-                            gProgressOff && isProgressBar(view) -> LegacyVisibilityRole.PROGRESS to View.GONE
-                            else -> null
-                        }
-                        if (rule != null) {
-                            val effective=legacyViews.claim(view,rule.first,rule.second,View.VISIBLE) ?: return@prepare null
-                            val args = chain.args.toTypedArray()
-                            args[0] = effective
-                            return@prepare args
-                        }
-                    }
-                    null
+                    val effective=claimLegacyVisibility(view) ?: return@prepare null
+                    chain.args.toTypedArray().apply { this[0]=effective }
                 }
                 NativeHookRegistrar.proceed(chain,changedArgs)
             }

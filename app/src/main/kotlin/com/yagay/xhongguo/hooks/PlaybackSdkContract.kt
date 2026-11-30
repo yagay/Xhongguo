@@ -31,7 +31,7 @@ internal object PlaybackSdkContract {
     /** Single supported-resolution read for both native and legacy model adapters. */
     fun highestResolution(model:Any,contract:Quality?=null,legacy:Boolean=false):Any? {
         val getter=contract?.supported?.takeIf { it.declaringClass.isInstance(model) }
-            ?: if(legacy)ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") else null
+            ?: (if(legacy)ContractResolver.legacyNoArg(model.javaClass,"getSupportResolutions") else null)
             ?: return null
         val values=getter.invoke(model) as? Array<*> ?: return null
         return if(legacy)ResolutionPolicy.highestLegacy(values.asIterable()) else ResolutionPolicy.highest(values)
