@@ -19,6 +19,13 @@ internal object NativeSwipeReleaseContract {
         NativeContractRegistry.put(loader,key,b)
         return true
     }
+    fun verifiedModern(loader:ClassLoader):Binding? {
+        if(!NativeRuntimeProfile.modern(loader))return null
+        // Preserve the existing verified 74767 route until the asynchronous
+        // semantic index is available. Never borrow this for unknown families.
+        return resolve(loader,SwipeReleaseRoles.Match("O0","c","E3","B","f","g","P","Q","b",
+            "com.dragon.read.component.shortvideo.impl.prepare.c","b","b"))
+    }
     private fun resolve(loader:ClassLoader,m:SwipeReleaseRoles.Match):Binding?=runCatching {
         fun load(n:String)=Class.forName(n,false,loader)
         val adapter=load(SwipeReleaseRoles.ADAPTER)

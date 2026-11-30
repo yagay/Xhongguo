@@ -283,6 +283,7 @@ internal object DexSignatureIndex {
         private data class FieldUse(val owner:String,val type:String,val name:String,val op:Int)
         private data class SwipeCode(val calls:List<Call>,val fields:List<FieldUse>)
         private fun swipeCode(code:Int):SwipeCode? {
+            if(code<=0 || code.toLong()+16>bytes.size || u32(code+12) !in 1..8192)return null
             val calls=ArrayList<Call>()
             val refs=ArrayList<FieldUse>()
             if(!walkCode(code,8192) { at,_,op->

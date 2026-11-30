@@ -50,11 +50,17 @@ internal object NativeSwipePerformanceController {
         val ms=elapsed(at)
         if(ms>=4L)LogUtil.info("原生滑动耗时 $label ${ms}ms")
     }
-    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,foreground:()->Activity?) {
-        if(!NativeRuntimeProfile.modern(loader)) {
-            LogUtil.info("原生滑动合同: unknown family; native unchanged")
+    private var releaseInstalled=false
+    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,foreground:()->Activity?,
+                discovered:Boolean=false) {
+        val modern=NativeRuntimeProfile.modern(loader)
+        if(discovered && releaseInstalled)return
+        if(!modern && !discovered) {
+            LogUtil.info("原生滑动合同: wait for DEX discovery; native unchanged")
             return
         }
+        val resolved=NativeSwipeReleaseContract.get(loader)
+        if(discovered && resolved==null)return
         fun load(n:String)=Class.forName(n,false,loader)
         fun hook(id:String,m:Method,body:Hooker):Boolean {
             require(!Modifier.isAbstract(m.modifiers) && !Modifier.isStatic(m.modifiers))
@@ -64,47 +70,30 @@ internal object NativeSwipePerformanceController {
             }
         }
         try {
-            val access=requireNotNull(NativeAdapterContract.resolve(loader))
-            val adapter=access.adapter
-            val handler=access.handler
-            val player=access.wrapper
-            val mode=load(handler.name+"\$PlayerReleaseMode")
-            val current=access.activeWrapper
-            val next=handler.getDeclaredField("g").apply { require(type==player);isAccessible=true }
-            val handlerLazy=adapter.getDeclaredField("B").apply {
-                require(type.name=="kotlin.Lazy" && !Modifier.isStatic(modifiers));isAccessible=true
-            }
+            val binding=resolved ?: NativeSwipeReleaseContract.verifiedModern(loader) ?: error("release contract missing")
+            val adapter=binding.adapter
+            val handler=binding.handler
+            val player=binding.player
+            val current=binding.current
+            val next=binding.next
+            val handlerLazy=binding.handlerLazy
             val isInitialized=handlerLazy.type.getMethod("isInitialized").apply { require(returnType==Boolean::class.javaPrimitiveType) }
-            val getHandler=access.getHandler
-            // APK F() returns the existing sc5.y.h field. Read it directly,
-            // avoiding any getter with a potential factory side effect.
-            val hostContract=NativeHostContractResolver.resolve(loader) ?: error("native host contract missing")
-            val wrapper=hostContract.wrapper
-            val engineField=hostContract.engine.apply {
-                require(type.name==NativeHookContract.ENGINE && !Modifier.isStatic(modifiers));isAccessible=true
-            }
+            val getHandler=binding.getHandler
+            val wrapper=binding.wrapper
+            val engineField=binding.engine
             fun existingEngine(w:Any?):Any?=if(w!=null && wrapper.isInstance(w))engineField.get(w) else null
-            val pending=adapter.getDeclaredField("P").apply { require(type==player);isAccessible=true }
-            val callback=adapter.getDeclaredField("Q").apply { require(Runnable::class.java.isAssignableFrom(type));isAccessible=true }
-            val resetMethod=adapter.getDeclaredMethod("O0",Boolean::class.javaPrimitiveType).apply { require(returnType==Void.TYPE) }
-            val switchMethod=handler.getDeclaredMethod("c",Int::class.javaPrimitiveType,String::class.java,mode)
-                .apply { require(returnType==player && mode.isEnum) }
-            require(mode.enumConstants.map { (it as Enum<*>).name }.containsAll(listOf("IMMEDIATE","CUSTOM_DELAY")))
-            adapter.getDeclaredMethod("k3",String::class.java).apply { require(returnType==Void.TYPE) }
-            // The DEX-verified O0 reads the same Lazy twice: the mode and timeout.
-            // Return a transient copy only for that exact Lazy and reset call.
-            // The native pending-player slot, replacement cleanup, shared-player
-            // exception and timeout callback remain entirely official.
-            val config=load("com.dragon.read.component.shortvideo.api.config.ssconfig.ShortPlayerDelayReleaseV733")
-            val lazyField=config.getDeclaredField("b").apply {
-                require(Modifier.isStatic(modifiers) && type.name=="kotlin.Lazy");isAccessible=true
-            }
+            val pending=binding.pending
+            val callback=binding.callback
+            val resetMethod=binding.reset
+            val switchMethod=binding.switch
+            val config=binding.config
+            val lazyField=binding.configLazy
             val enable=config.getDeclaredField("enable").apply { require(type==Boolean::class.javaPrimitiveType);isAccessible=true }
             val timeout=config.getDeclaredField("timeoutMs").apply { require(type==Long::class.javaPrimitiveType);isAccessible=true }
             val ctor=config.getDeclaredConstructor(Boolean::class.javaPrimitiveType,Long::class.javaPrimitiveType).apply { isAccessible=true }
             val lazy=lazyField.get(null) ?: error("missing native Lazy")
             val getter=lazy.javaClass.getMethod("getValue").apply { require(parameterCount==0 && returnType==Any::class.java) }
-            val lazyBound=hook("xh_swipe_release_config",getter,Hooker { chain->
+            val lazyBound=modern && hook("xh_swipe_release_config",getter,Hooker { chain->
                 val scope=reset.get()
                 if(scope==null || !scope.allowDelay || chain.thisObject!==lazy)return@Hooker chain.proceed()
                 val original=chain.proceed()
@@ -126,7 +115,7 @@ internal object NativeSwipePerformanceController {
                 if(!active())return@Hooker chain.proceed()
                 val adapterObject=chain.thisObject ?: return@Hooker chain.proceed()
                 val a=foreground()
-                val mayDelay=delayed && lazyBound && a!=null && a.hasWindowFocus() &&
+                val mayDelay=modern && delayed && lazyBound && a!=null && a.hasWindowFocus() &&
                     NativePlaybackSession.ownership()==NativePlaybackSession.Ownership.PAGE &&
                     !PlaybackCoordinator.isAppBackground() && !PlaybackTransport.inProgress() &&
                     !SystemMediaBridge.userTransportActive() && !AudioFocusCoordinator.blocksPauseProtection() &&
@@ -164,7 +153,10 @@ internal object NativeSwipePerformanceController {
                 switching.set(scope)
                 val at=SystemClock.uptimeMillis()
                 val oldEngine=runCatching { existingEngine(scope.old) }.getOrNull()
-                try { NativeTransitionContext.withOldEngine(oldEngine) { chain.proceed() } }
+                try {
+                    if(modern)NativeTransitionContext.withOldEngine(oldEngine) { chain.proceed() }
+                    else chain.proceed()
+                }
                 finally {
                     if(previous==null)switching.remove() else switching.set(previous)
                     runCatching {
@@ -182,8 +174,7 @@ internal object NativeSwipePerformanceController {
                     }
                 }
             })
-            val repo=load("com.dragon.read.component.shortvideo.impl.prepare.c")
-            val lookup=repo.getDeclaredMethod("b",String::class.java,Boolean::class.javaPrimitiveType).apply { require(returnType==player) }
+            val lookup=binding.lookup
             val lookupBound=hook("xh_swipe_prepared_lookup",lookup,Hooker { chain->
                 val scope=switching.get() ?: return@Hooker chain.proceed()
                 val at=SystemClock.uptimeMillis()
@@ -192,7 +183,7 @@ internal object NativeSwipePerformanceController {
                 time("prepared-lookup",at)
                 result
             })
-            val create=handler.getDeclaredMethod("b").apply { require(player.isAssignableFrom(returnType)) }
+            val create=binding.create
             val createBound=hook("xh_swipe_player_create",create,Hooker { chain->
                 val scope=switching.get() ?: return@Hooker chain.proceed()
                 val at=SystemClock.uptimeMillis()
@@ -209,8 +200,11 @@ internal object NativeSwipePerformanceController {
                 try { chain.proceed() }
                 finally { time("player-release",at) }
             })
-            LogUtil.info("原生滑动合同: delay="+(lazyBound&&resetBound)+" switch=$switchBound lookup=$lookupBound create=$createBound")
+            releaseInstalled=resetBound && switchBound && (!modern || lazyBound)
+            LogUtil.info("原生滑动合同: source="+(if(resolved!=null)"dex" else "verified-family")+
+                " delay="+(lazyBound&&resetBound)+" switch=$switchBound lookup=$lookupBound create=$createBound")
         } catch(e:Throwable) { LogUtil.warn("原生滑动释放合同不可用 "+e.javaClass.simpleName+": "+e.message) }
+        if(discovered || !modern)return
         // Independent read-only geometry/bind contract. Do not mutate the
         // shared VideoModelInfo cache or substitute unverified stream sizes.
         try {

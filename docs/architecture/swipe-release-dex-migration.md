@@ -1,0 +1,5 @@
+# Native swipe release role discovery
+
+Static APK inspection: 7.4.2.32 SHA-256 340cff9073bf7bd6530bc79f0c9ba00ba89dd3e8482c0f0bcc27cfa71b891b84; 7.4.7.67 SHA-256 af92873f9e37d984c69adfa4afcaa7a8205facf128c217cceeeab730522f453c.
+
+Both APKs have a boolean-to-void reset body reading the same config's Lazy, enable and timeout fields; both call the native release-mode switch, release pending player, remove a Runnable and post the new native delay. Reset X0/O0 and switch b/c differ. Getter C3/E3 reads a single Lazy. Switch uses two wrapper fields, calls the prepared repository (f25.l vs named prepare.c), and creates a concrete wrapper (a/b). The matched roles are validated against live class/field/method types and cached by APK inventory fingerprint; ambiguous or failed DEX scans cannot publish a match. Existing verified modern fallback remains, other families only receive passive observation. This does not prove equivalent behavior on an arbitrary future APK or permit unverified mutations. Device regression is required for playback and swipe timing.

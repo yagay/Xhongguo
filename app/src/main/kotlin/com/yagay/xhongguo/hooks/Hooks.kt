@@ -582,6 +582,8 @@ object Hooks {
             DexContractDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,live,evidence->
                 LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
                 MediaMetadataRepository.installDiscoveredModelChange(module,classLoader,bindingAudit)
+                NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
+                    { if(gMasterOn)gCurrentActivity else null },discovered=true)
                 if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {
                     NativePlaybackQuality.installPrepared(module,classLoader,bindingAudit,prepared)
                     NativePlaybackQuality.installController(module,classLoader,bindingAudit,controller,quality)
