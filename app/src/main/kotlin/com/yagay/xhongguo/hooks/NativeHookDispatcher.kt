@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.MainHook
+import com.yagay.xhongguo.FeatureTrace
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Executable
@@ -21,23 +22,27 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
 
     fun observeAfter(module:MainHook,member:Executable,id:String,
                      after:(XposedInterface.Chain,Any?)->Unit):Boolean =
-        register(module,member,id,id) { chain->{ result->after(chain,result) } }
+        observeAfter(module,member,id,id,after)
+
+    fun observeAfter(module:MainHook,member:Executable,id:String,physicalId:String,
+                     after:(XposedInterface.Chain,Any?)->Unit):Boolean =
+        register(module,member,id,physicalId) { chain->{ result->after(chain,result) } }
 
     @Synchronized private fun register(module:MainHook,member:Executable,id:String,physicalId:String,
                              capture:(XposedInterface.Chain)->((Any?)->Unit)?):Boolean {
         val signature=member.toGenericString()
+        val counter=FeatureTrace.counter(id,FeatureTrace.Stage.TRIGGERED)
+        val counted:(XposedInterface.Chain)->((Any?)->Unit)? = { chain->counter.incrementAndGet();capture(chain) }
         routes[member]?.let { route->
             if(route.observers.any { it.first==id })return true
-            route.observers=route.observers+(id to capture)
+            route.observers=route.observers+(id to counted)
             audit.shared(id,signature,route.ownerRouteId)
             return true
         }
         val route=Route(id)
         route.observers=listOf(id to capture)
         val installed=audit.attempt(id,signature) {
-            module.hook(member).setId(physicalId)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain->
+            NativeHookRegistrar.install(module,member,physicalId,Hooker { chain->
                     NativeObserverPipeline.invokeResult(route.observers,chain,
                         captureGuard={ key,work->FeatureFaultGuard.prepare(key+":capture",work) },
                         publishGuard={ key,work->FeatureFaultGuard.run(key+":publish",work) },

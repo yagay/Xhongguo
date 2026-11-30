@@ -54,15 +54,12 @@ internal object HostTouchHooks {
                 settings:()->RuntimeFeatureSettings,legacyUi:LegacyUiController,settingsEntry:HostSettingsEntryController):Bindings {
         var swipe=false
         var bound=false
-        try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); module.hook(c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java)).setId("sw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (settings().master && settings().refresh) false else chain.proceed() }); swipe = true; LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
+        try { val c = Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout", false, classLoader); NativeHookRegistrar.install(module,c.getDeclaredMethod("onInterceptTouchEvent", android.view.MotionEvent::class.java),"sw",Hooker { chain -> if (settings().master && settings().refresh) false else chain.proceed() }); swipe = true; LogUtil.info("  ✓ swipe") } catch (e: Exception) { LogUtil.warn("  SwipeRefreshLayout 未找到") }
 
-        if (names.topZoneTouch.isNotBlank()) try { val c = Class.forName(names.topZoneTouch, false, classLoader); module.hook(c.getDeclaredMethod("onTouchEvent", android.view.MotionEvent::class.java)).setId("tz1").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain -> if (settings().master && settings().topZone && handleTopZoneEvent(chain.getArg(0) as? android.view.MotionEvent)) true else chain.proceed() }); LogUtil.info("  ✓ ${names.topZoneTouch}") } catch (e: Exception) { LogUtil.warn("  ${names.topZoneTouch} 未找到") }
+        if (names.topZoneTouch.isNotBlank()) try { val c = Class.forName(names.topZoneTouch, false, classLoader); NativeHookRegistrar.install(module,c.getDeclaredMethod("onTouchEvent", android.view.MotionEvent::class.java),"tz1",Hooker { chain -> if (settings().master && settings().topZone && handleTopZoneEvent(chain.getArg(0) as? android.view.MotionEvent)) true else chain.proceed() }); LogUtil.info("  ✓ ${names.topZoneTouch}") } catch (e: Exception) { LogUtil.warn("  ${names.topZoneTouch} 未找到") }
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
-            module.hook(c.getDeclaredMethod("dispatchTouchEvent", android.view.MotionEvent::class.java))
-                .setId("tz2")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("dispatchTouchEvent", android.view.MotionEvent::class.java),"tz2",Hooker { chain ->
                     dispatch(chain,settings,legacyUi,settingsEntry,true)
                 })
             bound = true
@@ -89,10 +86,7 @@ internal object HostTouchHooks {
                 if (method.declaringClass == Activity::class.java ||
                     !hooked.add(method.declaringClass)) continue
                 try {
-                    module.hook(method)
-                        .setId("xh_fullseries_touch_" + hooked.size)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,method,"xh_fullseries_touch_" + hooked.size,Hooker { chain ->
                             dispatch(chain,settings,legacyUi,settingsEntry,false)
                         })
                     LogUtil.info("  ✓ fullscreen touch " + method.declaringClass.name)

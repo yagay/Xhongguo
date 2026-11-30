@@ -16,12 +16,10 @@ internal object NativePlaybackHooks {
                 observe:(Any?,String,Activity?)->Unit,audit:HookBindingAudit) {
         val engine = NativeHookContract.load(loader, NativeHookContract.ENGINE)
         val transports = NativeHookContract.methods(engine, NativeHookContract.engineTransport)
+        val registrar=NativeHookRegistrar(module,audit)
         var installed = 0
         for ((index, method) in transports.withIndex()) {
-            if (audit.attempt("native-transport", method.toGenericString()) {
-                module.hook(method).setId("xhSystemMediaTTVideoEngine_$index")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+            if (registrar.exact(method,"native-transport","xhSystemMediaTTVideoEngine_$index") { chain ->
                         val candidate = chain.thisObject
                         val activity = foreground()
                         val replacingPause = method.name == "pause" &&
@@ -40,7 +38,7 @@ internal object NativePlaybackHooks {
                             "stop" -> PlaybackCoordinator.protectStop(candidate)
                             else -> false
                         }
-                        if (blocked) return@Hooker null
+                        if (blocked) return@exact null
                         if (method.name == "pause" && !replacingPause) FeatureFaultGuard.run("native-pause-intent") {
                             InAppPlaybackContinuity.observeUnclassifiedPause(candidate,pauseCall)
                             // User intent is handled before arbitration by PlaybackCoordinator.
@@ -52,7 +50,6 @@ internal object NativePlaybackHooks {
                                 publish(candidate, method.name, activity)
                         }
                         result
-                    })
             }) installed++
         }
         // The APK has these actual native callbacks; use them to confirm a
@@ -61,11 +58,7 @@ internal object NativePlaybackHooks {
             val controller = NativeHookContract.load(loader, NativeHookContract.CONTROLLER)
             for ((index, method) in NativeHookContract.methods(controller,
                     NativeHookContract.controllerState).withIndex()) {
-                audit.attempt("native-state-confirmation", method.toGenericString()) {
-                    module.hook(method).setId("xhVerifiedNativeState_$index")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
-                            val result = chain.proceed()
+                audit.observers.observeAfter(module,method,"native-state-confirmation","xhVerifiedNativeState_$index") { chain,_ ->
                             FeatureFaultGuard.run("native-state-confirmation") {
                                 val candidate = chain.getArg(0)
                                 if (candidate!=null && NativePlaybackSession.boundEngine(chain.thisObject) === candidate) {
@@ -74,8 +67,6 @@ internal object NativePlaybackHooks {
                                         foreground, publish,controllerPlaying=method.name=="onPlaybackStateChanged" && chain.getArg(1)==1)
                                 }
                             }
-                            result
-                        })
                 }
             }
         }
@@ -143,10 +134,7 @@ internal object NativePlaybackHooks {
             for ((methodIndex, method) in NativeHookContract.methods(videoContextClass, NativeHookContract.contextEvents)
                 .withIndex()) {
                 try {
-                    module.hook(method)
-                        .setId("xhNativeVideoContext_${method.name}_$methodIndex")
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(Hooker { chain ->
+                    NativeHookRegistrar.install(module,method,"xhNativeVideoContext_${method.name}_$methodIndex",Hooker { chain ->
                             val result = chain.proceed()
                             try {
                                 val action = method.name
@@ -180,10 +168,7 @@ internal object NativePlaybackHooks {
                     HookBindingAudit.instanceVoid(it, "androidx.lifecycle.LifecycleOwner") }
                     .forEachIndexed { index, method ->
                         try {
-                            module.hook(method)
-                                .setId("xhNativeVideoLifecycle_${name}_$index")
-                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                .intercept(Hooker { chain ->
+                            NativeHookRegistrar.install(module,method,"xhNativeVideoLifecycle_${name}_$index",Hooker { chain ->
                                     LogUtil.info("系统媒体: VideoContext.$name before" +
                                         " isEnabled=" + SystemMediaBridge.enabled)
                                     val result = chain.proceed()
@@ -197,10 +182,7 @@ internal object NativePlaybackHooks {
                     }
             }
             for ((i, method) in NativeHookContract.methods(videoContextClass, NativeHookContract.contextTransport).withIndex()) {
-                module.hook(method)
-                    .setId("xhNativeVideoTransport_$i")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xhNativeVideoTransport_$i",Hooker { chain ->
                         if (method.name == "pause" && PlaybackCoordinator.protectPause(
                                 chain.thisObject, PlaybackCoordinator.PauseLayer.VIDEO_CONTEXT)) {
                             return@Hooker null
@@ -228,10 +210,7 @@ internal object NativePlaybackHooks {
                 "com.ss.android.videoshop.controller.VideoController", false, classLoader
             )
             for ((i, method) in NativeHookContract.methods(controller, listOf(NativeHookContract.sig("play", "void"))).withIndex()) {
-                module.hook(method)
-                    .setId("xhSystemMediaControllerPlay_$i")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"xhSystemMediaControllerPlay_$i",Hooker { chain ->
                         val result = chain.proceed()
                         SystemMediaBridge.onNativeVideoStart(
                             chain.thisObject, "VideoController#play")
@@ -248,9 +227,7 @@ internal object NativePlaybackHooks {
             val pausingMethods = NativeHookContract.methods(controller,
                 listOf(NativeHookContract.sig("pause", "void"), NativeHookContract.sig("pauseVideo", "void")))
             for ((index, method) in pausingMethods.withIndex()) {
-                module.hook(method).setId("miniHoldPause_" + index)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,method,"miniHoldPause_" + index,Hooker { chain ->
                         if (PlaybackCoordinator.protectPause(chain.thisObject,
                                 PlaybackCoordinator.PauseLayer.CONTROLLER)) {
                             null

@@ -22,7 +22,7 @@ internal object HostActivityHooks {
         var resumeInstalled=false
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
-            module.hook(c.getDeclaredMethod("onCreate", android.os.Bundle::class.java)).setId("oc").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"oc",Hooker { chain ->
                 LogUtil.incr("onCreate")
                 val a = chain.thisObject as? Activity
 
@@ -45,7 +45,7 @@ internal object HostActivityHooks {
                 result
             })
             LogUtil.info("  ✓ onCreate")
-            module.hook(c.getDeclaredMethod("onResume")).setId("or").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onResume"),"or",Hooker { chain ->
                 LogUtil.incr("onResume")
                 val a = chain.thisObject as? Activity
                 foreground(a)
@@ -84,7 +84,7 @@ internal object HostActivityHooks {
             })
             resumeInstalled=true
             LogUtil.info("  ✓ onResume")
-            module.hook(c.getDeclaredMethod("onPause")).setId("op").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
                 val a = chain.thisObject as? Activity
                 PlaybackEventHub.pausing(a)
                 if (current() === a) stopPeriodicScan()
@@ -99,10 +99,7 @@ internal object HostActivityHooks {
             })
             LogUtil.info("  ✓ onPause")
             try {
-                module.hook(c.getDeclaredMethod("onStop"))
-                    .setId("xhSystemMediaActivityStop")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onStop"),"xhSystemMediaActivityStop",Hooker { chain ->
                         PlaybackEventHub.stopping(chain.thisObject as? Activity)
                         val result = chain.proceed()
                         PlaybackEventHub.stopped(chain.thisObject as? Activity)
@@ -113,10 +110,7 @@ internal object HostActivityHooks {
                 LogUtil.warn("  system media Activity.onStop Hook failed: " + e.message)
             }
             try {
-                module.hook(c.getDeclaredMethod("onUserLeaveHint"))
-                    .setId("systemMediaUserLeave")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onUserLeaveHint"),"systemMediaUserLeave",Hooker { chain ->
                         try {
                             val activity = chain.thisObject as? Activity
                             PlaybackEventHub.userLeave(activity)
@@ -130,10 +124,7 @@ internal object HostActivityHooks {
                 LogUtil.warn("  system media leave Hook missing: " + e.message)
             }
             try {
-                module.hook(c.getDeclaredMethod("onDestroy"))
-                    .setId("inAppMiniActivityDestroy")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onDestroy"),"inAppMiniActivityDestroy",Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
                             NativeNavigationIndex.clear(activity)
                             PlaybackEventHub.destroyed(activity)

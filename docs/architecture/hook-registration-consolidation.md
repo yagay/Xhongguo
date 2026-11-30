@@ -1,0 +1,3 @@
+# Hook registration consolidation
+
+All migrated native transport, activity and touch registrations share the protective physical registration helper. Preserve physical IDs, exact signatures, and interceptor behavior. The native engine transport uses the audited exact registrar; confirmed controller callbacks use the shared observer dispatcher and original physical IDs. Observer triggers count separately from registration and effects. Native invocation remains at most once; native exceptions are not recovered by repeating calls. Existing observer pipeline regression tests cover original result preservation and failed observers. Remaining direct version-specific registrations are intentionally retained until their semantics and APK contracts are verified.
