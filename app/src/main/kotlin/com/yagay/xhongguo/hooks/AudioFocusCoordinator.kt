@@ -49,8 +49,7 @@ internal object AudioFocusCoordinator {
     private val resumeExternal get()=configuration.resumeExternal
     private val externalResumeDelayMs get()=configuration.externalResumeDelayMs
     private var externalResumeTicket: PlaybackTransport.Ticket? = null
-    private var recentFocusTicket: PlaybackTransport.Ticket? = null
-    private var recentFocusAt = 0L
+    private val recovery=AudioInterruptionSession<PlaybackTransport.Ticket>()
     private var externalQuietSince = 0L
     private var externalResumeGeneration = 0L
     private var externalResumePending = false
@@ -67,9 +66,7 @@ internal object AudioFocusCoordinator {
     private var interruptionGeneration = 0L
     private fun advanceRetry():Long { focusRetries.cancel();return ++retryGeneration }
     private fun advanceInterruption():Long { interruptionTasks.cancel();return ++interruptionGeneration }
-    private var permanentlyInterrupted = false
     @Volatile private var focusOwnerObserved = false
-    private var resumeAuthorized = false
     @Volatile private var focusLost = false
         set(value) {
             field = value
@@ -101,7 +98,6 @@ internal object AudioFocusCoordinator {
     private val internalRequest = ThreadLocal<Boolean>()
     private var lastRequestEngine = WeakReference<Any>(null)
     private var lastRequestVideo: String? = null
-    @Volatile private var ticket: PlaybackTransport.Ticket? = null
 
     fun configure(ctx: Context, active: Boolean, focus: Boolean, calls: Boolean, resume: Boolean,
                   callResume: Boolean, duck: Boolean, external: Boolean,
@@ -130,7 +126,7 @@ internal object AudioFocusCoordinator {
                 registerMode()
                 manager?.let { onMode(runCatching { it.mode }.getOrDefault(AudioManager.MODE_NORMAL)) }
             }
-            if (!autoResume && !resumeCalls) { ticket = null; resumeAuthorized = false }
+            if (!autoResume && !resumeCalls) recovery.clearResume()
             NativePlaybackSession.engine()?.let { engine ->
                 if (isPlaying(engine)) onPlaying(engine, NativePlaybackSession.owner(), false)
             }
@@ -238,9 +234,7 @@ internal object AudioFocusCoordinator {
     }
 
     private fun recentExternalCandidate(): PlaybackTransport.Ticket? =
-        recentFocusTicket?.takeIf {
-            SystemClock.elapsedRealtime() - recentFocusAt in 0L..5500L && validTicket(it)
-        }
+        recovery.recent(SystemClock.elapsedRealtime(),::validTicket)
 
     private fun invalidateExternalSchedule() {
         ++externalResumeGeneration
@@ -253,8 +247,7 @@ internal object AudioFocusCoordinator {
             LogUtil.info("音频协调: 取消外部音频恢复 reason=$reason")
         invalidateExternalSchedule()
         externalResumeTicket = null
-        recentFocusTicket = null
-        recentFocusAt = 0L
+        recovery.clearRecent()
         externalQuietSince = 0L
         externalResumeAttempts = 0
     }
@@ -268,9 +261,9 @@ internal object AudioFocusCoordinator {
         // verified session that WAS playing may be promoted to an external ticket.
         val candidate = if (engine != null && epoch >= 0 && isPlaying(engine))
             PlaybackTransport.ticket(engine)?.takeIf { it.generation>=0 }
-        else recentExternalCandidate() ?: ticket?.takeIf(::validTicket)
+        else recentExternalCandidate() ?: recovery.candidate()?.takeIf(::validTicket)
         externalResumeTicket = candidate
-        recentFocusTicket = null
+        recovery.clearRecent()
         if (candidate != null) LogUtil.info("音频协调: 已记录外部音频恢复会话")
     }
 
@@ -341,9 +334,7 @@ internal object AudioFocusCoordinator {
                 else cancelExternalResume("focus-unavailable")
                 return@postDelayed
             }
-            ticket = null
-            resumeAuthorized = false
-            permanentlyInterrupted = false
+            recovery.reset()
             manualHold = false
             advanceInterruption()
             externalResumePending = true
@@ -362,7 +353,7 @@ internal object AudioFocusCoordinator {
                 } else {
                     manualHold = true
                     if (externalResumeAttempts < 3) scheduleExternalResume()
-                    else { permanentlyInterrupted = true; cancelExternalResume("play-not-confirmed") }
+                    else { recovery.permanent(); cancelExternalResume("play-not-confirmed") }
                 }
             }, if (sent) 1200L else 350L)
         }, wait)
@@ -475,21 +466,11 @@ internal object AudioFocusCoordinator {
             if (!enabled) return@Runnable
             if (reason.startsWith("focus:") && externalEnabled && resumeExternal &&
                 playing && engine != null && epoch >= 0 && externalResumeTicket == null) {
-                recentFocusTicket = captured?.takeIf(::validTicket)
-                recentFocusAt = SystemClock.elapsedRealtime()
+                recovery.rememberRecent(captured?.takeIf(::validTicket),SystemClock.elapsedRealtime())
             }
             if (reason.startsWith("call-mode:")) invalidateExternalSchedule()
-            if (!temporary) {
-                permanentlyInterrupted = true
-                ticket = null
-                resumeAuthorized = false
-            } else if (!permanentlyInterrupted) {
-                // A transient focus callback can precede the call-mode event.
-                // Capture once, then let either enabled policy authorize resume.
-                if (playing && engine != null && ticket == null)
-                    ticket = captured?.takeIf(::validTicket)
-                if (allowResume && ticket != null) resumeAuthorized = true
-            }
+            if(!temporary)recovery.permanent()
+            else recovery.transient(captured?.takeIf { playing && engine!=null && validTicket(it) },allowResume)
             advanceRetry()
             LogUtil.info("音频协调: 中断 $reason playing=$playing resume=$allowResume blockers=" +
                 PlaybackCoordinator.gate.description())
@@ -545,11 +526,8 @@ internal object AudioFocusCoordinator {
             return
         }
         if (hardInterrupted()) return
-        val resume = ticket
-        val authorized = resumeAuthorized
-        ticket = null
-        resumeAuthorized = false
-        if (permanentlyInterrupted || !authorized || resume == null) {
+        val resume=recovery.consumeAuthorized()
+        if(resume==null) {
             LogUtil.info("音频协调: $reason 等待用户主动播放")
             return
         }
@@ -557,7 +535,7 @@ internal object AudioFocusCoordinator {
         if(!validTicket(resume) || target==null)return
         val generation=interruptionGeneration
         interruptionTasks.postDelayed({
-            if(generation!=interruptionGeneration || hardInterrupted() || permanentlyInterrupted ||
+            if(generation!=interruptionGeneration || hardInterrupted() || recovery.isPermanent() ||
                 !validTicket(resume))return@postDelayed
             manualHold = false
             advanceInterruption()
@@ -575,8 +553,7 @@ internal object AudioFocusCoordinator {
                 SystemClock.elapsedRealtime() - externalSignalAt in 0L..15_000L)) return false
         PlaybackCoordinator.gate.userAction()
         cancelExternalResume("user-play")
-        ticket = null
-        resumeAuthorized = false
+        recovery.clearResume()
         advanceInterruption()
         if (pauseFocus) {
             val existing = nativeRequest
@@ -589,17 +566,15 @@ internal object AudioFocusCoordinator {
             }
         }
         manualHold = false
-        permanentlyInterrupted = false
+        recovery.reset()
         return true
     }
     fun userPaused() {
         PlaybackCoordinator.gate.userAction()
         if (!enabled) return
         cancelExternalResume("user-pause")
-        ticket = null
-        resumeAuthorized = false
+        recovery.permanent()
         manualHold = true
-        permanentlyInterrupted = true
         advanceRetry()
         advanceInterruption()
         lastRequestEngine.clear()
@@ -645,10 +620,10 @@ internal object AudioFocusCoordinator {
             // A real foreground play after focus gain may be user initiated.
             // Never clear a hold solely because a background callback played.
             if (allowForegroundRestart && !hardInterrupted() &&
-                activity?.hasWindowFocus() == true && ticket == null &&
+                activity?.hasWindowFocus() == true && recovery.candidate() == null &&
                 externalResumeTicket == null) {
                 manualHold = false
-                permanentlyInterrupted = false
+                recovery.reset()
                 advanceInterruption()
             } else {
                 SystemMediaBridge.onAudioInterruption("native-play-during-interruption")
@@ -725,8 +700,8 @@ internal object AudioFocusCoordinator {
         }
         if (action == "stop" || action.startsWith("release")) {
             if (externalResumeTicket?.engine?.get() === engine ||
-                recentFocusTicket?.engine?.get() === engine) cancelExternalResume("engine-ended")
-            if (ticket?.engine?.get() === engine) { ticket = null; resumeAuthorized = false }
+                recovery.recentCandidate()?.engine?.get() === engine) cancelExternalResume("engine-ended")
+            if(recovery.candidate()?.engine?.get()===engine)recovery.clearResume()
             if(lastRequestEngine.get()===engine) { lastRequestEngine.clear();advanceRetry() }
             pauseReleaseTasks.cancel()
             if (PlaybackTransport.current() === engine || PlaybackTransport.current() == null) releaseOwn()
@@ -755,9 +730,7 @@ internal object AudioFocusCoordinator {
         focusLost=false
         callActive=false
         manualHold=false
-        permanentlyInterrupted=false
-        ticket=null
-        resumeAuthorized=false
+        recovery.reset()
         lastRequestEngine.clear()
         lastRequestVideo=null
         PlaybackCoordinator.gate.reset()
