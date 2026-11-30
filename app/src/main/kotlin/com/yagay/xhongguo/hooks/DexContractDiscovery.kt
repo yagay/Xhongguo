@@ -125,6 +125,9 @@ internal object DexContractDiscovery {
         var sidebar=sidebarCached?.let(SidebarModelContract.Match::decode)
             ?.takeIf { SidebarModelContract.accept(loader,it) }
         if(sidebarCached!=null && sidebar==null)invalid.add("sidebar")
+        val swipeCached=encoded("swipe_release","swipe-release")
+        var swipe=swipeCached?.let(SwipeReleaseRoles.Match::decode)?.takeIf { NativeSwipeReleaseContract.accept(loader,it) }
+        if(swipeCached!=null && swipe==null)invalid.add("swipe-release")
         val bindingCached=encoded("model_binding","model-binding")
         var binding=bindingCached?.let(NativeModelBinding.Match::decode)
             ?.takeIf { NativeModelBinding.accept(loader,it) }
@@ -148,8 +151,9 @@ internal object DexContractDiscovery {
         val liveRoutes=DexCandidatePool("live-feed",24) { it.liveRoutes }
         val sidebarModels=DexCandidatePool("sidebar",8) { it.sidebarModels }
         val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
+        val swipeReleases=DexCandidatePool("swipe-release",8) { it.swipeReleases }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
-            menuLayouts,liveRoutes,sidebarModels,modelBindings)
+            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeReleases)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -227,6 +231,10 @@ internal object DexContractDiscovery {
             complete("model-binding",modelBindings.size()!=1 || binding!=null,modelBindings.size(),binding!=null)
             FeatureTrace.route("media-native-model-change",if(binding!=null)Stage.MATCHED else Stage.MISSING,"bindVideoData DEX")
         }
+        if("swipe-release" in requested) {
+            swipe=swipeReleases.unique(failed) { NativeSwipeReleaseContract.accept(loader,it) }
+            complete("swipe-release",swipeReleases.size()!=1 || swipe!=null,swipeReleases.size(),swipe!=null)
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
@@ -237,7 +245,8 @@ internal object DexContractDiscovery {
             .putString("menu_owner",menuOwner).putString("menu_fields",menu?.joinToString("|"))
             .putStringSet("live_routes",live.map { it.encode() }.toSet())
             .putString("sidebar_model",sidebar?.encode())
-            .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode()).apply()
+            .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
+            .putString("swipe_release",swipe?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
             if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done

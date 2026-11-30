@@ -280,6 +280,90 @@ internal object DexSignatureIndex {
         }
         private fun invokeOperand(at:Int,op:Int):Call? =
             if(op in 0x6e..0x72 || op in 0x74..0x78)call(u16(at+2)) else null
+        private data class FieldUse(val owner:String,val type:String,val name:String,val op:Int)
+        private data class SwipeCode(val calls:List<Call>,val fields:List<FieldUse>)
+        private fun swipeCode(code:Int):SwipeCode? {
+            val calls=ArrayList<Call>()
+            val refs=ArrayList<FieldUse>()
+            if(!walkCode(code,8192) { at,_,op->
+                invokeOperand(at,op)?.let { calls.add(it) }
+                if(op in 0x52..0x6d) {
+                    val index=u16(at+2)
+                    require(index in 0 until fields)
+                    val off=fieldOff+8*index
+                    refs.add(FieldUse(descriptor(u16(off)),descriptor(u16(off+2)),ascii(u32(off+4)),op))
+                }
+            })return null
+            return SwipeCode(calls,refs)
+        }
+        /** Verified role chain from both APKs: reset reads one release config,
+         * calls the handler switch, releases old pending player, then cancels
+         * and posts native Runnable. No name-only mutation discovery. */
+        fun swipeRelease():List<SwipeReleaseRoles.Match> {
+            val adapter=SwipeReleaseRoles.ADAPTER_DESC
+            val handler=SwipeReleaseRoles.HANDLER_DESC
+            val mode=SwipeReleaseRoles.MODE_DESC
+            val config=SwipeReleaseRoles.CONFIG_DESC
+            fun declarations(type:String):List<Declaration> {
+                val owner=findType(type) ?: return emptyList()
+                val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
+                val data=u32(off+24)
+                return if(data==0)emptyList() else classMembers(data).declarations
+            }
+            fun concrete(d:Declaration)=d.code>0 && d.access and (8 or 0x400 or 0x1000 or 0x40)==0
+            val adapterMethods=declarations(adapter)
+            val handlerMethods=declarations(handler)
+            if(adapterMethods.isEmpty() || handlerMethods.isEmpty())return emptyList()
+            val output=ArrayList<SwipeReleaseRoles.Match>()
+            for(reset in adapterMethods.filter { concrete(it) }) {
+                val rc=call(reset.index)
+                if(rc.args!=listOf("Z") || rc.result!="V")continue
+                val body=swipeCode(reset.code) ?: continue
+                if(body.calls.count { it.owner=="Lkotlin/Lazy;" && it.name=="getValue" && it.args.isEmpty() }!=2 ||
+                    !body.fields.any { it.owner==config && it.name=="enable" && it.type=="Z" && it.op==0x55 } ||
+                    !body.fields.any { it.owner==config && it.name=="timeoutMs" && it.type=="J" && it.op==0x53 } ||
+                    !body.fields.any { it.owner==mode && it.name=="IMMEDIATE" } ||
+                    !body.fields.any { it.owner==mode && it.name=="CUSTOM_DELAY" } ||
+                    !body.calls.any { it.owner=="Landroid/os/Handler;" && it.name=="removeCallbacks" && it.args==listOf("Ljava/lang/Runnable;") } ||
+                    !body.calls.any { it.owner=="Landroid/os/Handler;" && it.name=="postDelayed" && it.args==listOf("Ljava/lang/Runnable;","J") })continue
+                val lazyConfig=body.fields.filter { it.owner==config && it.type=="Lkotlin/Lazy;" && it.op==0x62 }.map { it.name }.distinct().singleOrNull() ?: continue
+                val sw=body.calls.filter { it.owner==handler && it.args==listOf("I","Ljava/lang/String;",mode) && it.result.startsWith("L") }.distinct().singleOrNull() ?: continue
+                val player=sw.result
+                if(!body.calls.any { it.owner==player && it.name=="release" && it.args.isEmpty() && it.result=="V" })continue
+                val getter=body.calls.filter { it.owner==adapter && it.args.isEmpty() && it.result==handler }.distinct().singleOrNull() ?: continue
+                val getDecl=adapterMethods.singleOrNull { concrete(it) && call(it.index)==getter } ?: continue
+                val getBody=swipeCode(getDecl.code) ?: continue
+                if(getBody.calls.size!=1 || getBody.calls.single().owner!="Lkotlin/Lazy;" || getBody.calls.single().name!="getValue")continue
+                val handlerLazy=getBody.fields.singleOrNull { it.owner==adapter && it.type=="Lkotlin/Lazy;" && it.op==0x54 }?.name ?: continue
+                val pending=body.fields.filter { it.owner==adapter && it.type==player && it.op==0x5b }
+                    .map { it.name }.distinct().singleOrNull() ?: continue
+                if(!body.fields.any { it.owner==adapter && it.name==pending && it.op==0x54 })continue
+                // Callback must be the same field read and written near the
+                // native Handler calls. Its Runnable type is verified live.
+                val callback=body.fields.filter { it.owner==adapter && it.op==0x5b && it.name!=pending &&
+                    body.fields.any { read->read.owner==adapter && read.name==it.name && read.op==0x54 } }
+                    .map { it.name }.distinct().singleOrNull() ?: continue
+                val swDecl=handlerMethods.singleOrNull { concrete(it) && call(it.index)==sw } ?: continue
+                val swBody=swipeCode(swDecl.code) ?: continue
+                if(!swBody.calls.any { it.owner==player && it.name=="release" && it.args.isEmpty() } ||
+                    !swBody.fields.any { it.owner==mode && it.name=="IMMEDIATE" } ||
+                    !swBody.fields.any { it.owner==mode && it.name=="CUSTOM_DELAY" })continue
+                val wrappers=swBody.fields.filter { it.owner==handler && it.type==player }
+                val current=wrappers.firstOrNull { it.op==0x54 }?.name ?: continue
+                val next=wrappers.map { it.name }.distinct().filter { it!=current }.singleOrNull() ?: continue
+                if(listOf(current,next).any { name->wrappers.none { it.name==name && it.op==0x54 } ||
+                    wrappers.none { it.name==name && it.op==0x5b } })continue
+                val lookup=swBody.calls.filter { it.owner!=handler && it.result==player &&
+                    it.args==listOf("Ljava/lang/String;","Z") }.distinct().singleOrNull() ?: continue
+                val create=swBody.calls.filter { it.owner==handler && it.args.isEmpty() &&
+                    it.result.startsWith("L") && it.result!=player }.distinct().singleOrNull() ?: continue
+                if(handlerMethods.none { concrete(it) && call(it.index)==create })continue
+                output.add(SwipeReleaseRoles.Match(rc.name,sw.name,getter.name,handlerLazy,current,next,pending,callback,
+                    lazyConfig,javaName(lookup.owner),lookup.name,create.name))
+                require(output.size<=8)
+            }
+            return output
+        }
         private data class PopupHit(val method:Call,val states:Set<String>,val providers:Set<String>)
         // DEX instruction boundaries matter: payload words are not opcodes.
         private fun popupCode(code:Int,tag:Int,marker:Int):Pair<Set<String>,Set<String>>? {
@@ -754,7 +838,8 @@ internal object DexSignatureIndex {
         val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
         val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList(),
         val sidebarModels:List<SidebarModelContract.Match> = emptyList(),
-        val modelBindings:List<NativeModelBinding.Match> = emptyList())
+        val modelBindings:List<NativeModelBinding.Match> = emptyList(),
+        val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -770,7 +855,8 @@ internal object DexSignatureIndex {
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
             query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() },
-            if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) })
+            if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) },
+            query("swipe-release") { reader.swipeRelease() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
