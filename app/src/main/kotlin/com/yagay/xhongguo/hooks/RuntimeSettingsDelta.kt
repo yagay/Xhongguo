@@ -37,7 +37,7 @@ internal object RuntimeSettingsDelta {
         for(k in keys)when {
             k in setOf("status_bar","top_zone","nav_bar_off")->result.add(Group.WINDOW)
             k=="notification_menu"->result.add(Group.NOTIFICATION)
-            k in setOf("max_quality","quality_smooth","quality_balanced","native_swipe_delayed_release")->result.add(Group.QUALITY)
+            Feature.QUALITY.affected(k) || Feature.SWIPE.affected(k)->result.add(Group.QUALITY)
             k=="default_speed" || k=="default_speed_value"->result.add(Group.SPEED)
             Feature.PRESENTATION.affected(k)->result.add(Group.PRESENTATION)
             k in setOf("control_hide","player_bar","progress_off","pull_refresh","restore_controls_pause",

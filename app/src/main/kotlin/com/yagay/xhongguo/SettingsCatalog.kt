@@ -29,12 +29,12 @@ internal object SettingsCatalog {
         "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "notification_menu", "video_longpress_settings",
         "auto_hide_unsupported", "show_unsupported", "show_experimental" -> Page.MODULE
         "oled_protect", "official_playback_probe" -> Page.ADVANCED
-        "in_app_continuous_playback", "in_app_mini_player", "app_playback_mode", "mini_window_ratio", "mini_audio_bar_theme",
+        "in_app_continuous_playback", "in_app_mini_player", "in_app_audio_bar", "app_playback_mode", "mini_window_ratio", "mini_audio_bar_theme",
         "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
-        "max_quality", "native_swipe_delayed_release", "default_speed", "default_speed_value", "double_tap_comment",
+        "max_quality", "quality_smooth", "quality_balanced", "native_swipe_delayed_release", "default_speed", "default_speed_value", "double_tap_comment",
         "pull_refresh", "top_zone", "timeline_enabled", "timeline_home", "timeline_series",
         in TimelinePreferences.keys -> Page.PLAYER
         "status_bar", "nav_bar_off", "series_current_episode_label" -> Page.DISPLAY
@@ -107,6 +107,9 @@ internal object SettingsCatalog {
         "mini_window_ratio" -> 21
         "mini_audio_bar_theme" -> 22
         "max_quality" -> 10
+        "quality_smooth" -> 11
+        "quality_balanced" -> 12
+        "native_swipe_delayed_release" -> 13
         "default_speed" -> 20
         "default_speed_value" -> 21
         "double_tap_comment" -> 30

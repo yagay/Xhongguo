@@ -11,6 +11,13 @@ class RuntimeSettingsDeltaTest {
         assertEquals(RuntimeSettingsDelta.Group.entries.toSet(),RuntimeSettingsDelta.groups(setOf("master_on")))
         assertEquals(RuntimeSettingsDelta.Group.entries.toSet(),RuntimeSettingsDelta.groups(setOf("legacy_unknown")))
     }
+    @Test fun qualitySubscriptionsAndReconciliationAgree() {
+        for(key in listOf("max_quality","quality_smooth","quality_balanced","native_swipe_delayed_release")) {
+            val features=RuntimeSettingsDelta.configure(setOf(key),false)
+            assertTrue(RuntimeSettingsDelta.Feature.QUALITY in features || RuntimeSettingsDelta.Feature.SWIPE in features)
+            assertEquals(setOf(RuntimeSettingsDelta.Group.QUALITY),RuntimeSettingsDelta.groups(setOf(key)))
+        }
+    }
     @Test fun removedKeyCountsAsChange() {
         assertEquals(setOf("x"),RuntimeSettingsDelta.changed(mapOf("x" to false),emptyMap<String,Any>()))
     }

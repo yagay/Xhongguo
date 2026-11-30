@@ -13,6 +13,13 @@ class SettingsCatalogTest {
             SettingsCatalog.definition("audio_external_resume_delay_ms").parentKeys)
     }
 
+    @Test fun persistedPlaybackOptionsUseTheSameCatalogPages() {
+        for(key in listOf("max_quality","quality_smooth","quality_balanced","native_swipe_delayed_release"))
+            assertEquals(SettingsCatalog.Page.PLAYER,SettingsCatalog.definition(key).page)
+        for(key in listOf("in_app_continuous_playback","in_app_audio_bar","in_app_mini_player","app_playback_mode"))
+            assertEquals(SettingsCatalog.Page.BACKGROUND,SettingsCatalog.definition(key).page)
+    }
+
     @Test fun backgroundModesAreExclusive() {
         assertEquals("in_app_mini_player", SettingsCatalog.otherMode("in_app_continuous_playback"))
         assertEquals("in_app_continuous_playback", SettingsCatalog.otherMode("in_app_mini_player"))
