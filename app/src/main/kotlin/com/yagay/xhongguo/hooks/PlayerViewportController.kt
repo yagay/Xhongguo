@@ -13,7 +13,7 @@ import java.util.WeakHashMap
  * exact LayoutParams whose bottom margin was replaced by this feature. */
 internal class PlayerViewportController(
     handler:Handler,private val current:()->Activity?,private val pkg:()->String,
-    private val enabled:()->Boolean
+    private val enabled:()->Boolean,private val universal:()->Boolean
 ) {
     private val tasks=EpochTaskGroup(handler)
     private val leases=WeakHashMap<View,LayoutLease<Int>>()
@@ -35,8 +35,8 @@ internal class PlayerViewportController(
     }
     private fun find(root:View?):View? {
         if(root==null)return null
-        if(root.javaClass.name=="androidx.viewpager2.widget.ViewPager2" ||
-            ResourceNameIndex.entry(root) in setOf("kkk","kij","view_pager_container"))return root
+        if(NativeMetadataAccess.extendsType(root.javaClass,"androidx.viewpager2.widget.ViewPager2") ||
+            (!universal() && ResourceNameIndex.entry(root) in setOf("kkk","kij","view_pager_container")))return root
         for(child in UiTraversalEngine.childList(root))find(child)?.let { return it }
         return null
     }

@@ -7,7 +7,6 @@ import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.VideoMenuPolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Verified native menu capture and optional external settings action. */
@@ -23,30 +22,38 @@ internal object VideoMenuCleaner {
                 settingsEnabled: () -> Boolean, openSettings: () -> Unit): Boolean {
         if(pkg!=TargetNames.CN_PACKAGE)return false
         return try {
-            fun load(name:String)=Class.forName(name,false,loader)
             val contract=MoreMenuContract.resolve(loader) ?: run { FeatureTrace.route("video-menu-cleaner",Stage.MISSING,"MorePanelScreenKt capture contract");return false }
             val model=contract.model
             val ctor=contract.capture
             val f0=contract.f0
             val f1=contract.f1
-            // Independently verify the native external action for each APK.
-            val itemName=when {
-                model.name=="uh5.l" -> "uh5.d"
-                model.name=="ha5.l" -> "ha5.d"
-                else -> null
-            }
-            val item=itemName?.let { runCatching { load(it) }.getOrNull() }
-            fun bindSettings()=item?.let { NativeVideoMenuEntry.bind(loader,it,f0,f1) }
-            var settings=bindSettings()
-            var lastBindAttempt = android.os.SystemClock.uptimeMillis()
+            var settings:NativeVideoMenuEntry?=null
+            var lastBindAttempt = -1000L
             val rendered = AtomicBoolean(false)
             val firstHit = AtomicBoolean(false)
             var lastSignature = ""
+            fun bindSettings():NativeVideoMenuEntry? {
+                val entry=NativeVideoMenuEntry.bind(loader,f0,f1) ?: return null
+                val row=entry.row
+                audit.attempt("video-menu-settings-row-observer",row.toGenericString()) {
+                    NativeHookRegistrar.install(module,row,"xh_video_menu_settings_row",Hooker { chain ->
+                        val ours=runCatching { entry.isOurItem(chain.getArg(0)) }.getOrDefault(false)
+                        val result=chain.proceed()
+                        if(ours) {
+                            LogUtil.incr("nativeVideoMenuSettingsRendered")
+                            if(rendered.compareAndSet(false,true))
+                                LogUtil.info("原生菜单设置项已进入官方行渲染器: "+row.declaringClass.name+"."+row.name)
+                        }
+                        result
+                    })
+                }
+                return entry
+            }
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
                 val selection = selected
                 FeatureTrace.route("video-menu-cleaner",Stage.TRIGGERED,route)
                 val requested = settingsEnabled()
-                if (requested && item!=null && settings == null &&
+                if (requested && settings == null &&
                     android.os.SystemClock.uptimeMillis() - lastBindAttempt >= 1000L) {
                     lastBindAttempt = android.os.SystemClock.uptimeMillis()
                     settings = bindSettings()
@@ -120,35 +127,7 @@ internal object VideoMenuCleaner {
                 NativeHookRegistrar.install(module,ctor,"xh_video_menu_presentation",Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
             }
             nativeCaptureBound=captureInstalled
-            if (captureInstalled) {
-                LogUtil.info("播放器菜单: 动态合同已注册 model="+model.name+"；设置入口="+(settings!=null))
-                // Read-only observation of the official row renderer. Never alter its arguments.
-                if(item!=null)try {
-                    val modern=item.name=="uh5.d"
-                    val row = load(if(modern)"vh5.i" else "ia5.i").getDeclaredMethod("a", item,
-                        Boolean::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!,
-                        Boolean::class.javaPrimitiveType!!, f1, load(if(modern)"androidx.compose.ui.graphics.h1" else "androidx.compose.ui.graphics.g1"),
-                        load("androidx.compose.runtime.Composer"), Int::class.javaPrimitiveType!!,
-                        Int::class.javaPrimitiveType!!).apply {
-                        require(Modifier.isStatic(modifiers) && returnType == Void.TYPE)
-                        isAccessible = true
-                    }
-                    audit.attempt("video-menu-settings-row-observer", row.toGenericString()) {
-                        NativeHookRegistrar.install(module,row,"xh_video_menu_settings_row",Hooker { chain ->
-                                val ours = runCatching { settings?.isOurItem(chain.getArg(0)) == true }.getOrDefault(false)
-                                val result = chain.proceed()
-                                if (ours) {
-                                    LogUtil.incr("nativeVideoMenuSettingsRendered")
-                                    if (rendered.compareAndSet(false, true))
-                                        LogUtil.info("原生菜单设置项已进入官方行渲染器: "+row.declaringClass.name+".a")
-                                }
-                                result
-                            })
-                    }
-                } catch (e: Throwable) {
-                    LogUtil.warn("原生菜单设置项渲染观察不可用: " + e.javaClass.simpleName + " " + e.message)
-                }
-            }
+            if (captureInstalled) LogUtil.info("播放器菜单: 动态合同已注册 model="+model.name)
             captureInstalled
         } catch (e: Throwable) {
             LogUtil.error("播放器菜单清理: APK 合同绑定失败", e)

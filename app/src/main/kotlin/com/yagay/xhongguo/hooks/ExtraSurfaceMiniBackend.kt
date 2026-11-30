@@ -12,17 +12,32 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Method
 
-/** 74767's native TextureRender handoff uses option 141 and extra output 1.
+/** The native TextureRender handoff proves its option and extra output index.
  * This experimental display path never changes the engine's primary holder.
  * Native handoff always wins; do not replace its draw listener. */
 internal object ExtraSurfaceMiniBackend {
-    private const val EXTRA_OPTION = 141
-    private const val OUTPUT = 1
+    data class OutputRole(val option:Int,val index:Int) {
+        fun encode()="$option|$index"
+        companion object {
+            fun decode(value:String):OutputRole? {
+                val parts=value.split('|')
+                if(parts.size!=2)return null
+                val option=parts[0].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+                val index=parts[1].toIntOrNull()?.takeIf { it in 1..255 } ?: return null
+                return OutputRole(option,index)
+            }
+        }
+    }
+    private val outputRole=NativeContractRegistry.Key("extra-surface-output",OutputRole::class.java)
+    fun accept(loader:ClassLoader,role:OutputRole):Boolean {
+        NativeContractRegistry.put(loader,outputRole,role)
+        return true
+    }
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val internal = ThreadLocal<Boolean>()
     private val foreign = WeakIdentityStore<Any,ExtraOutputClaims>()
-    private data class Contract(val texture:Method,val output:Method,val option:Method,
+    private data class Contract(val role:OutputRole,val texture:Method,val output:Method,val option:Method,
         val handler:Method,val primary:Method)
     @Volatile private var contract:Contract?=null
     private var active:Lease?=null
@@ -30,10 +45,11 @@ internal object ExtraSurfaceMiniBackend {
 
     @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         if(contract!=null)return
+        val role=NativeContractRegistry.get(loader,outputRole) ?: return
         runCatching {
             val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
             val surface=Class.forName("com.ss.texturerender.VideoSurface",false,loader)
-            val c=Contract(engine.getMethod("getTextureSurface"),surface.getMethod("setExtraRenderSurface",Surface::class.java,Integer.TYPE),
+            val c=Contract(role,engine.getMethod("getTextureSurface"),surface.getMethod("setExtraRenderSurface",Surface::class.java,Integer.TYPE),
                 surface.getMethod("setIntOption",Integer.TYPE,Integer.TYPE),surface.getMethod("getRenderhandler"),
                 surface.getMethod("getRenderSurface"))
             require(c.texture.returnType==surface && c.output.returnType==Void.TYPE &&
@@ -45,7 +61,7 @@ internal object ExtraSurfaceMiniBackend {
                         val s=chain.thisObject
                         val key=chain.getArg(0) as? Int
                         val value=chain.getArg(1) as? Int
-                        if(internal.get()==true || s==null || key!=EXTRA_OPTION || value==null)chain.proceed()
+                        if(internal.get()==true || s==null || key!=role.option || value==null)chain.proceed()
                         else nativeCommand(s,ExtraOutputClaims.OPTION,value!=0) { chain.proceed() }
                     })
             }
@@ -127,7 +143,7 @@ internal object ExtraSurfaceMiniBackend {
         private var failureSent=false
         private var watchdog:Runnable?=null
         private val afterClose=ArrayList<()->Unit>()
-        fun disable() { c0.option.invoke(renderer,EXTRA_OPTION,0) }
+        fun disable() { c0.option.invoke(renderer,c0.role.option,0) }
         fun mount(host:FrameLayout):Boolean {
             if(closed || view!=null)return false
             val v=TextureView(host.context)
@@ -158,8 +174,8 @@ internal object ExtraSurfaceMiniBackend {
                     require(active===this && foreign[renderer]?.busy()!=true && !displaced)
                     own {
                         started=true
-                        c0.option.invoke(renderer,EXTRA_OPTION,1)
-                        c0.output.invoke(renderer,target,OUTPUT)
+                        c0.option.invoke(renderer,c0.role.option,1)
+                        c0.output.invoke(renderer,target,c0.role.index)
                     }
                 }
             }.isSuccess

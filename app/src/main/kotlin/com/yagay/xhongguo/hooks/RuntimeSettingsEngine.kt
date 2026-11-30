@@ -30,8 +30,10 @@ internal object RuntimeSettingsEngine {
         RuntimeSettingsDelta.Feature.AUDIO ->configureAudioFocus(ctx,prefs,settings.master)
         // Dedicated default-on cleanup for the requested build. Keep the old
         // ad_block provider key for compatibility, but use one new UI toggle.
-        RuntimeSettingsDelta.Feature.AD ->
+        RuntimeSettingsDelta.Feature.AD -> {
             AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key,default->prefs.getBoolean(key,default) })
+            NativeAdLayerViews.applySettings { category -> AdCleanupSettings.enabled(settings.master,settings.ads,category) }
+        }
         RuntimeSettingsDelta.Feature.MINE -> {
             val shortcutSelection = if (settings.master)
                 com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->

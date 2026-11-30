@@ -7,14 +7,12 @@ import android.os.Looper
 import android.widget.FrameLayout
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.FeatureTrace
-import java.lang.reflect.Method
-import java.lang.reflect.Field
 
 /** V3 presentation only. The official adapter retains ownership of its
  * engine and queue; only the native video host changes. */
 internal object PageMiniPresentation {
     private val main = Handler(Looper.getMainLooper())
-    private data class Contract(val engine: NativeHostRead,val host: NativeHostRead,val bind: Method,val holder: Field)
+    private data class Contract(val engine:NativeHostRead,val host:NativeHostRead)
     private data class Lease(val owner: Activity,val engine: Any,val wrapper: Any,
         val original: FrameLayout,val generation: Long,val reason: String,
         val snapshot: NativeVideoHostBridge.Snapshot,
@@ -117,25 +115,19 @@ internal object PageMiniPresentation {
     private fun mayPresent(owner:Activity,target:Activity,engine:Any):Boolean =
         PlayerVisibilityController.resolve(owner,target,engine)==PlayerVisibilityPolicy.State.HIDDEN
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
-    @Synchronized fun install(loader: ClassLoader,pkg: String,version: String?) {
+    @Synchronized fun install(loader:ClassLoader,pkg:String) {
         if(pkg!=TargetNames.CN_PACKAGE || contract!=null)return
-        if(NativeRuntimeProfile.modern(loader)) {
-            runCatching {
-                val d=NativeHostContractResolver.resolve(loader) ?: error("host")
-                require(d.wrapper.name==NativeFamilyContract.modern.host.wrapper)
-                val e=d.engineRead()
-                val h=d.hostRead()
-                requireNotNull(NativeSeriesPageContract.resolve(loader))
-                contract=Contract(e,h,d.bind,d.holder)
-                log("74767 官方宿主及外层 page key 已绑定")
-            }.onFailure { LogUtil.error("74767 页面小窗合同不可用",it) }
+        if(!NativeRuntimeProfile.reference(loader)) {
+            if(NativeSeriesPageContract.discoveredPages(loader)==null)return
+            val host=NativeHostContractResolver.resolve(loader) ?: return
+            contract=Contract(host.engineRead(),host.hostRead())
+            log("已绑定动态宿主及外层分页合同")
             return
         }
-        if(!NativeRuntimeProfile.reference(loader))return
         try {
             val core=ReferenceHostContract.resolve(loader)
             val candidate=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
-                NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core))
+                NativeHostContractResolver.hostRead(loader,core.host))
             requireNotNull(NativeSeriesPageContract.resolve(loader))
             contract=candidate
             log("官方视频宿主和外层分页签名已绑定")

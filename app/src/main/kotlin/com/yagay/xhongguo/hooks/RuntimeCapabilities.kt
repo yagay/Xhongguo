@@ -22,7 +22,7 @@ internal object RuntimeCapabilities {
         val all = com.yagay.xhongguo.FeatureAvailabilityRegistry.features.associateWith {
             evidence(unknown, "尚无该功能专属注册证据")
         }.toMutableMap()
-        val viewHooks = audit.count("sv") + audit.count("av") + audit.count("inf") + audit.count("native-recycler-bind")
+        val viewHooks = viewObservationCount(audit)
         val shoppingHooks = audit.count("shoppingStartActivity") + audit.count("shoppingStartForResult") +
             audit.count("shoppingTabPerformClick") + audit.count("shoppingTabCallOnClick")
         val feedHooks = FeedAdCleaner.auditIds.sumOf(audit::count)
@@ -38,7 +38,7 @@ internal object RuntimeCapabilities {
         all["nav_bar_off"] = evidence(partial, "仅手势导航适用；Activity 恢复 Hook=$resumeHook")
         all["video_longpress_settings"] = evidence(if (longPressHooks > 0) ready else partial,
             "原生菜单 / 旧版列表 Hook=$longPressHooks；实际入口与点击需验证")
-        for (key in listOf("control_hide", "player_bar", "progress_off", "hide_mine_shortcuts"))
+        for (key in listOf("control_hide", "player_bar", "progress_off"))
             all[key] = evidence(partial, "界面观察 Hook=$viewHooks；依赖当前页面及控件结构")
         all["restore_controls_pause"] = evidence(partial, "原生播放 Hook=$transportHooks；依赖控件隐藏选项")
         all["disable_shopping_mall"] = evidence(partial, "入口观察 Hook=$shoppingHooks；界面识别需实测")
@@ -46,9 +46,8 @@ internal object RuntimeCapabilities {
         all["video_longpress_settings"]=evidence(if(longPressHooks>0)ready else partial,
             "长按菜单合同="+menu+"；设置入口仍需原生点击验证")
         val nativeDrawer = audit.count("mine-native-drawer")
-        val nativeShortcuts = audit.count("mine-native-shortcuts")
         all["hide_mine_drawer"] = evidence(if (nativeDrawer > 0) ready else partial, "原生菜单列表 Hook=$nativeDrawer；界面兜底=$viewHooks")
-        all["hide_mine_shortcuts"] = evidence(if (nativeShortcuts > 0) ready else partial, "原生快捷入口列表 Hook=$nativeShortcuts；界面兜底=$viewHooks")
+        all["hide_mine_shortcuts"] = mineShortcutEvidence(audit)
         val vipHooks = listOf("vipIsVip", "vipAny", "vipRead", "vipSeries", "vipSubType", "vipNoAd", "vipNoAdS", "nsVip", "comicVip", "nvVip", "nvSpec", "nvCenter").sumOf(audit::count)
         all["vip_unlock"] = evidence(if (vipHooks > 0) partial else unknown, "main 历史接口 Hook=$vipHooks；实际客户端效果待验证")
         all["hide_all_ads"] = evidence(partial, "广告相关 Hook=$adHooks；Feed=$feedHooks/4；直播=$liveHooks/4；注册不等于实际拦截")
@@ -74,6 +73,18 @@ internal object RuntimeCapabilities {
         all.putAll(presentationEvidence(audit::count))
         all["audio_external_pause"] = evidence(partial, "需要系统框架作用域及有效音频快照")
         return all
+    }
+
+    private fun viewObservationCount(audit: HookBindingAudit): Int =
+        audit.count("sv") + audit.count("av") + audit.count("inf") + audit.count("native-recycler-bind")
+
+    fun mineShortcutEvidence(audit: HookBindingAudit): com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence {
+        val native = audit.count("mine-native-shortcuts")
+        val views = viewObservationCount(audit)
+        return com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
+            com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL,
+            "原生快捷入口合同注册=$native；界面兜底=$views；实际隐藏待验证"
+        )
     }
 
     fun presentationEvidence(count:(String)->Int):Map<String,com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence> {

@@ -40,10 +40,5 @@ internal object NativeRenderAttachContract {
         NativeContractRegistry.put(loader,key,b)
         return true
     }
-    fun resolve(loader:ClassLoader):Binding? {
-        NativeContractRegistry.get(loader,key)?.let { return it }
-        if(!NativeRuntimeProfile.modern(loader))return null
-        val h=NativeFamilyContract.modern.host
-        return runCatching { build(loader,Match(h.wrapper,h.bind,"A","A","a0","a")) }.getOrNull()
-    }
+    fun verified(loader:ClassLoader):Binding?=NativeContractRegistry.get(loader,key)
 }

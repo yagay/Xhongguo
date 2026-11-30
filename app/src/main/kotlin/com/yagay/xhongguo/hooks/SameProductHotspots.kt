@@ -19,13 +19,23 @@ import io.github.libxposed.api.XposedInterface.Hooker
 import java.util.WeakHashMap
 import java.lang.reflect.Modifier
 
-/** 74767: the entrance controller owns the overlay Lynx host; the same
- * host class is also pooled for product detail dialogs. Track only the
- * entrance session, never the pooled class globally or individual labels. */
+/** Track the entrance session that owns the pooled Lynx host. */
 internal object SameProductHotspots {
     private const val OWNER="same-product-hotspots"
-    private const val HEADER="com.dragon.read.component.shortvideo.impl.infoheader."
-    private const val SEED="com.dragon.read.component.shortvideo.impl.sameproduct.aiseed."
+    data class Match(val observer:String,val parent:String,val context:String,val session:String,val view:String,val recycle:String) {
+        fun encode()=listOf(observer,parent,context,session,view,recycle).joinToString("|")
+        companion object {
+            fun decode(encoded:String):Match? {
+                val p=encoded.split('|')
+                if(p.size!=6 || p.any { it.isBlank() || it.length>512 })return null
+                return Match(p[0],p[1],p[2],p[3],p[4],p[5])
+            }
+        }
+    }
+    private data class Binding(val parent:java.lang.reflect.Field,val context:java.lang.reflect.Field,
+        val session:java.lang.reflect.Field,val view:java.lang.reflect.Field,
+        val recycle:java.lang.reflect.Method,val emit:java.lang.reflect.Method)
+    private val key=NativeContractRegistry.Key(OWNER,Binding::class.java)
     private val main=Handler(Looper.getMainLooper())
     @Volatile private var selected=emptySet<Scope>()
     private val roots=WeakHashMap<View,Scope>()
@@ -65,23 +75,31 @@ internal object SameProductHotspots {
             LogUtil.info("搜同款热点已清理 scope="+scope.name+" root="+v.javaClass.name)
         }
     }
-    fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit) {
-        if(pkg!=TargetNames.CN_PACKAGE)return
-        runCatching {
+    fun accept(loader:ClassLoader,match:Match):Boolean {
+        val binding=runCatching {
             fun load(name:String)=Class.forName(name,false,loader)
-            val observer=load(HEADER+"EcomAiSeedEntranceController\$subscribeState\$1\$a")
-            val controller=load(HEADER+"l")
-            val session=load(HEADER+"l\$b")
-            val root=load(SEED+"i0")
-            val continuation=load("kotlin.coroutines.Continuation")
-            require(FrameLayout::class.java.isAssignableFrom(root))
-            fun field(owner:Class<*>,name:String,type:Class<*>)=owner.getDeclaredField(name).apply {
-                require(this.type==type && !Modifier.isStatic(modifiers));isAccessible=true
+            val observer=load(match.observer)
+            require(load("kotlinx.coroutines.flow.FlowCollector").isAssignableFrom(observer))
+            fun field(owner:Class<*>,name:String)=owner.getDeclaredField(name).apply {
+                require(!Modifier.isStatic(modifiers));isAccessible=true
             }
-            val parent=field(observer,"b",controller)
-            val context=field(controller,"a",Context::class.java)
-            val current=field(controller,"h",session)
-            val view=field(session,"b",root)
+            val parent=field(observer,match.parent)
+            val context=field(parent.type,match.context)
+            require(context.type==Context::class.java)
+            val session=field(parent.type,match.session)
+            val view=field(session.type,match.view)
+            require(FrameLayout::class.java.isAssignableFrom(view.type))
+            Binding(parent,context,session,view,
+                NativeMethodRole.concrete(parent.type,match.recycle,Void.TYPE,java.lang.Boolean.TYPE),
+                NativeMethodRole.concrete(observer,"emit",Any::class.java,Any::class.java,load("kotlin.coroutines.Continuation")))
+        }.getOrNull() ?: return false
+        NativeContractRegistry.put(loader,key,binding)
+        return true
+    }
+    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val binding=NativeContractRegistry.get(loader,key) ?: return
+        runCatching {
+            val (parent,context,current,view,recycle,emit)=binding
             fun target(c:Any?):View?=c?.let { current.get(it) }?.let { view.get(it) as? View }
             fun observe(c:Any?) {
                 if(c==null || Looper.myLooper()!=Looper.getMainLooper())return
@@ -89,12 +107,6 @@ internal object SameProductHotspots {
                 val page=scope(context.get(c) as? Context) ?: scope(v.context) ?: return
                 roots[v]=page
                 apply(v,page)
-            }
-            val recycle=controller.getDeclaredMethod("m",Boolean::class.javaPrimitiveType!!).apply {
-                require(returnType==Void.TYPE && !Modifier.isStatic(modifiers));isAccessible=true
-            }
-            val emit=observer.getDeclaredMethod("emit",Any::class.java,continuation).apply {
-                require(returnType==Any::class.java && !Modifier.isStatic(modifiers));isAccessible=true
             }
             // Release before native recycle: the pooled root might become a
             // shopping detail dialog, which must never inherit our visibility.

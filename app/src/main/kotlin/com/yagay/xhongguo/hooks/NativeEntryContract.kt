@@ -5,8 +5,7 @@ import android.os.Bundle
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-/** DEX-backed native entry contract. The audited profile is only a startup
- * fast path; unknown versions must supply the complete semantic role chain. */
+/** DEX-backed entry contract. Only the reference profile has a startup fallback. */
 internal object NativeEntryContract {
     data class Binding(val access:NativeAdapterContract.Binding,val engine:NativeHostRead,
         val open:Method,val pause:Method,val cache:Method,val restore:Method) {
@@ -49,12 +48,12 @@ internal object NativeEntryContract {
     }
     fun resolve(loader:ClassLoader):Binding? {
         NativeContractRegistry.get(loader,key)?.let { return it }
+        if(!NativeRuntimeProfile.reference(loader))return null
         return runCatching {
-            val profile=requireNotNull(NativeFamilyContract.resolve(loader))
+            val entry=NativeFamilyContract.referenceEntry
             val access=requireNotNull(NativeAdapterContract.resolve(loader))
-            val engine=NativeHostContractResolver.engineRead(loader,
-                if(NativeRuntimeProfile.reference(loader))ReferenceHostContract.resolve(loader,true).engine else null)
-            methods(loader,access,engine,profile.entry.open,profile.entry.pause,profile.entry.cache,"Y4")
+            val engine=NativeHostContractResolver.engineRead(loader,ReferenceHostContract.resolve(loader,true).engine)
+            methods(loader,access,engine,entry.open,entry.pause,entry.cache,entry.restore)
         }.getOrNull()
     }
 }

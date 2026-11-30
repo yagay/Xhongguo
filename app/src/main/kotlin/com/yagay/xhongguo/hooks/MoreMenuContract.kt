@@ -18,12 +18,7 @@ internal class MoreMenuContract private constructor(
         if(names!=null)return names.dropLast(1).map { name->
             candidates.singleOrNull { it.name==name } ?: return null
         }
-        // Preserve the audited immediate fast path until the worker supplies
-        // bytecode evidence. Unknown renamed models wait for discovery.
-        if(model.name !in setOf("ha5.l","uh5.l"))return null
-        return listOf("a","b","c","d","e").map { name->
-            candidates.singleOrNull { it.name==name } ?: return null
-        }
+        return null
     }
     fun replacement(original:Any,lists:List<List<*>>,fields:List<Field>):Any? {
         if(original.javaClass!=model || lists.size!=5 || fields!=orderedFields())return null

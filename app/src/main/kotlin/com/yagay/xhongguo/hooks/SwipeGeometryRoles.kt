@@ -7,7 +7,7 @@ internal object SwipeGeometryRoles {
         companion object {
             fun decode(value:String):Match? {
                 val p=value.split('|')
-                if(p.size!=4 || p.any { it.isBlank() || it.length>512 } || p[2]!="b" || p[3]!="c")return null
+                if(p.size!=4 || p.any { it.isBlank() || it.length>512 } || p[2]==p[3])return null
                 return Match(p[0],p[1],p[2],p[3])
             }
         }

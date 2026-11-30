@@ -22,8 +22,6 @@ internal class NativeNavigationController(
     private val gPkg get()=pkg()
     private val gCurrentActivity get()=current()
     private fun dp(ctx:Context,value:Float)=(value*ctx.resources.displayMetrics.density+0.5f).toInt()
-    private fun findFieldValue(instance: Any, fieldName: String): Any? =
-        ContractResolver.legacyReadField(instance,fieldName)
     fun invalidateShoppingScan() { gNextShoppingTabScanAt=0L }
     // Only the shopping tab and its dedicated activity are blocked. In particular
     // SeriesBookMallTabFragment and SeriesMallFragment are SHORT-DRAMA screens,
@@ -32,6 +30,8 @@ internal class NativeNavigationController(
         "com.dragon.read.component.biz.impl.mall.activity.MallPageActivity"
     val MAIN_TAB_ACTIVITY =
         "com.dragon.read.pages.main.MainFragmentActivity"
+    private val tabBar="com.dragon.read.widget.BottomTabBarLayout"
+    private val tabFrame="com.dragon.read.widget.BottomTabFrameLayout"
     private val shoppingTabClaims=UiVisibilityOwner("shopping-tab")
     private var gNextShoppingTabScanAt = 0L
 
@@ -42,6 +42,7 @@ internal class NativeNavigationController(
         if (view == null || depth > 5) return false
         if (view is TextView &&
             view.text?.toString()?.trim()?.replace(" ", "") == value) return true
+        if (view.contentDescription?.toString()?.trim()?.replace(" ", "")==value)return true
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
                 if (hasExactText(view.getChildAt(i), value, depth + 1)) return true
@@ -51,45 +52,30 @@ internal class NativeNavigationController(
     }
 
     fun findMallBottomBarRoot(act:Activity):ViewGroup? {
-        if(act.javaClass.name!=MAIN_TAB_ACTIVITY)return null
+        if(!NativeMetadataAccess.extendsType(act.javaClass,MAIN_TAB_ACTIVITY) || act.isFinishing || act.isDestroyed)return null
         return NativeNavigationIndex.resolve(act) { discoverMallBottomBarRoot(act) }
     }
     private fun discoverMallBottomBarRoot(act:Activity):ViewGroup? {
-        for (entry in listOf("bottom_bar_layout", "aot")) {
-            try {
-                val id = ResourceNameIndex.id(act.resources,gPkg,entry)
-                if (id != 0) {
-                    val view = act.findViewById<View>(id)
-                    if (view is ViewGroup && view.isAttachedToWindow) return view
-                }
-            } catch (_: Throwable) {}
+        val decor=act.window.decorView
+        for(name in listOf(tabBar,tabFrame)) {
+            val fieldView=runCatching {
+                val type=Class.forName(name,false,act.classLoader)
+                ContractResolver.typedField(act.javaClass,type)?.get(act) as? ViewGroup
+            }.getOrNull()
+            if(fieldView!=null && fieldView.isAttachedToWindow && fieldView.rootView===decor.rootView)
+                return fieldView
         }
-
-        for (field in listOf("H", "G")) {
-            val view = try { findFieldValue(act, field) as? ViewGroup } catch (_: Throwable) { null }
-            if (view?.javaClass?.name == "com.dragon.read.widget.BottomTabFrameLayout") return view
-        }
-
-        fun walk(view: View?, depth: Int = 0): ViewGroup? {
-            if (view == null || depth > 18) return null
-            if (view is ViewGroup) {
-                if (view.javaClass.name == "com.dragon.read.widget.BottomTabFrameLayout") return view
-                for (i in 0 until view.childCount) {
-                    val found = walk(view.getChildAt(i), depth + 1)
-                    if (found != null) return found
-                }
-            }
-            return null
-        }
-        return walk(act.window.decorView)
+        val views=UiTraversalEngine.collect(decor).filterIsInstance<ViewGroup>().filter { it.isAttachedToWindow }
+        return views.singleOrNull { NativeMetadataAccess.extendsType(it.javaClass,tabBar) }
+            ?: views.singleOrNull { NativeMetadataAccess.extendsType(it.javaClass,tabFrame) }
     }
 
     private fun findShoppingTabView(root: ViewGroup): View? {
-        val matches = mutableListOf<TextView>()
+        val matches = mutableListOf<View>()
         fun collectMallLabels(view: View?, depth: Int) {
             if (view == null || depth > 15 || matches.size >= 3) return
-            if (view is TextView &&
-                view.text?.toString()?.trim()?.replace(" ", "") == "商城") {
+            if ((view as? TextView)?.text?.toString()?.trim()?.replace(" ","")=="商城" ||
+                view.contentDescription?.toString()?.trim()?.replace(" ","")=="商城") {
                 matches.add(view)
                 return
             }
@@ -191,6 +177,7 @@ internal class NativeNavigationController(
     private fun nativeTabFromTouch(act: Activity, rawX: Float, rawY: Float): String? {
         if (act.javaClass.name != MAIN_TAB_ACTIVITY) return null
         val bar = findMallBottomBarRoot(act) ?: return null
+        if(!bar.isShown)return null
         val origin = IntArray(2)
         try { bar.getLocationOnScreen(origin) } catch (_: Throwable) { return null }
         if (bar.width < dp(act, 180f) || bar.height < dp(act, 32f) ||
@@ -239,11 +226,8 @@ internal class NativeNavigationController(
         }
     }
 
-    private fun nativeTabAction(view: View?): String? {
-        val act = gCurrentActivity ?: return null
-        if (act.javaClass.name != MAIN_TAB_ACTIVITY || view == null) return null
-        val bottom = findMallBottomBarRoot(act) ?: return null
-        val labels = listOf("首页", "剧场", "商城", "赚钱", "我的")
+    private fun nativeTabAction(view:View,bottom:ViewGroup):String? {
+        val labels=NativeNavigationIndex.labels
         var current: View = view
         var depth = 0
         while (current !== bottom && depth++ < 16) {
@@ -265,34 +249,32 @@ internal class NativeNavigationController(
 
     fun nativeTabClickForLabel(act: Activity, label: String): View? {
         val root = findMallBottomBarRoot(act) ?: return null
-        val match = mutableListOf<View>()
-        fun scan(view: View?, depth: Int) {
-            if (view == null || depth > 15) return
-            if (view is TextView && view.text?.toString()?.trim() == label) {
-                match.add(view)
-                return
-            }
-            if (view is ViewGroup) for (i in 0 until view.childCount) {
-                scan(view.getChildAt(i), depth + 1)
-            }
+        val labeled=UiTraversalEngine.collect(root).filter { view->
+            view.isAttachedToWindow && ((view as? TextView)?.text?.toString()?.trim()==label ||
+                view.contentDescription?.toString()?.trim()==label)
         }
-        scan(root, 0)
-        for (labelView in match) {
-            var target: View = labelView
-            repeat(7) {
-                if (target.isClickable && target !== root) return target
-                val parent = target.parent as? View ?: return@repeat
-                if (parent === root) return@repeat
-                target = parent
+        val candidates=labeled.mapNotNull { view->
+            var node:View?=view
+            var depth=0
+            while(node!=null && node!==root && depth++<7) {
+                if(node.isClickable)return@mapNotNull node
+                node=node.parent as? View
             }
+            null
         }
-        return null
+        return candidates.distinct().singleOrNull()
     }
 
     fun beforeNativeTabClick(view: View?) {
         val act = gCurrentActivity ?: return
-        val direct = nativeTabAction(view)
-        val centerTab = if (direct == null && view != null) {
+        if(view==null || !gMasterOn || !InAppPlaybackContinuity.enabled)return
+        val bottom=findMallBottomBarRoot(act) ?: return
+        var ancestor:View?=view
+        var depth=0
+        while(ancestor!=null && ancestor!==bottom && depth++<16)ancestor=ancestor.parent as? View
+        if(ancestor!==bottom || view===bottom)return
+        val direct = nativeTabAction(view,bottom)
+        val centerTab = if (direct == null) {
             val loc = IntArray(2)
             try {
                 view.getLocationOnScreen(loc)

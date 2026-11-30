@@ -2,6 +2,35 @@
 
 Baseline: test3 at 42bd8d408bcb48890da91f315b422e64d05a2b62. The rewrite branch is isolated. Keep existing package, settings keys, backup format, UI, signing and native behavior. Do not advertise a full rewrite or release on the basis of a green Debug CI.
 
+## Current target and device evidence
+
+The device acceptance target is the domestic 7.4.7.67 APK. The 7.4.2.32 APK supplies comparison evidence for shared and dynamic hooks.
+
+On CPH2747, signed module commit `2db9819d0555d5525a18c534a82c25143d64ca2e` was installed after both [Debug](https://github.com/yagay/Xhongguo/actions/runs/46511055835) and [signed Release](https://github.com/yagay/Xhongguo/actions/runs/46511055699) CI passed.
+
+- Home playback paused and resumed through explicit user input. The full series opened, an upward swipe started the next episode, and returning to the app restored the series page.
+- The foreground Android media session dispatched next and previous to the native series pager. The resulting playback positions increased by 1,318 ms and 1,312 ms respectively on the requested episodes.
+- Switching from the playing Home feed to the Theater tab displayed a 369 × 656 video mini window via native renderer transfer. Device capture showed video content and the original media session reported playing. The user's original mini playback bar preference was restored.
+- With the launcher focused after Home, the playing Android media session advanced from 39,654 ms to 42,811 ms. A later permanent audio focus loss triggered the module's interruption path and paused playback.
+- With the launcher focused, the module's own media session dispatched next to the native series pager and the requested episode advanced by 1,319 ms. A later permanent audio focus loss stopped playback. Background previous remains open.
+- Full-series mini-window exit and restoration, lock screen, audio focus recovery, rotation, quality, and individual UI options remain open. The device log confirmed that the profile shortcut presentation did not bind. The local 74767 contract correction still needs a CI build and visual confirmation.
+
+## Current source audit
+
+The source inventory covers production Hook registration, DEX role discovery, feature settings, and compatibility adapters. The target fingerprint is the 74767 APK listed below. Old APK findings are comparison evidence.
+
+| Feature area | Current binding approach | Open verification or migration work |
+| --- | --- | --- |
+| Module UI, preferences, backup, notification entry | Android APIs and the module settings registry | Restore and migration on the current signed build |
+| Feed and series playback, transport, media session and audio focus | SDK hooks and reflected engine ownership, with DEX roles for episode and native adapter transitions | Exact native renderer families still constrain some mutation paths. Audio recovery, lock screen and rotation need device evidence. |
+| In-app video mini window and playback bar | Shared display lease, dynamic render and page roles, and verified family-specific transfer contracts | Renderer option, extra output, manager exit, expand, close and restoration still include family-specific paths. |
+| Player controls, menus, progress and navigation | Common View hooks, native timeline and gesture roles, typed menu capture, and DEX model roles | Some legacy adapters and current render masks still require structural replacement and per-control runtime verification. |
+| Profile and sidebar | DEX shortcut presentation/dispatch, DEX sidebar model and bounded View fallback | Latest signed build must reproduce shortcut removal and restore each setting. |
+| Feed live items and local ad presentation | DEX live transformer and callbacks, typed icon and end-card views, shared visibility ownership | Pause request, feed ad and old event registration still contain exact legacy paths. |
+| Quality and default speed | SDK setter contracts, DEX quality roles and a legacy adapter | Current source choice and applied decoder quality need runtime validation. |
+
+None of the local changes in this audit have been included in a new Debug or signed Release run yet.
+
 ## Native evidence
 
 Audited APKs (not included in the repository):

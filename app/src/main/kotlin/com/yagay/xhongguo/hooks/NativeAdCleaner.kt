@@ -67,11 +67,28 @@ internal object NativeAdCleaner {
         }
         bind(pause, "enablePauseAd", emptyList(), bool, "adPauseEnabledBlocked", false, Category.PAUSE)
         bind(pause, "enableCoinBox", emptyList(), bool, "adCoinBoxBlocked", false, Category.COIN)
-        // The current APK requestAd calls v53.b.a() and exits on the native
-        // disablePlayletAd branch. Preserve the host request/callback path.
+        if(cn && sceneType!=null)runCatching {
+            val owner=Class.forName(pause,false,loader)
+            val holder=owner.getDeclaredField("pauseAdViewHolder")
+            val model=owner.getDeclaredField("pauseAdOneStopAdModel")
+            require(!java.lang.reflect.Modifier.isStatic(holder.modifiers) &&
+                !java.lang.reflect.Modifier.isStatic(model.modifiers))
+            val show=owner.declaredMethods.single { method->
+                val params=method.parameterTypes
+                method.name=="onPauseAdShow" && method.returnType==Void.TYPE &&
+                    !java.lang.reflect.Modifier.isStatic(method.modifiers) && params.size==2 &&
+                    params[0]==sceneType && params[1].isInterface &&
+                    holder.type.declaredConstructors.any { ctor->
+                        ctor.parameterTypes.toList()==listOf(Integer.TYPE,android.view.View::class.java,model.type,params[1])
+                    }
+            }
+            bindMethod(show,"adPauseShowBlocked",null,Category.PAUSE)
+        }.onFailure { LogUtil.warn("暂停广告展示合同未绑定 "+it.javaClass.simpleName) }
+        // Legacy package keeps its audited request and presentation entry points.
         if (verified74232) {
         bind("v53.b", "a", emptyList(), bool, "adPauseRequestGateBlocked", false, Category.PAUSE)
-        bind(pause, "onPauseAdShow", listOf("iq4.i", "f83.a"), Void.TYPE, "adPauseShowBlocked", null, Category.PAUSE)
+        if(audit.count("adPauseShowBlocked")==0)
+            bind(pause,"onPauseAdShow",listOf("iq4.i","f83.a"),Void.TYPE,"adPauseShowBlocked",null,Category.PAUSE)
         val endLayer = "com.dragon.read.pages.video.layers.advideoendlayer.AdVideoEndLayer"
         val iconLayer = "com.dragon.read.pages.video.layers.adiconlayer.AdIconLayer"
         bind(endLayer, "F", emptyList(), Void.TYPE, "adEndPresentationBlocked", null, Category.END)
@@ -110,32 +127,6 @@ internal object NativeAdCleaner {
                     })
             }
         } catch (e: Throwable) { LogUtil.warn("广告清理: 剧情广告插入未绑定 " + e.javaClass.simpleName) }
-        // Keep lifecycle and event dispatch intact. Hide only the dedicated native
-        // ad layer's View after the original creates or updates it.
-        for ((owner, fieldName, id) in listOf(
-            Triple("com.dragon.read.pages.video.layers.adiconlayer.AdIconLayer", "c", "adIcon"),
-            Triple("com.dragon.read.pages.video.layers.advideoendlayer.AdVideoEndLayer", "d", "adEnd"))) {
-            try {
-                val c = Class.forName(owner, false, loader)
-                val field = c.getDeclaredField(fieldName).apply { isAccessible = true }
-                require(android.view.View::class.java.isAssignableFrom(field.type))
-                for (m in listOf(c.getDeclaredMethod("onCreateView", android.content.Context::class.java,
-                        android.view.LayoutInflater::class.java))) {
-                    audit.attempt(id, m.toGenericString()) {
-                        NativeHookRegistrar.install(module,m,"xh_${id}_${m.name}",Hooker { chain ->
-                                val original = chain.proceed()
-                                if (enabled(if (id == "adIcon") Category.ICON else Category.END)) runCatching {
-                                    val view = field.get(chain.thisObject) as? android.view.View
-                                    if (view != null && view.visibility == android.view.View.VISIBLE) {
-                                        view.visibility = android.view.View.GONE
-                                        AdRuntimeEvidence.record(id + "ViewHidden")
-                                    }
-                                }.onFailure { LogUtil.warn("广告清理: $id " + it.javaClass.simpleName) }
-                                original
-                            })
-                    }
-                }
-            } catch (e: Throwable) { LogUtil.warn("广告清理: $id 未绑定 " + e.javaClass.simpleName) }
-        }
+        NativeAdLayerViews.install(module, loader, audit, enabled)
     }
 }

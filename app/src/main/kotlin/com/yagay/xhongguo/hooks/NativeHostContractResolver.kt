@@ -165,9 +165,9 @@ internal object NativeHostContractResolver {
         }
     }
     fun installDiscoveredNormalObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        if(NativeRuntimeProfile.family(loader)!=NativeRuntimeProfile.Family.UNKNOWN)return
+        if(NativeRuntimeProfile.reference(loader) || audit.count("unified-native-host-normal-attach")>0)return
         val c=resolve(loader) ?: return
-        val roles=NativeRenderAttachContract.resolve(loader) ?: return
+        val roles=NativeRenderAttachContract.verified(loader) ?: return
         if(roles.attach.declaringClass!=c.wrapper)return
         audit.observers.observe(module,roles.attach,"dynamic-normal-host-observe") { chain->
             val wrapper=chain.thisObject

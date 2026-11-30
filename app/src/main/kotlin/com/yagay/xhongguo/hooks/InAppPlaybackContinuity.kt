@@ -151,7 +151,7 @@ internal object InAppPlaybackContinuity {
                         // the current VID, including its SurfaceView transition.
                         chain.proceed()
                     } finally {
-                        log("官方 J2 结束 shared=" + scope.shared)
+                        log("原生全集入口结束 shared=" + scope.shared)
                         if (previous == null) nativeEntry.remove() else nativeEntry.set(previous)
                     }
                 }
@@ -162,14 +162,14 @@ internal object InAppPlaybackContinuity {
                 if (!selected) chain.proceed()
                 else {
                     val old = actual(chain.thisObject)
-                    if (held?.engine === old) clear("official-adapter-q")
+                    if (held?.engine === old) clear("native-adapter-pause")
                     if (navigationEvidence.drawerEngine() === old) clearDrawer()
                     val previousBusiness=nativeBusinessPause.get()
                     nativeBusinessPause.set(true)
                     try {
                         NativeTransitionContext.withOldEngine(old) {
                             LogUtil.incr("continuityNativeAdapterPause")
-                            log("放行官方 J2 -> q 主动暂停 shared="+scope?.shared)
+                            log("放行原生全集入口主动暂停 shared="+scope?.shared)
                             chain.proceed()
                         }
                     } finally {
@@ -185,7 +185,7 @@ internal object InAppPlaybackContinuity {
                 if (selected && scope != null) {
                     scope.shared = true
                     LogUtil.incr("continuityNativeShareCache")
-                    log("官方 Z2 共享缓存路径已执行；不主动暂停原共享实例")
+                    log("原生共享缓存路径已执行，保留原共享实例")
                 }
                 result
             }
@@ -204,7 +204,7 @@ internal object InAppPlaybackContinuity {
                         if (actualWrapper != null && getEngine.invoke(actualWrapper) === candidate)
                             wrapperRef = WeakReference(actualWrapper)
                     }
-                    log("官方 Y4 共享恢复 engine=" + candidate?.let { System.identityHashCode(it) } +
+                    log("原生共享恢复 engine=" + candidate?.let { System.identityHashCode(it) } +
                         " owner=" + owner?.javaClass?.simpleName + " adopted=$transferred")
                 }
                 result
@@ -617,11 +617,14 @@ internal object InAppPlaybackContinuity {
             NativePlaybackSession.currentFor(h.owner)!==candidate ||
             NativeBusinessResolver.knownPage(h.owner.javaClass)!=NativeBusinessResolver.Page.SERIES ||
             !h.reason.startsWith("continuity-series")) return false
+        val loader=h.owner.javaClass.classLoader ?: return false
+        val listener=NativeSeriesPageContract.discoveredListener(loader) ?: return false
+        val pause=listener.detailPause ?: return false
         val fragment=stack.indexOfFirst {
-            it.className==NativeHookContract.FRAGMENT && it.methodName=="a1"
+            it.className==pause.declaringClass.name && it.methodName==pause.name
         }
         val outer=stack.indexOfFirst {
-            it.className==NativeFamilyContract.modern.page.outer && it.methodName=="onPageScrollStateChanged"
+            it.className==listener.idle.declaringClass.name && it.methodName==listener.idle.name
         }
         return fragment>=0 && outer>fragment && stack.drop(outer+1).any {
             it.className=="androidx.viewpager.widget.ViewPager" &&
@@ -639,7 +642,7 @@ internal object InAppPlaybackContinuity {
             return true
         }
         return invisibleDepth > 0 || stack.any {
-            it.className == NativeFamilyContract.reference.page.outer && it.methodName == "onPageScrollStateChanged" ||
+            it.className == NativeFamilyContract.referencePage.outer && it.methodName == "onPageScrollStateChanged" ||
                 it.className == "sw3.f" && it.methodName == "onDrawerOpened"
         } || stack.any {
             (it.className.startsWith("com.dragon.read.") || it.className.startsWith("androidx.") ||
@@ -703,32 +706,25 @@ internal object InAppPlaybackContinuity {
             " hold=" + (held?.engine === candidate) + " stack=" + trace)
     }
 
-    /** 74767 classes17.dex: the main left drawer independently calls
-     * e04.f.r -> lv4.c.n to pause before the feed callbacks can arm a hold.
-     * Scope arbitration to its real opened callback, not every drawer globally.
-     * No dependency on the video host resolver or Surface lease. */
-    private fun installModernMainDrawer(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        val type=Class.forName("e04.f",false,loader)
-        val owner=type.getDeclaredField("a").apply {
-            require(this.type==Activity::class.java && !java.lang.reflect.Modifier.isStatic(modifiers))
-            isAccessible=true
-        }
-        val resumeFlag=type.getDeclaredField("h").apply {
-            require(this.type==Boolean::class.javaPrimitiveType && !java.lang.reflect.Modifier.isStatic(modifiers))
-            isAccessible=true
-        }
-        fun callback(name:String)=type.getDeclaredMethod(name,android.view.View::class.java).apply {
-            require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
-        }
-        val opened=callback("onDrawerOpened")
-        val closed=callback("onDrawerClosed")
-        var ready=false
-        val openBound=audit.attempt("continuity-main-drawer-open-74767",opened.toGenericString()) {
-            NativeHookRegistrar.install(module,opened,"xh_continuity_main_drawer_open_74767",Hooker { chain ->
+    private var mainDrawerInstalling:MainDrawerContract.Binding?=null
+    @Volatile private var mainDrawerReady:MainDrawerContract.Binding?=null
+
+    /** Scope playback arbitration to the native callback that owns the drawer resume flag. */
+    @Synchronized fun installDiscoveredMainDrawer(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val c=MainDrawerContract.resolve(loader) ?: return
+        val pending=mainDrawerInstalling
+        if(mainDrawerReady!=null || (pending!=null && pending!=c))return
+        mainDrawerInstalling=c
+        val owner=c.activity
+        val resumeFlag=c.resume
+        val opened=c.opened
+        val closed=c.closed
+        val openBound=audit.attempt("continuity-main-drawer-open",opened.toGenericString()) {
+            NativeHookRegistrar.install(module,opened,"xh_continuity_main_drawer_open",Hooker { chain ->
                     val obj=chain.thisObject
                     val a=runCatching { owner.get(obj) as? Activity }.getOrNull()
                     val e=currentEngine(a)
-                    val eligible=ready && enabled && onMain() && a!=null && e!=null &&
+                    val eligible=mainDrawerReady==c && enabled && onMain() && a!=null && e!=null &&
                         NativeBusinessResolver.knownPage(a.javaClass)==NativeBusinessResolver.Page.FEED &&
                         NativePlaybackSession.currentFor(a)===e && NativePlaybackSession.confirmedPlaying(e) &&
                         !userLeaving && !AudioFocusCoordinator.blocksPauseProtection() &&
@@ -747,17 +743,17 @@ internal object InAppPlaybackContinuity {
                                 // from accidentally resuming a subsequent user pause.
                                 resumeFlag.setBoolean(obj,false)
                                 LogUtil.incr("continuityActualDrawerProtected")
-                                log("74767 主侧栏播放保护成功 engine="+System.identityHashCode(e))
+                                log("原生主侧栏播放保护成功 engine="+System.identityHashCode(e))
                             }
                             result
                         }finally { if(scoped)invisibleDepth-- }
                     }
                 })
         }
-        val closeBound=audit.attempt("continuity-main-drawer-close-74767",closed.toGenericString()) {
-            NativeHookRegistrar.install(module,closed,"xh_continuity_main_drawer_close_74767",Hooker { chain ->
+        val closeBound=audit.attempt("continuity-main-drawer-close",closed.toGenericString()) {
+            NativeHookRegistrar.install(module,closed,"xh_continuity_main_drawer_close",Hooker { chain ->
                     val a=runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
-                    val selected=ready && onMain() && a!=null && navigationEvidence.drawerOwner()===a
+                    val selected=mainDrawerReady==c && onMain() && a!=null && navigationEvidence.drawerOwner()===a
                     try { chain.proceed() }finally {
                         if(selected && a!=null) {
                             clearDrawer()
@@ -766,8 +762,8 @@ internal object InAppPlaybackContinuity {
                     }
                 })
         }
-        ready=openBound && closeBound
-        log("74767 官方主侧栏合同 open=$openBound close=$closeBound")
+        if(openBound && closeBound)mainDrawerReady=c
+        log("原生主侧栏动态合同 open=$openBound close=$closeBound")
     }
 
     /** Newer APKs: use the discovered concrete wrapper and its existing engine
@@ -817,17 +813,11 @@ internal object InAppPlaybackContinuity {
         dynamicPauseBound=bound
         if(bound && surfaceContract!=null)contract=surfaceContract
         log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound surfaceLease="+(contract!=null))
-        // The named fragment is stable across versions. Obfuscated callbacks
-        // below are used only for the APK whose actual DEX calls were audited.
-        if(!NativeRuntimeProfile.modern(loader))return
-        val feed=Class.forName("com.dragon.read.component.shortvideo.impl.feedtab.VideoFeedTabFragmentImpl",false,loader)
-        val series=Class.forName(NativeHookContract.FRAGMENT,false,loader)
-        fun visibility(type:Class<*>,name:String,route:String,opening:Boolean,drawer:Boolean=false) {
-            val m=runCatching {
-                type.getDeclaredMethod(name).apply {
-                    require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
-                }
-            }.getOrNull() ?: return
+        installDiscoveredVisibility(module,loader,audit)
+    }
+
+    @Synchronized fun installDiscoveredVisibility(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        fun visibility(m:Method,route:String,opening:Boolean,drawer:Boolean=false,feed:Boolean=false) {
             audit.attempt(route,m.toGenericString()) {
                 NativeHookRegistrar.install(module,m,route,Hooker { chain ->
                         val a=NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
@@ -846,27 +836,33 @@ internal object InAppPlaybackContinuity {
                             if(scoped)invisibleDepth++
                             try { chain.proceed() } finally {
                                 if(scoped)invisibleDepth--
-                                if(type===feed && !drawer)PlayerVisibilityController.feedSelected(a,false)
+                                if(feed && !drawer)PlayerVisibilityController.feedSelected(a,false)
                                 PlayerVisibilityController.wake()
                             }
                         }else {
                             val result=chain.proceed()
                             if(drawer)clearDrawer()
-                            else if(type===series)clearDetail()
-                            if(type===feed && !drawer)PlayerVisibilityController.feedSelected(a,true)
+                            else if(!feed)clearDetail()
+                            if(feed && !drawer)PlayerVisibilityController.feedSelected(a,true)
                             PlayerVisibilityController.wake()
                             result
                         }
                     })
             }
         }
-        visibility(feed,"b1","continuity-feed-invisible-74767",true)
-        visibility(feed,"M1","continuity-feed-visible-74767",false)
-        // gg writes true to the drawer state; S4 writes false.
-        visibility(feed,"gg","continuity-feed-drawer-open-74767",true,true)
-        visibility(feed,"S4","continuity-feed-drawer-close-74767",false,true)
-        visibility(series,"onInvisible","continuity-series-invisible-74767",true)
-        visibility(series,"onVisible","continuity-series-visible-74767",false)
+        FeedContinuityContract.resolve(loader)?.let { feed->
+            visibility(feed.hidden,"continuity-feed-invisible",true,feed=true)
+            visibility(feed.visible,"continuity-feed-visible",false,feed=true)
+            visibility(feed.drawerOpen,"continuity-feed-drawer-open",true,drawer=true,feed=true)
+            visibility(feed.drawerClose,"continuity-feed-drawer-close",false,drawer=true,feed=true)
+        }
+        runCatching {
+            val series=Class.forName(NativeHookContract.FRAGMENT,false,loader)
+            val hidden=NativeMethodRole.concrete(series,"onInvisible",Void.TYPE)
+            val visible=NativeMethodRole.concrete(series,"onVisible",Void.TYPE)
+            visibility(hidden,"continuity-series-invisible",true)
+            visibility(visible,"continuity-series-visible",false)
+        }.onFailure { LogUtil.warn("全集页可见性观察不可用 "+it.javaClass.simpleName) }
         // The actual outer pager selected callback updates the page key and
         // is independent of the inner episode pager/fragment visibility.
         runCatching {
@@ -906,9 +902,6 @@ internal object InAppPlaybackContinuity {
                 front: () -> Activity?) {
         if (pkg != TargetNames.CN_PACKAGE) return
         if(!NativeRuntimeProfile.reference(loader)) {
-            if(NativeRuntimeProfile.modern(loader))safely("modern-main-drawer-install") {
-                installModernMainDrawer(module,loader,audit)
-            }
             safely("dynamic-continuity-install") { installDynamicPause(module,loader,audit,version) }
             return
         }
@@ -1084,7 +1077,7 @@ internal object InAppPlaybackContinuity {
                     val a = NativeMetadataAccess.call(obj,"getActivity") as? Activity
                     val engine = currentEngine(a)
                     val fromDetailPager = Thread.currentThread().stackTrace.any {
-                        it.className == NativeFamilyContract.reference.page.outer && it.methodName == "onPageScrollStateChanged"
+                        it.className == NativeFamilyContract.referencePage.outer && it.methodName == "onPageScrollStateChanged"
                     }
                     val eligible = contract != null && enabled && onMain() && obj != null &&
                         a != null && engine != null && NativePlaybackSession.playing(engine) &&

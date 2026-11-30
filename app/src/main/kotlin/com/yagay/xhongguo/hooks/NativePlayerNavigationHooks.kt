@@ -153,11 +153,28 @@ internal class NativePlayerNavigationHooks(
                     }
                     result
                 }
+                if(TargetNames.isUniversal(names())) {
+                    val create=NativeHookContract.methods(feedClazz,listOf(
+                        NativeHookContract.sig("onCreateContent","android.view.View",
+                            "android.view.LayoutInflater","android.view.ViewGroup","android.os.Bundle")
+                    )).singleOrNull()
+                    if(create!=null)registrar.exact(create,"feed-viewport-content","xh_feed_viewport_content") { chain->
+                        val result=chain.proceed()
+                        val root=result as? View
+                        val owner=NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
+                        if(root!=null && owner!=null && controlsActive())mainHandler.post {
+                            if(current()===owner)viewport.schedule(root,longArrayOf(0L,24L,90L))
+                        }
+                        result
+                    }
+                }
 
                 val configHooks = ham(feedClazz, "onConfigurationChanged", "feedViewportConfig_${pkg.hashCode()}") { chain ->
                     val result = chain.proceed()
                     if (controlsActive()) {
-                        val root = try { current()?.window?.decorView } catch (_: Throwable) { null }
+                        val root = if(TargetNames.isUniversal(names()))
+                            NativeMetadataAccess.call(chain.thisObject,"getContentView") as? View
+                        else current()?.window?.decorView
                         viewport.schedule(root,longArrayOf(0L,24L,90L,180L))
                     }
                     result

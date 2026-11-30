@@ -82,7 +82,7 @@ internal object NativeMineMenu {
             require(returnType == List::class.java && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers))
             isAccessible = true
         }
-    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, code: Long, audit: HookBindingAudit) {
+    fun install(module: MainHook, loader: ClassLoader, pkg: String, audit: HookBindingAudit) {
         drawerBound = false
         shortcutsBound = false
         if(pkg!=TargetNames.CN_PACKAGE)return
@@ -137,7 +137,13 @@ internal object NativeMineMenu {
             }
             if(drawerBound)LogUtil.info("我的页面精简: 原生右侧菜单动态合同已注册 "+method.toGenericString())
         } catch (e: Throwable) { LogUtil.warn("我的页面精简: 原生右侧菜单绑定失败 " + e.javaClass.simpleName) }
-        shortcutsBound=MineShortcutCleaner.install(module,loader,audit,{shortcuts},::discoverShortcuts)
-        if(!shortcutsBound)LogUtil.info("我的快捷入口: 未匹配当前 Compose 展示合同，保留界面兜底")
+    }
+
+    @Synchronized fun installShortcuts(module: MainHook, loader: ClassLoader, audit: HookBindingAudit): Boolean {
+        if (!shortcutsBound) {
+            shortcutsBound = MineShortcutCleaner.install(module, loader, audit, { shortcuts }, ::discoverShortcuts)
+            if (!shortcutsBound)LogUtil.info("我的快捷入口: 未匹配当前 Compose 展示合同，保留界面兜底")
+        }
+        return shortcutsBound
     }
 }

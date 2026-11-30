@@ -139,14 +139,7 @@ internal object MediaMetadataRepository {
                         }
                         })
             }
-            // 74767 J(SaasVideoData) is the DEX-verified bindVideoData setter.
-            // Invalidate stale media before a reused decoder renders another VID.
-            if(NativeRuntimeProfile.modern(loader) && wrapper.name=="sc5.y") {
-                val bind=wrapper.getDeclaredMethod("J",model).apply {
-                    require(returnType==Void.TYPE && !Modifier.isStatic(modifiers));isAccessible=true
-                }
-                installModelChange(module,audit,ef,mf,bind)
-            }
+            installDiscoveredModelChange(module,loader,audit)
             LogUtil.info("媒体会话: 原生首帧合同 wrapper="+wrapper.name+" bound=$installed")
         }catch(e:Throwable){LogUtil.error("媒体会话: 首帧合同验证失败",e)}
     }

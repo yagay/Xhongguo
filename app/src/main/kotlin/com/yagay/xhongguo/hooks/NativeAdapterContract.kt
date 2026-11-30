@@ -19,12 +19,11 @@ internal object NativeAdapterContract {
         NativeContractRegistry.get(loader,semantic)?.let { return it }
         NativeContractRegistry.get(loader,key)?.let { return it }
         val result=runCatching {
-            val profile=NativeRuntimeProfile.family(loader)
-            require(profile!=NativeRuntimeProfile.Family.UNKNOWN)
+            require(NativeRuntimeProfile.reference(loader))
             val adapter=Class.forName(BASE+"a",false,loader)
             val handler=Class.forName(BASE+"PlayerHandlerExt",false,loader)
             val wrapper=NativeHostContractResolver.resolve(loader)?.wrapperInterface
-                ?: Class.forName(requireNotNull(NativeFamilyContract.resolve(loader)).host.iface,false,loader)
+                ?: Class.forName(NativeFamilyContract.reference.host.iface,false,loader)
             val getter=ClassMemberIndex.declaredMethods(adapter).single {
                 it.returnType==handler && it.parameterCount==0 && !Modifier.isStatic(it.modifiers) &&
                     !Modifier.isAbstract(it.modifiers) && !it.isBridge && !it.isSynthetic

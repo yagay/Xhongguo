@@ -24,7 +24,7 @@ internal object NativePlaybackQuality {
     private val mode get()=policyState.current().mode
     private val policyEpoch get()=policyState.current().epoch
     private fun highestPolicy(p:Int)=p==HIGHEST || p==HIGHEST_BALANCED
-    private fun readDecision(model:Any)=VideoStreamRepository.read(model,policyEpoch)
+    private fun readDecision(model:Any,epoch:Long=policyEpoch)=VideoStreamRepository.read(model,epoch)
     private fun recordDecision(model:Any,epoch:Long,stage:Int,resolution:Any,info:Any):Boolean =
         VideoStreamRepository.record(model,epoch,stage,resolution,info)
     fun geometry(model:Any)=readDecision(model)?.geometry
@@ -63,7 +63,7 @@ internal object NativePlaybackQuality {
                                 if(list.none { it===original })return@run
                                 val resolution=c.resolution.invoke(original) ?: return@run
                                 if(ResolutionPolicy.rank((resolution as? Enum<*>)?.name)<=0)return@run
-                                val requested=readDecision(model)?.preload
+                                val requested=readDecision(model,epoch)?.preload
                                 if(recordDecision(model,epoch,1,resolution,original))
                                     LogUtil.info("画质V4: selected-info requested=$requested actual=$resolution matched="+(requested===resolution))
                             }
@@ -75,12 +75,12 @@ internal object NativePlaybackQuality {
         preparedCount=preparedInstalled.size
         LogUtil.info("画质V4: prepared VideoInfo observers=$preparedCount")
     }
-    @Volatile private var bound=false
-    @Volatile private var boundSelector:DexSignatureIndex.QualitySelector?=null
-    @Volatile private var controllerArmed=false
+    private val selectorGate=QualityHookGate<DexSignatureIndex.QualitySelector>()
+    private val controllerGate=QualityHookGate<DexSignatureIndex.QualityController>()
+    private val controllerArmed get()=controllerGate.current()!=null
     @Volatile private var modelHooks=0
     private data class NativeScope(val owner:Any,val engine:Any,val model:Any,val field:java.lang.reflect.Field,
-        var selecting:Boolean=false)
+        val revision:QualityPolicyCore.Revision,var selecting:Boolean=false)
     private val nativeScope=ThreadLocal<NativeScope>()
     private data class Controller(val engine:java.lang.reflect.Field,val model:Method,val prepares:List<Method>)
     private fun descriptor(t:Class<*>):String=when {
@@ -122,21 +122,24 @@ internal object NativePlaybackQuality {
     @Synchronized fun installController(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
                                         entry:DexSignatureIndex.QualityController,
                                         selector:DexSignatureIndex.QualitySelector):Boolean {
-        if(controllerArmed)return true
+        if(controllerArmed)return controllerGate.ready(entry)
         // The same exact selector must already be registered, not just a
         // reflection-compatible but unrelated fast-path selector.
-        if(!bound || boundSelector!=selector)return false
+        if(!selectorGate.ready(selector))return false
         val c=resolveController(loader,entry,selector) ?: return false
+        if(!controllerGate.claim(entry))return false
         val prepares=c.prepares.mapIndexed { index,method->
             audit.attempt("quality-controller-prepare",method.toGenericString()) {
             NativeHookRegistrar.install(module,method,"xh_quality_controller_prepare_"+index,Hooker { chain->
                     val owner=chain.thisObject
                     val model=chain.getArg(0)
-                    if(!controllerArmed || !highestPolicy(mode) || owner==null || model==null)return@Hooker chain.proceed()
+                    val revision=policyState.current()
+                    if(!controllerGate.ready(entry) || !highestPolicy(revision.mode) || owner==null || model==null)
+                        return@Hooker chain.proceed()
                     val engine=runCatching { c.engine.get(owner) }.getOrNull() ?: return@Hooker chain.proceed()
                     if(NativePlaybackSession.engine()===engine && NativePlaybackSession.playing(engine))return@Hooker chain.proceed()
                     val prior=nativeScope.get()
-                    val scope=NativeScope(owner,engine,model,c.engine)
+                    val scope=NativeScope(owner,engine,model,c.engine,revision)
                     nativeScope.set(scope)
                     try { chain.proceed() }
                     finally { if(prior==null)nativeScope.remove() else nativeScope.set(prior) }
@@ -146,14 +149,14 @@ internal object NativePlaybackQuality {
         val configure=audit.attempt("quality-controller-model",c.model.toGenericString()) {
             NativeHookRegistrar.install(module,c.model,"xh_quality_controller_model",Hooker { chain->
                     val scope=nativeScope.get()
-                    if(!controllerArmed || !highestPolicy(mode) || scope==null || scope.owner!==chain.thisObject ||
+                    if(!controllerGate.ready(entry) || scope==null || !policyState.valid(scope.revision) || scope.owner!==chain.thisObject ||
                         scope.model!==chain.getArg(0))return@Hooker chain.proceed()
                     val before=scope.selecting
                     scope.selecting=true
                     try { chain.proceed() } finally { scope.selecting=before }
                 })
         }
-        controllerArmed=prepares.isNotEmpty() && prepares.all { it } && configure
+        controllerGate.publish(entry,prepares.isNotEmpty() && prepares.all { it } && configure)
         LogUtil.info("画质V4: controller="+entry.owner+" paths="+entry.paths.map { it.method }+" bound="+prepares.count { it }+"/"+prepares.size+" model=$configure armed=$controllerArmed")
         return controllerArmed
     }
@@ -202,24 +205,25 @@ internal object NativePlaybackQuality {
             if(audit.attempt("quality-sdk-model-binding",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"xh_quality_main_model_"+index,Hooker { chain ->
                         val candidate=chain.thisObject
-                        if(mode!=HIGHEST || candidate==null)return@Hooker chain.proceed()
+                        val revision=policyState.current()
+                        if(revision.mode!=HIGHEST || candidate==null)return@Hooker chain.proceed()
                         val native=nativeScope.get()
                         // Never apply a second quality operation after a verified
                         // prepare transaction, or alter an already prepared stream.
-                        if(native!=null && native.engine===candidate && native.model===chain.getArg(0))
+                        if(native!=null && native.revision===revision && native.engine===candidate && native.model===chain.getArg(0))
                             return@Hooker chain.proceed()
                         // Registration is not execution evidence. Outside a
                         // verified native transaction, skip fallback only if
                         // this exact model already has a selected prepared stream.
                         val suppliedBefore=chain.getArg(0)
-                        if(suppliedBefore!=null && readDecision(suppliedBefore)?.prepared!=null)
+                        if(suppliedBefore!=null && readDecision(suppliedBefore,revision.epoch)?.prepared!=null)
                             return@Hooker chain.proceed()
                         val depth=bindingDepth.get()
                         val prior=depth[candidate] ?: 0
                         depth[candidate]=prior+1
                         try {
                             val result=chain.proceed()
-                            if(prior==0 && mode==HIGHEST) {
+                            if(prior==0 && policyState.valid(revision)) {
                                 FeatureFaultGuard.run("quality-sdk-model-binding") {
                                     val supplied=chain.getArg(0) ?: return@run
                                     val model=contract.model.invoke(candidate) ?: return@run
@@ -239,7 +243,7 @@ internal object NativePlaybackQuality {
                                     if(current===highest)return@run
                                     // No cached resolution from another video/engine, and
                                     // no later forced configResolution when playback starts.
-                                    if(mode!=HIGHEST || contract.model.invoke(candidate)!==model)return@run
+                                    if(!policyState.valid(revision) || contract.model.invoke(candidate)!==model)return@run
                                     contract.config.invoke(candidate,highest)
                                     LogUtil.info("画质SDK备用: model-bound current=$current target=$highest")
                                     LogUtil.incr("maxQualityApply")
@@ -300,22 +304,21 @@ internal object NativePlaybackQuality {
     }.getOrNull()
     fun validate(loader:ClassLoader,selector:DexSignatureIndex.QualitySelector)=resolve(loader,selector)!=null
     @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,selector:DexSignatureIndex.QualitySelector):Boolean {
-        if(bound)return boundSelector==selector
+        selectorGate.current()?.let { return it==selector }
         val c=resolve(loader,selector) ?: return false
-        // Arm the pair atomically. A partially installed pair is read-only.
-        val installed=java.util.concurrent.atomic.AtomicBoolean(false)
+        if(!selectorGate.claim(selector))return false
         fun hook(m:Method,preload:Boolean)=audit.attempt(if(preload)"quality-native-preload" else "quality-native-play",m.toGenericString()) {
             NativeHookRegistrar.install(module,m,if(preload)"xh_quality_preload" else "xh_quality_play",Hooker { chain->
                     val revision=policyState.current()
                     val policy=revision.mode
                     val epoch=revision.epoch
                     val original=chain.proceed()
-                    if(!installed.get() || policy==OFFICIAL || original==null || !policyState.valid(revision))
+                    if(!selectorGate.ready(selector) || policy==OFFICIAL || original==null || !policyState.valid(revision))
                         return@Hooker original
                     val scope=if(!preload && highestPolicy(policy))nativeScope.get() else null
                     if(highestPolicy(policy)) {
                         if(!controllerArmed || preparedCount==0)return@Hooker original
-                        if(!preload && (scope==null || !scope.selecting || scope.model!==chain.getArg(0)))
+                        if(!preload && (scope==null || scope.revision!==revision || !scope.selecting || scope.model!==chain.getArg(0)))
                             return@Hooker original
                     }
                     if(preload && policy==SMOOTH)return@Hooker original
@@ -333,7 +336,7 @@ internal object NativePlaybackQuality {
                         val service=c.service.invoke(null) ?: return@prepare null
                         if(c.offline.invoke(service,model)!=null)return@prepare null
                         val highest=ResolutionPolicy.highest(candidates) ?: return@prepare null
-                        val prior=readDecision(model)
+                        val prior=readDecision(model,epoch)
                         val infoCache=java.util.IdentityHashMap<Any,Any?>()
                         fun infoFor(r:Any):Any? {
                             if(infoCache.containsKey(r))return infoCache[r]
@@ -390,8 +393,7 @@ internal object NativePlaybackQuality {
                 })
         }
         val a=hook(c.play,false);val b=hook(c.preload,true)
-        if(a&&b)boundSelector=selector
-        installed.set(a&&b);bound=a&&b
+        val bound=selectorGate.publish(selector,a&&b)
         LogUtil.info("画质选择合同: native selectors owner="+selector.owner+" play=$a preload=$b cache="+(c.cache!=null))
         return bound
     }

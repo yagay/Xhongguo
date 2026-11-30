@@ -1,52 +1,58 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.AdCleanupPolicy.Category
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
-import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Modifier
 
-/** CN 7.4.2.32: classes4.dex feed callbacks and classes5.dex exact single-live model. */
+/** DEX-validated native feed conversion and callback entry points. */
 internal object LiveFeedCleaner {
     private const val FRAGMENT = LiveFeedRoutes.OWNER
     private const val MODEL = "com.dragon.read.feed.bookmall.subtab.model.VideoTabSingleLiveModel"
-    private const val DATA = "com.dragon.read.component.shortvideo.data.saas.video.d"
     private const val ROOM = "com.dragon.read.rpc.model.LiveRoomData"
     val auditIds = listOf("liveRawData", "liveFirstData", "liveRefreshData", "liveMoreData")
     // Before VideoFeedTabDataTransformer builds a playable single-column card.
-    private fun installRaw(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, enabled: () -> Boolean) {
+    private fun installRaw(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                           match: LiveFeedRoutes.Match, enabled: () -> Boolean) {
         try {
             val raw = Class.forName("com.dragon.read.feed.bookmall.subtab.model.VideoLiveModel", false, loader)
             require(raw.getDeclaredField("roomData").type.name == ROOM)
-            val owner = Class.forName("com.dragon.read.component.biz.impl.bookmall.utils.b", false, loader)
-            val method=owner.declaredMethods.single {
-                Modifier.isStatic(it.modifiers) && it.returnType==List::class.java &&
-                    it.parameterTypes.toList()==listOf(List::class.java) && !it.isSynthetic && !it.isBridge
-            }
-            if (audit.attempt("liveRawData", method.toGenericString()) {
-                NativeHookRegistrar.install(module,method,"xh_liveRawData",Hooker { chain ->
-                        if (!enabled()) return@Hooker chain.proceed()
-                        val items = chain.getArg(0) as? List<*> ?: return@Hooker chain.proceed()
+            val method = requireNotNull(resolveRaw(loader,match))
+            if (NativeHookRegistrar(module,audit).exact(method,"liveRawData","xh_liveRawData") { chain ->
+                        if (!enabled()) return@exact chain.proceed()
+                        val items = chain.getArg(0) as? List<*> ?: return@exact chain.proceed()
                         val result = LiveFeedPolicy.filter(items, null) { raw.isInstance(it) }
-                        if (result.removed == 0) return@Hooker chain.proceed()
+                        if (result.removed == 0) return@exact chain.proceed()
                         // The transformer iterates its input and builds a new list;
                         // empty input is valid locally, but native pagination has
                         // not been verified with an exclusively live page.
                         if (result.items.isEmpty()) {
                             AdRuntimeEvidence.record("liveRawDataAllLivePreserved")
-                            return@Hooker chain.proceed()
+                            return@exact chain.proceed()
                         }
                         val args = chain.args.toTypedArray()
                         args[0] = result.items
+                        val converted = chain.proceed(args)
                         AdRuntimeEvidence.record("liveRawDataFiltered")
+                        FeatureTrace.featureBatched(Category.LIVE.key,Stage.APPLIED,"filtered mixed list passed to native converter","liveRawData")
                         LogUtil.info("直播清理: 转换前过滤 removed=" + result.removed + " remaining=" + result.items.size)
-                        chain.proceed(args)
-                    })
+                        converted
             }) LogUtil.info("直播清理: 已注册 liveRawData")
         } catch (e: Throwable) {
             LogUtil.warn("直播清理: 转换入口未绑定 " + e.javaClass.simpleName)
         }
     }
+
+    fun resolveRaw(loader:ClassLoader,match:LiveFeedRoutes.Match):java.lang.reflect.Method?=runCatching {
+        require(match.role==LiveFeedRoutes.RAW_ROUTE && match.owner.startsWith(LiveFeedRoutes.RAW_OWNER_PREFIX))
+        Class.forName(match.owner,false,loader).declaredMethods.single {
+            it.name==match.method && Modifier.isStatic(it.modifiers) && it.returnType==List::class.java &&
+                it.parameterTypes.toList()==listOf(List::class.java) && !it.isSynthetic && !it.isBridge
+        }.apply { isAccessible=true }
+    }.getOrNull()
     fun resolve(loader:ClassLoader,match:LiveFeedRoutes.Match):java.lang.reflect.Method?=runCatching {
         val role=LiveFeedRoutes.roles.single { it.id==match.role }
         val fragment=Class.forName(FRAGMENT,false,loader)
@@ -56,19 +62,13 @@ internal object LiveFeedCleaner {
                 m.parameterTypes.map(LiveFeedRoutes::descriptor)==role.descriptors
         }.apply { isAccessible=true }
     }.getOrNull()
-    fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, enabled: () -> Boolean) {
-        installRaw(module, loader, audit, enabled)
-        // Preserve the already audited legacy path. New obfuscated names
-        // require independent bytecode evidence from the inventory worker.
-        val old=runCatching {
-            Class.forName(DATA,false,loader).isAssignableFrom(Class.forName(MODEL,false,loader))
-        }.getOrDefault(false)
-        if(old)installResolved(module,loader,audit,listOf(
-            LiveFeedRoutes.Match("liveFirstData","wh"),LiveFeedRoutes.Match("liveMoreData","th"),
-            LiveFeedRoutes.Match("liveRefreshData","uh")),enabled)
-    }
     fun installResolved(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
                         matches:List<LiveFeedRoutes.Match>,enabled:()->Boolean) {
+        matches.filter { it.role==LiveFeedRoutes.RAW_ROUTE }.distinct().singleOrNull()?.let {
+            installRaw(module,loader,audit,it,enabled)
+        }
+        val callbacks=LiveFeedRoutes.unique(matches)
+        if(callbacks.isEmpty())return
         try {
             fun load(name: String) = Class.forName(name, false, loader)
             val model = load(MODEL)
@@ -98,16 +98,18 @@ internal object LiveFeedCleaner {
                                 args[listArg] = result.items
                                 if (selectedArg != null && selected != null)
                                     args[selectedArg] = result.selectedIndex
+                                val updated = chain.proceed(args)
                                 AdRuntimeEvidence.record(id + "Filtered")
+                                FeatureTrace.featureBatched(Category.LIVE.key,Stage.APPLIED,"filtered mixed list passed to native callback",id)
                                 LogUtil.info("直播清理: route=$id removed=" + result.removed + " remaining=" + result.items.size)
-                                chain.proceed(args)
+                                updated
                             })
                     }) LogUtil.info("直播清理: 已注册 $id")
                 } catch (e: Throwable) {
                     LogUtil.warn("直播清理: $id 未绑定 " + e.javaClass.simpleName)
                 }
             }
-            LiveFeedRoutes.unique(matches).forEach(::bind)
+            callbacks.forEach(::bind)
         } catch (e: Throwable) {
             LogUtil.warn("直播清理: 模型或入口未匹配 " + e.javaClass.simpleName)
         }

@@ -13,8 +13,6 @@ internal object NativeSwipeGeometryContract {
         val b=resolve(loader,m) ?: return false
         NativeContractRegistry.put(loader,key,b);return true
     }
-    fun verifiedModern(loader:ClassLoader)=if(NativeRuntimeProfile.modern(loader))
-        resolve(loader,SwipeGeometryRoles.Match("ww4.v","f","b","c")) else null
     private fun resolve(loader:ClassLoader,m:SwipeGeometryRoles.Match):Binding?=runCatching {
         fun load(n:String)=Class.forName(n,false,loader)
         val adapter=load(SwipeReleaseRoles.ADAPTER)

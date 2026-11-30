@@ -1,53 +1,65 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.MineMenuPolicy
-import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
+import java.lang.reflect.Constructor
+import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/** CN 74232: copy the presentation before the UI lambda is constructed.
+/** Copy the audited presentation before the UI lambda is constructed.
  * No writes to final fields, no Compose masks, no ViewModel mutation. */
 internal object MineShortcutCleaner {
-    fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
-                selection: () -> Set<String>, discover: (Set<String>) -> Unit): Boolean {
-        return try {
-            fun load(name: String) = Class.forName(name, false, loader)
+    private const val ROUTE = "mine-native-shortcuts"
+    private data class Binding(
+        val ctor: Constructor<*>, val model: Class<*>, val id: Field, val title: Field,
+        val group: Class<*>, val groupItems: Field, val groupCtor: Constructor<*>,
+        val single: Class<*>, val singleItem: Field, val more: Class<*>,
+        val presentationCopy: MineShortcutPresentationCopy
+    )
+    private val key = NativeContractRegistry.Key("mine-shortcuts", Binding::class.java)
+
+    fun accept(loader: ClassLoader, match: MineShortcutRoles.Match): Boolean = runCatching {
+            fun load(desc: String) = Class.forName(desc.removePrefix("L").removeSuffix(";").replace('/', '.'), false, loader)
             fun field(owner: Class<*>, name: String, expected: Class<*>) =
                 owner.getDeclaredField(name).apply {
-                    require(type == expected && !Modifier.isStatic(modifiers))
+                    require(type == expected && Modifier.isFinal(modifiers) && !Modifier.isStatic(modifiers))
                     isAccessible = true
                 }
-            val model = load("oz5.g")
-            val group = load("oz5.h\$a")
-            val single = load("oz5.h\$b")
-            val base = load("oz5.h")
-            val enumType = load("com.dragon.read.kmp.mine.config.JgZoneItemId")
-            val presentation = load("oz5.i")
-            val prompt = load("oz5.j")
-            val lambda = load("com.dragon.read.kmp.mine.page.ui.w0\$a")
-            require(enumType.isEnum && base.isAssignableFrom(group) && base.isAssignableFrom(single))
-            val title = field(model, "b", String::class.java)
-            val id=ContractResolver.typedField(model,enumType) ?: error("shortcut enum field ambiguous")
-            val groupItems=ContractResolver.typedField(group,List::class.java) ?: error("group list ambiguous")
-            val singleItem=ContractResolver.typedField(single,model) ?: error("single item ambiguous")
-            val items=ContractResolver.typedField(presentation,List::class.java) ?: error("presentation list ambiguous")
-            val promptField=ContractResolver.typedField(presentation,prompt) ?: error("prompt ambiguous")
+            require(MineShortcutRoles.Match.decode(match.encode()) == match)
+            val model = load(match.model)
+            val group = load(match.group)
+            val single = load(match.single)
+            val more = load(match.more)
+            val enumType = load(MineShortcutRoles.ITEM_ID)
+            val presentation = load(match.parameters.first())
+            val prompt = load(match.prompt)
+            val lambda = load(match.capture)
+            require(enumType.isEnum && group.interfaces.toSet().intersect(single.interfaces.toSet())
+                .intersect(more.interfaces.toSet()).size == 1)
+            val title = field(model, match.title, String::class.java)
+            val id = field(model, match.itemId, enumType)
+            val groupItems = field(group, match.groupItems, List::class.java)
+            val singleItem = field(single, match.singleItem, model)
             val groupCtor = group.getDeclaredConstructor(List::class.java).apply { isAccessible = true }
-            val copyCtor = presentation.getDeclaredConstructor(List::class.java, prompt).apply { isAccessible = true }
-            val more = load("oz5.h\$c")
-            require(base.isAssignableFrom(more)) { "more model not assignable to base" }
-            val f0 = load("kotlin.jvm.functions.Function0")
-            val f1 = load("kotlin.jvm.functions.Function1")
-            val f2 = load("kotlin.jvm.functions.Function2")
-            val state = load("androidx.compose.runtime.State")
-            val ctor = lambda.getDeclaredConstructor(presentation, load("oz5.b0"),
-                load("kotlinx.coroutines.flow.StateFlow"), load("com.dragon.read.kmp.mine.page.ui.z4"),
-                state, state, f1, load("com.dragon.read.kmp.mine.page.model.MineForegroundTone"),
-                f1, f2, f2, f2, f2, f0).apply { isAccessible = true }
+            val presentationCopy = MineShortcutPresentationCopy(presentation, prompt, match.presentationFields)
+            field(lambda, match.captureField, presentation)
+            val ctor = lambda.getDeclaredConstructor(*match.parameters.map(::load).toTypedArray()).apply { isAccessible = true }
+            NativeContractRegistry.put(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy))
+            true
+        }.getOrDefault(false)
+
+    fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                selection: () -> Set<String>, discover: (Set<String>) -> Unit): Boolean {
+        val binding = NativeContractRegistry.get(loader,key) ?: return false
+        val (ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy) = binding
+        val presentation = ctor.parameterTypes.first()
+        return try {
             val disabled = AtomicBoolean(false)
             val failures = AtomicInteger()
             val seenUnknown = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -57,10 +69,13 @@ internal object MineShortcutCleaner {
                 if (seenUnknown.add("$stage:$type"))
                     LogUtil.warn("我的页面精简: 保留未知入口 stage=$stage type=$type")
             }
-            val bound = audit.attempt("mine-native-shortcuts", ctor.toGenericString()) {
+            val triggered = FeatureTrace.counter(ROUTE, Stage.TRIGGERED, "presentation constructor")
+            val applied = FeatureTrace.counter(ROUTE, Stage.APPLIED, "filtered model passed to native constructor")
+            val bound = audit.attempt(ROUTE, ctor.toGenericString()) {
                 NativeHookRegistrar.install(module,ctor,"xh_mine_shortcut_ui_constructor",Hooker { chain ->
                         val selected = selection()
                         if (disabled.get()) return@Hooker chain.proceed()
+                        triggered.incrementAndGet()
                         val replacement = try {
                             val original = chain.getArg(0)
                             if (original == null) {
@@ -68,7 +83,7 @@ internal object MineShortcutCleaner {
                                 null
                             } else {
                                 require(original.javaClass == presentation) { "presentation type=" + original.javaClass.name }
-                                val source = items.get(original) as? List<*> ?: error("presentation.a is not List")
+                                val source = presentationCopy.items(original)
                                 val removed = ArrayList<String>()
                                 val observed = ArrayList<String>()
                                 fun keep(item: Any?): Boolean {
@@ -113,9 +128,7 @@ internal object MineShortcutCleaner {
                                 }
                                 discover(observed.toSet())
                                 if (removed.isEmpty()) null else {
-                                    val copy = copyCtor.newInstance(filtered, promptField.get(original))
-                                    require(copy.javaClass==presentation && items.get(copy)===filtered &&
-                                        promptField.get(copy)===promptField.get(original)) { "presentation copy contract mismatch" }
+                                    val copy = presentationCopy.copy(original, filtered)
                                     require(chain.args.size == ctor.parameterCount) { "constructor argument count=" + chain.args.size }
                                     val args = chain.args.toTypedArray()
                                     args[0] = copy
@@ -132,9 +145,12 @@ internal object MineShortcutCleaner {
                             }
                         } catch (e: Throwable) {
                             val count = failures.incrementAndGet()
+                            FeatureTrace.route(ROUTE, Stage.ERROR, "presentation copy: " + e.javaClass.simpleName)
                             LogUtil.error("我的页面精简: 构造展示模型准备失败 count=$count", e)
-                            if (count >= 3 && disabled.compareAndSet(false, true))
+                            if (count >= 3 && disabled.compareAndSet(false, true)) {
+                                FeatureTrace.route(ROUTE, Stage.ISOLATED, "presentation copy failure limit")
                                 LogUtil.incr("mineShortcutProtectionDisabled")
+                            }
                             null
                         }
                         // Call original constructor exactly once. Its final capture
@@ -142,16 +158,42 @@ internal object MineShortcutCleaner {
                         if (replacement == null) chain.proceed() else {
                             val result = chain.proceed(replacement)
                             failures.set(0)
+                            applied.incrementAndGet()
                             LogUtil.incr("mineShortcutPresentationFiltered")
                             result
                         }
                     })
             }
-            if (bound) LogUtil.info("我的页面精简: 原生快捷入口 Hook 已注册 w0\$a constructor")
+            if (bound) LogUtil.info("我的页面精简: 已注册 DEX 快捷入口展示构造器 " + ctor.declaringClass.name)
             bound
         } catch (e: Throwable) {
+            FeatureTrace.route(ROUTE, Stage.MISSING, "presentation binding: " + e.javaClass.simpleName)
             LogUtil.error("我的页面精简: 快捷入口绑定失败", e)
             false
         }
+    }
+}
+
+internal class MineShortcutPresentationCopy(presentation: Class<*>, prompt: Class<*>, fieldNames: List<String>) {
+    private fun field(owner: Class<*>, name: String, type: Class<*>) = owner.getDeclaredField(name).apply {
+        require(this.type == type && Modifier.isFinal(modifiers) && !Modifier.isStatic(modifiers))
+        isAccessible = true
+    }
+
+    private val entries = field(presentation, fieldNames[0], List::class.java)
+    private val promptField = field(presentation, fieldNames[1], prompt)
+    private val metadata = listOf(promptField) + fieldNames.drop(2).map { field(presentation, it, java.lang.Boolean.TYPE) }
+    private val constructor = presentation.getDeclaredConstructor(
+        *(listOf(entries.type) + metadata.map { it.type }).toTypedArray()
+    ).apply { isAccessible = true }
+
+    fun items(model: Any): List<*> = entries.get(model) as? List<*> ?: error("presentation list missing")
+
+    fun copy(model: Any, replacement: List<*>): Any {
+        val preserved = metadata.map { it.get(model) }
+        val copy = constructor.newInstance(*(listOf(replacement) + preserved).toTypedArray())
+        require(items(copy) === replacement && promptField.get(copy) === preserved.first() &&
+            metadata.drop(1).map { it.get(copy) } == preserved.drop(1))
+        return copy
     }
 }

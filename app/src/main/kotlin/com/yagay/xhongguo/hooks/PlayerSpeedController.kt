@@ -10,6 +10,7 @@ import android.os.Looper
 import com.yagay.xhongguo.LogUtil
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 /** Existing speed contracts only. Owns weak players, reflection cache and retry lifecycle. */
 internal class PlayerSpeedController(
@@ -64,23 +65,21 @@ internal class PlayerSpeedController(
         val engine = NativePlaybackSession.currentFor(activity) ?: return false
         if (!NativePlaybackSession.playing(engine)) return false
         return try {
-            val loader = activity.classLoader
-            val klass = Class.forName(
-                "com.ss.android.videoshop.context.VideoContext", false, loader)
-            val context = runCatching {
-                klass.getMethod("getResumedVideoContext").invoke(null)
-            }.getOrNull() ?: return false
+            val sdk=universalSpeed(activity.classLoader) ?: return false
+            val context=sdk.resumedContext.invoke(null) ?: return false
             if (!NativePlaybackSession.matches(context, engine)) return false
-            val ptype = Class.forName("com.ss.ttm.player.PlaybackParams", false, loader)
             // Preserve native pitch and fallback parameters; never change a
             // different context's speed or fabricate unavailable parameters.
-            val params = klass.getMethod("getPlayBackParams").invoke(context) ?: return false
-            val old = (ptype.getMethod("getSpeed").invoke(params) as? Number)?.toFloat()
-            if (old != null && kotlin.math.abs(old - speed()) < 0.005f) return true
-            if (NativePlaybackSession.currentFor(activity) !== engine) return false
-            ptype.getMethod("setSpeed", java.lang.Float.TYPE).invoke(params, speed())
-            klass.getMethod("setPlayBackParams", ptype).invoke(context, params)
-            LogUtil.info("通用默认倍速: ${formatSpeed(speed())} source=$reason")
+            val params=sdk.getParams.invoke(context) ?: return false
+            val old=(sdk.getSpeed.invoke(params) as? Number)?.toFloat()
+            val requested=speed()
+            if (old != null && kotlin.math.abs(old-requested)<0.005f)return true
+            if (!enabled() || NativePlaybackSession.currentFor(activity)!==engine || !NativePlaybackSession.matches(context,engine))return false
+            sdk.setSpeed.invoke(params,requested)
+            if (!enabled() || speed()!=requested || NativePlaybackSession.currentFor(activity)!==engine ||
+                !NativePlaybackSession.matches(context,engine))return false
+            sdk.setParams.invoke(context,params)
+            LogUtil.info("通用默认倍速: ${formatSpeed(requested)} source=$reason")
             LogUtil.incr("defaultSpeedUniversalApply")
             true
         } catch (ex: Throwable) {
@@ -112,6 +111,24 @@ internal class PlayerSpeedController(
         },retryToken,now+delay)
     }
     companion object {
+        private data class UniversalSpeed(val resumedContext:Method,val getParams:Method,val setParams:Method,
+                                          val getSpeed:Method,val setSpeed:Method)
+        private val speedKey=NativeContractRegistry.Key("sdk-playback-speed",UniversalSpeed::class.java)
+        private fun universalSpeed(loader:ClassLoader):UniversalSpeed? {
+            NativeContractRegistry.get(loader,speedKey)?.let { return it }
+            val contract=runCatching {
+                val context=Class.forName("com.ss.android.videoshop.context.VideoContext",false,loader)
+                val params=Class.forName("com.ss.ttm.player.PlaybackParams",false,loader)
+                val resumed=context.getMethod("getResumedVideoContext").apply {
+                    require(returnType==context && Modifier.isStatic(modifiers))
+                }
+                UniversalSpeed(resumed,NativeMethodRole.concrete(context,"getPlayBackParams",params),
+                    NativeMethodRole.concrete(context,"setPlayBackParams",Void.TYPE,params),
+                    NativeMethodRole.concrete(params,"getSpeed",java.lang.Float.TYPE),
+                    NativeMethodRole.concrete(params,"setSpeed",params,java.lang.Float.TYPE))
+            }.getOrNull() ?: return null
+            return NativeContractRegistry.put(loader,speedKey,contract)
+        }
         private val options=com.yagay.xhongguo.SettingsRegistry.speedOptions
         fun normalize(value:Float):Float=if(value.isFinite()) options.minByOrNull { kotlin.math.abs(it-value) } ?: 1f else 1f
         fun percent(value:Float):Int=(normalize(value)*100f+.5f).toInt()
@@ -127,26 +144,22 @@ internal class PlayerSpeedController(
         fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?) =
             registrar.constructors(clazz,hookId,block)
         if (TargetNames.isUniversal(names)) {
-            // PlaybackParams is a stable, inspectable SDK type in 7.3.5.32.
-            // Observe changes rather than guessing percentage-player classes.
             try {
-                val paramsClass = Class.forName(
-                    "com.ss.ttm.player.PlaybackParams", false, classLoader)
-                NativeHookRegistrar.install(module,paramsClass.getDeclaredMethod("setSpeed", java.lang.Float.TYPE),"universalPlaybackParamsSpeed",Hooker { chain ->
-                        if (!enabled()) return@Hooker chain.proceed()
+                val sdk=universalSpeed(classLoader) ?: return false
+                bound=registrar.exact(sdk.setSpeed,"universalPlaybackParamsSpeed","universalPlaybackParamsSpeed") { chain ->
+                        if (!enabled()) return@exact chain.proceed()
                         val requested = chain.getArg(0) as? Float
-                        if (requested == null ||
-                            kotlin.math.abs(requested - speed()) < 0.001f)
+                        val target=speed()
+                        if (requested == null || kotlin.math.abs(requested-target)<0.001f)
                             chain.proceed()
                         else {
                             val args = chain.args.toTypedArray()
-                            args[0] = speed()
+                            args[0] = target
                             LogUtil.incr("defaultSpeedUniversalForce")
                             chain.proceed(args)
                         }
-                    })
-                bound = true
-                LogUtil.info("  ✓ 通用默认倍速 PlaybackParams.setSpeed(float)" +
+                    }
+                if(bound)LogUtil.info("  ✓ 通用默认倍速 PlaybackParams.setSpeed(float)" +
                     " + VideoContext.setPlayBackParams")
             } catch (e: Throwable) {
                 LogUtil.warn("  通用默认倍速 Hook 无法绑定: " + e.javaClass.simpleName)

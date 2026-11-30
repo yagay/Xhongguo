@@ -14,7 +14,7 @@ internal object DexRoleCache {
         matched->Outcome.MATCHED
         else->Outcome.DEFERRED
     }
-    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","live-feed","sidebar","model-binding","swipe-release","swipe-geometry","series-page","native-entry","series-exit","render-attach","surface-flag")
+    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","menu-entry","live-feed","live-raw","sidebar","model-binding","swipe-release","swipe-geometry","series-page","native-entry","series-exit","render-attach","renderer-modes","surface-flag","radio-mode","mine-shortcuts","main-drawer","feed-continuity","same-product-hotspots","extra-surface-output","feed-ad","pause-ad-request","native-settings-row","native-feed-manual-refresh")
     fun reusable(completed:Set<String>,invalid:Set<String>):Set<String> {
         var result=(completed intersect roles)-invalid
         if("selector" !in result)result=result-"controller"
@@ -22,6 +22,6 @@ internal object DexRoleCache {
         return result
     }
     fun requested(reusable:Set<String>,hasMenuOwner:Boolean,hasHostOwner:Boolean=true):Set<String> =
-        (roles-reusable).let { if(hasMenuOwner)it else it-"menu-layout" }
-            .let { if(hasHostOwner)it else it-setOf("model-binding","render-attach","surface-flag") }
+        (roles-reusable).let { if(hasMenuOwner)it else it-setOf("menu-layout","menu-entry") }
+            .let { if(hasHostOwner)it else it-setOf("model-binding","render-attach","renderer-modes","surface-flag","radio-mode") }
 }

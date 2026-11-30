@@ -359,40 +359,13 @@ internal object PlayerControlCleaner {
             add(hot,Item.HOT_COMMENT)
             uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }
         }
-        // The selector is independently bounded; never hide the progress/clean-screen row.
-        // Retain identity for already hidden/recycled slots even when GONE removes their bounds.
         if(scope==Scope.SERIES && (Item.SERIES_SELECTOR in chosen || Item.SERIES_SELECTOR_ARROW in chosen)) {
-            val selectorCandidates=linkedMapOf<View,TextView>()
-            val loc=IntArray(2)
-            decor.getLocationOnScreen(loc)
-            val rootTop=loc[1]
-            val density=decor.resources.displayMetrics.density
-            for(v in nodes.filterIsInstance<TextView>()) {
-                if(SeriesEpisodeLabelPolicy.prefixRange(SeriesEpisodeLabel.nativeText(v))==null)continue
-                var p:View?=v
-                repeat(6) {
-                    val candidate=p ?: return@repeat
-                    p=candidate.parent as? View
-                    val sub=children(candidate)
-                    val detail=sub.filterIsInstance<TextView>().joinToString(" ") { SeriesEpisodeLabel.nativeText(it) }
-                    if(!SeriesEpisodeLabelPolicy.hasDetail(detail))return@repeat
-                    if(sub.any { progress(it) || type(it,RIGHT) || type(it,HOT_COMMENT) || matches(it,"清屏","退出清屏","全屏观看") })return@repeat
-                    val previouslyHidden=saved[candidate]?.item==Item.SERIES_SELECTOR
-                    candidate.getLocationOnScreen(loc)
-                    val bounded=candidate.width>=decor.width*.60f &&
-                        candidate.height in (26*density).toInt()..(72*density).toInt() &&
-                        loc[1]-rootTop>=decor.height*.72f && loc[1]-rootTop+candidate.height<=decor.height
-                    if(previouslyHidden || bounded && (candidate.isClickable || candidate.hasOnClickListeners())) {
-                        selectorCandidates[candidate]=v;p=null
-                    }
+            episodeSelector(decor,nodes,progress,::children)?.let { (entry,label)->
+                add(entry,Item.SERIES_SELECTOR)
+                if(label!=null)uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow->
+                    if(arrow!==entry && arrow!==label)add(arrow,Item.SERIES_SELECTOR_ARROW)
                 }
             }
-            selectorCandidates.entries.singleOrNull()?.let { (entry,label) ->
-                add(entry,Item.SERIES_SELECTOR)
-                uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow -> if(arrow!==entry && arrow!==label)add(arrow,Item.SERIES_SELECTOR_ARROW) }
-            }
-            val compose=nodes.filter { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") }
-            if(selectorCandidates.isEmpty())add(compose.singleOrNull(),Item.SERIES_SELECTOR)
         }
         // Album entry: identify the compact clickable row containing the
         // native album-format text. A shared progress bar may live in its
@@ -501,6 +474,47 @@ internal object PlayerControlCleaner {
         for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         reconcileControls(scope,targets,rights,legacyOwns,scoped=false)
+    }
+    /** The same selector boundary drives explicit cleanup and the pause reveal. */
+    private fun episodeSelector(decor:View,nodes:List<View>,progress:(View)->Boolean,
+        subtree:(View)->List<View>):Pair<View,TextView?>? {
+        val candidates=linkedMapOf<View,TextView>()
+        val loc=IntArray(2)
+        decor.getLocationOnScreen(loc)
+        val rootTop=loc[1]
+        val density=decor.resources.displayMetrics.density
+        for(label in nodes.filterIsInstance<TextView>()) {
+            if(SeriesEpisodeLabelPolicy.prefixRange(SeriesEpisodeLabel.nativeText(label))==null)continue
+            var node:View?=label
+            repeat(6) {
+                val candidate=node ?: return@repeat
+                node=candidate.parent as? View
+                val children=subtree(candidate)
+                val detail=children.filterIsInstance<TextView>().joinToString(" ") { SeriesEpisodeLabel.nativeText(it) }
+                if(!SeriesEpisodeLabelPolicy.hasDetail(detail))return@repeat
+                if(children.any { progress(it) || type(it,RIGHT) || type(it,HOT_COMMENT) ||
+                        matches(it,"清屏","退出清屏","全屏观看") })return@repeat
+                val previouslyHidden=saved[candidate]?.item==Item.SERIES_SELECTOR
+                candidate.getLocationOnScreen(loc)
+                val bounded=candidate.width>=decor.width*.60f &&
+                    candidate.height in (26*density).toInt()..(72*density).toInt() &&
+                    loc[1]-rootTop>=decor.height*.72f && loc[1]-rootTop+candidate.height<=decor.height
+                if(previouslyHidden || bounded && (candidate.isClickable || candidate.hasOnClickListeners())) {
+                    candidates[candidate]=label
+                    node=null
+                }
+            }
+        }
+        if(candidates.isNotEmpty())return candidates.entries.singleOrNull()?.let { it.key to it.value }
+        return nodes.singleOrNull { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") }
+            ?.let { it to null }
+    }
+
+    fun pauseEpisodeSelector(owner:Activity):View? {
+        if(NativeBusinessResolver.knownPage(owner.javaClass)!=NativeBusinessResolver.Page.SERIES)return null
+        val decor=owner.window.decorView
+        val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
+        return episodeSelector(decor,traversal.children(decor),NativeUiContract::isVideoSeekBar,traversal::children)?.first
     }
     private fun excludeSpecialOwners(targets:MutableMap<View,Item>,legacyOwns:(View)->Boolean) {
         targets.keys.removeAll { legacyOwns(it) && !ViewMutationRegistry.owns(it) }

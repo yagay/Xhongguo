@@ -4,7 +4,7 @@ import android.view.MotionEvent
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-/** Known candidates plus semantic owner shapes discovered from the current DEX. */
+/** Semantic owner shapes discovered from the current DEX. */
 internal object NativeDoubleTapContract {
     data class Entry(val className: String, val ownerField: String = "", val ownerType: String = "",
         val parentType: String = "")
@@ -50,14 +50,6 @@ internal object NativeDoubleTapContract {
         if(cls.declaredConstructors.none { it.parameterTypes.toList()==listOf(field.type) })return@runCatching null
         resolve(loader,Entry(name,field.name,field.type.name,shape.parent))
     }.getOrNull()
-    val latest = listOf(
-        Entry("l55.h", "a", "com.dragon.read.component.shortvideo.impl.shortserieslayer.speed.VideoGestureDetectLayout",
-            "android.view.GestureDetector\$SimpleOnGestureListener"),
-        Entry("y65.o0", "a", "com.dragon.read.component.shortvideo.impl.v2.view.adapter.a", "l55.j"),
-        Entry("com.dragon.read.component.shortvideo.impl.fullscreen.i\$d", "a",
-            "com.dragon.read.component.shortvideo.impl.fullscreen.i", "l55.j"),
-        Entry("yp4.e", "a", "hs4.b", "android.widget.FrameLayout")
-    )
     fun resolve(loader: ClassLoader, entry: Entry): Method? = runCatching {
         val cls = Class.forName(entry.className, false, loader)
         if (entry.parentType.isNotEmpty() && cls.superclass?.name != entry.parentType) return@runCatching null

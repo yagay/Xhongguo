@@ -1,9 +1,14 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
+import android.content.Context
+import android.os.Looper
+import android.util.Pair
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import com.yagay.xhongguo.LogUtil
+import java.lang.reflect.Modifier
 
 /** Legacy toolbar recognition and visibility are co-located; layout listeners
  * always revalidate the current page and settings. */
@@ -18,6 +23,57 @@ internal class SeriesToolbarController(private val names:()->TargetNames.Names,
     private val gKnownSeriesToolbars = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Int>()
     )
+    private val nativeViews=WeakIdentityStore<View,Int>()
+
+    fun installNative(loader:ClassLoader,registrar:NativeHookRegistrar) {
+        if(!TargetNames.isUniversal(names()))return
+        val fixed="com.dragon.read.pages.video.layers.toolbarlayer.ToolbarLayerFixed"
+        val custom="com.dragon.read.pages.video.customizelayers.CustomizeToolbarLayer"
+        val top="com.dragon.read.pages.video.customizelayouts.CustomizeTopToolbarLayout"
+        val bottom="com.dragon.read.pages.video.customizelayouts.CustomizeBottomBarLayout"
+        for(layerName in listOf(fixed,custom))runCatching {
+            val owner=Class.forName(layerName,false,loader)
+            val create=NativeMethodRole.concrete(owner,"onCreateView",List::class.java,
+                Context::class.java,LayoutInflater::class.java)
+            val root=owner.declaredFields.filter {
+                !Modifier.isStatic(it.modifiers) && !it.isSynthetic && ViewGroup::class.java.isAssignableFrom(it.type)
+            }.single().apply { isAccessible=true }
+            val children=if(layerName==custom)listOf(top to 1,bottom to 2).map { (type,kind)->
+                requireNotNull(ContractResolver.typedField(root.type,Class.forName(type,false,loader))) to kind
+            } else emptyList()
+            registrar.exact(create,"native-toolbar-view","xh_toolbar_view_"+owner.simpleName) { chain->
+                val result=chain.proceed()
+                if(Looper.myLooper()==Looper.getMainLooper())FeatureFaultGuard.run("native-toolbar-view") {
+                    val view=root.get(chain.thisObject) as? ViewGroup
+                    val entry=(result as? List<*>)?.singleOrNull() as? Pair<*,*>
+                    if(view==null || entry?.first!==view)return@run
+                    if(children.isEmpty())registerNativeView(view,2)
+                    else for((field,kind) in children) {
+                        val child=field.get(view) as? View ?: continue
+                        var parent=child.parent
+                        while(parent is View && parent!==view)parent=parent.parent
+                        if(parent===view)registerNativeView(child,kind)
+                    }
+                }
+                result
+            }
+        }.onFailure { LogUtil.warn("原生工具栏视图合同未绑定 "+layerName+" "+it.javaClass.simpleName) }
+    }
+
+    private fun registerNativeView(view:View,kind:Int) {
+        if(nativeViews.put(view,kind)==null) {
+            view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v:View) {
+                    if(inDecor(v))hideMatched(v,kind)
+                }
+                override fun onViewDetachedFromWindow(v:View) {
+                    synchronized(gKnownSeriesToolbars) { gKnownSeriesToolbars.remove(v) }
+                    FeatureFaultGuard.run("native-toolbar-detach") { visibility.restore(v,LegacyVisibilityRole.TOOLBAR) }
+                }
+            })
+        }
+        if(view.isAttachedToWindow && inDecor(view))hideMatched(view,kind)
+    }
 
     fun installGuard(v: View?) {
         if (names().seriesToolbarProfile == "none" || v !is ViewGroup) return
@@ -46,9 +102,13 @@ internal class SeriesToolbarController(private val names:()->TargetNames.Names,
 
     fun kind(v: View?): Int {
         if (names().seriesToolbarProfile == "none" || v !is ViewGroup) return 0
-        if (v.javaClass.name != "androidx.constraintlayout.widget.ConstraintLayout") return 0
-
         if (!inDecor(v)) return 0
+        nativeViews[v]?.let { return it }
+        if(TargetNames.isUniversal(names()) &&
+            NativeBusinessResolver.knownPage(current()?.javaClass)==NativeBusinessResolver.Page.SERIES &&
+            NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"))
+            return 1
+        if (v.javaClass.name != "androidx.constraintlayout.widget.ConstraintLayout") return 0
         try { if (v.id > 0) return 0 } catch (_: Throwable) {}
         if (v.paddingLeft != 0 || v.paddingTop != 0 || v.paddingRight != 0 || v.paddingBottom != 0) return 0
         try {

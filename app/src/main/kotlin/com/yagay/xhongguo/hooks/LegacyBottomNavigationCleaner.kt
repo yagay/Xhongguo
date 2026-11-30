@@ -23,6 +23,7 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
     private val gKnownBottomBackdropViews = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<View, Boolean>()
     )
+    private val bottomFrameType="com.dragon.read.widget.BottomTabFrameLayout"
 
 
 
@@ -78,6 +79,7 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
             v == null || !inDecor(v)) return false
         val markerName = ResourceNameIndex.entry(v)
         val markerMatched = when {
+            TargetNames.isUniversal(names()) -> markerName == "bottom_tab_mask"
             pkg() == TargetNames.OVERSEA_PACKAGE -> markerName == "bottom_tab_mask"
             names().profileId == "CN-7.3.3.18" -> markerName == "ar9"
             names().profileId == "CN-7.3.2.32" || names().profileId == "CN-7.3.1.32" -> markerName == "ar8"
@@ -104,9 +106,10 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
         if (keepNavigation()) return false
         if (pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) || v == null) return false
         return try {
+            if(NativeMetadataAccess.extendsType(v.javaClass,bottomFrameType))return true
+            if(TargetNames.isUniversal(names()))return false
             val idName = ResourceNameIndex.entry(v)
-            v.javaClass.name == "com.dragon.read.widget.BottomTabFrameLayout" ||
-                (v is ViewGroup && (idName == "aot" || idName == "bottom_bar_layout"))
+            v is ViewGroup && (idName == "aot" || idName == "bottom_bar_layout")
         } catch (_: Throwable) { false }
     }
 
@@ -116,6 +119,7 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
         return try {
             val idName = ResourceNameIndex.entry(v)
             when {
+                TargetNames.isUniversal(names()) -> idName == "bottom_tab_mask" && inDecor(v)
                 pkg() == TargetNames.OVERSEA_PACKAGE -> idName == "bottom_tab_mask"
                 names().profileId == "CN-7.3.3.18" -> idName == "ar9"
                 names().profileId == "CN-7.3.2.32" || names().profileId == "CN-7.3.1.32" -> idName == "ar8"
@@ -167,7 +171,13 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
 
     private fun findNativeMainBottomFrame(act: Activity?): View? {
         if (act == null || pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)) return null
-        val fieldCandidates = when (pkg()) {
+        val fieldView=runCatching {
+            val type=Class.forName(bottomFrameType,false,act.classLoader)
+            ContractResolver.typedField(act.javaClass,type)?.get(act) as? View
+        }.getOrNull()
+        if(isNativeMainBottomFrame(fieldView) && fieldView?.rootView===act.window?.decorView)return fieldView
+        val universal=TargetNames.isUniversal(names())
+        val fieldCandidates = if(universal)emptyList() else when (pkg()) {
             TargetNames.CN_PACKAGE -> listOf("H", "G")
             TargetNames.OVERSEA_PACKAGE -> listOf("G", "H")
             else -> emptyList()
@@ -178,7 +188,7 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
                 if (isNativeMainBottomFrame(byField)) return byField
             } catch (_: Throwable) {}
         }
-        val idCandidates = when (pkg()) {
+        val idCandidates = if(universal)emptyList() else when (pkg()) {
             TargetNames.CN_PACKAGE -> listOf("aot", "bottom_bar_layout")
             TargetNames.OVERSEA_PACKAGE -> listOf("bottom_bar_layout", "aot")
             else -> emptyList()
@@ -224,6 +234,10 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
         if (keepNavigation()) return false
         if (pkg() != TargetNames.CN_PACKAGE || v !is ViewGroup || !inDecor(v)) return false
         synchronized(gKnownMainBottomNavViews) { if (gKnownMainBottomNavViews.containsKey(v)) return true }
+        if(NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.widget.BottomTabBarLayout")) {
+            rememberNavigation(v)
+            return true
+        }
         val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
         val width = if (v.width > 0) v.width else v.measuredWidth
         val height = if (v.height > 0) v.height else v.measuredHeight

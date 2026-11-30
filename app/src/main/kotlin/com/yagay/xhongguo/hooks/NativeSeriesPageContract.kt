@@ -14,7 +14,8 @@ import java.lang.reflect.Modifier
  * ambiguous shapes and checks the actual pager's attached adapter. */
 internal object NativeSeriesPageContract {
     data class Binding(val presenter:Field,val pager:Field,val adapter:Field,val key:Method)
-    data class ListenerBinding(val pages:Binding,val presenter:Field,val selected:Method,val idle:Method)
+    data class ListenerBinding(val pages:Binding,val presenter:Field,val selected:Method,val idle:Method,
+        val detailPause:Method?)
     private val slot=NativeContractRegistry.Key("series-outer-page",Binding::class.java)
     private val semanticSlot=NativeContractRegistry.Key("series-outer-page-dex",Binding::class.java)
     private val listenerSlot=NativeContractRegistry.Key("series-outer-page-listener-dex",ListenerBinding::class.java)
@@ -45,12 +46,13 @@ internal object NativeSeriesPageContract {
         }.getOrNull() ?: return false
         NativeContractRegistry.put(loader,semanticSlot,binding)
         match.listener?.let { matchListener->
-            val listener=buildListener(loader,binding,matchListener.owner,matchListener.presenterField)
+            val listener=buildListener(loader,binding,matchListener.owner,matchListener.presenterField,matchListener.detailPause)
             if(listener!=null)NativeContractRegistry.put(loader,listenerSlot,listener)
         }
         return true
     }
-    private fun buildListener(loader:ClassLoader,pages:Binding,name:String,fieldName:String?):ListenerBinding?=runCatching {
+    private fun buildListener(loader:ClassLoader,pages:Binding,name:String,fieldName:String?,
+        pauseRole:SeriesPageRoles.DetailPause?=null):ListenerBinding?=runCatching {
         val type=Class.forName(name,false,loader)
         require(Class.forName("androidx.viewpager.widget.ViewPager\$OnPageChangeListener",false,loader).isAssignableFrom(type))
         val presenter=type.declaredFields.single {
@@ -60,16 +62,28 @@ internal object NativeSeriesPageContract {
             require(returnType==Void.TYPE && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers) && !isBridge)
             isAccessible=true
         }
-        ListenerBinding(pages,presenter,callback("onPageSelected"),callback("onPageScrollStateChanged"))
+        val detailPause=pauseRole?.let { role->
+            runCatching {
+                val contract=Class.forName(role.owner,false,loader)
+                val fragment=Class.forName(NativeHookContract.FRAGMENT,false,loader)
+                require(contract.isInterface && contract.isAssignableFrom(fragment))
+                val declaration=contract.getDeclaredMethod(role.method)
+                require(declaration.returnType==Void.TYPE && !Modifier.isStatic(declaration.modifiers))
+                NativeMethodRole.concrete(fragment,role.method,Void.TYPE)
+            }.getOrNull()
+        }
+        ListenerBinding(pages,presenter,callback("onPageSelected"),callback("onPageScrollStateChanged"),detailPause)
     }.getOrNull()
+    fun discoveredListener(loader:ClassLoader)=NativeContractRegistry.get(loader,listenerSlot)
+    fun discoveredPages(loader:ClassLoader)=NativeContractRegistry.get(loader,semanticSlot)
     fun resolveListener(loader:ClassLoader):ListenerBinding? {
-        NativeContractRegistry.get(loader,listenerSlot)?.let { return it }
-        val family=NativeFamilyContract.resolve(loader) ?: return null
+        discoveredListener(loader)?.let { return it }
+        if(!NativeRuntimeProfile.reference(loader))return null
         val pages=resolve(loader) ?: return null
-        return buildListener(loader,pages,family.page.outer,null)
+        return buildListener(loader,pages,NativeFamilyContract.referencePage.outer,null)
     }
     fun observeDiscoveredListener(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        if(NativeRuntimeProfile.family(loader)!=NativeRuntimeProfile.Family.UNKNOWN)return
+        if(NativeRuntimeProfile.reference(loader))return
         val listener=NativeContractRegistry.get(loader,listenerSlot) ?: return
         audit.observers.observeAfter(module,listener.selected,"native-series-page-listener") { chain,_->
             if(Looper.myLooper()!=Looper.getMainLooper())return@observeAfter
@@ -115,7 +129,8 @@ internal object NativeSeriesPageContract {
         return NativeContractRegistry.put(loader,slot,found)
     }
     private fun audited(loader:ClassLoader):Binding?=runCatching {
-        val page=requireNotNull(NativeFamilyContract.resolve(loader)).page
+        require(NativeRuntimeProfile.reference(loader))
+        val page=NativeFamilyContract.referencePage
         fun load(n:String)=Class.forName(n,false,loader)
         val presenter=load(page.presenter)
         val adapter=load(page.adapter)
@@ -139,8 +154,8 @@ internal object NativeSeriesPageContract {
     }.getOrNull()
     fun selected(owner:Activity):String?=runCatching {
         val loader=owner.javaClass.classLoader ?: return@runCatching null
-        val semantic=NativeContractRegistry.get(loader,semanticSlot)
-        if(semantic==null && NativeRuntimeProfile.family(loader)==NativeRuntimeProfile.Family.UNKNOWN)return@runCatching null
+        val semantic=discoveredPages(loader)
+        if(semantic==null && !NativeRuntimeProfile.reference(loader))return@runCatching null
         val binding=semantic ?: resolve(loader) ?: return@runCatching null
         val presenter=binding.presenter.get(owner) ?: return@runCatching null
         selected(binding,presenter)

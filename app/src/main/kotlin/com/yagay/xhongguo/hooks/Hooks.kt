@@ -570,7 +570,7 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
-        if(NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,detected.second.toLong(),
+        if(NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,
                 bindingAudit,{ gCurrentActivity },::publishNativeEngine,{ gVideoLongPressSettingsOn }) {
                 val activity=gCurrentActivity
                 if(activity!=null && !activity.isFinishing && !activity.isDestroyed)settingsEntry.openLongPressModuleSettings(activity)
@@ -586,9 +586,11 @@ object Hooks {
         // Consume the native double-tap callbacks before they dispatch a like,
         // animation or alternative double-tap action. No comment dependency,
         // global GestureDetector hook or time-window suppression of manual likes.
-        val doubleTapCandidates=if(pkg==TargetNames.CN_PACKAGE)
-            NativeDoubleTapContract.latest+NativeDoubleTapContract.older
-        else gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
+        val doubleTapCandidates=when {
+            pkg!=TargetNames.CN_PACKAGE -> gNames.doubleTapHandlers.map { NativeDoubleTapContract.Entry(it) }
+            NativeRuntimeProfile.reference(classLoader) -> NativeDoubleTapContract.older
+            else -> emptyList()
+        }
         val installedDoubleTaps=mutableSetOf<java.lang.reflect.Method>()
         fun installDoubleTap(method:java.lang.reflect.Method):Boolean {
             if(method in installedDoubleTaps)return true
@@ -610,21 +612,33 @@ object Hooks {
         }
         doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
         LogUtil.info("视频双击 Hook: "+installedDoubleTaps.size+"/"+doubleTapCandidates.size+" 已注册；实际拦截待验证")
-        // Always discover unknown gesture/popup owners from the actual APK;
-        // known class names are a fast path, not an exhaustive version map.
+        // Discover gesture/popup owners from the installed APK.
         if(pkg==TargetNames.CN_PACKAGE) {
             DexContractDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,live,evidence->
+                if (NativeMineMenu.installShortcuts(module, classLoader, bindingAudit)) {
+                    com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,
+                        "hide_mine_shortcuts", RuntimeCapabilities.mineShortcutEvidence(bindingAudit))
+                }
                 LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
+                FeedAdCleaner.installDiscovered(module,classLoader,bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.FEED) }
+                PauseAdRequestContract.install(module,classLoader,bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.PAUSE) }
+                settingsEntry.installDiscoveredRows(module,classLoader,bindingAudit)
+                if(NativeFeedRefresh.install(module,classLoader,bindingAudit) { runtimeSettings.master && runtimeSettings.refresh }) {
+                    swipeBindingReady=true
+                    com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,"pull_refresh",
+                        com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence(
+                            com.yagay.xhongguo.FeatureAvailabilityPolicy.State.PARTIAL,"原生下拉刷新判定已注册，实际效果待验证"))
+                }
                 MediaMetadataRepository.installDiscoveredModelChange(module,classLoader,bindingAudit)
                 InAppPlaybackContinuity.installNativeEntry(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
                 NativeFeatureInstaller.refreshDiscoveredPresentation(module,classLoader,pkg,detected.first,bindingAudit)
                 NativeSeriesMiniBridge.install(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
                 NativeTimelineContract.install(module,classLoader,bindingAudit)
                 NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
-                    { if(gMasterOn)gCurrentActivity else null },discovered=true)
-                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {
+                    { if(gMasterOn)gCurrentActivity else null })
+                if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality)) {
                     NativePlaybackQuality.installPrepared(module,classLoader,bindingAudit,prepared)
-                    NativePlaybackQuality.installController(module,classLoader,bindingAudit,controller,quality)
+                    if(controller!=null)NativePlaybackQuality.installController(module,classLoader,bindingAudit,controller,quality)
                 }
                 if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit)
                 methods.forEach(::installDoubleTap)
@@ -642,9 +656,6 @@ object Hooks {
         // Install the SDK fallback immediately. A DEX-verified native
         // prepare scope suppresses this fallback only for its own engine/model.
         maxQualityBindingCount=NativePlaybackQuality.installModelBinding(module,classLoader,bindingAudit)
-        if(pkg==TargetNames.CN_PACKAGE && NativeRuntimeProfile.modern(classLoader))
-            NativePlaybackQuality.install(module,classLoader,bindingAudit,
-                DexSignatureIndex.QualitySelector("i15.q\$a","a","c"))
         legacyQuality.install(module,classLoader,registrar)
 
         longPressBindings+=HostPopupHooks.install(module,classLoader,registrar,settingsEntry,legacyUi::requestMineWindowScan)
@@ -751,7 +762,7 @@ object Hooks {
             NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
                 { if(gMasterOn)gCurrentActivity else null })
         val touch=HostTouchHooks.install(module,classLoader,bindingAudit,gNames,{ runtimeSettings },legacyUi,settingsEntry)
-        swipeBindingReady=touch.swipe
+        swipeBindingReady=touch.swipe || bindingAudit.count(NativeFeedRefresh.ROUTE)>0
         touchBindingReady=touch.touch
 
         resumeBindingReady=HostActivityHooks.install(module,classLoader,registrar,mainHandler,settingsEntry,
@@ -798,8 +809,6 @@ object Hooks {
 
         NativeAdCleaner.install(module,classLoader,bindingAudit,pkg==TargetNames.CN_PACKAGE,pkg==TargetNames.CN_PACKAGE && detected.first=="7.4.2.32") { category -> adEnabled(category) }
         LegacyAdCompatibility.install(module, classLoader, bindingAudit, gNames, ::adEnabled)
-        if (pkg == TargetNames.CN_PACKAGE && detected.first == "7.4.2.32")
-            LiveFeedCleaner.install(module, classLoader, bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
 
         // Restore original main opt-in behavior without adding new host mappings.
         try { val c = Class.forName("com.dragon.read.component.biz.impl.privilege.PrivilegeManager", false, classLoader)

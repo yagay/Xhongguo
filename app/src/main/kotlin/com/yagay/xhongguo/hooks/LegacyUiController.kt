@@ -77,10 +77,12 @@ internal class LegacyUiController(
         {gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)},
         ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
 
-    private val nativePauseControls=NativePauseControls(resources,seriesToolbar,::isInsideCurrentActivityDecor)
+    private val nativePauseControls=NativePauseControls(resources,seriesToolbar,::isInsideCurrentActivityDecor,
+        {TargetNames.isUniversal(gNames)})
 
     private val viewport=PlayerViewportController(mainHandler,{gCurrentActivity},{gPkg},
-        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()})
+        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()},
+        {TargetNames.isUniversal(gNames)})
     private val seriesLayoutTasks=EpochTaskGroup(mainHandler)
 
     private val nativeToolbar=LegacyNativeToolbarController(mainHandler,names,current,
@@ -602,6 +604,7 @@ internal class LegacyUiController(
         registrar: NativeHookRegistrar,
         scheduleDefaultSpeedApply: (String) -> Unit,
     ) {
+        seriesToolbar.installNative(classLoader,registrar)
         NativePlayerUiHooks(mainHandler, names, pkg, settings, nativeControls, nativeToolbar,
             { gVideoPaused }, ::refreshVideoPauseState, { paused, reason -> setVideoPaused(paused, reason) })
             .install(classLoader, registrar, scheduleDefaultSpeedApply)
@@ -638,7 +641,11 @@ internal class LegacyUiController(
             val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
             if(replacement!=null && replacement!=targetVisibility) {
                 val args=chain.args.toTypedArray();args[0]=replacement
-                return chain.proceed(args)
+                val result=chain.proceed(args)
+                FeatureFaultGuard.run("ad-layer-visibility-evidence") {
+                    NativeAdLayerViews.recordConstrainedVisibility(view,targetVisibility,replacement)
+                }
+                return result
             }
         }
 

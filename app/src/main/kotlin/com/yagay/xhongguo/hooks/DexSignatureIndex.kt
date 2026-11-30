@@ -281,6 +281,11 @@ internal object DexSignatureIndex {
         private fun invokeOperand(at:Int,op:Int):Call? =
             if(op in 0x6e..0x72 || op in 0x74..0x78)call(u16(at+2)) else null
         private data class FieldUse(val owner:String,val type:String,val name:String,val op:Int)
+        private fun fieldUse(index:Int,op:Int):FieldUse {
+            require(index in 0 until fields)
+            val off=fieldOff+8*index
+            return FieldUse(descriptor(u16(off)),descriptor(u16(off+2)),ascii(u32(off+4)),op)
+        }
         private data class SwipeCode(val calls:List<Call>,val fields:List<FieldUse>)
         private fun swipeCode(code:Int):SwipeCode? {
             if(code<=0 || code.toLong()+16>bytes.size || u32(code+12) !in 1..8192)return null
@@ -289,10 +294,7 @@ internal object DexSignatureIndex {
             if(!walkCode(code,8192) { at,_,op->
                 invokeOperand(at,op)?.let { calls.add(it) }
                 if(op in 0x52..0x6d) {
-                    val index=u16(at+2)
-                    require(index in 0 until fields)
-                    val off=fieldOff+8*index
-                    refs.add(FieldUse(descriptor(u16(off)),descriptor(u16(off+2)),ascii(u32(off+4)),op))
+                    refs.add(fieldUse(u16(at+2),op))
                 }
             })return null
             return SwipeCode(calls,refs)
@@ -325,6 +327,122 @@ internal object DexSignatureIndex {
             }
             return found.distinct()
         }
+
+        fun radioMode(owner:String):List<NativeRadioModeContract.Match> {
+            val desc="L"+owner.replace('.','/')+";"
+            val off=declaredAt(desc) ?: return emptyList()
+            val engine="Lcom/ss/ttvideoengine/TTVideoEngine;"
+            return declaredMembers(off)?.declarations.orEmpty().mapNotNull { d->
+                if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)return@mapNotNull null
+                val method=call(d.index)
+                if(method.result!="V" || method.args!=listOf("Z"))return@mapNotNull null
+                range(d.code,1,16)
+                if(u32(d.code+12)!=10 || u16(d.code+6)!=0)return@mapNotNull null
+                range(d.code+16,10,2)
+                val words=IntArray(10) { u16(d.code+16+it*2) }
+                if(!NativeRadioModeContract.exactBody(u16(d.code),u16(d.code+2),words))return@mapNotNull null
+                val field=fieldUse(words[1],0x54)
+                if(field.owner!=desc || field.type!=engine || call(words[7])!=Call(engine,"setIntOption","V",listOf("I","I")))
+                    return@mapNotNull null
+                NativeRadioModeContract.Match(owner,method.name,field.name)
+            }
+        }
+
+        fun mainDrawer():List<MainDrawerContract.Match> {
+            val opened=findString("onDrawerOpened") ?: return emptyList()
+            val closeLog=findString("resumePlay") ?: return emptyList()
+            val pauseLog=findString("pausePlay pauseCurrentPlayer") ?: return emptyList()
+            val activity="Landroid/app/Activity;"
+            val view="Landroid/view/View;"
+            val log="Lcom/dragon/read/base/util/LogHelper;"
+            val owners=methodsNamed(opened).filter { c->call(c).let { it.result=="V" && it.args==listOf(view) } }
+                .map { u16(methodOff+8*it) }.distinct().take(65).toList()
+            require(owners.size<=64)
+            fun marker(d:Declaration,id:Int):Boolean {
+                if(d.code<=0 || u32(d.code+12) !in 1..4096)return false
+                var found=false
+                return walkCode(d.code,4096) { at,_,op->if(stringOperand(at,op)==id)found=true } && found
+            }
+            val matches=ArrayList<MainDrawerContract.Match>()
+            for(off in classesFor(owners)) {
+                val owner=descriptor(u32(off))
+                val methods=declaredMembers(off)?.declarations.orEmpty().filter {
+                    it.code>0 && it.access and (8 or 0x400 or 0x1000 or 0x40)==0
+                }
+                val open=methods.singleOrNull { call(it.index)==Call(owner,"onDrawerOpened","V",listOf(view)) } ?: continue
+                val close=methods.singleOrNull { call(it.index)==Call(owner,"onDrawerClosed","V",listOf(view)) } ?: continue
+                if(!marker(open,opened) || !marker(close,closeLog))continue
+                val openBody=swipeCode(open.code) ?: continue
+                val closeBody=swipeCode(close.code) ?: continue
+                val openDelegates=openBody.calls.filter { it.owner==owner && it.result=="V" && it.args.isEmpty() }.distinct()
+                val pause=methods.singleOrNull { call(it.index) in openDelegates && marker(it,pauseLog) } ?: continue
+                val pauseBody=swipeCode(pause.code) ?: continue
+                val field=openBody.fields.filter { it.owner==owner && it.type==activity && it.op==0x54 }
+                    .distinct().singleOrNull { it in closeBody.fields } ?: continue
+                val flag=pauseBody.fields.filter { it.owner==owner && it.type=="Z" && it.op==0x5c }.distinct().singleOrNull {
+                    it in closeBody.fields && it.copy(op=0x55) in closeBody.fields
+                } ?: continue
+                if(listOf(openBody,closeBody,pauseBody).any { body->body.calls.none { it.owner==log } })continue
+                val pauseRoutes=pauseBody.calls.filter { it.owner!=owner && it.result=="V" && it.args.isEmpty() }
+                val resumeRoutes=closeBody.calls.filter { it.result=="V" && it.args.isEmpty() }
+                if(pauseRoutes.none { p->resumeRoutes.any { it.owner==p.owner && it.name!=p.name } })continue
+                matches.add(MainDrawerContract.Match(javaName(owner),field.name,flag.name))
+            }
+            return matches.distinct()
+        }
+
+        fun feedContinuity():List<FeedContinuityContract.Match> {
+            val owner="L"+LiveFeedRoutes.OWNER.replace('.','/')+";"
+            val off=declaredAt(owner) ?: return emptyList()
+            val markers=findStrings(listOf("onInvisible","onVisible ","feed_tab_drawer"))
+            if(markers.size!=3)return emptyList()
+            data class Evidence(val method:String,val markers:Set<Int>,val writes:Set<Pair<String,Boolean>>,val calls:Set<Call>)
+            val candidates=declaredMembers(off)?.declarations.orEmpty().mapNotNull { d->
+                if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0 ||
+                    u32(d.code+12) !in 1..4096)return@mapNotNull null
+                val c=call(d.index)
+                if(c.result!="V" || c.args.isNotEmpty() || c.name=="<init>")return@mapNotNull null
+                val self=u16(d.code)-u16(d.code+2)
+                if(self !in 0..15)return@mapNotNull null
+                val literals=HashMap<Int,Boolean>()
+                val seen=linkedSetOf<Int>();val writes=linkedSetOf<Pair<String,Boolean>>();val calls=linkedSetOf<Call>()
+                val scanned=walkCode(d.code,4096) { at,word,op->
+                    stringOperand(at,op)?.takeIf { it in markers }?.let(seen::add)
+                    invokeOperand(at,op)?.let(calls::add)
+                    when(op) {
+                        0x12->{
+                            val dst=(word ushr 8) and 15
+                            val value=word.toShort().toInt() shr 12
+                            if(value==0 || value==1)literals[dst]=value==1 else literals.remove(dst)
+                        }
+                        0x23->literals.remove((word ushr 8) and 15)
+                        0x1a,0x1b->literals.remove(word ushr 8)
+                        0x5c->{
+                            val flag=fieldUse(u16(at+2),op)
+                            if(flag.owner==owner && flag.type=="Z" && word ushr 12==self)
+                                literals[(word ushr 8) and 15]?.let { writes.add(flag.name to it) }
+                        }
+                        in 0x6e..0x72,in 0x74..0x78->Unit
+                        else->literals.clear()
+                    }
+                }
+                if(!scanned || seen.isEmpty() || writes.isEmpty())null else Evidence(c.name,seen,writes,calls)
+            }
+            val log="Lcom/dragon/read/base/util/LogHelper;"
+            val hidden=candidates.singleOrNull { markers[0] in it.markers && it.calls.any { c->c.owner==log } } ?: return emptyList()
+            val visible=candidates.singleOrNull { markers[1] in it.markers && it.calls.any { c->c.owner==log } } ?: return emptyList()
+            val state=hidden.writes.filterNot { it.second }.singleOrNull { (it.first to true) in visible.writes }?.first ?: return emptyList()
+            val drawers=candidates.filter { markers[2] in it.markers && it.method!=hidden.method && it.method!=visible.method }
+            return drawers.flatMap { open->drawers.mapNotNull { close ->
+                if(open.method==close.method || (open.calls intersect close.calls).count {
+                        it.name!="<init>" && it.result=="V" && it.args==listOf("Z") }!=1)
+                    return@mapNotNull null
+                val flag=open.writes.singleOrNull { it.second && it.first!=state && (it.first to false) in close.writes }
+                    ?: return@mapNotNull null
+                if((flag.first to false) in open.writes || (flag.first to true) in close.writes)null
+                else FeedContinuityContract.Match(hidden.method,visible.method,open.method,close.method)
+            } }.distinct()
+        }
         /** Both native attach paths use the same holder factory and mode setter.
          * The ordinary path also writes the saved display mode. */
         fun renderAttach(owner:String):List<NativeRenderAttachContract.Match> {
@@ -355,6 +473,489 @@ internal object DexSignatureIndex {
                 }
             }
             return result.distinct()
+        }
+
+        fun rendererModes(owner:String):List<NativeRendererModes.Match> {
+            val wrapper="L"+owner.replace('.','/')+";"
+            val wrapperOff=declaredAt(wrapper) ?: return emptyList()
+            val context="Landroid/content/Context;"
+            val view="Landroid/view/View;"
+            fun declarations(off:Int)=declaredMembers(off)?.declarations.orEmpty().filter { it.code>0 }
+            fun body(off:Int,name:String,args:List<String>)=declarations(off).singleOrNull {
+                val c=call(it.index);c.name==name && c.args==args && c.result=="V"
+            }
+            val attach=renderAttach(owner).singleOrNull() ?: return emptyList()
+            val holder=declarations(wrapperOff).map { call(it.index) }.singleOrNull { c->
+                c.name==attach.bind && c.args.size==6 && c.args.drop(2)==listOf("Z","Z","Z","Ljava/lang/Integer;")
+            }?.args?.get(1) ?: return emptyList()
+            val prefix=holder.substringBeforeLast('/')+"/"
+            val types=(0 until classes).map { classOff+32*it }.filter { descriptor(u32(it)).startsWith(prefix) }
+            require(types.size<=192)
+            data class Renderer(val type:String,val field:FieldUse,val implementations:Set<String>)
+            fun renderers(parent:String):List<Renderer> = types.mapNotNull { off->
+                if(!declaresParent(off,parent))return@mapNotNull null
+                val ctor=body(off,"<init>",listOf(context)) ?: return@mapNotNull null
+                val code=swipeCode(ctor.code) ?: return@mapNotNull null
+                val type=descriptor(u32(off))
+                val fields=code.fields.filter { it.op==0x5b && it.owner==type && it.type.startsWith(prefix) }.distinct()
+                val candidates=fields.mapNotNull { f->
+                    val implementations=code.calls.filter { it.name=="<init>" && it.args==listOf(view) &&
+                        declaredAt(it.owner)?.let { child->declaresParent(child,f.type) }==true }.map { it.owner }.toSet()
+                    if(implementations.size==2)Renderer(type,f,implementations) else null
+                }
+                candidates.singleOrNull()
+            }
+            data class Configuration(val field:FieldUse,val members:List<FieldUse>)
+            fun configMembers(type:String):List<FieldUse>? {
+                val off=declaredAt(type) ?: return null
+                val ctor=body(off,"<init>",NativeRendererModes.configArgs) ?: return null
+                val incoming=u16(ctor.code+2);val self=u16(ctor.code)-incoming
+                if(incoming!=4 || self !in 0..12)return null
+                val fields=ArrayList<FieldUse>()
+                val exact=walkCode(ctor.code,512) { at,word,op->
+                    if(op==0x59 || op==0x5b) {
+                        val f=fieldUse(u16(at+2),op)
+                        if(f.owner==type && word ushr 12==self && ((word ushr 8) and 15)==self+1+fields.size)fields.add(f)
+                    }
+                }
+                return fields.takeIf { exact && it.map(FieldUse::type)==NativeRendererModes.configArgs && it.distinct().size==3 }
+            }
+            fun modeWrites(d:Declaration,type:String):Pair<FieldUse?,Configuration?> {
+                val incoming=u16(d.code+2);val self=u16(d.code)-incoming
+                if(incoming!=2 || self !in 0..14)return null to null
+                val old=linkedSetOf<FieldUse>();val modern=linkedSetOf<Configuration>()
+                var constructed:Pair<Int,String>?=null
+                val valid=walkCode(d.code,1024) { at,word,op->
+                    val recent=constructed
+                    constructed=null
+                    if(op==0x70 && word ushr 12==4) {
+                        val call=call(u16(at+2));val regs=u16(at+4)
+                        if(call.name=="<init>" && call.args==NativeRendererModes.configArgs &&
+                            ((regs ushr 4) and 15)==self+1)constructed=(regs and 15) to call.owner
+                    } else if(op==0x59 || op==0x5b) {
+                        val field=fieldUse(u16(at+2),op)
+                        val value=(word ushr 8) and 15
+                        if(field.owner==type && word ushr 12==self) {
+                            if(field.type=="I" && op==0x59 && value==self+1)old.add(field)
+                            if(op==0x5b && recent!=null && recent.first==value && recent.second==field.type)
+                                configMembers(field.type)?.let { modern.add(Configuration(field,it)) }
+                        }
+                    }
+                }
+                return if(valid)old.singleOrNull() to modern.singleOrNull() else null to null
+            }
+            val output=linkedSetOf<NativeRendererModes.Match>()
+            for(surface in renderers("Landroid/view/SurfaceView;"))for(texture in renderers("Landroid/view/TextureView;")) {
+                val helper=surface.field.type
+                if(texture.field.type!=helper || surface.implementations!=texture.implementations)continue
+                val iface=declaredAt(helper) ?: continue
+                val methods=declaredMembers(iface)?.declarations.orEmpty().map { call(it.index) }
+                for(setter in methods.filter { it.result=="V" && it.args==listOf("I") }) {
+                    val pairs=surface.implementations.mapNotNull { type->
+                        val off=declaredAt(type) ?: return@mapNotNull null
+                        body(off,setter.name,listOf("I"))?.let { modeWrites(it,type) }
+                    }
+                    val old=pairs.mapNotNull { it.first }.singleOrNull() ?: continue
+                    val modern=pairs.mapNotNull { it.second }.singleOrNull() ?: continue
+                    if(old.owner==modern.field.owner)continue
+                    val (mode,extra,ratio)=modern.members
+                    output.add(NativeRendererModes.Match(holder,surface.type,surface.field.name,texture.type,texture.field.name,helper,
+                        old.owner,old.name,modern.field.owner,modern.field.name,modern.field.type,mode.name,extra.name,ratio.name))
+                }
+            }
+            return output.toList()
+        }
+        /** Both native touch paths fall through to their superclass when manual admission is false. */
+        fun nativeFeedRefresh():List<NativeFeedRefresh.Match> {
+            val owner="L"+NativeFeedRefresh.LAYOUT.replace('.','/')+";"
+            val motion="Landroid/view/MotionEvent;"
+            val methods=declaredAt(owner)?.let(::declaredMembers)?.declarations.orEmpty()
+            fun admission(name:String):Call? {
+                val args=listOf(motion)
+                val event=methods.singleOrNull { it.code>0 && call(it.index)==Call(owner,name,"Z",args) } ?: return null
+                val hits=linkedSetOf<Call>()
+                var candidate:Call?=null
+                var result:Int?=null
+                var expectedSuper=0
+                if(!walkCode(event.code,8192) { at,word,op->
+                    val c=invokeOperand(at,op)
+                    when {
+                        candidate!=null && at==expectedSuper && op==0x6f &&
+                            c==Call("Landroid/widget/FrameLayout;",name,"Z",args) -> {
+                            hits.add(requireNotNull(candidate))
+                            candidate=null
+                        }
+                        candidate!=null && result!=null && op==0x39 && word ushr 8==result -> {
+                            expectedSuper=at+4
+                            result=null
+                        }
+                        candidate!=null && result==null && expectedSuper==0 && op==0x0a ->
+                            result=word ushr 8
+                        else -> {
+                            result=null
+                            expectedSuper=0
+                            candidate=c?.takeIf { op==0x6e && it.owner==owner && it.result=="Z" && it.args.isEmpty() }
+                        }
+                    }
+                })return null
+                return hits.singleOrNull()
+            }
+            val intercept=admission("onInterceptTouchEvent") ?: return emptyList()
+            if(admission("onTouchEvent")!=intercept)return emptyList()
+            val gate=methods.singleOrNull { it.code>0 && call(it.index)==intercept } ?: return emptyList()
+            val body=swipeCode(gate.code) ?: return emptyList()
+            val dependency=body.fields.filter { it.owner==owner && it.op==0x54 }.map { it.type }.distinct().singleOrNull()
+                ?: return emptyList()
+            if(body.fields.none { it.owner==owner && it.op==0x55 && it.type=="Z" } ||
+                body.fields.any { it.op in 0x59..0x5f || it.op in 0x67..0x6d } ||
+                body.calls.any { it.owner!=dependency || it.args.isNotEmpty() } ||
+                body.calls.map { it.result }.toSet()!=setOf("I","Z"))return emptyList()
+            return listOf(NativeFeedRefresh.Match(intercept.name))
+        }
+        /** Join the list producers used by SettingsActivity with its normal row holder. */
+        fun nativeSettingsLists():List<NativeSettingsRows.ListRole> {
+            val owner="L"+NativeSettingsRows.ACTIVITY.replace('.','/')+";"
+            val adapter="L"+NativeSettingsRows.ADAPTER.replace('.','/')+";"
+            val list="Ljava/util/List;"
+            val group="Landroid/view/ViewGroup;"
+            val recycler="Landroidx/recyclerview/widget/RecyclerView;"
+            val baseHolder="Landroidx/recyclerview/widget/RecyclerView\$ViewHolder;"
+            val off=declaredAt(owner) ?: return emptyList()
+            val create=declaredMembers(off)?.declarations?.singleOrNull {
+                it.code>0 && call(it.index)==Call(owner,"onCreate","V",listOf("Landroid/os/Bundle;"))
+            } ?: return emptyList()
+            val body=swipeCode(create.code) ?: return emptyList()
+            if(Call(recycler,"setAdapter","V",listOf("Landroidx/recyclerview/widget/RecyclerView\$Adapter;")) !in body.calls ||
+                body.calls.none { it.owner=="Landroidx/recyclerview/widget/ConcatAdapter;" && it.name=="<init>" })return emptyList()
+            val implementation=body.fields.filter { field->
+                field.owner==owner && field.op==0x54 && declaredAt(field.type)?.let { declaresParent(it,adapter) }==true
+            }.map { it.type }.distinct().singleOrNull() ?: return emptyList()
+            val adapterOff=declaredAt(implementation) ?: return emptyList()
+            val factory=declaredMembers(adapterOff)?.declarations?.singleOrNull {
+                it.code>0 && call(it.index)==Call(implementation,"onCreateViewHolder",baseHolder,listOf(group,"I"))
+            } ?: return emptyList()
+            val holder=swipeCode(factory.code)?.calls?.filter {
+                it.name=="<init>" && it.args==listOf(group,"Z")
+            }?.map { it.owner }?.distinct()?.singleOrNull() ?: return emptyList()
+            val builders=linkedSetOf<String>()
+            var producer:Call?=null
+            var resultRegister:Int?=null
+            if(!walkCode(create.code,8192) { at,word,op->
+                val invocation=invokeOperand(at,op)
+                val previous=producer
+                producer=null
+                if(op==0x0c && previous!=null && resultRegister==null) {
+                    producer=previous
+                    resultRegister=word ushr 8
+                } else {
+                    val submitted=resultRegister
+                    resultRegister=null
+                    if(previous!=null && submitted!=null && invocation!=null && op==0x6e && word ushr 12==3 &&
+                        invocation.owner==adapter && invocation.args==listOf(list,"Z") && invocation.result=="V" &&
+                        ((u16(at+4) ushr 4) and 15)==submitted)builders.add(previous.name)
+                    if(invocation!=null && invocation.owner==owner && invocation.args==listOf(adapter) &&
+                        invocation.result==list)producer=invocation
+                }
+            })return emptyList()
+            if(builders.size !in 1..4)return emptyList()
+            return listOf(NativeSettingsRows.ListRole(javaName(holder),builders.sorted()))
+        }
+
+        /** Read the native click callback from the exact row model consumed by the holder. */
+        fun nativeSettingsRows():List<NativeSettingsRows.RowRole> {
+            val tracking=findString("click_mine_setting_element") ?: return emptyList()
+            val bind=findString("onBind") ?: return emptyList()
+            val view="Landroid/view/View;"
+            val text="Ljava/lang/CharSequence;"
+            val base="Lcom/dragon/read/recyler/AbsRecyclerViewHolder;"
+            val matches=linkedSetOf<NativeSettingsRows.RowRole>()
+            val holders=methodsNamed(bind).map(::call)
+                .filter { it.result=="V" && it.args==listOf("Ljava/lang/Object;","I") }.map { it.owner }.distinct()
+            for(holder in holders) {
+                val holderOff=declaredAt(holder) ?: continue
+                if(!declaresParent(holderOff,base))continue
+                val members=declaredMembers(holderOff)?.declarations.orEmpty()
+                val bindMethod=members.singleOrNull { it.code>0 &&
+                    call(it.index)==Call(holder,"onBind","V",listOf("Ljava/lang/Object;","I")) } ?: continue
+                val first=bindMethod.code+16
+                if(u32(bindMethod.code+12)<2 || u16(first) and 255!=0x1f ||
+                    u16(first) ushr 8!=u16(bindMethod.code)-2)continue
+                val item=descriptor(u16(first+2))
+                val itemOff=declaredAt(item) ?: continue
+                val report=members.filter { it.code>0 && call(it.index).args==listOf(item) &&
+                    call(it.index).result=="V" && u32(it.code+12) in 1..8192 }.any { method->
+                    var marker=false
+                    walkCode(method.code,8192) { at,_,op->if(stringOperand(at,op)==tracking)marker=true } && marker
+                }
+                if(!report)continue
+                val constructor=declaredMembers(itemOff)?.declarations?.singleOrNull {
+                    val m=call(it.index)
+                    it.code>0 && m.name=="<init>" && m.args.size==2 && m.args[0]==text && m.args[1].startsWith("L")
+                } ?: continue
+                val action=call(constructor.index).args[1]
+                val actionOff=declaredAt(action) ?: continue
+                if(u32(actionOff+4) and 0x200==0)continue
+                val callback=declaredMembers(actionOff)?.declarations?.filter { it.access and 0x400!=0 }
+                    ?.map { call(it.index) }?.singleOrNull()?.takeIf { it.args==listOf(view,item,"I") && it.result=="V" } ?: continue
+                val actionFields=linkedSetOf<FieldUse>()
+                val titleFields=linkedSetOf<FieldUse>()
+                val self=u16(constructor.code)-u16(constructor.code+2)
+                if(self !in 0..13 || u16(constructor.code+2)!=3)continue
+                if(!walkCode(constructor.code,1024) { at,word,op->
+                    if(op==0x5b && word ushr 12==self) {
+                        val f=fieldUse(u16(at+2),op)
+                        val register=(word ushr 8) and 15
+                        if(f.owner==item && f.type==action && register==self+2)actionFields.add(f)
+                        if(f.owner==item && f.type==text && register==self+1)titleFields.add(f)
+                    }
+                } || titleFields.size!=1)continue
+                val bindBody=swipeCode(bindMethod.code) ?: continue
+                if(titleFields.single().copy(op=0x54) !in bindBody.fields ||
+                    Call("Landroid/widget/TextView;","setText","V",listOf(text)) !in bindBody.calls)continue
+                val actionField=actionFields.singleOrNull() ?: continue
+                val listeners=members.asSequence().filter { it.code>0 && call(it.index).name=="<init>" }
+                    .mapNotNull { swipeCode(it.code) }.flatMap { it.calls.asSequence() }
+                    .filter { it.name=="<init>" && it.args==listOf(holder) }.map { it.owner }.distinct()
+                val nativeDispatch=listeners.any { listener->
+                    val listenerOff=declaredAt(listener) ?: return@any false
+                    val click=declaredMembers(listenerOff)?.declarations?.singleOrNull {
+                        it.code>0 && call(it.index)==Call(listener,"onClick","V",listOf(view))
+                    } ?: return@any false
+                    val body=swipeCode(click.code) ?: return@any false
+                    callback in body.calls && actionField.copy(op=0x54) in body.fields &&
+                        Call(base,"getBoundData","Ljava/lang/Object;",emptyList()) in body.calls
+                }
+                if(nativeDispatch)matches.add(NativeSettingsRows.RowRole(javaName(holder),javaName(item),javaName(action),callback.name))
+                require(matches.size<=8)
+            }
+            return matches.toList()
+        }
+        /** Locate the boolean decision whose false branch records the native ad-off reason. */
+        fun pauseAdRequest():List<PauseAdRequestContract.Match> {
+            val owner="L"+PauseAdRequestContract.OWNER.replace('.','/')+";"
+            val adReason=findString("disablePlayletAd") ?: return emptyList()
+            val placement=findString("series_pause_ad") ?: return emptyList()
+            val tracker="Lcom/dragon/read/ad/monitor/AdBeforeReqTracker;"
+            val off=declaredAt(owner) ?: return emptyList()
+            val methods=declaredMembers(off)?.declarations.orEmpty()
+            val results=linkedSetOf<PauseAdRequestContract.Match>()
+            for(d in methods) {
+                if(d.code<=0 || d.access and (8 or 0x40 or 0x400 or 0x1000)!=0)continue
+                val request=call(d.index)
+                if(request.name!="requestAd" || request.result!="V" || request.args.size!=2 ||
+                    request.args.any { !it.startsWith("L") })continue
+                val body=swipeCode(d.code) ?: continue
+                var seesPlacement=false
+                val instructions=ArrayList<Int>()
+                if(!walkCode(d.code,8192) { at,_,op->
+                    instructions.add(at)
+                    if(stringOperand(at,op)==placement)seesPlacement=true
+                } || !seesPlacement)continue
+                for((i,at) in instructions.withIndex()) {
+                    val op=u16(at) and 255
+                    if(op!=0x71 || i+2>=instructions.size || u16(at) ushr 12!=0)continue
+                    val gate=invokeOperand(at,op)?.takeIf { it.result=="Z" && it.args.isEmpty() } ?: continue
+                    if(body.calls.count { it==gate }!=1)continue
+                    val move=u16(instructions[i+1])
+                    val branch=instructions[i+2]
+                    val word=u16(branch)
+                    if(move and 255!=0x0a || word and 255!=0x39 || move ushr 8!=word ushr 8)continue
+                    val target=branch+u16(branch+2).toShort().toInt()*2
+                    if(target<=branch || instructions.binarySearch(target)<0 || target-branch>96)continue
+                    var reasonRegister=-1
+                    var reasonReported=false
+                    var exitsBranch=false
+                    for(j in (i+3) until instructions.size) {
+                        val current=instructions[j]
+                        if(current>=target)break
+                        val codeWord=u16(current)
+                        val opcode=codeWord and 255
+                        if(stringOperand(current,opcode)==adReason)reasonRegister=codeWord ushr 8
+                        val report=invokeOperand(current,opcode)
+                        if(reasonRegister>=0 && report!=null && report.owner==tracker && report.result=="V" &&
+                            report.args==listOf("Ljava/lang/String;") && opcode==0x6e &&
+                            codeWord ushr 12==2 && ((u16(current+4) ushr 4) and 15)==reasonRegister)reasonReported=true
+                        if(reasonReported && when(opcode) {
+                            0x0e -> true
+                            0x28 -> current+(codeWord ushr 8).toByte().toInt()*2>target
+                            0x29 -> current+u16(current+2).toShort().toInt()*2>target
+                            0x2a -> current+u32(current+2)*2>target
+                            else -> false
+                        })exitsBranch=true
+                    }
+                    if(exitsBranch)results.add(PauseAdRequestContract.Match(javaName(request.args[0]),
+                        javaName(request.args[1]),javaName(gate.owner),gate.name))
+                    require(results.size<=8)
+                }
+            }
+            return results.toList()
+        }
+        /** Locate the ad-only request and cache transfer that share the same queue. */
+        fun feedAdQueues():List<FeedAdCleaner.Match> {
+            val manager="L"+FeedAdCleaner.MANAGER.replace('.','/')+";"
+            val item="L"+FeedAdCleaner.ITEM.replace('.','/')+";"
+            val config="Lcom/dragon/read/base/ssconfig/model/VideoFeedAdConfig;"
+            val deque="Ljava/util/ArrayDeque;"
+            val string="Ljava/lang/String;"
+            val requestMarker=findString("开始请求广告，scene: ") ?: return emptyList()
+            val transferMarker=findString("offerAdsFromCache() 入队广告数量: ") ?: return emptyList()
+            if(findType(manager)==null || findType(item)==null)return emptyList()
+            val requestSignature="V" to listOf(string)
+            val transferSignature="V" to emptyList<String>()
+            val candidates=methodsForProtos((0 until protos).filter {
+                val signature=proto(it)
+                signature==requestSignature || signature==transferSignature
+            }).map { u16(methodOff+8*it) }.toSet()
+            fun markedBody(code:Int,marker:Int):SwipeCode? {
+                if(u32(code+12) !in 1..8192)return null
+                var found=false
+                val complete=walkCode(code,8192) { at,_,opcode->
+                    if(stringOperand(at,opcode)==marker)found=true
+                }
+                return if(complete && found)swipeCode(code) else null
+            }
+            data class Transfer(val method:Call,val queue:FieldUse,val offer:Call)
+            data class Request(val method:Call,val queue:FieldUse)
+            val matches=linkedSetOf<FeedAdCleaner.Match>()
+            for(off in classesFor(candidates)) {
+                val requests=mutableListOf<Request>()
+                val transfers=mutableListOf<Transfer>()
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.code<=0 || d.access and 8==0 || d.access and (0x40 or 0x400 or 0x1000)!=0)continue
+                    val method=call(d.index)
+                    if(method.result!="V" || method.args.isNotEmpty() && method.args!=listOf(string))continue
+                    val request=method.args.isNotEmpty()
+                    val body=markedBody(d.code,if(request)requestMarker else transferMarker) ?: continue
+                    val queue=body.fields.filter { it.op==0x62 && it.type==deque }.distinct().singleOrNull() ?: continue
+                    if(Call(deque,"isEmpty","Z",emptyList()) !in body.calls)continue
+                    if(request) {
+                        if(body.fields.none { it==FieldUse(config,"Z","enableFeedDrawAd",0x55) } ||
+                            body.calls.none { it==Call("Lio/reactivex/disposables/Disposable;","isDisposed","Z",emptyList()) } ||
+                            body.calls.none { it.owner=="Lio/reactivex/Single;" && it.name=="subscribe" &&
+                                it.result=="Lio/reactivex/disposables/Disposable;" })continue
+                        requests.add(Request(method,queue))
+                    } else {
+                        if(Call(deque,"removeFirst","Ljava/lang/Object;",emptyList()) !in body.calls ||
+                            body.fields.none { it==FieldUse(config,"I","expiredTime",0x52) })continue
+                        val offer=body.calls.filter { it.owner==manager && it.name.startsWith("offer") &&
+                            it.result=="V" && it.args==listOf(item) }.distinct().singleOrNull() ?: continue
+                        transfers.add(Transfer(method,queue,offer))
+                    }
+                }
+                for(request in requests)for(transfer in transfers) {
+                    if(request.method.owner==transfer.method.owner && request.queue==transfer.queue)
+                        matches.add(FeedAdCleaner.Match(javaName(request.method.owner),request.method.name,
+                            transfer.method.name,transfer.offer.name))
+                    require(matches.size<=8)
+                }
+            }
+            return matches.toList()
+        }
+        /** Read the option and output index used together by native handoff. */
+        fun extraSurfaceOutputs():List<ExtraSurfaceMiniBackend.OutputRole> {
+            val owner="Lcom/dragon/read/component/shortvideo/impl/v2/core/render/TextureRenderSurfaceHandoffSession;"
+            val videoSurface="Lcom/ss/texturerender/VideoSurface;"
+            val surface="Landroid/view/Surface;"
+            val option=Call(videoSurface,"setIntOption","V",listOf("I","I"))
+            val output=Call(videoSurface,"setExtraRenderSurface","V",listOf(surface,"I"))
+            val getter=Call("Lcom/ss/ttvideoengine/TTVideoEngine;","getTextureSurface",videoSurface,emptyList())
+            val off=declaredAt(owner) ?: return emptyList()
+            val methods=declaredMembers(off)?.declarations?.filter { it.code>0 }.orEmpty()
+            val start=methods.singleOrNull { call(it.index)==Call(owner,"start","V",emptyList()) } ?: return emptyList()
+            val body=swipeCode(start.code) ?: return emptyList()
+            if(getter !in body.calls || body.calls.count { it==option }!=1 || body.calls.count { it==output }!=1)return emptyList()
+            val positions=ArrayDeque<Int>(5)
+            val found=linkedSetOf<ExtraSurfaceMiniBackend.OutputRole>()
+            fun op(at:Int)=u16(at) and 255
+            if(!walkCode(start.code,8192) { at,word,opcode->
+                if(opcode==0x6e && word ushr 12==3 && invokeOperand(at,opcode)==output &&
+                    positions.size==5 && positions.map(::op)==listOf(0x13,0x12,0x6e,0x5c,0x54)) {
+                    val (key,enable,configure,flag,target)=positions.toList()
+                    val keyRegister=u16(key) ushr 8
+                    val enableRegister=(u16(enable) ushr 8) and 15
+                    val configArgs=u16(configure+4)
+                    val outputArgs=u16(at+4)
+                    val targetField=fieldUse(u16(target+2),0x54)
+                    val flagField=fieldUse(u16(flag+2),0x5c)
+                    if(u16(enable) ushr 12==1 && u16(configure) ushr 12==3 && invokeOperand(configure,0x6e)==option &&
+                        (configArgs and 15)==(outputArgs and 15) && ((configArgs ushr 4) and 15)==keyRegister &&
+                        ((configArgs ushr 8) and 15)==enableRegister && ((outputArgs ushr 8) and 15)==enableRegister &&
+                        ((u16(target) ushr 8) and 15)==((outputArgs ushr 4) and 15) &&
+                        ((u16(flag) ushr 8) and 15)==enableRegister && u16(flag) ushr 12==u16(target) ushr 12 &&
+                        targetField.owner==owner && targetField.type==surface && flagField.owner==owner && flagField.type=="Z") {
+                        val keyValue=u16(key+2).toShort().toInt()
+                        if(keyValue>0)found.add(ExtraSurfaceMiniBackend.OutputRole(keyValue,1))
+                    }
+                }
+                if(positions.size==5)positions.removeFirst()
+                positions.addLast(at)
+            })return emptyList()
+            val role=found.singleOrNull() ?: return emptyList()
+            val backendHandler=Call(videoSurface,"getRenderhandler","Landroid/os/Handler;",emptyList())
+            val clear=methods.filter { it!=start }.filter { method->
+                val code=swipeCode(method.code) ?: return@filter false
+                if(backendHandler !in code.calls || code.calls.none { it.owner==videoSurface &&
+                        it.name=="setOnExtraSurfaceDrawListener" })return@filter false
+                var prior=0
+                var clears=false
+                walkCode(method.code,8192) { at,_,opcode->
+                    if(opcode==0x6e && invokeOperand(at,opcode)==option && prior>0 && op(prior)==0x13 &&
+                        u16(prior+2)==role.option && u16(prior) ushr 8==((u16(at+4) ushr 4) and 15))clears=true
+                    prior=at
+                } && clears
+            }
+            return if(clear.size==1)listOf(role) else emptyList()
+        }
+        /** Join the native entrance reducer and its recycle path by the same
+         * controller, session and pooled view fields. */
+        fun sameProductHotspots():List<SameProductHotspots.Match> {
+            val seed="Lcom/dragon/read/component/shortvideo/impl/sameproduct/aiseed/"
+            val state=seed+"EntranceStateStore\$a;"
+            val header="Lcom/dragon/read/component/shortvideo/impl/infoheader/"
+            val context="Landroid/content/Context;"
+            val obj="Ljava/lang/Object;"
+            val emit=findString("emit") ?: return emptyList()
+            val marker=findString("[anchor][emit] key=") ?: return emptyList()
+            val releaseMarker=findString("[anchor][recycle] release: containerId=") ?: return emptyList()
+            val candidates=methodsNamed(emit).filter {
+                val m=call(it)
+                m.owner.startsWith(header) && m.args==listOf(obj,"Lkotlin/coroutines/Continuation;") && m.result==obj
+            }
+            val matches=linkedSetOf<SameProductHotspots.Match>()
+            for(id in candidates) {
+                val method=call(id)
+                val owner=declaredAt(method.owner) ?: continue
+                val declaration=declaredMembers(owner)?.declarations?.singleOrNull { it.index==id && it.code>0 } ?: continue
+                var emitsState=false
+                var logsEntrance=false
+                if(!walkCode(declaration.code,8192) { at,_,op->
+                    if(op==0x1f && descriptor(u16(at+2))==state)emitsState=true
+                    if(stringOperand(at,op)==marker)logsEntrance=true
+                } || !emitsState || !logsEntrance)continue
+                val e=swipeCode(declaration.code) ?: continue
+                val recycleCalls=e.calls.filter { it.owner.startsWith(header) && it.result=="V" && it.args==listOf("Z") }.distinct()
+                for(recycle in recycleCalls) {
+                    val parent=e.fields.filter { it.owner==method.owner && it.type==recycle.owner && it.op==0x54 }
+                        .distinct().singleOrNull() ?: continue
+                    val ctx=e.fields.filter { it.owner==recycle.owner && it.type==context && it.op==0x54 }
+                        .distinct().singleOrNull() ?: continue
+                    val controller=declaredAt(recycle.owner) ?: continue
+                    val recycleDecl=declaredMembers(controller)?.declarations?.singleOrNull { it.code>0 && call(it.index)==recycle } ?: continue
+                    var logsRecycle=false
+                    if(!walkCode(recycleDecl.code,8192) { at,_,op->
+                        if(stringOperand(at,op)==releaseMarker)logsRecycle=true
+                    } || !logsRecycle)continue
+                    val body=swipeCode(recycleDecl.code) ?: continue
+                    val slot=body.fields.filter { it.owner==recycle.owner && it.op==0x5b &&
+                        it.copy(op=0x54) in body.fields && it in e.fields }.distinct().singleOrNull() ?: continue
+                    val view=body.fields.filter { f->f.owner==slot.type && f.op==0x54 && f.type.startsWith(seed) &&
+                        body.calls.any { it==Call(f.type,"getContainerId","Ljava/lang/String;",emptyList()) }
+                    }.distinct().singleOrNull() ?: continue
+                    matches.add(SameProductHotspots.Match(javaName(method.owner),parent.name,ctx.name,slot.name,view.name,recycle.name))
+                    require(matches.size<=8)
+                }
+            }
+            return matches.toList()
         }
         /** Native feed-to-series handoff roles. Join the entry's symbolic
          * calls to the adapter cache, pause and restore implementation, rather
@@ -621,13 +1222,45 @@ internal object DexSignatureIndex {
                     stringOperand(at,op)?.takeIf { it in markers }?.let(seen::add)
                 } && seen==markers
             }
+            // The final adapter lookup in the settled callback retrieves the fragment
+            // that leaves the foreground. Its checked interface dispatch is distinct
+            // from the earlier resume dispatch on that same interface.
+            fun detailPause(code:Int,item:Call):SeriesPageRoles.DetailPause? {
+                if(!containsPageMarkers(code))return null
+                val fragmentRoles=linkedSetOf<Call>()
+                val departing=linkedSetOf<Call>()
+                var foundItem=false
+                var cast:String?=null
+                if(!walkCode(code,8192) { at,_,op->
+                    val call=invokeOperand(at,op)
+                    when {
+                        call==item -> {
+                            foundItem=true
+                            cast=null
+                            departing.clear()
+                        }
+                        foundItem && op==0x1f -> cast=descriptor(u16(at+2))
+                        foundItem && call!=null -> {
+                            if(op in setOf(0x72,0x78) && call.owner==cast && call.result=="V" && call.args.isEmpty()) {
+                                fragmentRoles.add(call)
+                                departing.add(call)
+                            }
+                            cast=null
+                        }
+                    }
+                })return null
+                val last=departing.singleOrNull() ?: return null
+                if(fragmentRoles.count { it.owner==last.owner }!=2)return null
+                return SeriesPageRoles.DetailPause(javaName(last.owner),last.name)
+            }
             val listeners=ArrayList<SeriesPageRoles.ListenerEvidence>()
             val listenersComplete=runCatching { findString("onPageSelected")?.let { selectedName->
                 val owners=methodsNamed(selectedName).filter { call(it).let { m->m.result=="V" && m.args==listOf("I") } }
                     .map { u16(methodOff+8*it) }.distinct()
                 for(type in owners) {
                     val owner=descriptor(type)
-                    val selected=declarations(type).singleOrNull {
+                    val methods=declarations(type)
+                    val selected=methods.singleOrNull {
                         concrete(it) && call(it.index)==Call(owner,"onPageSelected","V",listOf("I"))
                     } ?: continue
                     if(!containsPageMarkers(selected.code))continue
@@ -645,8 +1278,11 @@ internal object DexSignatureIndex {
                     val pageKey=body.fields.filter { it.owner==presenter.type && it.type==string && it.op==0x5b }
                         .distinct().singleOrNull() ?: continue
                     if(body.fields.none { it==pageKey.copy(op=0x54) } || body.calls.indexOf(key)>=body.calls.indexOf(item))continue
+                    val idle=methods.singleOrNull {
+                        concrete(it) && call(it.index)==Call(owner,"onPageScrollStateChanged","V",listOf("I"))
+                    }
                     listeners.add(SeriesPageRoles.ListenerEvidence(javaName(owner),presenter.name,javaName(presenter.type),
-                        adapter.name,javaName(adapter.type),key.name,item.name))
+                        adapter.name,javaName(adapter.type),key.name,item.name,idle?.let { detailPause(it.code,item) }))
                     require(listeners.size<=8)
                 }
             } }.isSuccess
@@ -758,7 +1394,7 @@ internal object DexSignatureIndex {
         }
         /** Read-only geometry route: select the cache method actually called
          * by the concrete holder bind, not an arbitrary identical signature.
-         * Preserve the audited b/c geometry meaning; new names require evidence. */
+         * The argument registers of the size setter define width and height. */
         fun swipeGeometry():List<SwipeGeometryRoles.Match> {
             val adapter=findType(SwipeReleaseRoles.ADAPTER_DESC) ?: return emptyList()
             val off=classesFor(listOf(adapter)).singleOrNull() ?: return emptyList()
@@ -773,9 +1409,39 @@ internal object DexSignatureIndex {
             val cache=body.calls.filter { it.owner==SwipeGeometryRoles.REPO_DESC &&
                 it.args==listOf("Ljava/lang/String;","Z") && it.result.startsWith("L") }.distinct().singleOrNull()
                 ?: return emptyList()
-            val dims=body.fields.filter { it.owner==cache.result && it.type=="I" && it.op==0x52 }.map { it.name }.distinct()
-            if(dims!=listOf("b","c"))return emptyList()
-            return listOf(SwipeGeometryRoles.Match(javaName(cache.result),cache.name,dims[0],dims[1]))
+            data class Dimension(val field:String,val destination:Int,val source:Int)
+            var first:Dimension?=null
+            var second:Dimension?=null
+            val sizes=linkedSetOf<Pair<String,String>>()
+            if(!walkCode(bind.code,8192) { at,word,op->
+                if(op==0x52) {
+                    val field=fieldUse(u16(at+2),op)
+                    first=second
+                    second=if(field.owner==cache.result && field.type=="I")
+                        Dimension(field.name,(word ushr 8) and 15,word ushr 12) else null
+                } else {
+                    val a=first
+                    val b=second
+                    if(a!=null && b!=null && a.source==b.source && a.destination!=a.source &&
+                        a.destination!=b.destination && a.field!=b.field) {
+                        val setter=invokeOperand(at,op)
+                        if(setter?.name=="setVideoSize" && setter.result=="V" && setter.args==listOf("I","I")) {
+                            val regs=u16(at+4)
+                            val arguments=when {
+                                op in 0x6e..0x72 && word ushr 12==3 -> listOf((regs ushr 4) and 15,(regs ushr 8) and 15)
+                                op in 0x74..0x78 && word ushr 8==3 -> listOf(regs+1,regs+2)
+                                else -> emptyList()
+                            }
+                            if(arguments==listOf(a.destination,b.destination))sizes.add(a.field to b.field)
+                            if(arguments==listOf(b.destination,a.destination))sizes.add(b.field to a.field)
+                        }
+                    }
+                    first=null
+                    second=null
+                }
+            })return emptyList()
+            val (width,height)=sizes.singleOrNull() ?: return emptyList()
+            return listOf(SwipeGeometryRoles.Match(javaName(cache.result),cache.name,width,height))
         }
         private data class PopupHit(val method:Call,val states:Set<String>,val providers:Set<String>)
         // DEX instruction boundaries matter: payload words are not opcodes.
@@ -1129,6 +1795,93 @@ internal object DexSignatureIndex {
             }
             return output
         }
+
+        fun mineShortcuts():List<MineShortcutRoles.Match> {
+            val roles=MineShortcutRoles
+            if(findType(roles.ITEM_ID)==null || findType(roles.PROMPT_REASON)==null)return emptyList()
+            fun def(desc:String):Int?=findType(desc)?.let { classOffsets[it].takeIf { off->off>=0 } }
+            fun members(off:Int):Members?=u32(off+24).takeIf { it>0 }?.let(::classMembers)
+            fun instanceFields(off:Int)=members(off)?.instanceFields.orEmpty().map { fieldUse(it,0) }
+            fun constructors(off:Int)=members(off)?.declarations.orEmpty().filter { it.code>0 && call(it.index).name=="<init>" }
+            fun writeFields(off:Int,ctor:Declaration):List<FieldUse> {
+                val owner=descriptor(u32(off))
+                return swipeCode(ctor.code)?.fields.orEmpty().filter { it.owner==owner && it.op in 0x59..0x5f }
+            }
+            fun interfaces(off:Int):List<String> {
+                val at=u32(off+12)
+                if(at==0)return emptyList()
+                range(at,1,4)
+                val size=u32(at);range(at+4,size,2)
+                return List(size) { descriptor(u16(at+4+2*it)) }
+            }
+            val pageOwners=(0 until classes).map { classOff+32*it }.filter { descriptor(u32(it)).startsWith(roles.UI) }
+            require(pageOwners.size<=2048)
+            data class Render(val owner:String,val fields:List<FieldUse>,val branches:Set<String>)
+            val renders=ArrayList<Render>()
+            for(off in pageOwners)for(d in members(off)?.declarations.orEmpty()) {
+                if(d.code<=0 || call(d.index).name!="invoke" || u32(d.code+12) !in 1..8192)continue
+                val branches=linkedSetOf<String>();val reads=ArrayList<FieldUse>()
+                if(walkCode(d.code,8192) { at,_,op->
+                    if(op==0x20)branches.add(descriptor(u16(at+2)))
+                    if(op==0x54)reads.add(fieldUse(u16(at+2),op))
+                })renders.add(Render(descriptor(u32(off)),reads,branches))
+            }
+            val output=linkedSetOf<MineShortcutRoles.Match>()
+            for(off in pageOwners)for(c in constructors(off)) {
+                val capture=call(c.index)
+                if(!roles.captureParameters(capture.args))continue
+                val presentation=capture.args[0]
+                val presentOff=def(presentation) ?: continue
+                val captureField=writeFields(off,c).singleOrNull { it.type==presentation } ?: continue
+                val modelFields=instanceFields(presentOff)
+                val list=modelFields.singleOrNull { it.type==roles.LIST } ?: continue
+                val variants=constructors(presentOff).filter { ctor->
+                    val args=call(ctor.index).args
+                    args.size in setOf(2,4) && args[0]==roles.LIST && args.drop(2).all { it=="Z" } &&
+                        def(args[1])?.let { prompt->instanceFields(prompt).map { it.type }.sorted()==listOf("J","J",roles.PROMPT_REASON) }==true
+                }
+                val copy=variants.singleOrNull() ?: continue
+                val copyTypes=call(copy.index).args
+                val copied=writeFields(presentOff,copy)
+                if(copied.map { it.type }!=copyTypes || copied.firstOrNull()?.name!=list.name ||
+                    copied.map { it.name }.toSet()!=modelFields.map { it.name }.toSet())continue
+                val renderer=renders.singleOrNull { r->r.owner==capture.owner &&
+                    r.fields.any { it.owner==capture.owner && it.name==captureField.name } &&
+                    r.fields.any { it.owner==presentation && it.name==list.name } } ?: continue
+                for(dispatch in renders) {
+                    val reused=dispatch.branches intersect renderer.branches
+                    if(reused.size<2)continue
+                    val grouped=dispatch.branches.mapNotNull { name->def(name)?.let { name to it } }
+                        .flatMap { (name,wrapper)->interfaces(wrapper).map { it to name } }.groupBy({it.first},{it.second})
+                    for(family in grouped.values) {
+                        if(family.size!=3 || family.count { it in reused }<2)continue
+                        val group=family.singleOrNull { name->def(name)?.let { wrapper->
+                            constructors(wrapper).any { call(it.index).args==listOf(roles.LIST) } &&
+                                instanceFields(wrapper).count { it.type==roles.LIST }==1 }==true } ?: continue
+                        val single=family.filterNot { it==group }.singleOrNull { name->def(name)?.let { wrapper->
+                            constructors(wrapper).any { ctor->call(ctor.index).args.singleOrNull()?.let(::def)?.let { model->
+                                instanceFields(model).count { it.type==roles.ITEM_ID }==1 }==true } }==true } ?: continue
+                        val more=family.single { it!=group && it!=single }
+                        if(def(more)?.let { constructors(it).any { c->call(c.index).args.isEmpty() } &&
+                                instanceFields(it).map { f->f.type }==listOf(roles.STRING,roles.STRING) }!=true)continue
+                        val singleOff=def(single) ?: continue
+                        val modelField=instanceFields(singleOff).singleOrNull { f->
+                            def(f.type)?.let { instanceFields(it).count { field->field.type==roles.ITEM_ID }==1 }==true } ?: continue
+                        val modelOff=def(modelField.type) ?: continue
+                        val itemCtor=constructors(modelOff).singleOrNull { ctor->
+                            val args=call(ctor.index).args
+                            args.take(3)==listOf(roles.ITEM_ID,roles.STRING,roles.STRING) &&
+                                writeFields(modelOff,ctor).take(3).map { it.type }==args.take(3) } ?: continue
+                        val named=writeFields(modelOff,itemCtor)
+                        val groupList=instanceFields(def(group) ?: continue).single { it.type==roles.LIST }
+                        output.add(MineShortcutRoles.Match(capture.owner,capture.args,captureField.name,copyTypes[1],
+                            copied.map { it.name },group,groupList.name,single,modelField.name,more,modelField.type,named[0].name,named[1].name))
+                        require(output.size<=8)
+                    }
+                }
+            }
+            return output.toList()
+        }
         fun liveFeedRoutes():List<LiveFeedRoutes.Match> {
             val owner=findType("L"+LiveFeedRoutes.OWNER.replace('.','/')+";") ?: return emptyList()
             val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
@@ -1148,6 +1901,68 @@ internal object DexSignatureIndex {
                 }
             }
             return result
+        }
+
+        fun liveRawConverters():List<LiveFeedRoutes.Match> {
+            val raw=LiveFeedRoutes.RAW_MODEL
+            val display=LiveFeedRoutes.DISPLAY_MODEL
+            val rawType=findType(raw) ?: return emptyList()
+            val displayType=findType(display) ?: return emptyList()
+            val prefix="L"+LiveFeedRoutes.RAW_OWNER_PREFIX.replace('.','/')
+            val list="Ljava/util/List;"
+            val owners=(0 until classes).map { classOff+32*it }
+                .filter { descriptor(u32(it)).startsWith(prefix) }
+            require(owners.size<=128)
+            fun invokeArgs(at:Int,word:Int,op:Int):List<Int> {
+                if(op in 0x74..0x78)return List(word ushr 8) { u16(at+4)+it }
+                val registers=u16(at+4)
+                val count=word ushr 12
+                if(count>5)return emptyList()
+                return List(count) { i->if(i==4)(word ushr 8) and 15 else (registers ushr (i*4)) and 15 }
+            }
+            val output=ArrayList<LiveFeedRoutes.Match>()
+            for(off in owners) {
+                val data=u32(off+24);if(data==0)continue
+                for(d in classMembers(data).declarations) {
+                    if(d.code<=0 || d.access and 8==0 || d.access and (0x400 or 0x1000 or 0x40)!=0)continue
+                    val method=call(d.index)
+                    if(method.result!=list || method.args!=listOf(list) || u32(d.code+12) !in 1..4096)continue
+                    val branches=ArrayList<Int>();val models=ArrayList<LiveFeedRoutes.Register>()
+                    val rooms=ArrayList<LiveFeedRoutes.Read>();val research=ArrayList<LiveFeedRoutes.Read>()
+                    val copies=ArrayList<LiveFeedRoutes.Invocation>();val adds=ArrayList<LiveFeedRoutes.Invocation>()
+                    var iterates=false
+                    val valid=walkCode(d.code,4096) { at,word,op->
+                        val offset=(at-d.code-16)/2
+                        when(op) {
+                            0x20->if(u16(at+2)==rawType)branches.add(offset)
+                            0x22->if(u16(at+2)==displayType)models.add(LiveFeedRoutes.Register(offset,word ushr 8))
+                            0x54->{
+                                val field=fieldUse(u16(at+2),op)
+                                if(field.owner==raw) {
+                                    val read=LiveFeedRoutes.Read(offset,(word ushr 8) and 15,word ushr 12)
+                                    if(field.name=="roomData" && field.type==LiveFeedRoutes.ROOM)rooms.add(read)
+                                    if(field.name=="userResearch" && field.type==LiveFeedRoutes.RESEARCH)research.add(read)
+                                }
+                            }
+                        }
+                        val call=invokeOperand(at,op) ?: return@walkCode
+                        if(call.owner==list && call.name=="iterator" && call.args.isEmpty() && call.result=="Ljava/util/Iterator;")iterates=true
+                        if(call.owner==display && call.name=="<init>" && call.result=="V" &&
+                            call.args==listOf(LiveFeedRoutes.ROOM,LiveFeedRoutes.RESEARCH)) {
+                            val args=invokeArgs(at,word,op)
+                            if(args.size==3)copies.add(LiveFeedRoutes.Invocation(offset,args))
+                        }
+                        if(call.owner in listOf(list,"Ljava/util/ArrayList;") && call.name=="add" &&
+                            call.args==listOf("Ljava/lang/Object;") && call.result=="Z") {
+                            val args=invokeArgs(at,word,op)
+                            if(args.size==2)adds.add(LiveFeedRoutes.Invocation(offset,args))
+                        }
+                    }
+                    if(valid && iterates && LiveFeedRoutes.hasRawConversion(branches,models,rooms,research,copies,adds))
+                        output.add(LiveFeedRoutes.Match(LiveFeedRoutes.RAW_ROUTE,method.name,javaName(method.owner)))
+                }
+            }
+            return output.distinct()
         }
         fun menuConstructorFields(ownerName:String):List<String> {
             val owner=findType("L"+ownerName.replace('.','/')+";") ?: return emptyList()
@@ -1200,6 +2015,104 @@ internal object DexSignatureIndex {
                 }
             })return emptyList()
             return if(returned && names.all { it!=null })names.filterNotNull() else emptyList()
+        }
+
+        private fun declaredAt(type:String):Int?=findType(type)?.let { classOffsets[it].takeIf { off->off>=0 } }
+        private fun declaredMembers(off:Int):Members?=u32(off+24).takeIf { it>0 }?.let(::classMembers)
+        private fun declaresParent(off:Int,type:String):Boolean {
+            val parent=u32(off+8)
+            if(parent>=0 && descriptor(parent)==type)return true
+            val at=u32(off+12)
+            if(at==0)return false
+            range(at,1,4);val count=u32(at);range(at+4,count,2)
+            return (0 until count).any { descriptor(u16(at+4+2*it))==type }
+        }
+
+        fun moreMenuEntries(ownerName:String):List<MoreMenuEntryRoles.Model> {
+            val model="L"+ownerName.replace('.','/')+";"
+            if(declaredAt(model)==null)return emptyList()
+            val roles=MoreMenuEntryRoles
+            fun owner(off:Int)=descriptor(u32(off))
+            fun calls(off:Int)=declaredMembers(off)?.declarations.orEmpty().map { call(it.index) }
+            fun constructor(off:Int,args:List<String>)=declaredMembers(off)?.declarations.orEmpty().singleOrNull { d->
+                val c=call(d.index);d.code>0 && c.name=="<init>" && c.args==args
+            }
+            fun named(off:Int,name:String,result:String)=calls(off).singleOrNull { it.name==name && it.result==result && it.args.isEmpty() }
+            fun fields(off:Int)=declaredMembers(off)?.instanceFields.orEmpty().map { fieldUse(it,0) }
+            fun inPackage(prefix:String)=(0 until classes).map { classOff+32*it }.filter { owner(it).startsWith(prefix) }
+            val neighbors=inPackage(model.substringBeforeLast('/')+"/")
+            require(neighbors.size<=128)
+            val output=linkedSetOf<MoreMenuEntryRoles.Model>()
+            for(itemOff in neighbors) {
+                val item=owner(itemOff)
+                val itemCtors=calls(itemOff).filter { it.name=="<init>" && it.args.size==11 && it.args.drop(1)==roles.itemTail }
+                val itemCtor=itemCtors.singleOrNull() ?: continue
+                if(calls(itemOff).count { it.result==roles.KEY && it.args.isEmpty() }!=1)continue
+                val sourceType=itemCtor.args[0]
+                val getter=calls(itemOff).singleOrNull { method->
+                    method.args.isEmpty() && declaredAt(method.result)?.let { named(it,"getId",roles.STRING)!=null }==true
+                } ?: continue
+                val external=getter.result
+                val externalOff=declaredAt(external) ?: continue
+                val visual=calls(externalOff).singleOrNull { it.args.isEmpty() && it.result!=roles.STRING &&
+                    declaredAt(it.result)?.let { off->calls(off).any { c->c.name=="<init>" && c.args.size==4 &&
+                        c.args[0]==roles.STRING && c.args[1].startsWith(roles.COMPOSE_IMAGE) && c.args[2]==roles.TONE && c.args[3]=="I" } }==true
+                }?.result ?: continue
+                val visualOff=declaredAt(visual) ?: continue
+                val visualArgs=calls(visualOff).singleOrNull { it.name=="<init>" && it.args.size==4 &&
+                    it.args[0]==roles.STRING && it.args[1].startsWith(roles.COMPOSE_IMAGE) && it.args[2]==roles.TONE && it.args[3]=="I" }?.args ?: continue
+                val image=visualArgs[1]
+                val visualCtor=constructor(visualOff,visualArgs) ?: continue
+                val stored=swipeCode(visualCtor.code)?.fields.orEmpty().filter { it.owner==visual && it.op==0x5b }
+                if(stored.map { it.type }!=listOf(roles.STRING,roles.STRING,image,roles.TONE) ||
+                    stored.map { it.name }.toSet().size!=4)continue
+                val extensions=inPackage(external.substringBeforeLast('/')+"/")
+                require(extensions.size<=128)
+                val action=extensions.singleOrNull { off->declaresParent(off,external) &&
+                    constructor(off,listOf(roles.STRING,roles.SLOT,"I",visual,"Z"))!=null } ?: continue
+                val source=neighbors.singleOrNull { off->declaresParent(off,sourceType) && constructor(off,listOf(external))!=null } ?: continue
+                val event=neighbors.singleOrNull { off->
+                    val field=fields(off).singleOrNull() ?: return@singleOrNull false
+                    field.type.startsWith(external.substringBeforeLast('/')+"/") &&
+                        declaredAt(field.type)?.let { named(it,"getItemId",roles.STRING)!=null }==true &&
+                        constructor(off,listOf(field.type))!=null
+                } ?: continue
+                val eventField=fields(event).single()
+                val actionEvent=extensions.singleOrNull { off->declaresParent(off,eventField.type) &&
+                    named(off,"getItemId",roles.STRING)!=null && constructor(off,listOf(roles.STRING))!=null } ?: continue
+                val expected=roles.rowArgs(item,image)
+                val row=methodsForProtos((0 until protos).filter { proto(it)==("V" to expected) }).map(::call)
+                    .distinct().filter { c->declaredAt(c.owner)?.let { off->declaredMembers(off)?.declarations.orEmpty().any { d->
+                        d.code>0 && d.access and 8!=0 && d.access and (0x1000 or 0x40)==0 && call(d.index)==c } }==true }
+                    .singleOrNull() ?: continue
+                output.add(MoreMenuEntryRoles.Model(item,sourceType,owner(source),external,getter.name,owner(action),visual,
+                    image,stored[0].name,stored[1].name,stored[2].name,eventField.type,owner(event),eventField.name,owner(actionEvent),
+                    row.owner,row.name))
+                require(output.size<=8)
+            }
+            return output.toList()
+        }
+
+        fun moreMenuImages():List<MoreMenuEntryRoles.Image> {
+            val roles=MoreMenuEntryRoles
+            if(findType(roles.BITMAP)==null)return emptyList()
+            val result=ArrayList<MoreMenuEntryRoles.Image>()
+            for(i in 0 until classes) {
+                val off=classOff+32*i;val owner=descriptor(u32(off))
+                if(!owner.startsWith(roles.COMPOSE_IMAGE))continue
+                val members=declaredMembers(off) ?: continue
+                if(members.instanceFields.count { fieldUse(it,0).type==roles.BITMAP }!=1 ||
+                    members.declarations.none { d->d.code>0 && call(d.index).let { c->c.name=="<init>" && c.args==listOf(roles.BITMAP) } })continue
+                val at=u32(off+12)
+                if(at==0)continue
+                range(at,1,4);val count=u32(at);range(at+4,count,2)
+                for(j in 0 until count) {
+                    val type=descriptor(u16(at+4+2*j))
+                    if(type.startsWith(roles.COMPOSE_IMAGE))result.add(MoreMenuEntryRoles.Image(type,owner))
+                }
+                require(result.size<=16)
+            }
+            return result
         }
         fun search(method:String,result:String,params:List<String>,limit:Int):List<Shape> {
             val name=findString(method) ?: return emptyList()
@@ -1259,7 +2172,22 @@ internal object DexSignatureIndex {
         val nativeEntryEvidence:NativeEntryRoles.Evidence=NativeEntryRoles.Evidence(emptyList(),emptyList()),
         val seriesExitEvidence:SeriesExitRoles.Evidence=SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()),
         val renderAttach:List<NativeRenderAttachContract.Match> = emptyList(),
-        val surfaceFlags:List<SurfaceFlagRoles.Match> = emptyList())
+        val surfaceFlags:List<SurfaceFlagRoles.Match> = emptyList(),
+        val mineShortcuts:List<MineShortcutRoles.Match> = emptyList(),
+        val liveRawConverters:List<LiveFeedRoutes.Match> = emptyList(),
+        val moreMenuEntries:List<MoreMenuEntryRoles.Model> = emptyList(),
+        val moreMenuImages:List<MoreMenuEntryRoles.Image> = emptyList(),
+        val rendererModes:List<NativeRendererModes.Match> = emptyList(),
+        val radioModes:List<NativeRadioModeContract.Match> = emptyList(),
+        val mainDrawers:List<MainDrawerContract.Match> = emptyList(),
+        val feedContinuity:List<FeedContinuityContract.Match> = emptyList(),
+        val sameProductHotspots:List<SameProductHotspots.Match> = emptyList(),
+        val extraSurfaceOutputs:List<ExtraSurfaceMiniBackend.OutputRole> = emptyList(),
+        val feedAdQueues:List<FeedAdCleaner.Match> = emptyList(),
+        val pauseAdRequests:List<PauseAdRequestContract.Match> = emptyList(),
+        val nativeSettingsLists:List<NativeSettingsRows.ListRole> = emptyList(),
+        val nativeSettingsRows:List<NativeSettingsRows.RowRole> = emptyList(),
+        val nativeFeedRefresh:List<NativeFeedRefresh.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -1287,7 +2215,21 @@ internal object DexSignatureIndex {
             query("series-exit") { listOf(reader.seriesExitEvidence()) }.singleOrNull()
                 ?: SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()),
             if(hostOwner==null)emptyList() else query("render-attach") { reader.renderAttach(hostOwner) },
-            if(hostOwner==null)emptyList() else query("surface-flag") { reader.surfaceFlag(hostOwner) })
+            if(hostOwner==null)emptyList() else query("surface-flag") { reader.surfaceFlag(hostOwner) },
+            query("mine-shortcuts") { reader.mineShortcuts() },
+            query("live-raw") { reader.liveRawConverters() },
+            if(menuOwner==null)emptyList() else query("menu-entry") { reader.moreMenuEntries(menuOwner) },
+            if(menuOwner==null)emptyList() else query("menu-entry") { reader.moreMenuImages() },
+            if(hostOwner==null)emptyList() else query("renderer-modes") { reader.rendererModes(hostOwner) },
+            if(hostOwner==null)emptyList() else query("radio-mode") { reader.radioMode(hostOwner) },
+            query("main-drawer") { reader.mainDrawer() },query("feed-continuity") { reader.feedContinuity() },
+            query("same-product-hotspots") { reader.sameProductHotspots() },
+            query("extra-surface-output") { reader.extraSurfaceOutputs() },
+            query("feed-ad") { reader.feedAdQueues() },
+            query("pause-ad-request") { reader.pauseAdRequest() },
+            query("native-settings-row") { reader.nativeSettingsLists() },
+            query("native-settings-row") { reader.nativeSettingsRows() },
+            query("native-feed-manual-refresh") { reader.nativeFeedRefresh() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

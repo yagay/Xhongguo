@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -11,6 +12,7 @@ internal class NativePauseControls(
     private val resources:LegacyResourceContract,
     private val seriesToolbar:SeriesToolbarController,
     private val insideDecor:(View?)->Boolean,
+    private val universal:()->Boolean,
 ) {
     private val lease=PauseControlRestoreLease()
     private val rightViewAgencies=WeakNativeRegistry<Unit>()
@@ -63,8 +65,7 @@ internal class NativePauseControls(
         }
     }
 
-    private fun forcePauseRightAgencyTree(agency: Any,owner:Activity,stillCurrent:()->Boolean) {
-        val rightRoot = ContractResolver.legacyReadField(agency, "p") as? View ?: return
+    private fun forcePauseRightTree(rightRoot:View,owner:Activity,stillCurrent:()->Boolean) {
         if(!stillCurrent() || !insideDecor(rightRoot))return
         forceOnePauseRestoreView(rightRoot)
         scanTreePauseRestore(rightRoot,stillCurrent)
@@ -85,17 +86,33 @@ internal class NativePauseControls(
         }
     }
 
+    private fun activeManagedRightRoot(owner:Activity):View? {
+        val decor=owner.window.decorView
+        val window=Rect()
+        if(!decor.getGlobalVisibleRect(window))return null
+        return NativeRightControls.managedRoots().filter { root->
+            if(!root.isAttachedToWindow || root.rootView!==decor || !insideDecor(root) ||
+                root.width<=0 || root.height<=0)return@filter false
+            val bounds=Rect()
+            if(!root.getGlobalVisibleRect(bounds) || !bounds.intersect(window))return@filter false
+            bounds.width().toLong()*bounds.height()*2L>=root.width.toLong()*root.height()
+        }.singleOrNull()
+    }
+
     fun reveal(owner:Activity,player:Boolean,controls:Boolean,stillCurrent:()->Boolean) {
         if (player) {
             for ((toolbar, _) in seriesToolbar.snapshot()) {
                 if(!stillCurrent())return
                 if (insideDecor(toolbar)) forceOnePauseRestoreView(toolbar)
             }
-            val decor = try { owner.window.decorView } catch (_: Throwable) { null }
-            forcePauseEpisodeSelector(decor,stillCurrent)
+            if(universal()) {
+                val selector=PlayerControlCleaner.pauseEpisodeSelector(owner)
+                if(stillCurrent() && insideDecor(selector))forceOnePauseRestoreView(selector)
+            } else forcePauseEpisodeSelector(owner.window.decorView,stillCurrent)
         }
 
         if (controls) {
+            if(stillCurrent())activeManagedRightRoot(owner)?.let { forcePauseRightTree(it,owner,stillCurrent) }
             for (root in NativeWindowRoots.collect(owner)) {
                 if(!stillCurrent())return
                 scanTreePauseRestore(root,stillCurrent)
@@ -104,7 +121,8 @@ internal class NativePauseControls(
             for (agency in rightViewAgencies.instances()) {
                 try {
                     if(!stillCurrent())return
-                    forcePauseRightAgencyTree(agency,owner,stillCurrent)
+                    val rightRoot=ContractResolver.legacyReadField(agency,"p") as? View ?: continue
+                    forcePauseRightTree(rightRoot,owner,stillCurrent)
                 } catch (_: Throwable) {}
             }
         }

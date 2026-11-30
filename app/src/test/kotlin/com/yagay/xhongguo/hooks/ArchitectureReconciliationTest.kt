@@ -25,14 +25,11 @@ class ArchitectureReconciliationTest {
         assertTrue(state.mineShortcuts)
         assertEquals(99999,state.dailyEpisode)
     }
-    @Test fun auditedFamiliesDoNotMixMutationTargets() {
-        val reference=NativeFamilyContract.reference
-        val modern=NativeFamilyContract.modern
-        assertNotEquals(reference.host.wrapper,modern.host.wrapper)
-        assertNotEquals(reference.host.bind,modern.host.bind)
-        assertNotEquals(reference.series.manager,modern.series.manager)
-        assertNull(reference.series.previous)
-        assertNotNull(modern.series.previous)
+    @Test fun extraSurfaceCacheRequiresPositiveOptionAndOutput() {
+        val role=ExtraSurfaceMiniBackend.OutputRole(141,1)
+        assertEquals(role,ExtraSurfaceMiniBackend.OutputRole.decode(role.encode()))
+        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("141|0"))
+        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("0|1"))
     }
     @Test fun indexedAndListTraversalHaveSameOrderAndPruning() {
         val graph=mapOf(0 to listOf(1,2),1 to listOf(3),2 to listOf(4))

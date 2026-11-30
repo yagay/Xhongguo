@@ -4,8 +4,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-/** Dynamic DEX evidence is revalidated against the actual loaded classes.
- * Only existing verified modern family may modify its release policy. */
+/** Dynamic DEX evidence is revalidated against the actual loaded classes. */
 internal object NativeSwipeReleaseContract {
     data class Binding(val adapter:Class<*>,val handler:Class<*>,val player:Class<*>,val mode:Class<*>,
         val wrapper:Class<*>,val engine:Field,val current:Field,val next:Field,
@@ -18,13 +17,6 @@ internal object NativeSwipeReleaseContract {
         val b=resolve(loader,m) ?: return false
         NativeContractRegistry.put(loader,key,b)
         return true
-    }
-    fun verifiedModern(loader:ClassLoader):Binding? {
-        if(!NativeRuntimeProfile.modern(loader))return null
-        // Preserve the existing verified 74767 route until the asynchronous
-        // semantic index is available. Never borrow this for unknown families.
-        return resolve(loader,SwipeReleaseRoles.Match("O0","c","E3","B","f","g","P","Q","b",
-            "com.dragon.read.component.shortvideo.impl.prepare.c","b","b"))
     }
     private fun resolve(loader:ClassLoader,m:SwipeReleaseRoles.Match):Binding?=runCatching {
         fun load(n:String)=Class.forName(n,false,loader)
