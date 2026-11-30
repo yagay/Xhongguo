@@ -27,38 +27,38 @@ internal object PlaybackEventHub {
         pendingUi=UiRefresh(java.lang.ref.WeakReference(activity),generation)
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_LABEL,32L,uiRefresh)
     }
+    private val router=PlaybackEventRouter<PlaybackEvent>(
+        { event->event.identity?.let(PlaybackDisplaySnapshot::valid) ?: true },
+        { it.kind.terminal },::timed)
+    private fun port(id:String,accept:(PlaybackEvent)->Boolean={true},effect:(PlaybackEvent)->Unit)=
+        PlaybackEventRouter.Port(id,accept,effect)
+    private val ports=listOf(
+        port("playback-invalidate") { e->
+            PlaybackDisplaySnapshot.invalidate()
+            if(e.kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
+        },
+        port("quality-release",{it.kind==PlaybackEventKind.RELEASE}) { NativePlaybackQuality.onReleased(it.engine) },
+        port("render-release",{it.kind==PlaybackEventKind.RELEASE}) { NativeVideoHostBridge.cancelVerification(it.engine) },
+        port("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(it) },
+        port("episode-confirmation",{it.kind==PlaybackEventKind.PLAY}) { EpisodeNavigator.onNativePlayback(it.owner,it.engine,true) },
+        port("continuity-observer") { InAppPlaybackContinuity.observeEngine(it.engine,it.action,it.owner) },
+        port("mini-manager-observer") { NativeSeriesMiniBridge.onConfirmedEngine(it.engine,it.action) },
+        port("mini-view-observer") { InAppMiniPlayer.onEngineCommand(it.engine,it.action,it.owner) },
+        port("display-refresh") { e->
+            if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(e.owner,e.generation)
+            else main.post { queueUi(e.owner,e.generation) }
+        },
+        port("audio-bar-event") { InAppAudioBar.onEngine(it.engine,it.action) },
+        port("media-observer") { SystemMediaBridge.onNativeEngineCommand(it.engine,it.action) },
+        port("audio-coordinator") { e->
+            if(e.kind==PlaybackEventKind.PLAY)AudioFocusCoordinator.onPlaying(e.engine,e.owner)
+            else AudioFocusCoordinator.onEngineEnded(e.engine,e.action)
+        }
+    )
     fun publish(event:PlaybackEvent) {
-        val engine=event.engine
-        val action=event.action
-        val activity=event.owner
-        val generation=event.generation
-        val kind=event.kind
-        // Release events deliberately carry the retiring engine even after the
-        // current session is cleared. Never reject cleanup by current VID.
-        if(kind==PlaybackEventKind.PLAY && event.identity!=null && !PlaybackDisplaySnapshot.valid(event.identity))return
-        PlaybackDisplaySnapshot.invalidate()
-        if(kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
-        if(kind==PlaybackEventKind.RELEASE) {
-            NativePlaybackQuality.onReleased(engine)
-            NativeVideoHostBridge.cancelVerification(engine)
-        }
-        LogUtil.info("播放事件 generation="+NativePlaybackSession.generation()+
-            " engine="+System.identityHashCode(engine)+" action=$action owner="+NativePlaybackSession.ownership())
-        timed("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(event) }
-        if(kind==PlaybackEventKind.PLAY)timed("episode-confirmation") {
-            EpisodeNavigator.onNativePlayback(activity,engine,true)
-        }
-        timed("continuity-observer") { InAppPlaybackContinuity.observeEngine(engine,action,activity) }
-        timed("mini-manager-observer") { NativeSeriesMiniBridge.onConfirmedEngine(engine,action) }
-        timed("mini-view-observer") { InAppMiniPlayer.onEngineCommand(engine,action,activity) }
-        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(activity,generation)
-        else main.post { queueUi(activity,generation) }
-        timed("audio-bar-event") { InAppAudioBar.onEngine(engine,action) }
-        timed("media-observer") { SystemMediaBridge.onNativeEngineCommand(engine,action) }
-        timed("audio-coordinator") {
-            if(kind==PlaybackEventKind.PLAY)AudioFocusCoordinator.onPlaying(engine,activity)
-            else AudioFocusCoordinator.onEngineEnded(engine,action)
-        }
+        LogUtil.info("播放事件 generation="+event.generation+
+            " engine="+System.identityHashCode(event.engine)+" action="+event.action+" owner="+NativePlaybackSession.ownership())
+        router.dispatch(event,ports)
     }
     fun resumed(a:Activity,preserveBackground:Boolean) {
         EpisodeNavigator.invalidateControls()
