@@ -54,6 +54,7 @@ internal object RuntimeWorkScheduler {
         submit(route,DisplayCadence.delay(now,delay),task)
     }
     fun pending(route:Route):Boolean=queue.contains(route)
+    fun ownsOptionalCompletion():Boolean=running && Looper.myLooper()==Looper.getMainLooper()
     fun cancel(route:Route) {
         check(Looper.myLooper()==Looper.getMainLooper())
         queue.cancel(route)

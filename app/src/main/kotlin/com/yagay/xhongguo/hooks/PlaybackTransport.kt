@@ -50,7 +50,7 @@ internal object PlaybackTransport {
         return accepted
     }
     fun seek(engine:Any?,position:Long,legacyDuration:Long=-1L):Boolean {
-        if(engine==null || current()!==engine || AudioFocusCoordinator.blocksEpisodeNavigation())return false
+        if(engine==null || current()!==engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null) || AudioFocusCoordinator.blocksEpisodeNavigation())return false
         val duration=PlaybackTimelineProvider.read(engine)?.duration
             ?: legacyDuration.takeIf { !confirmedAuthority && it in 1000L..86_400_000L } ?: return false
         val method=PlaybackSdkContract.seek(engine.javaClass) ?: return false

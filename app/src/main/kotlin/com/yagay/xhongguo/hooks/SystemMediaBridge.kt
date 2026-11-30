@@ -234,7 +234,7 @@ internal object SystemMediaBridge {
             }
         } finally {
             publishingPresentation=false
-            UiWorkBudget.finishOptional()
+            if(!RuntimeWorkScheduler.ownsOptionalCompletion())UiWorkBudget.finishOptional()
             UiWorkBudget.record("media-settled-phase-"+phase,started)
         }
         if(presentationPhase!=0)queuePresentation()

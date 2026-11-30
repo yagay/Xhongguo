@@ -390,11 +390,7 @@ internal class SystemBarsController(
     }
 
 
-}
 
-internal object WindowFlagPolicy {
-    fun restore(current:Int,original:Int,ownedMask:Int)=
-        (current and ownedMask.inv()) or (original and ownedMask)
     fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,legacyUi:LegacyUiController) {
         fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
             registrar.methods(clazz,methodName,hookId,block)
@@ -545,4 +541,9 @@ internal object WindowFlagPolicy {
 
     }
 
+}
+
+internal object WindowFlagPolicy {
+    fun restore(current:Int,original:Int,ownedMask:Int)=
+        (current and ownedMask.inv()) or (original and ownedMask)
 }
