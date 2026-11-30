@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v15"
+    private const val CACHE_SCHEMA="native-contract-roles-v16"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -154,10 +154,11 @@ internal object DexContractDiscovery {
         val liveRoutes=DexCandidatePool("live-feed",24) { it.liveRoutes }
         val sidebarModels=DexCandidatePool("sidebar",8) { it.sidebarModels }
         val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
-        val swipeReleases=DexCandidatePool("swipe-release",8) { it.swipeReleases }
+        val swipeResets=DexCandidatePool("swipe-release",8) { it.swipeEvidence.resets }
+        val swipeSwitches=DexCandidatePool("swipe-release",8) { it.swipeEvidence.switches }
         val swipeGeometry=DexCandidatePool("swipe-geometry",8) { it.swipeGeometry }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
-            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeReleases,swipeGeometry)
+            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -236,8 +237,11 @@ internal object DexContractDiscovery {
             FeatureTrace.route("media-native-model-change",if(binding!=null)Stage.MATCHED else Stage.MISSING,"bindVideoData DEX")
         }
         if("swipe-release" in requested) {
-            swipe=swipeReleases.unique(failed) { NativeSwipeReleaseContract.accept(loader,it) }
-            complete("swipe-release",swipeReleases.size()!=1 || swipe!=null,swipeReleases.size(),swipe!=null)
+            val matches=if("swipe-release" in failed)emptyList()
+                else SwipeReleaseRoles.join(swipeResets.values(),swipeSwitches.values())
+            if(matches.size>8)failed.add("swipe-release")
+            swipe=if("swipe-release" in failed)null else matches.singleOrNull()?.takeIf { NativeSwipeReleaseContract.accept(loader,it) }
+            complete("swipe-release",matches.size!=1 || swipe!=null,matches.size,swipe!=null)
         }
         if("swipe-geometry" in requested) {
             geometry=swipeGeometry.unique(failed) { NativeSwipeGeometryContract.accept(loader,it) }

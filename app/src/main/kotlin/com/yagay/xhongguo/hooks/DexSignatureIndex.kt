@@ -300,7 +300,7 @@ internal object DexSignatureIndex {
         /** Verified role chain from both APKs: reset reads one release config,
          * calls the handler switch, releases old pending player, then cancels
          * and posts native Runnable. No name-only mutation discovery. */
-        fun swipeRelease():List<SwipeReleaseRoles.Match> {
+        fun swipeReleaseEvidence():SwipeReleaseRoles.Evidence {
             val adapter=SwipeReleaseRoles.ADAPTER_DESC
             val handler=SwipeReleaseRoles.HANDLER_DESC
             val mode=SwipeReleaseRoles.MODE_DESC
@@ -314,8 +314,8 @@ internal object DexSignatureIndex {
             fun concrete(d:Declaration)=d.code>0 && d.access and (8 or 0x400 or 0x1000 or 0x40)==0
             val adapterMethods=declarations(adapter)
             val handlerMethods=declarations(handler)
-            if(adapterMethods.isEmpty() || handlerMethods.isEmpty())return emptyList()
-            val output=ArrayList<SwipeReleaseRoles.Match>()
+            val resets=ArrayList<SwipeReleaseRoles.Reset>()
+            val switches=ArrayList<SwipeReleaseRoles.Switch>()
             for(reset in adapterMethods.filter { concrete(it) }) {
                 val rc=call(reset.index)
                 if(rc.args!=listOf("Z") || rc.result!="V")continue
@@ -344,7 +344,14 @@ internal object DexSignatureIndex {
                 val callback=body.fields.filter { it.owner==adapter && it.op==0x5b && it.name!=pending &&
                     body.fields.any { read->read.owner==adapter && read.name==it.name && read.op==0x54 } }
                     .map { it.name }.distinct().singleOrNull() ?: continue
-                val swDecl=handlerMethods.singleOrNull { concrete(it) && call(it.index)==sw } ?: continue
+                resets.add(SwipeReleaseRoles.Reset(rc.name,sw.name,player,getter.name,handlerLazy,
+                    pending,callback,lazyConfig))
+                require(resets.size<=8)
+            }
+            for(swDecl in handlerMethods.filter { concrete(it) }) {
+                val sw=call(swDecl.index)
+                if(sw.args!=listOf("I","Ljava/lang/String;",mode) || !sw.result.startsWith("L"))continue
+                val player=sw.result
                 val swBody=swipeCode(swDecl.code) ?: continue
                 if(!swBody.calls.any { it.owner==player && it.name=="release" && it.args.isEmpty() } ||
                     !swBody.fields.any { it.owner==mode && it.name=="IMMEDIATE" } ||
@@ -359,11 +366,10 @@ internal object DexSignatureIndex {
                 val create=swBody.calls.filter { it.owner==handler && it.args.isEmpty() &&
                     it.result.startsWith("L") && it.result!=player }.distinct().singleOrNull() ?: continue
                 if(handlerMethods.none { concrete(it) && call(it.index)==create })continue
-                output.add(SwipeReleaseRoles.Match(rc.name,sw.name,getter.name,handlerLazy,current,next,pending,callback,
-                    lazyConfig,javaName(lookup.owner),lookup.name,create.name))
-                require(output.size<=8)
+                switches.add(SwipeReleaseRoles.Switch(sw.name,player,current,next,javaName(lookup.owner),lookup.name,create.name))
+                require(switches.size<=8)
             }
-            return output
+            return SwipeReleaseRoles.Evidence(resets,switches)
         }
         /** Read-only geometry route: select the cache method actually called
          * by the concrete holder bind, not an arbitrary identical signature.
@@ -862,7 +868,8 @@ internal object DexSignatureIndex {
         val sidebarModels:List<SidebarModelContract.Match> = emptyList(),
         val modelBindings:List<NativeModelBinding.Match> = emptyList(),
         val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList(),
-        val swipeGeometry:List<SwipeGeometryRoles.Match> = emptyList())
+        val swipeGeometry:List<SwipeGeometryRoles.Match> = emptyList(),
+        val swipeEvidence:SwipeReleaseRoles.Evidence=SwipeReleaseRoles.Evidence(emptyList(),emptyList()))
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -873,14 +880,16 @@ internal object DexSignatureIndex {
                 failed.add(id);emptyList()
             }
         }
+        val swipeEvidence=query("swipe-release") { listOf(reader.swipeReleaseEvidence()) }
+            .singleOrNull() ?: SwipeReleaseRoles.Evidence(emptyList(),emptyList())
         return Inventory(query("gesture") { reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512) },
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
             query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() },
             if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) },
-            query("swipe-release") { reader.swipeRelease() },
-            query("swipe-geometry") { reader.swipeGeometry() })
+            SwipeReleaseRoles.join(swipeEvidence.resets,swipeEvidence.switches),
+            query("swipe-geometry") { reader.swipeGeometry() },swipeEvidence)
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
