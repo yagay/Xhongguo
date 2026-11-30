@@ -211,17 +211,21 @@ internal object InAppAudioBar {
         position(b)
         b.play.pause=NativePlaybackSession.playing(engine)
         b.play.contentDescription=if(b.play.pause) "暂停" else "播放"
-        val id=NativePlaybackSession.videoId(engine)
+        val identity=NativePlaybackSession.identity(engine)
+        if(identity==null) {
+            RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
+            return
+        }
+        val id=identity.videoId
         val now=android.os.SystemClock.uptimeMillis()
-        val generation=NativePlaybackSession.generation()
-        val owner=page?.owner?.get()
+        val generation=identity.generation
         val businessId=MediaMetadataRepository.businessIdentity(engine)
         val changed=id!=b.vid || generation!=b.generation || businessId!=b.businessId
         if(changed || b.mediaRevision!=MediaMetadataRepository.revision() || now-b.metadataAt>=2500L) {
             b.vid=id; b.generation=generation; b.businessId=businessId; b.metadataAt=now
             if(changed) { b.title.text="正在播放的短剧"; b.episode=null; b.artRequest?.cancel(); b.art=null; b.cover.setImageDrawable(null) }
-            val meta=runCatching { PlaybackDisplaySnapshot.metadata(owner,engine) }.getOrNull()
-            b.mediaRevision=MediaMetadataRepository.revision()
+            val meta=runCatching { PlaybackDisplaySnapshot.metadata(identity) }.getOrNull()
+            b.mediaRevision=if(meta!=null)MediaMetadataRepository.revision() else -1L
             if(meta!=null) {
                 b.title.text=meta.title ?: "正在播放的短剧"
                 b.episode=meta.episode
@@ -232,6 +236,7 @@ internal object InAppAudioBar {
                     val record=b
                     if(url!=null) b.artRequest=MediaArtworkLoader.load(a.applicationContext,url) { bitmap,_ ->
                         if(shown===record && record.vid==id && record.generation==generation && record.businessId==businessId &&
+                            PlaybackDisplaySnapshot.valid(identity) &&
                             MediaMetadataRepository.businessIdentity(engine)==businessId && record.art==url && bitmap!=null)
                             record.cover.setImageBitmap(bitmap)
                     }
@@ -241,12 +246,16 @@ internal object InAppAudioBar {
         val detail=b.episode ?: if(b.play.pause)"持续播放中" else "已暂停"
         if(b.detail.text.toString()!=detail)b.detail.text=detail
         if(changed || now-b.controlsAt>=1500L) {
-            b.controlsAt=now
-            val controls=PlaybackDisplaySnapshot.controls(owner,engine)
-            b.previous.isEnabled=controls.previous; b.previous.alpha=if(controls.previous)1f else .32f
-            b.next.isEnabled=controls.next; b.next.alpha=if(controls.next)1f else .32f
+            val controls=PlaybackDisplaySnapshot.controls(identity)
+            b.controlsAt=if(controls!=null)now else 0L
+            val previous=controls?.previous==true
+            val next=controls?.next==true
+            b.previous.isEnabled=previous; b.previous.alpha=if(previous)1f else .32f
+            b.next.isEnabled=next; b.next.alpha=if(next)1f else .32f
         }
-        val sample=PlaybackDisplaySnapshot.timeline(engine)
+        val sample=PlaybackDisplaySnapshot.timeline(engine)?.takeIf {
+            it.generation==generation && it.videoId==id && PlaybackDisplaySnapshot.valid(identity)
+        }
         val progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
         val elapsed=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
         val duration=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"

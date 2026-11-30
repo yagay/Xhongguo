@@ -296,6 +296,10 @@ internal object SystemMediaBridge {
 
     private fun reflectNumber(target:Any,name:String):Number?=ContractResolver.legacyValue(target,name) as? Number
 
+    private fun resetTimeline(resetSpeed:Boolean=false) {
+        durationMs=-1L;positionMs=-1L;bufferedMs=-1L
+        if(resetSpeed)actualPlaybackSpeed=1f
+    }
     /** Always use the most recently *playing* engine, not preloaded decoders. */
     private fun readCurrentTimeline(fresh:Boolean=true) {
         val engine = videoEngine.get() ?: return
@@ -398,12 +402,18 @@ internal object SystemMediaBridge {
      * Read UI labels only from the focused currently playing Activity.
      */
     private fun resolveCurrentMedia(
-        activity: Activity?, engine: Any, reason: String, includeUi: Boolean
-    ): FullSeriesMediaInfo.Info {
-        val resolved = MediaMetadataRepository.read(activity,engine,includeUi,
+        activity: Activity?, engine: Any, reason: String, includeUi: Boolean,
+        expected:NativePlaybackSession.Identity?=NativePlaybackSession.identity(engine)
+    ) {
+        if(expected==null && PlaybackTransport.authoritative())return
+        fun collect()=MediaMetadataRepository.read(activity,engine,includeUi,
             videoContext.get(),controller.get(),layer.get())
+        val resolved=if(expected!=null) {
+            PlaybackDisplaySnapshot.readConfirmed(expected,::collect)
+                ?.takeIf { it.engineVideoId==expected.videoId } ?: return
+        } else collect()
+        if(videoEngine.get()!==engine)return
         val isFullSeries = resolved.series
-        val full = resolved.full
         val home = resolved.home
         val observed = resolved.observed
         val title = resolved.title
@@ -469,7 +479,6 @@ internal object SystemMediaBridge {
                 if (reportedCard) updateMediaNotification(knownPlaying)
             }
         }
-        return full
     }
 
     private fun captureNativePlayEntity(reason: String) {
@@ -480,13 +489,14 @@ internal object SystemMediaBridge {
             lastSharedMediaRevision==MediaMetadataRepository.revision()) return
         lastNativeMetaProbeAt = now
         val activity = foregroundActivity.get()
-        val videoId = try {
-            engine.javaClass.getMethod("getVideoID").invoke(engine)?.toString()
-                ?.takeIf { it.isNotBlank() }
-        } catch (_: Throwable) { null }
+        val expected=NativePlaybackSession.identity(engine)
+        if(expected==null && PlaybackTransport.authoritative())return
+        val videoId=if(expected!=null)expected.videoId
+            else ContractResolver.legacyValue(engine,"getVideoID")?.toString()?.takeIf { it.isNotBlank() }
         if (videoId != null && currentEngineVideoIdentity != null &&
             videoId != currentEngineVideoIdentity) {
             val incomingSeries=MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,engine)
+            if(expected!=null && !PlaybackDisplaySnapshot.valid(expected))return
             val sameSeries=incomingSeries!=null && incomingSeries==currentSeriesIdentity
             episodeTitle = null
             if (!sameSeries) {
@@ -494,9 +504,7 @@ internal object SystemMediaBridge {
                 currentSeriesIdentity = null
             }
             artwork.transition(sameSeries)
-            durationMs = -1L
-            positionMs = -1L
-            bufferedMs = -1L
+            resetTimeline()
             lastMetadataArt = null
             lastMetadataSignature = null
             updateSessionMetadata(true)
@@ -506,7 +514,7 @@ internal object SystemMediaBridge {
         }
         if (videoId != null) currentEngineVideoIdentity = videoId
         resolveCurrentMedia(activity, engine, "native:$reason",
-            includeUi = reason != "periodic")
+            includeUi = reason != "periodic",expected=expected)
     }
 
     private fun captureVisibleMediaInfo(activity: Activity?) {
@@ -615,10 +623,7 @@ internal object SystemMediaBridge {
                     else MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,candidate)
                 val sameSeries = incomingSeries != null &&
                     incomingSeries == currentSeriesIdentity
-                durationMs = -1L
-                positionMs = -1L
-                bufferedMs = -1L
-                actualPlaybackSpeed = 1f
+                resetTimeline(resetSpeed=true)
                 if (!sameSeries) {
                     seriesTitle = null
                      currentSeriesIdentity = null

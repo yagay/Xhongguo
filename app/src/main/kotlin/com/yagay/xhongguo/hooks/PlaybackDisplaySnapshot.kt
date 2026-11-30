@@ -15,15 +15,26 @@ internal object PlaybackDisplaySnapshot {
         val metadata=metadata(owner,engine)
         val timeline=timeline(engine)
         val controls=controls(owner,engine)
-        val after=NativePlaybackSession.identity(engine) ?: return null
-        if(!DisplayIdentityPolicy.same(before.engine,before.generation,before.videoId,before.owner,before.ownership,
-            after.engine,after.generation,after.videoId,after.owner,after.ownership))return null
+        if(!valid(before) || metadata.engineVideoId!=before.videoId)return null
         if(timeline!=null && (timeline.generation!=before.generation || timeline.videoId!=before.videoId))return null
         return Snapshot(metadata,timeline,controls)
+    }
+    fun valid(before:NativePlaybackSession.Identity):Boolean {
+        val after=NativePlaybackSession.identity(before.engine) ?: return false
+        return DisplayIdentityPolicy.same(before.engine,before.generation,before.videoId,before.owner,before.ownership,
+            after.engine,after.generation,after.videoId,after.owner,after.ownership)
+    }
+    fun <T:Any> readConfirmed(before:NativePlaybackSession.Identity,read:()->T):T? {
+        val result=read()
+        return result.takeIf { valid(before) }
     }
     fun timeline(engine:Any)=PlaybackTimelineProvider.readForDisplay(engine)
     fun controls(owner:Activity?,engine:Any?)=EpisodeNavigator.controls(owner,engine)
     fun metadata(owner:Activity?,engine:Any)=MediaMetadataRepository.read(owner,engine,false,null,null,null)
+    fun metadata(before:NativePlaybackSession.Identity)=
+        readConfirmed(before) { metadata(before.owner,before.engine) }?.takeIf { it.engineVideoId==before.videoId }
+    fun controls(before:NativePlaybackSession.Identity)=
+        readConfirmed(before) { controls(before.owner,before.engine) }
 }
 
 

@@ -597,9 +597,9 @@ internal object InAppPlaybackContinuity {
                            operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
                            lifecycleEvidence:Boolean?=null,stack:Array<StackTraceElement>?=null): Boolean {
         if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() || isHandoffPause(candidate) ||
-            userLeaving || candidate == null || !NativePlaybackSession.confirmedPlaying(candidate) ||
+            candidate == null ||
             AudioFocusCoordinator.blocksPauseProtection(stack) || !PlaybackCoordinator.permitsAutomaticPlayback() ||
-            SystemMediaBridge.userTransportActive() || SystemClock.uptimeMillis() < playerNavigationUntil ||
+            SystemMediaBridge.userTransportActive() ||
             (!allowUnclassified && !(lifecycleEvidence ?: lifecycleStack(candidate,operation,stack ?: Thread.currentThread().stackTrace)))) return false
         if(!canProtectCurrent(candidate))return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
