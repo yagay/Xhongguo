@@ -36,10 +36,20 @@ jobs:
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!name}" ]; then echo "::error::Missing signing secret $name"; exit 1; fi
           done
+          if [ "$KEYSTORE_PASSWORD" = 'storePassword' ] || [ "$KEY_PASSWORD" = 'keyPassword' ] || [ "$KEYSTORE_PASSWORD" = 'FILL_ME' ] || [ "$KEY_PASSWORD" = 'FILL_ME' ]; then
+            echo "::error::Signing secrets must contain actual password values, not property names or placeholders."
+            exit 1
+          fi
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/xhongguo-release.jks"
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/xhongguo-release.jks"; then
+            echo "::error::KEYSTORE_BASE64 is not valid Base64."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/xhongguo-release.jks" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > "$RUNNER_TEMP/xhongguo-keytool.log" 2>&1; then
+            echo "::error::Cannot open signing key: check KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS against the original signing package."
+            exit 1
+          fi
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
-          keytool -list -keystore "$RUNNER_TEMP/xhongguo-release.jks" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null
       - name: Verify source and build signed APK
         run: |
           python3 tools/verify_universal_mapping.py
@@ -74,4 +84,4 @@ jobs:
           if-no-files-found: error
       - name: Remove signing materials
         if: always()
-        run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks"
+        run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"
