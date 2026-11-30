@@ -17,12 +17,13 @@ internal object PageMiniPresentation {
     private data class Lease(val owner: Activity,val engine: Any,val wrapper: Any,
         val original: FrameLayout,val generation: Long,val reason: String,
         val snapshot: NativeVideoHostBridge.Snapshot,
-        var display: Activity? = null,var mini: FrameLayout? = null,var returning: Boolean = false,
+        var display: Activity? = null,var mini: FrameLayout? = null,
         var fixed:Boolean=false,var returnAttempts:Int=0,
         var extra:ExtraSurfaceMiniBackend.Lease?=null)
     private var contract: Contract? = null
     private var lease: Lease? = null
     private val cycle = VideoPresentationCoordinator.Cycle()
+    private fun returning(l:Lease?)=l!=null && lease===l && cycle.returning
     private val mountTicket = PresentationTaskScope()
     private var deferred: (() -> Unit)? = null
     private data class Pending(val owner:java.lang.ref.WeakReference<Activity>,
@@ -60,7 +61,6 @@ internal object PageMiniPresentation {
                 return
             }
             failedOwner=java.lang.ref.WeakReference(l.owner)
-            l.returning=false
             l.mini=null
             InAppMiniPlayer.unmountTransferred(l.engine,l)
             returningOwner.clear()
@@ -93,7 +93,7 @@ internal object PageMiniPresentation {
     }
     private fun verifyReturn(l:Lease,reason:String) {
         VideoRenderController.verifyNormal(l.wrapper,l.engine,l.snapshot,
-            { lease===l && l.returning && NativePlaybackSession.generation()==l.generation },
+            { lease===l && returning(l) && NativePlaybackSession.generation()==l.generation },
             { ready->finishReturn(l,ready,reason) })
     }
     private fun invalidatePending() {
@@ -151,7 +151,7 @@ internal object PageMiniPresentation {
         val identity=NativePlaybackSession.identity(engine) ?: return
         val vid=identity.videoId ?: return
         val gen=identity.generation
-        if (lease?.returning==true) {
+        if (returning(lease)) {
             cycle.leaveNormal()
             markPending(owner,engine,gen)
             deferred={ schedule(owner,engine,wrapper,front,current,reason) }
@@ -159,7 +159,7 @@ internal object PageMiniPresentation {
             return
         }
         if(!cycle.requestMini()) {
-            if(failedOwner.get()===owner && !lease.let { it?.returning==true })
+            if(failedOwner.get()===owner && !returning(lease))
                 InAppAudioBar.fallback(owner,engine,reason)
             return
         }
@@ -207,7 +207,7 @@ internal object PageMiniPresentation {
                 if(snapshot==null) { InAppAudioBar.fallback(owner,engine,reason);return }
                 Lease(owner,engine,wrapper,original,gen,reason,snapshot).also { lease = it }
             }
-            if(active.returning || returningOwner.get()===owner)return
+            if(returning(active) || returningOwner.get()===owner)return
             if(!InAppMiniPlayer.mayMount(active)) {
                 // Do not prepare an extra renderer or mutate a host while
                 // another adapter still owns the display.
@@ -255,7 +255,7 @@ internal object PageMiniPresentation {
                 log("额外渲染跳过 reason="+(if(target!==owner)"cross-activity" else "non-texture-renderer"))
             if(allowExtra && target===owner && active.mini==null &&
                 active.snapshot.renderer?.type?.let { android.view.TextureView::class.java.isAssignableFrom(it) }==true) {
-                fun stillCurrent()=lease===active && !active.returning && current() &&
+                fun stillCurrent()=lease===active && !returning(active) && current() &&
                     NativePlaybackSession.generation()==gen &&
                     NativeVideoHostBridge.bound(wrapper,engine,active.original) &&
                     active.original.isAttachedToWindow
@@ -331,7 +331,7 @@ internal object PageMiniPresentation {
             log("绑定同一播放器 engine="+System.identityHashCode(engine)+" page="+target.javaClass.simpleName+
                 " backend="+(if(active.fixed)"fixed-viewport" else "native-transfer"))
             VideoRenderController.mountedMini(cycle,wrapper,engine,host,"page-mini",plan,active.snapshot,
-                { lease===active && !active.returning && active.mini===host && current() }) {
+                { lease===active && !returning(active) && active.mini===host && current() }) {
                 fail(owner)
                 if(hide("surface-unavailable"))InAppAudioBar.fallback(owner,engine,reason)
             }
@@ -345,7 +345,7 @@ internal object PageMiniPresentation {
         val l = lease
         if(expected!=null && ((l!=null && l.engine!==expected) ||
             (l==null && pending?.engine?.get()!==expected)))return true
-        if(l?.returning==true && !PresentationExitPolicy.interruptsReturn(reason))return true
+        if(returning(l) && !PresentationExitPolicy.interruptsReturn(reason))return true
         invalidatePending()
         if (l == null) return true
         val c = contract ?: return false
@@ -374,7 +374,6 @@ internal object PageMiniPresentation {
         val verifyReturn = reason in setOf("player-visible","original-owner-resumed","expand","home-tab") &&
             NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)
         if (verifyReturn) {
-            l.returning = true
             cycle.requestNormal()
             cycle.beginRestore()
             // Old overlay must not cover the restored native renderer while
@@ -418,10 +417,15 @@ internal object PageMiniPresentation {
     }
     fun onDestroyed(a: Activity) {
         if (pendingOwner() === a) invalidatePending()
-        if (returningOwner.get() === a) { returningOwner.clear(); cycle.normal() }
-        if (dismissedOwner.get() === a) { dismissedOwner.clear(); cycle.normal() }
-        if (failedOwner.get()===a) { failedOwner.clear(); cycle.normal() }
-        val l = lease ?: return
+        val hadMarker=returningOwner.get()===a || dismissedOwner.get()===a || failedOwner.get()===a
+        if (returningOwner.get() === a) returningOwner.clear()
+        if (dismissedOwner.get() === a) dismissedOwner.clear()
+        if (failedOwner.get()===a) failedOwner.clear()
+        val l = lease
+        if(l==null) {
+            if(hadMarker)cycle.normal()
+            return
+        }
         if (l.display === a || l.owner === a) hide("activity-destroy")
     }
     fun onEngine(engine: Any,action: String,owner: Activity?) {

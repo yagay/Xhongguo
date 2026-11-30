@@ -580,9 +580,9 @@ internal object InAppPlaybackContinuity {
                     it.className.endsWith("VideoFeedTabFragmentImpl") && it.methodName in setOf("U0","df","E4"))
         }
     }
-    fun canProtectCurrent(candidate:Any?):Boolean {
+    fun canProtectCurrent(candidate:Any?,confirmed:Boolean=NativePlaybackSession.confirmedPlaying(candidate)):Boolean {
         if(!enabled || !onMain() || candidate==null || userLeaving ||
-            !NativePlaybackSession.confirmedPlaying(candidate) ||
+            !confirmed ||
             SystemClock.uptimeMillis()<playerNavigationUntil) return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
         return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)

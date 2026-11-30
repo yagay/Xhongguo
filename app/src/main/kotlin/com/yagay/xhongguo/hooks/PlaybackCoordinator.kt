@@ -24,12 +24,7 @@ internal object PlaybackCoordinator {
     enum class PauseLayer { ENGINE, WRAPPER, VIDEO_CONTEXT, CONTROLLER }
     enum class PauseDecision { ALLOW, IN_APP, MINI, BACKGROUND }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private var lifecycleEpoch = 0L
-    private var backgroundProbe:Runnable?=null
-    private fun cancelBackgroundProbe() {
-        backgroundProbe?.let { main.removeCallbacks(it) }
-        backgroundProbe=null
-    }
+    private val backgroundTasks=EpochTaskGroup(main)
     @Volatile private var appBackground = false
     fun isAppBackground() = appBackground
     private var lastDecision: String? = null
@@ -94,7 +89,7 @@ internal object PlaybackCoordinator {
         }
         val evidence=PlaybackStopPolicy.Evidence(operation,
             InAppPlaybackContinuity.enabled,
-            verified && InAppPlaybackContinuity.canProtectCurrent(engine),!appBackground,
+            InAppPlaybackContinuity.canProtectCurrent(engine,verified),!appBackground,
             transition,transport,audio,cleanup,gesture,lifecycle,protectUnknownPause,protectUnknownStop)
         val permission=PlaybackStopPolicy.decide(evidence)
         val result=PauseArbitration.choose(false,
@@ -128,11 +123,11 @@ internal object PlaybackCoordinator {
      * backend's process importance test, and discard stale navigation probes. */
     fun onActivityPaused(activity: android.app.Activity?) {
         if (activity == null || !continuityRequested()) return
-        cancelBackgroundProbe()
-        val epoch=++lifecycleEpoch
-        val task=Runnable {
-            backgroundProbe=null
-            if(epoch!=lifecycleEpoch || !continuityRequested())return@Runnable
+        backgroundTasks.cancel()
+        val owner=java.lang.ref.WeakReference(activity)
+        backgroundTasks.postDelayed({
+            val activity=owner.get() ?: return@postDelayed
+            if(!continuityRequested())return@postDelayed
             val importance=LifecycleEvidence.importance()
             if(LifecycleEvidence.processHidden(importance)) {
                 onBackgroundConfirmed()
@@ -143,9 +138,7 @@ internal object PlaybackCoordinator {
                     SystemMediaBridge.onConfirmedBackground(activity,importance)
                 }
             }
-        }
-        backgroundProbe=task
-        main.postDelayed(task,500L)
+        },500L)
     }
     fun onBackgroundConfirmed() {
         if (appBackground) return
@@ -155,8 +148,7 @@ internal object PlaybackCoordinator {
     }
     fun onActivityResumed(preserveBackground: Boolean) {
         if (preserveBackground) return
-        ++lifecycleEpoch
-        cancelBackgroundProbe()
+        backgroundTasks.cancel()
         if (appBackground) {
             appBackground = false
             InAppPlaybackContinuity.onProcessForeground()
