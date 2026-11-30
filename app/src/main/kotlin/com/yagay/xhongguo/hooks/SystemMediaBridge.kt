@@ -101,6 +101,7 @@ internal object SystemMediaBridge {
     private var lastVisibleInfoIdentity = ""
     private var lastVisibleInfoSource = ""
     private var currentEngineVideoIdentity: String? = null
+    private var currentEngineGeneration=-1L
     private var lastNativeMetaProbeAt = 0L
     private val dtoRefreshLock = Any()
     private var nextDtoRefreshAt = 0L
@@ -268,8 +269,8 @@ internal object SystemMediaBridge {
                 if(knownPlaying)scheduleTimelinePoll(600L)
                 return
             }
-            readCurrentTimeline(fresh=false)
             captureNativePlayEntity("periodic")
+            readCurrentTimeline(fresh=false)
             updateSessionMetadata()
             val available = PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
             if (available != lastEpisodeControls && reportedCard) {
@@ -422,6 +423,7 @@ internal object SystemMediaBridge {
             // change must invalidate the old title, poster and late callback.
             seriesTitle = null
             episodeTitle = null
+            currentSeriesIdentity=null
             artwork.transition(false)
             lastMetadataArt = null
             lastMetadataSignature = null
@@ -469,40 +471,51 @@ internal object SystemMediaBridge {
         }
     }
 
+    /** Reset the publication projection before any new-video metadata/state is queued.
+     * Both replaced and reused decoders use the same transition policy. */
+    private fun reconcilePublicationIdentity(engine:Any,expected:NativePlaybackSession.Identity?,activity:Activity?):Boolean {
+        if(expected==null && PlaybackTransport.authoritative())return false
+        val videoId=if(expected!=null)expected.videoId
+            else ContractResolver.legacyValue(engine,"getVideoID")?.toString()?.takeIf { it.isNotBlank() }
+        val generation=expected?.generation ?: -1L
+        val replaced=videoEngine.get()!==engine
+        val changed=MediaProjectionIdentity.changed(replaced,currentEngineVideoIdentity,videoId,currentEngineGeneration,generation)
+        if(changed) {
+            val incomingSeries=if(canDeferForeground())MediaMetadataRepository.boundSeriesId(engine)
+                else MediaMetadataRepository.seriesId(expected?.owner ?: activity,engine)
+            if(expected!=null && !PlaybackDisplaySnapshot.valid(expected))return false
+            val sameSeries=incomingSeries!=null && incomingSeries==currentSeriesIdentity
+            resetTimeline(resetSpeed=replaced)
+            episodeTitle=null
+            if(!sameSeries) {
+                seriesTitle=null
+                currentSeriesIdentity=null
+            }
+            artwork.transition(sameSeries)
+            handler.removeCallbacks(delayedMetadataSync)
+            lastMetadataSignature=null;lastMetadataArt=null
+            lastProgressDiagnosticAt=0L
+            lastVisibleInfoAt=0L;lastVisibleInfoIdentity="";lastVisibleInfoSource=""
+            lastNativeMetaProbeAt=0L;lastSharedMediaRevision=-1L;lastSharedBusinessId=null
+            presentationEpoch++
+            LogUtil.info("系统媒体: 播放身份切换 replaced=$replaced sameSeries=$sameSeries posterRetained="+(coverArt!=null))
+        }
+        if(changed || videoId!=null)currentEngineVideoIdentity=videoId
+        currentEngineGeneration=generation
+        return true
+    }
+
     private fun captureNativePlayEntity(reason: String) {
         if (!enabled || (!collectingPresentation && deferPresentation())) return
         val engine = videoEngine.get() ?: return
-        val now = SystemClock.uptimeMillis()
-        if (reason == "periodic" && now - lastNativeMetaProbeAt < 4000L &&
-            lastSharedMediaRevision==MediaMetadataRepository.revision()) return
-        lastNativeMetaProbeAt = now
-        val activity = foregroundActivity.get()
+        val activity=foregroundActivity.get()
         val expected=NativePlaybackSession.identity(engine)
-        if(expected==null && PlaybackTransport.authoritative())return
-        val videoId=if(expected!=null)expected.videoId
-            else ContractResolver.legacyValue(engine,"getVideoID")?.toString()?.takeIf { it.isNotBlank() }
-        if (videoId != null && currentEngineVideoIdentity != null &&
-            videoId != currentEngineVideoIdentity) {
-            val incomingSeries=MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,engine)
-            if(expected!=null && !PlaybackDisplaySnapshot.valid(expected))return
-            val sameSeries=incomingSeries!=null && incomingSeries==currentSeriesIdentity
-            episodeTitle = null
-            if (!sameSeries) {
-                seriesTitle = null
-                currentSeriesIdentity = null
-            }
-            artwork.transition(sameSeries)
-            resetTimeline()
-            lastMetadataArt = null
-            lastMetadataSignature = null
-            updateSessionMetadata(true)
-            if (reportedCard) updateMediaNotification(knownPlaying)
-            LogUtil.info("系统媒体: 同引擎切换视频 ID" +
-                " sameSeries=$sameSeries posterRetained=" + (coverArt != null))
-        }
-        if (videoId != null) currentEngineVideoIdentity = videoId
-        resolveCurrentMedia(activity, engine, "native:$reason",
-            includeUi = reason != "periodic",expected=expected)
+        if(!reconcilePublicationIdentity(engine,expected,activity))return
+        val now=SystemClock.uptimeMillis()
+        if(reason=="periodic" && now-lastNativeMetaProbeAt<4000L &&
+            lastSharedMediaRevision==MediaMetadataRepository.revision())return
+        lastNativeMetaProbeAt=now
+        resolveCurrentMedia(activity,engine,"native:$reason",includeUi=reason!="periodic",expected=expected)
     }
 
     private fun captureVisibleMediaInfo(activity: Activity?) {
@@ -602,34 +615,8 @@ internal object SystemMediaBridge {
     }
     private fun handleNativeEngineCommand(candidate:Any,action:String) {
         if (action == "play") {
-            if (videoEngine.get() !== candidate) {
-                // Switching episodes can replace TTVideoEngine even within
-                // the SAME drama. Preserve its official poster and title
-                // until a native series ID actually changes.
-                val activity = foregroundActivity.get()
-                val incomingSeries=if(canDeferForeground())MediaMetadataRepository.boundSeriesId(candidate)
-                    else MediaMetadataRepository.seriesId(NativePlaybackSession.owner() ?: activity,candidate)
-                val sameSeries = incomingSeries != null &&
-                    incomingSeries == currentSeriesIdentity
-                resetTimeline(resetSpeed=true)
-                if (!sameSeries) {
-                    seriesTitle = null
-                     currentSeriesIdentity = null
-                }
-                episodeTitle = null
-                artwork.transition(sameSeries)
-                handler.removeCallbacks(delayedMetadataSync)
-                lastMetadataSignature = null
-                lastMetadataArt = null
-                lastProgressDiagnosticAt = 0L
-                lastVisibleInfoAt = 0L
-                lastVisibleInfoIdentity = ""
-                lastVisibleInfoSource = ""
-                currentEngineVideoIdentity = null
-                lastNativeMetaProbeAt = 0L
-                LogUtil.info("系统媒体: 原生播放器实例切换" +
-                    " sameSeries=$sameSeries posterRetained=" + (coverArt != null))
-            }
+            val expected=NativePlaybackSession.identity(candidate)
+            if(!reconcilePublicationIdentity(candidate,expected,foregroundActivity.get()))return
             videoEngine = WeakReference(candidate)
             background.onConfirmedPlay(candidate,PlaybackCoordinator.isAppBackground())
             lastNativeEngineAt = SystemClock.uptimeMillis()
@@ -1300,6 +1287,7 @@ internal object SystemMediaBridge {
         lastVisibleInfoIdentity = ""
         lastVisibleInfoSource = ""
         currentEngineVideoIdentity = null
+        currentEngineGeneration=-1L
         lastNativeMetaProbeAt = 0L
         controller.clear()
         layer.clear()
