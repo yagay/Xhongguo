@@ -76,7 +76,9 @@ internal class LegacyUiController(
 
     }
 
-    @Volatile var gVideoPaused = false
+    @Volatile private var lastAppliedPause=false
+    val gVideoPaused:Boolean get()=if(TargetNames.isUniversal(gNames))
+        NativePlaybackSession.pausedFor(gCurrentActivity) ?: false else lastAppliedPause
 
     private val gRightViewAgencies=WeakNativeRegistry<Unit>()
     private val gForcedShortMaskVisibility = java.util.Collections.synchronizedMap(
@@ -1541,11 +1543,9 @@ internal class LegacyUiController(
         val probe=pendingPauseProbe ?: return@Runnable
         pendingPauseProbe=null
         if(probe.owner.get()!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return@Runnable
-        val nativeState=if(TargetNames.isUniversal(gNames))
-            NativePlaybackSession.state(NativePlaybackSession.currentFor(gCurrentActivity)) else null
-        val nativePaused=when(nativeState) { 1->false;2->true;else->null }
         val universal=TargetNames.isUniversal(gNames)
-        val shortState=if(!universal && nativePaused==null)detectPausedFromShortVideoHolders() else null
+        val nativePaused=if(universal)NativePlaybackSession.pausedFor(gCurrentActivity) else null
+        val shortState=if(!universal)detectPausedFromShortVideoHolders() else null
         val detected=if(universal)nativePaused else shortState ?: detectPausedFromVideoLayers() ?: probe.fallback
         if(detected!=null) {
             val source=if(nativePaused!=null)"verified-engine" else if(shortState!=null)"short-holder" else "layer"
@@ -1572,8 +1572,8 @@ internal class LegacyUiController(
                 if(owner.get()===gCurrentActivity && epoch==NativePlaybackSession.generation())setVideoPaused(paused,reason)
             };return
         }
-        val changed = gVideoPaused != paused
-        gVideoPaused = paused
+        val changed=lastAppliedPause!=paused
+        lastAppliedPause=paused
 
         if (!gMasterOn || !gRestoreControlsOnPause) return
         val owner=gCurrentActivity

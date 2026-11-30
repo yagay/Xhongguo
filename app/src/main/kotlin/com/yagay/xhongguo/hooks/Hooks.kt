@@ -291,12 +291,12 @@ object Hooks {
      * Use both secure settings and framework overlay: if either indicates
      * buttons, preserve the button bar. Unknown modes are treated as buttons.
      */
-    private val legacyUi by lazy {
+    private val legacyUi:LegacyUiController by lazy {
         LegacyUiController(mainHandler,{runtimeSettings},{gNames},{gPkg},{gCurrentActivity},
             {systemBars.keepNativeNavigation()},
             { a,reason,refresh->systemBars.reapplyAfterWindowModeChange(a,reason,refresh) })
     }
-    private val systemBars by lazy { SystemBarsController(mainHandler,{ runtimeSettings },{ gNames },
+    private val systemBars:SystemBarsController by lazy { SystemBarsController(mainHandler,{ runtimeSettings },{ gNames },
         { gPkg },{ gTargetVersionName },{ appCtx ?: gCurrentActivity },{ gCurrentActivity },legacyUi::refreshShortVideoWindowLayout) }
     private fun isGestureNavigation(ctx:Context?)=systemBars.isGestureNavigation(ctx)
     private fun hasVerifiedUiProfile()=systemBars.hasVerifiedUiProfile()

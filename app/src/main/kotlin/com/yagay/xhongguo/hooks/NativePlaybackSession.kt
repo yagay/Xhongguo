@@ -21,6 +21,14 @@ internal object NativePlaybackSession {
         val generation: Long, val ownership: Ownership = Ownership.PAGE)
     enum class Ownership { PAGE, SHARED_ADAPTER, AUDIO_MANAGER }
     fun ownership(): Ownership? = current?.ownership
+    /** UI readers use the already committed event, not independent SDK polling.
+     * This deliberately does not authorize native transport. */
+    fun pausedFor(activity:Activity?):Boolean? {
+        val snapshot=current ?: return null
+        if(activity==null || snapshot.owner.get()!==activity ||
+            snapshot.engine.get()==null || activity.isDestroyed || activity.isFinishing)return null
+        return !snapshot.playing
+    }
     fun confirmedPlaying(candidate: Any?): Boolean {
         val snapshot=current ?: return false
         return candidate!=null && snapshot.engine.get()===candidate && snapshot.playing &&
@@ -39,7 +47,7 @@ internal object NativePlaybackSession {
         if (!NativeSeriesMiniBridge.onSharedAdapterReturn(candidate)) return false
         advanceSerial()
         pending.clear()
-        pendingOwner.clear()
+        pendingOwner.clear();pendingVideoId=null
         val actual = playing(candidate)
         current = before.copy(owner=WeakReference(activity), playing=actual,
             ownership=Ownership.SHARED_ADAPTER)
@@ -61,6 +69,7 @@ internal object NativePlaybackSession {
     private fun advanceSerial():Long { cancelConfirmation();return ++serial }
     private var pending = WeakReference<Any>(null)
     private var pendingOwner = WeakReference<Activity>(null)
+    private var pendingVideoId:String?=null
 
     fun isEngine(candidate: Any?): Boolean = candidate != null &&
         NativeMetadataAccess.extendsType(candidate.javaClass, ENGINE)
@@ -86,7 +95,11 @@ internal object NativePlaybackSession {
         val s=current ?: return null
         if(s.engine.get()!==candidate || NativeMetadataAccess.call(candidate,"isReleased")==true)return null
         val vid=videoId(candidate)
-        return if(current===s)Identity(candidate,s.generation,vid,s.ownership,s.owner.get()) else null
+        // A reused decoder may already expose the next VID before its play
+        // callback commits a new generation. Never authorize a ticket or a
+        // display sample using that unconfirmed video and the old generation.
+        return if(current===s && ConfirmedVideoIdentity.matches(s.videoId,vid))
+            Identity(candidate,s.generation,s.videoId,s.ownership,s.owner.get()) else null
     }
     /** Exact confirmed decoder/VID/generation match; no fallback engine
      * may authorize a deferred presentation or automatic transport. */
@@ -114,7 +127,7 @@ internal object NativePlaybackSession {
             before.playing && before.videoId == vid) return
         advanceSerial()
         pending.clear()
-        pendingOwner.clear()
+        pendingOwner.clear();pendingVideoId=null
         val epoch = if (before?.engine?.get() === candidate && vid != null && before.videoId == vid)
             before.generation else serial
         current = Snapshot(WeakReference(candidate),WeakReference<Activity>(null),vid,true,epoch,Ownership.AUDIO_MANAGER)
@@ -150,10 +163,15 @@ internal object NativePlaybackSession {
             val id = videoId(candidate)
             if (previous?.engine?.get() === candidate && previous.owner.get() === page &&
                 previous.playing && previous.videoId == id && playing(candidate)) return
+            // Repeated start callbacks for the exact pending decoder must
+            // not continually reset its bounded verification deadline.
+            if(pending.get()===candidate && pendingOwner.get()===page && pendingVideoId==id &&
+                confirmation!=null && !playing(candidate))return
             UiWorkBudget.episodeRequested(candidate,id,previous?.engine?.get(),previous?.videoId)
             val ticket = advanceSerial()
             pending = WeakReference(candidate)
             pendingOwner = WeakReference(page)
+            pendingVideoId=id
             val weak = WeakReference(candidate)
             val weakPage = WeakReference(page)
             fun check() {
@@ -169,7 +187,7 @@ internal object NativePlaybackSession {
                 val same = before?.engine?.get() === actual &&
                     before.owner.get() === a && before.videoId == vid && before.playing
                 pending.clear()
-                pendingOwner.clear()
+                pendingOwner.clear();pendingVideoId=null
                 advanceSerial()
                 if (same) return
                 // A pause/resume of the same native video is not a new
@@ -196,7 +214,11 @@ internal object NativePlaybackSession {
             // Slow polling remains only while the exact request is pending.
             val delays=longArrayOf(180L,420L,900L,2000L)
             fun schedule(index:Int) {
-                if(index>=delays.size || ticket!=serial)return
+                if(ticket!=serial)return
+                if(index>=delays.size) {
+                    pending.clear();pendingOwner.clear();pendingVideoId=null
+                    return
+                }
                 val task=Runnable {
                     confirmation=null
                     if(ticket==serial) { check();schedule(index+1) }
@@ -211,7 +233,7 @@ internal object NativePlaybackSession {
         if (pending.get() === candidate) {
             advanceSerial()
             pending.clear()
-            pendingOwner.clear()
+            pendingOwner.clear();pendingVideoId=null
         }
         val active = current ?: return
         if (active.engine.get() !== candidate) return
@@ -262,10 +284,15 @@ internal object NativePlaybackSession {
         if (pendingOwner.get() === activity) {
             advanceSerial()
             pending.clear()
-            pendingOwner.clear()
+            pendingOwner.clear();pendingVideoId=null
         }
         // A live audio engine may outlive its Activity; do not release it.
         if (current?.owner?.get() === activity)
             LogUtil.info("播放会话: 原页面销毁，等待原生引擎释放")
     }
+}
+
+/** Pure identity check shared by all confirmed-session consumers. */
+internal object ConfirmedVideoIdentity {
+    fun matches(committed:String?,observed:String?):Boolean=committed==observed
 }
