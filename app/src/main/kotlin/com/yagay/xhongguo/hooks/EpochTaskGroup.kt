@@ -8,11 +8,11 @@ import android.os.SystemClock
 internal class EpochTaskGroup(private val handler:Handler) {
     private val token=Any()
     private val generation=java.util.concurrent.atomic.AtomicLong()
-    fun cancel() {
+    @Synchronized fun cancel() {
         generation.incrementAndGet()
         handler.removeCallbacksAndMessages(token)
     }
-    fun postDelayed(block:()->Unit,delay:Long) {
+    @Synchronized fun postDelayed(block:()->Unit,delay:Long) {
         val ticket=generation.get()
         handler.postAtTime(Runnable { if(generation.get()==ticket)block() },token,
             SystemClock.uptimeMillis()+delay.coerceAtLeast(0L))

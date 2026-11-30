@@ -37,14 +37,15 @@ internal object DisplayCadence {
 internal object RuntimeWorkScheduler {
     enum class Route { UI_CLEANUP,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,TIMELINE_RECONCILE,TIMELINE_DATA,MINI_DISPLAY,AUDIO_BAR_DISPLAY,MEDIA_TICK,EPISODE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
     private val main=Handler(Looper.getMainLooper())
-    private val queue=CoalescedWorkQueue<Route,Runnable>()
-    private var wakeAt:Long?=null
-    private var running=false
-    private val wake=Runnable { drain() }
+    private val wake=Runnable { loop.drain() }
+    private val loop:OptionalWorkLoop<Route> by lazy {
+        OptionalWorkLoop(SystemClock::uptimeMillis,UiWorkBudget::optionalDelay,
+            {due->main.removeCallbacks(wake);if(due!=null)main.postAtTime(wake,due)},
+            {error->LogUtil.error("optional-work route failed",error)},UiWorkBudget::finishOptional)
+    }
     fun submit(route:Route,delay:Long,task:Runnable) {
         check(Looper.myLooper()==Looper.getMainLooper())
-        queue.put(route,SystemClock.uptimeMillis()+delay.coerceAtLeast(0L),task)
-        arm()
+        loop.submit(route,delay,task)
     }
     /** Align recurring presentation work within one bounded 125ms window.
      * The 160ms shared timeline cache can then serve several display consumers.
@@ -53,30 +54,10 @@ internal object RuntimeWorkScheduler {
         val now=SystemClock.uptimeMillis()
         submit(route,DisplayCadence.delay(now,delay),task)
     }
-    fun pending(route:Route):Boolean=queue.contains(route)
-    fun ownsOptionalCompletion():Boolean=running && Looper.myLooper()==Looper.getMainLooper()
+    fun pending(route:Route):Boolean=loop.pending(route)
+    fun ownsOptionalCompletion():Boolean=Looper.myLooper()==Looper.getMainLooper() && loop.running
     fun cancel(route:Route) {
         check(Looper.myLooper()==Looper.getMainLooper())
-        queue.cancel(route)
-        arm()
-    }
-    private fun arm() {
-        if(running)return
-        val next=queue.nextAt()?.let { maxOf(it,SystemClock.uptimeMillis()+UiWorkBudget.optionalDelay()) }
-        if(next==wakeAt)return
-        main.removeCallbacks(wake)
-        wakeAt=next
-        if(next!=null)main.postAtTime(wake,next)
-    }
-    private fun drain() {
-        wakeAt=null
-        running=true
-        try {
-            if(UiWorkBudget.optionalDelay()>0L)return
-            val task=queue.takeReady(SystemClock.uptimeMillis()) ?: return
-            try { task.run() }
-            catch(e:Exception) { LogUtil.error("optional-work route failed",e) }
-            finally { UiWorkBudget.finishOptional() }
-        } finally { running=false;arm() }
+        loop.cancel(route)
     }
 }
