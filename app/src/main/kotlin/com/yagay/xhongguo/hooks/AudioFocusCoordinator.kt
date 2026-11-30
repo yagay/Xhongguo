@@ -41,11 +41,9 @@ internal object AudioFocusCoordinator {
     private val resumeCalls get()=configuration.resumeCalls
     private val pauseDuck get()=configuration.pauseDuck
     private val externalEnabled get()=configuration.externalEnabled
-    @Volatile private var externalActive = false
-        set(value) {
-            field = value
-            PlaybackCoordinator.gate.set(PlaybackGate.Blocker.EXTERNAL, value && enabled)
-        }
+    private var externalActive:Boolean
+        get()=PlaybackCoordinator.gate.isSet(PlaybackGate.Blocker.EXTERNAL)
+        set(value) { PlaybackCoordinator.gate.set(PlaybackGate.Blocker.EXTERNAL,value && enabled) }
     private val resumeExternal get()=configuration.resumeExternal
     private val externalResumeDelayMs get()=configuration.externalResumeDelayMs
     private val externalRecovery=ExternalAudioRecovery<PlaybackTransport.Ticket>()
@@ -63,21 +61,15 @@ internal object AudioFocusCoordinator {
     private fun advanceRetry():Long { focusRetries.cancel();return ++retryGeneration }
     private fun advanceInterruption():Long { interruptionTasks.cancel();return ++interruptionGeneration }
     @Volatile private var focusOwnerObserved = false
-    @Volatile private var focusLost = false
-        set(value) {
-            field = value
-            PlaybackCoordinator.gate.set(PlaybackGate.Blocker.FOCUS, value && enabled)
-        }
-    @Volatile private var callActive = false
-        set(value) {
-            field = value
-            PlaybackCoordinator.gate.set(PlaybackGate.Blocker.CALL, value && enabled)
-        }
-    @Volatile private var manualHold = false
-        set(value) {
-            field = value
-            PlaybackCoordinator.gate.set(PlaybackGate.Blocker.HOLD, value && enabled)
-        }
+    private var focusLost:Boolean
+        get()=PlaybackCoordinator.gate.isSet(PlaybackGate.Blocker.FOCUS)
+        set(value) { PlaybackCoordinator.gate.set(PlaybackGate.Blocker.FOCUS,value && enabled) }
+    private var callActive:Boolean
+        get()=PlaybackCoordinator.gate.isSet(PlaybackGate.Blocker.CALL)
+        set(value) { PlaybackCoordinator.gate.set(PlaybackGate.Blocker.CALL,value && enabled) }
+    private var manualHold:Boolean
+        get()=PlaybackCoordinator.gate.isSet(PlaybackGate.Blocker.HOLD)
+        set(value) { PlaybackCoordinator.gate.set(PlaybackGate.Blocker.HOLD,value && enabled) }
     @Volatile private var manager: AudioManager? = null
     private var modeRegistration: Any? = null
     @Volatile private var own: AudioFocusRequest? = null

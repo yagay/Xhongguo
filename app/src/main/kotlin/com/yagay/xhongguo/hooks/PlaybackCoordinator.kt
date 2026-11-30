@@ -6,17 +6,25 @@ package com.yagay.xhongguo.hooks
  */
 internal class PlaybackGate {
     enum class Blocker { FOCUS, CALL, EXTERNAL, HOLD }
-    private val blockers = java.util.EnumSet.noneOf(Blocker::class.java)
-    private var userEpoch = 0L
+    data class Snapshot(val blockers:Set<Blocker>,val userEpoch:Long)
+    @Volatile private var state=Snapshot(emptySet(),0L)
+    fun snapshot()=state
     @Synchronized fun set(reason: Blocker, active: Boolean) {
-        if (active) blockers.add(reason) else blockers.remove(reason)
+        val before=state
+        if((reason in before.blockers)==active)return
+        state=before.copy(blockers=if(active)before.blockers+reason else before.blockers-reason)
     }
-    @Synchronized fun blocked(): Boolean = blockers.isNotEmpty()
-    @Synchronized fun hardBlocked(): Boolean = blockers.any { it != Blocker.HOLD }
-    @Synchronized fun userAction(): Long = ++userEpoch
-    @Synchronized fun epoch(): Long = userEpoch
-    @Synchronized fun reset() { blockers.clear(); ++userEpoch }
-    @Synchronized fun description(): String = blockers.joinToString(",")
+    fun isSet(reason:Blocker)=reason in state.blockers
+    fun blocked(): Boolean = state.blockers.isNotEmpty()
+    fun hardBlocked(): Boolean = state.blockers.any { it != Blocker.HOLD }
+    @Synchronized fun userAction(): Long {
+        state=state.copy(userEpoch=state.userEpoch+1)
+        return state.userEpoch
+    }
+    fun epoch(): Long = state.userEpoch
+    @Synchronized fun reset() { state=Snapshot(emptySet(),state.userEpoch+1) }
+    fun description(): String = Blocker.entries.filter { it in state.blockers }.joinToString(",")
+
 }
 internal object PlaybackCoordinator {
     val gate = PlaybackGate()
