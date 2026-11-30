@@ -15,8 +15,8 @@ import java.lang.reflect.Modifier
  * No guessed obfuscated mapping on other APK versions.
  */
 internal object NativeMineMenu {
-    @Volatile private var shortcuts = emptySet<String>()
-    @Volatile private var drawer = emptySet<String>()
+    private val shortcuts get()=MineUiCleaner.selection.shortcuts
+    private val drawer get()=MineUiCleaner.selection.drawer
     @Volatile var drawerBound = false
         private set
     @Volatile var shortcutsBound = false
@@ -49,10 +49,8 @@ internal object NativeMineMenu {
             else LogUtil.info("我的页面精简: 已识别菜单 "+fresh.sorted().joinToString(","))
         }
     }
-    fun configure(shortcutSelection: Set<String>, drawerSelection: Set<String>, ctx: android.content.Context) {
+    fun bindContext(ctx: android.content.Context) {
         context = ctx
-        shortcuts = shortcutSelection.toSet()
-        drawer = drawerSelection.toSet()
     }
     private fun report(drawerMode: Boolean, original: Int, removed: List<String>) {
         val signature = "$original:" + removed.sorted().joinToString(",")

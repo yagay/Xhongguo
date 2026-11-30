@@ -18,9 +18,12 @@ import com.yagay.xhongguo.LogUtil
 internal object MineUiCleaner {
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private val policy = com.yagay.xhongguo.MineMenuPolicy
-    @Volatile private var shortcutSelection = emptySet<String>()
-    @Volatile private var drawerSelection = emptySet<String>()
-    @Volatile private var hideAds = false
+    data class Selection(val shortcuts:Set<String>,val drawer:Set<String>,val ads:Boolean)
+    @Volatile var selection=Selection(emptySet(),emptySet(),false)
+        private set
+    private val shortcutSelection get()=selection.shortcuts
+    private val drawerSelection get()=selection.drawer
+    private val hideAds get()=selection.ads
     private data class Saved(val visibility: Int, val label: String, val drawer: Boolean,
         val height: Int?, val margins: IntArray?, val params: ViewGroup.LayoutParams?,
         val parentRef: WeakReference<View>)
@@ -43,12 +46,12 @@ internal object MineUiCleaner {
         return false
     }
     fun configure(shortcuts: Set<String>, drawer: Set<String>, ads: Boolean) {
-        val changedShortcuts = shortcutSelection != shortcuts
-        val changedDrawer = drawerSelection != drawer
-        val restoreAds = hideAds && !ads
-        shortcutSelection = shortcuts.toSet()
-        drawerSelection = drawer.toSet()
-        hideAds = ads
+        val old=selection
+        val next=Selection(shortcuts.toSet(),drawer.toSet(),ads)
+        val changedShortcuts = old.shortcuts != next.shortcuts
+        val changedDrawer = old.drawer != next.drawer
+        val restoreAds = old.ads && !next.ads
+        selection=next
         val restoreAction = Runnable {
             // Re-evaluate the whole verified group after a selection change,
             // so the last visible shortcut can still be independently hidden.

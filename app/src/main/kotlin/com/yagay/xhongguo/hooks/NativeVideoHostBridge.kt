@@ -217,7 +217,7 @@ internal object NativeVideoHostBridge {
                     val view=renderer(c,w) ?: return
                     if(!within(view,host))return
                     val shared=observed[w]
-                    if(shared?.host?.get()===host && shared.engine?.get()===e)return
+                    if(shared?.host?.get()===host && shared?.engine?.get()===e)return
                     modernAttach[w]=AttachMode(WeakReference(host),WeakReference(e),mode)
                     log("74767 正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
                 }

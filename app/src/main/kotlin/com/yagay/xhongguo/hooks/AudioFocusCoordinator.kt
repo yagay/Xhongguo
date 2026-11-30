@@ -222,11 +222,11 @@ internal object AudioFocusCoordinator {
             externalContext = ctx
             LogUtil.info("音频协调: 高级音频活动接收器已启用，等待系统框架信号")
             externalSignalTasks.cancel()
-            externalSignalTasks.postDelayed(18_000L) {
+            externalSignalTasks.postDelayed({
                 if (externalReceiver === receiver && externalEnabled &&
                     externalSignalAt == 0L) LogUtil.warn(
                     "音频协调: 未收到系统音频状态；检查 LSPosed 系统框架作用域和重启")
-            }
+            },18_000L)
         } catch (e: Throwable) { LogUtil.warn("音频协调: 高级监听不可用 " + e.javaClass.simpleName) }
     }
     private fun validTicket(value: PlaybackTransport.Ticket): Boolean {
@@ -820,11 +820,9 @@ internal object AudioFocusCoordinator {
                     } else if (enabled) LogUtil.warn("音频协调: 原生焦点申请未获批准 result=$result")
                     result
                 })
-            module.hook(audio.getDeclaredMethod("requestAudioFocus",
-                AudioManager.OnAudioFocusChangeListener::class.java, Integer.TYPE, Integer.TYPE))
-                .setId("xhLegacyAudioFocusRequest")
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(Hooker { chain ->
+            NativeHookRegistrar.install(module,audio.getDeclaredMethod("requestAudioFocus",
+                AudioManager.OnAudioFocusChangeListener::class.java, Integer.TYPE, Integer.TYPE),
+                "xhLegacyAudioFocusRequest",Hooker { chain ->
                     val listener = chain.getArg(0)
                     if (internalRequest.get() == true || chain.getArg(1) != AudioManager.STREAM_MUSIC)
                         return@Hooker chain.proceed()
