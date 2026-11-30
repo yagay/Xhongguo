@@ -47,7 +47,7 @@ internal class PlaybackStateCore<O:Any,K:Any>(private val pageKind:K) {
     private fun commit(engine:Any,owner:O?,video:String?,kind:K,before:Record<O,K>?):Change<O,K> {
         val generation=ConfirmedVideoIdentity.generation(before?.engine?.get(),before?.videoId,
             before?.generation,engine,video,++serial)
-        val after=Record(WeakReference(engine),WeakReference(owner),video,true,generation,kind)
+        val after=Record<O,K>(WeakReference<Any>(engine),WeakReference<O>(owner),video,true,generation,kind)
         current=after
         return Change(before,after)
     }
@@ -55,7 +55,7 @@ internal class PlaybackStateCore<O:Any,K:Any>(private val pageKind:K) {
         val before=current ?: return null
         if(before.engine.get()!==engine)return null
         cancel()
-        val after=before.copy(owner=WeakReference(owner),playing=playing,ownership=kind)
+        val after=before.copy(owner=WeakReference<O>(owner),playing=playing,ownership=kind)
         current=after
         return Change(before,after)
     }
