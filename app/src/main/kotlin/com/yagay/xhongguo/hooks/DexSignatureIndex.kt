@@ -388,6 +388,147 @@ internal object DexSignatureIndex {
             }
             return NativeEntryRoles.Evidence(entries,adapterEvidence)
         }
+        /** The native series exit writes a static manager wrapper/model/queue,
+         * binds an invisible host, and invokes the original radio/no-surface
+         * roles. Join that proof to the manager's real transport bodies. */
+        fun seriesExitEvidence():SeriesExitRoles.Evidence {
+            val fragment="Lcom/dragon/read/component/shortvideo/impl/v2/ShortSeriesSingleFragment;"
+            val base="Lcom/dragon/read/component/shortvideo/impl/AbsSeriesFragment;"
+            val activity="Lcom/dragon/read/component/shortvideo/impl/ShortSeriesActivity;"
+            val adapter=SwipeReleaseRoles.ADAPTER_DESC
+            val seriesAdapter="Lcom/dragon/read/component/shortvideo/impl/v2/view/adapter/f;"
+            val handler=SwipeReleaseRoles.HANDLER_DESC
+            val video="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
+            val bundle="Landroid/os/Bundle;"
+            val string="Ljava/lang/String;"
+            val list="Ljava/util/List;"
+            val array="Ljava/util/ArrayList;"
+            val frame="Landroid/widget/FrameLayout;"
+            fun concrete(d:Declaration)=d.code>0 && d.access and (8 or 0x400 or 0x1000 or 0x40)==0
+            fun declarations(desc:String):List<Declaration> {
+                val owner=findType(desc) ?: return emptyList()
+                val off=classesFor(listOf(owner)).singleOrNull() ?: return emptyList()
+                val data=u32(off+24)
+                return if(data==0)emptyList() else classMembers(data).declarations.filter(::concrete)
+            }
+            fun hasStrings(code:Int,vararg values:String):Boolean {
+                val wanted=findStrings(values.toList()).toSet()
+                if(wanted.size!=values.size)return false
+                val seen=linkedSetOf<Int>()
+                return walkCode(code,8192) { at,_,op->stringOperand(at,op)?.takeIf { it in wanted }?.let(seen::add) } && seen==wanted
+            }
+            fun field(body:SwipeCode,owner:String,type:String,op:Int)=body.fields.filter {
+                it.owner==owner && it.type==type && it.op==op
+            }.distinct().singleOrNull()
+            fun body(d:Declaration)=swipeCode(d.code)
+            val extras=declarations(activity).mapNotNull { d->
+                val m=call(d.index)
+                if(m.result!=bundle || m.args.isNotEmpty())return@mapNotNull null
+                val b=body(d) ?: return@mapNotNull null
+                m.name.takeIf { b.calls.size==2 && b.calls[0].name=="getIntent" &&
+                    b.calls[0].result=="Landroid/content/Intent;" && b.calls[0].args.isEmpty() &&
+                    b.calls[1]==Call("Landroid/content/Intent;","getExtras",bundle,emptyList()) }
+            }.distinct()
+            require(extras.size<=8)
+            val transfers=ArrayList<SeriesExitRoles.Transfer>()
+            val fragmentMethods=declarations(fragment).filter { call(it.index).args.isEmpty() }
+            for(d in fragmentMethods) {
+                val m=call(d.index)
+                if(m.result !in setOf("V","Z") || !hasStrings(d.code,"back_from_inner_page","play vid = ",", sharePlayerWrapper = "))continue
+                val b=body(d) ?: continue
+                val current=b.fields.filter { it.owner==handler && it.op==0x54 &&
+                    Call(it.type,"isPlaying","Z",emptyList()) in b.calls }.distinct().singleOrNull() ?: continue
+                val player=current.type
+                val getter=b.calls.filter { it.owner==adapter && it.result==handler && it.args.isEmpty() }.distinct().singleOrNull() ?: continue
+                val manager=b.fields.filter { it.type==player && it.op==0x69 && field(b,it.owner,it.owner,0x62)!=null }
+                    .map { it.owner }.distinct().singleOrNull() ?: continue
+                val singleton=field(b,manager,manager,0x62) ?: continue
+                val wrapper=field(b,manager,player,0x69) ?: continue
+                val model=field(b,manager,video,0x69) ?: continue
+                val queue=field(b,manager,list,0x62) ?: continue
+                if(Call(array,"clear","V",emptyList()) !in b.calls ||
+                    Call(array,"addAll","Z",listOf("Ljava/util/Collection;")) !in b.calls ||
+                    field(b,video,string,0x54)?.name!="vid")continue
+                val bind=b.calls.filter { it.owner==player && it.result=="V" && it.args.size==6 &&
+                    it.args[0]==frame && it.args.drop(2)==listOf("Z","Z","Z","Ljava/lang/Integer;") }.distinct().singleOrNull() ?: continue
+                val flags=b.calls.drop(b.calls.indexOf(bind)+1).filter { it.owner==player && it.result=="V" && it.args==listOf("Z") }
+                if(flags.size!=2 || flags[0]==flags[1])continue
+                val mg=SeriesExitRoles.Manager(manager,singleton.name,wrapper.name,model.name,queue.name,player)
+                for(e in fragmentMethods) {
+                    val em=call(e.index)
+                    if(em.result!="Z" || em !in b.calls || !hasStrings(e.code,"key_exit_with_audio_player"))continue
+                    val eb=body(e) ?: continue
+                    val context=eb.fields.filter { it.owner==base && it.op==0x54 }.distinct().singleOrNull() ?: continue
+                    val bf=eb.fields.filter { it.type==bundle && it.op==0x54 }.distinct().singleOrNull() ?: continue
+                    val cm=eb.calls.filter { it.args.isEmpty() && it.result.startsWith("L") }.distinct().singleOrNull() ?: continue
+                    if(Call(bundle,"getBoolean","Z",listOf(string,"Z")) !in eb.calls)continue
+                    for(pr in fragmentMethods) {
+                        val pm=call(pr.index)
+                        if(pm.result!="V" || !hasStrings(pr.code,"key_enable_share_player_when_exit"))continue
+                        val pb=body(pr) ?: continue
+                        if(context !in pb.fields || bf !in pb.fields || cm !in pb.calls || em !in pb.calls)continue
+                        val ad=pb.calls.filter { it.owner==fragment && it.args.isEmpty() && it.result==seriesAdapter }.distinct().singleOrNull() ?: continue
+                        if(ad !in b.calls)continue
+                        // Verify the getter is a direct adapter-field read or
+                        // a single delegation to that exact read.
+                        fun readOnly(call:Call,depth:Int):Boolean {
+                            if(depth>1)return false
+                            val decl=fragmentMethods.singleOrNull { this.call(it.index)==call } ?: return false
+                            val code=body(decl) ?: return false
+                            if(code.fields.any { it.owner==base && it.type==adapter && it.op==0x54 } &&
+                                code.fields.all { it.op==0x54 } &&
+                                code.calls.all { it.owner=="Lkotlin/jvm/internal/Intrinsics;" })return true
+                            val delegate=code.calls.singleOrNull() ?: return false
+                            return code.fields.isEmpty() && delegate.owner==fragment &&
+                                delegate.args.isEmpty() && delegate.result==seriesAdapter && readOnly(delegate,depth+1)
+                        }
+                        if(!readOnly(ad,0))continue
+                        val ctx=SeriesExitRoles.Context(context.name,context.type,cm.owner,cm.name,cm.result,bf.owner,bf.name)
+                        transfers.add(SeriesExitRoles.Transfer(mg,getter.name,current.name,bind.name,flags[0].name,flags[1].name,
+                            m.name,m.result,em.name,pm.name,ad.name,ctx))
+                        require(transfers.size<=8)
+                    }
+                }
+            }
+            val managers=ArrayList<SeriesExitRoles.ManagerEvidence>()
+            val nextName=findString("playNext")
+            if(nextName!=null) {
+                val owners=methodsNamed(nextName).filter { call(it).args.isEmpty() && call(it).result=="V" }
+                    .map { u16(methodOff+8*it) }.distinct().take(129).toList()
+                require(owners.size<=128)
+                for(off in classesFor(owners)) {
+                    val owner=descriptor(u32(off));val data=u32(off+24)
+                    if(data==0)continue
+                    val methods=classMembers(data).declarations.filter { concrete(it) && call(it.index).args.isEmpty() && call(it.index).result=="V" }
+                    fun named(name:String)=methods.singleOrNull { call(it.index).name==name }
+                    val nd=named("playNext") ?: continue
+                    if(!hasStrings(nd.code,"playNext, nextPosition = "))continue
+                    val nb=body(nd) ?: continue
+                    val rd=named("release") ?: continue
+                    val rb=body(rd) ?: continue
+                    val pause=body(named("pause") ?: continue) ?: continue
+                    val resume=body(named("resume") ?: continue) ?: continue
+                    val wrapper=rb.fields.filter { it.owner==owner && it.op==0x69 &&
+                        Call(it.type,"release","V",emptyList()) in rb.calls }.distinct().singleOrNull() ?: continue
+                    val player=wrapper.type
+                    val model=field(rb,owner,video,0x69) ?: continue
+                    val queue=field(rb,owner,list,0x62) ?: continue
+                    fun transport(code:SwipeCode,method:String)=field(code,owner,player,0x62)?.name==wrapper.name &&
+                        Call(player,method,"V",emptyList()) in code.calls
+                    fun episode(code:SwipeCode)=wrapper in code.fields && model in code.fields && queue in code.fields &&
+                        Call(array,"get","Ljava/lang/Object;",listOf("I")) in code.calls &&
+                        Call(player,"release","V",emptyList()) in code.calls
+                    if(!transport(pause,"pause") || !transport(resume,"resume") ||
+                        Call(array,"clear","V",emptyList()) !in rb.calls || !episode(nb))continue
+                    val previous=methods.filter { hasStrings(it.code,"playPre, nextPosition = ") }
+                        .filter { body(it)?.let(::episode)==true }.map { call(it.index).name }.distinct()
+                    if(previous.size>1)continue
+                    managers.add(SeriesExitRoles.ManagerEvidence(owner,wrapper.name,model.name,queue.name,player,previous.singleOrNull()))
+                    require(managers.size<=8)
+                }
+            }
+            return SeriesExitRoles.Evidence(transfers,managers,extras)
+        }
         /** The exact Activity back entry and presenter body may be in
          * different DEX files. Export symbolic role evidence separately. */
         fun seriesPageEvidence():SeriesPageRoles.Evidence {
@@ -1021,7 +1162,8 @@ internal object DexSignatureIndex {
         val swipeGeometry:List<SwipeGeometryRoles.Match> = emptyList(),
         val swipeEvidence:SwipeReleaseRoles.Evidence=SwipeReleaseRoles.Evidence(emptyList(),emptyList()),
         val seriesPageEvidence:SeriesPageRoles.Evidence=SeriesPageRoles.Evidence(emptyList(),emptyList()),
-        val nativeEntryEvidence:NativeEntryRoles.Evidence=NativeEntryRoles.Evidence(emptyList(),emptyList()))
+        val nativeEntryEvidence:NativeEntryRoles.Evidence=NativeEntryRoles.Evidence(emptyList(),emptyList()),
+        val seriesExitEvidence:SeriesExitRoles.Evidence=SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()))
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -1045,7 +1187,9 @@ internal object DexSignatureIndex {
             query("series-page") { listOf(reader.seriesPageEvidence()) }.singleOrNull()
                 ?: SeriesPageRoles.Evidence(emptyList(),emptyList()),
             query("native-entry") { listOf(reader.nativeEntryEvidence()) }.singleOrNull()
-                ?: NativeEntryRoles.Evidence(emptyList(),emptyList()))
+                ?: NativeEntryRoles.Evidence(emptyList(),emptyList()),
+            query("series-exit") { listOf(reader.seriesExitEvidence()) }.singleOrNull()
+                ?: SeriesExitRoles.Evidence(emptyList(),emptyList(),emptyList()))
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

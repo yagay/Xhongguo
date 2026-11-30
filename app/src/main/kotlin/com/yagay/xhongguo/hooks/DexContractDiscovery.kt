@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v18"
+    private const val CACHE_SCHEMA="native-contract-roles-v19"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -144,6 +144,9 @@ internal object DexContractDiscovery {
         val entryCached=encoded("native_entry","native-entry")
         var nativeEntry=entryCached?.let(NativeEntryRoles.Match::decode)?.takeIf { NativeEntryContract.accept(loader,it) }
         if(entryCached!=null && nativeEntry==null)invalid.add("native-entry")
+        val exitCached=encoded("series_exit","series-exit")
+        var seriesExit=exitCached?.let(SeriesExitRoles.Match::decode)?.takeIf { NativeSeriesExitContract.accept(loader,it) }
+        if(exitCached!=null && seriesExit==null)invalid.add("series-exit")
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live,
@@ -168,8 +171,12 @@ internal object DexContractDiscovery {
         val pagePresenters=DexCandidatePool("series-page",8) { it.seriesPageEvidence.presenters }
         val entryRoles=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.entries }
         val entryAdapters=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.adapters }
+        val exitTransfers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.transfers }
+        val exitManagers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.managers }
+        val exitExtras=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.extras }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
-            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters)
+            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
+            exitTransfers,exitManagers,exitExtras)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -273,6 +280,13 @@ internal object DexContractDiscovery {
             FeatureTrace.route("continuity-native-entry-contract",if(nativeEntry!=null)Stage.MATCHED else Stage.MISSING,
                 "entry/cache/restore/current-player DEX")
         }
+        if("series-exit" in requested) {
+            val matches=if("series-exit" in failed)emptyList() else SeriesExitRoles.join(exitTransfers.values(),exitManagers.values(),exitExtras.values())
+            seriesExit=matches.singleOrNull()?.takeIf { NativeSeriesExitContract.accept(loader,it) }
+            complete("series-exit",matches.size!=1 || seriesExit!=null,matches.size,seriesExit!=null)
+            FeatureTrace.route("native-series-mini-contract",if(seriesExit!=null)Stage.MATCHED else Stage.MISSING,
+                "exit/prepare/manager/transport DEX")
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
@@ -286,7 +300,8 @@ internal object DexContractDiscovery {
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
             .putString("swipe_release",swipe?.encode())
             .putString("swipe_geometry",geometry?.encode())
-            .putString("series_page",seriesPage?.encode()).putString("native_entry",nativeEntry?.encode()).apply()
+            .putString("series_page",seriesPage?.encode()).putString("native_entry",nativeEntry?.encode())
+            .putString("series_exit",seriesExit?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
             if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done

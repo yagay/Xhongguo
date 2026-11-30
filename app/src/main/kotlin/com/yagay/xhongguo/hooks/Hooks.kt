@@ -609,6 +609,7 @@ object Hooks {
                 LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) }
                 MediaMetadataRepository.installDiscoveredModelChange(module,classLoader,bindingAudit)
                 InAppPlaybackContinuity.installNativeEntry(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
+                NativeSeriesMiniBridge.install(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine)
                 NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
                     { if(gMasterOn)gCurrentActivity else null },discovered=true)
                 if(quality!=null && NativePlaybackQuality.install(module,classLoader,bindingAudit,quality) && controller!=null) {
