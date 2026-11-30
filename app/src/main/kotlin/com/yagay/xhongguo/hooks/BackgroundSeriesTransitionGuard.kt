@@ -32,9 +32,9 @@ internal object BackgroundSeriesTransitionGuard {
     private var sourceActivity = WeakReference<Activity>(null)
     private var pendingSeriesActivity = WeakReference<Activity>(null)
     private var taskBackgrounded = false
-    private var lastInvisibleAt = 0L
     private var pendingSeriesAt = 0L
-    private var lastFocusReason = ""
+    private val relocationTasks=EpochTaskGroup(main)
+    private var relocationOwner=WeakReference<Activity>(null)
     private var pendingRelocation = false
     private var launchTaskId = -1
     private var launchAt = 0L
@@ -43,14 +43,15 @@ internal object BackgroundSeriesTransitionGuard {
 
     private fun taskVisible(activity:Activity)=LifecycleEvidence.taskVisible(activity)
     private fun processImportance()=LifecycleEvidence.importance()
-    private val probeToken=Any()
-    private fun cancelProbes()=main.removeCallbacksAndMessages(probeToken)
+    private val probeTasks=EpochTaskGroup(main)
+    private fun cancelProbes()=probeTasks.cancel()
+    private fun cancelRelocation() { relocationTasks.cancel(); relocationOwner.clear() }
     private fun scheduleProbe(activity:Activity,source:String,delay:Long) {
         val owner=WeakReference(activity)
-        main.postAtTime({
+        probeTasks.postDelayed({
             val a=owner.get()
             if(a!=null && !a.isDestroyed && !a.isFinishing && !taskBackgrounded)inspectBackground(a,source)
-        },probeToken,SystemClock.uptimeMillis()+delay)
+        },delay)
     }
     fun onProcessEvidence(activity:Activity,importance:Int) {
         if(!active() || taskBackgrounded || activity.javaClass.name!=FEED)return
@@ -70,7 +71,7 @@ internal object BackgroundSeriesTransitionGuard {
         val confirmedHidden=LifecycleEvidence.taskHidden(visibility,importance,activity.hasWindowFocus())
         if (confirmedHidden && activity.javaClass.name == FEED) {
             if (!taskBackgrounded) {
-                lastInvisibleAt = SystemClock.uptimeMillis()
+                cancelRelocation()
                 sourceActivity = WeakReference(activity)
                 taskBackgrounded = true
                 cancelProbes()
@@ -160,6 +161,12 @@ internal object BackgroundSeriesTransitionGuard {
             intent?.getBooleanExtra("xhongguo_return_to_video", false) == true) {
             LogUtil.info("后台切集守护: 外部用户打开全集，允许前台")
             taskBackgrounded = false
+            cancelProbes()
+            cancelRelocation()
+            pendingRelocation=false
+            pendingSeriesActivity.clear()
+            launchTaskId=-1
+            launchAt=0L
             return
         }
         // Require the observed native launch route, not just any new series page.
@@ -185,7 +192,8 @@ internal object BackgroundSeriesTransitionGuard {
      * background state instead of treating it as an explicit user return.
      */
     fun onActivityResumed(activity: Activity?): Boolean {
-        if (!active() || activity == null) return false
+        if (!active() || activity == null) { cancelRelocation(); return false }
+        cancelRelocation()
         val sameAutoSeries = pendingRelocation &&
             pendingSeriesActivity.get() === activity &&
             SystemClock.uptimeMillis() - pendingSeriesAt in 0L..10_000L
@@ -217,7 +225,7 @@ internal object BackgroundSeriesTransitionGuard {
             LogUtil.warn("后台切集守护: 恢复任务后台失败 " +
                 e.javaClass.simpleName + ": " + e.message)
         }
-        lastFocusReason = "background-series-resume"
+        relocationOwner=WeakReference(activity)
         LogUtil.info("后台切集守护: 自动全集切换不允许抢前台" +
             " originalVisible=" + visibility +
             " moveTaskToBack=" + moved +
@@ -227,11 +235,11 @@ internal object BackgroundSeriesTransitionGuard {
         // check covers that race, but must not keep forcing the task back.
         val owner = WeakReference(activity)
         for (delayMs in longArrayOf(180L, 900L)) {
-            main.postDelayed({
+            relocationTasks.postDelayed({
                 val target = owner.get() ?: return@postDelayed
                 if (!active() || target.isDestroyed || target.isFinishing ||
                     !taskBackgrounded ||
-                    lastFocusReason != "background-series-resume") return@postDelayed
+                    relocationOwner.get()!==target) return@postDelayed
                 if (taskVisible(target) == true && target.hasWindowFocus()) {
                     val retry = try { target.moveTaskToBack(true) }
                         catch (_: Throwable) { false }
@@ -243,5 +251,14 @@ internal object BackgroundSeriesTransitionGuard {
         }
         pendingSeriesActivity.clear()
         return true
+    }
+
+    fun onDestroyed(activity:Activity) {
+        if(relocationOwner.get()===activity)cancelRelocation()
+        if(pendingSeriesActivity.get()===activity) {
+            pendingSeriesActivity.clear()
+            pendingRelocation=false
+        }
+        if(sourceActivity.get()===activity)sourceActivity.clear()
     }
 }

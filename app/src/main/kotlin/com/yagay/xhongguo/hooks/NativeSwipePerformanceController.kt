@@ -91,9 +91,9 @@ internal object NativeSwipePerformanceController {
             val enable=config.getDeclaredField("enable").apply { require(type==Boolean::class.javaPrimitiveType);isAccessible=true }
             val timeout=config.getDeclaredField("timeoutMs").apply { require(type==Long::class.javaPrimitiveType);isAccessible=true }
             val ctor=config.getDeclaredConstructor(Boolean::class.javaPrimitiveType,Long::class.javaPrimitiveType).apply { isAccessible=true }
-            val lazy=lazyField.get(null) ?: error("missing native Lazy")
-            val getter=lazy.javaClass.getMethod("getValue").apply { require(parameterCount==0 && returnType==Any::class.java) }
-            val lazyBound=modern && hook("xh_swipe_release_config",getter,Hooker { chain->
+            val lazy=if(modern) lazyField.get(null) ?: error("missing native Lazy") else null
+            val getter=lazy?.javaClass?.getMethod("getValue")?.apply { require(parameterCount==0 && returnType==Any::class.java) }
+            val lazyBound=modern && getter!=null && hook("xh_swipe_release_config",getter,Hooker { chain->
                 val scope=reset.get()
                 if(scope==null || !scope.allowDelay || chain.thisObject!==lazy)return@Hooker chain.proceed()
                 val original=chain.proceed()

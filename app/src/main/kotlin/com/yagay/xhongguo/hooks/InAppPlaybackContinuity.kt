@@ -30,7 +30,7 @@ internal object InAppPlaybackContinuity {
     private var wrapperRef = WeakReference<Any>(null)
     private var foreground = WeakReference<Activity>(null)
     private data class Hold(val engine: Any, val owner: Activity, val reason: String,
-        val began: Long, var wrapper: Any? = null, var previous: Boolean? = null)
+        val began: Long, val generation:Long, var wrapper: Any? = null, var previous: Boolean? = null)
     @Volatile private var held: Hold? = null
     private var playerNavigationUntil = 0L
     private var internalUntil = 0L
@@ -42,7 +42,7 @@ internal object InAppPlaybackContinuity {
     private data class Retired(
         val engine: WeakReference<Any>, val owner: WeakReference<Activity>,
         val successor: WeakReference<Any>, val successorOwner: WeakReference<Activity>,
-        val videoId: String?
+        val videoId: String?, val successorGeneration:Long
     )
     @Volatile private var retired: Retired? = null
     fun isHandoffPause(candidate:Any?):Boolean=NativeTransitionContext.matches(candidate)
@@ -199,11 +199,12 @@ internal object InAppPlaybackContinuity {
         if (held?.engine === previous) clear("confirmed-player-replacement")
         if (navigationEvidence.drawerEngine() === previous) clearDrawer()
         val record = Retired(WeakReference(previous),WeakReference(previousOwner),
-            WeakReference(next),WeakReference(nextOwner),previousVideoId)
+            WeakReference(next),WeakReference(nextOwner),previousVideoId,NativePlaybackSession.generation())
         retiredTasks.cancel()
         retired = record
         fun pausePrevious() {
             if (!PlaybackCoordinator.continuityRequested() || retired !== record || NativePlaybackSession.engine() !== next ||
+                NativePlaybackSession.generation()!=record.successorGeneration ||
                 NativeSeriesMiniBridge.ownsEngine(previous) || !NativePlaybackSession.playing(previous)) return
             // Do not turn a legitimately reused engine back off when its video changed.
             if (record.videoId != null && NativePlaybackSession.videoId(previous) != record.videoId) return
@@ -219,7 +220,8 @@ internal object InAppPlaybackContinuity {
         // One bounded confirmation/retry for asynchronous native pause. Never
         // keep pausing an engine after ownership changed again.
         retiredTasks.postDelayed({
-            if (retired !== record || NativePlaybackSession.engine() !== next) return@postDelayed
+            if (retired !== record || NativePlaybackSession.engine() !== next ||
+                NativePlaybackSession.generation()!=record.successorGeneration) return@postDelayed
             if (NativePlaybackSession.playing(previous)) pausePrevious()
             log("播放器交接确认 oldState=" + NativePlaybackSession.state(previous) +
                 " newState=" + NativePlaybackSession.state(next))
@@ -234,7 +236,7 @@ internal object InAppPlaybackContinuity {
         if (!PlaybackCoordinator.continuityRequested() || !onMain() || candidate == null || r.engine.get() !== candidate ||
             activity == null || r.owner.get() == null || r.owner.get() === activity ||
             r.successorOwner.get() !== activity || r.successor.get() !== NativePlaybackSession.currentFor(activity) ||
-            r.videoId == null || NativePlaybackSession.videoId(candidate) != r.videoId ||
+            r.successorGeneration!=NativePlaybackSession.generation() || r.videoId == null || NativePlaybackSession.videoId(candidate) != r.videoId ||
             NativeSeriesMiniBridge.ownsEngine(candidate)) return false
         LogUtil.incr("continuityRetiredStartBlocked")
         log("阻止已交接的旧页面延迟恢复播放 engine=" + System.identityHashCode(candidate))
@@ -322,13 +324,13 @@ internal object InAppPlaybackContinuity {
             playerNavigationUntil=0L
         }
         val old = held
-        if (old?.engine === e && old.owner === a) {
+        if (old?.engine === e && old.owner === a && old.generation==NativePlaybackSession.generation()) {
             observePresentation(old)
             return
         }
         clear("replace-hold")
         FeatureFaultGuard.run("media-before-navigation") { MediaMetadataRepository.beforeNavigation(a,e) }
-        val h = Hold(e,a,reason,SystemClock.uptimeMillis())
+        val h = Hold(e,a,reason,SystemClock.uptimeMillis(),NativePlaybackSession.generation())
         held = h
         safely("initial-wrapper") {
             val observed=NativeHostContractResolver.observedWrapper(e)
@@ -341,10 +343,12 @@ internal object InAppPlaybackContinuity {
     /** Pause arbitration may establish an audio/surface lease but never
      * directly selects a presentation. Only verified visibility does. */
     private fun observePresentation(h:Hold) {
+        if(held!==h || h.generation!=NativePlaybackSession.generation())return
         if(!InAppMiniPlayer.displayEnabled && !InAppAudioBar.enabled)return
         PlayerVisibilityController.watch(h.owner,h.engine,{ foreground.get() ?: h.owner },
-            { enabled && !userLeaving },
+            { enabled && !userLeaving && held===h && h.generation==NativePlaybackSession.generation() },
             { state->
+                if(held!==h || h.generation!=NativePlaybackSession.generation())return@watch
                 if(state==PlayerVisibilityPolicy.State.NORMAL) {
                     // First restore the native page, then release the
                     // scoped no-Surface lease. This also works after a user pause.
@@ -359,6 +363,7 @@ internal object InAppPlaybackContinuity {
             })
     }
     private fun presentHidden(h: Hold,attempt:Int=0) {
+        if(held!==h || h.generation!=NativePlaybackSession.generation())return
         val target=foreground.get() ?: h.owner
         if(PlayerVisibilityController.resolve(h.owner,target,h.engine)!=PlayerVisibilityPolicy.State.HIDDEN)return
         // Audio presentation needs only the confirmed engine, not a video
@@ -385,7 +390,8 @@ internal object InAppPlaybackContinuity {
         safely("late-wrapper") { bindWrapper(h,wrapper) }
         PageMiniPresentation.schedule(h.owner,h.engine,wrapper,
             { foreground.get() ?: h.owner },
-            { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine },
+            { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine &&
+                h.generation==NativePlaybackSession.generation() },
             h.reason)
     }
     fun onDisplayModeChanged() {
@@ -523,7 +529,7 @@ internal object InAppPlaybackContinuity {
             // Establish the logical session on real playback/ownership transfer.
             // The W flag remains a scoped surface lease, not always-on playback.
             val old = held
-            if (old != null && (old.engine !== engine || old.owner !== activity)) clear("session-owner-changed")
+            if (old != null && (old.engine !== engine || old.owner !== activity || old.generation!=NativePlaybackSession.generation())) clear("session-owner-changed")
             log("已确认持续播放会话 owner=" + activity.javaClass.simpleName +
                 " generation=" + NativePlaybackSession.generation())
         }

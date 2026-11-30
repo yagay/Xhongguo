@@ -103,6 +103,7 @@ internal object PlaybackEventHub {
         FeatureFaultGuard.run("lifecycle-continuity-destroy") { InAppPlaybackContinuity.onDestroyed(a) }
         FeatureFaultGuard.run("lifecycle-overlay-destroy") { InAppMiniPlayer.onActivityClosed(a) }
         FeatureFaultGuard.run("lifecycle-media-destroy") { SystemMediaBridge.onActivityDestroyed(a) }
+        FeatureFaultGuard.run("lifecycle-background-destroy") { BackgroundSeriesTransitionGuard.onDestroyed(a) }
         FeatureFaultGuard.run("lifecycle-session-destroy") { NativePlaybackSession.onDestroyed(a) }
     }
 }
