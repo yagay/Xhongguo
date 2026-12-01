@@ -26,6 +26,7 @@ internal object PageMiniPresentation {
     private fun returning(l:Lease?)=l!=null && lease===l && cycle.returning
     private val mountTicket = PresentationTaskScope()
     private val hostReturnRetries=EpochTaskGroup(main)
+    private val expansion=PageMiniHostReturn.Expansion<Lease>()
     private var deferred: (() -> Unit)? = null
     private data class Pending(val owner:java.lang.ref.WeakReference<Activity>,
         val engine:java.lang.ref.WeakReference<Any>,val generation:Long)
@@ -42,6 +43,7 @@ internal object PageMiniPresentation {
     }
     private var returningOwner = java.lang.ref.WeakReference<Activity>(null)
     fun navigationStarted(owner:Activity) {
+        if(expansion.pending?.lease?.owner===owner)expansion.cancel()
         if (returningOwner.get() === owner) {
             returningOwner.clear()
             cycle.leaveNormal()
@@ -277,7 +279,10 @@ internal object PageMiniPresentation {
                 } },
                 { if(lease===active) {
                     dismissedOwner=java.lang.ref.WeakReference(owner);cycle.dismiss()
-                    if(hide("user-close",engine))InAppAudioBar.fallback(owner,engine,reason,force=true)
+                    hide("user-close",engine,retry=true) {
+                        if(dismissedOwner.get()===owner && NativePlaybackSession.engine()===engine &&
+                            NativePlaybackSession.generation()==gen)InAppAudioBar.fallback(owner,engine,reason,force=true)
+                    }
                 } })
             // Same-Activity only: primary host remains native-owned. If the
             // renderer cannot sustain extra frames, retire this lease before
@@ -385,10 +390,13 @@ internal object PageMiniPresentation {
     }
     fun hide(reason: String,expected: Any? = null): Boolean = hide(reason,expected,retry=true)
 
-    private fun hide(reason:String,expected:Any?,retry:Boolean,afterDetach:(()->Unit)?=null):Boolean {
+    private fun hide(reason:String,expected:Any?,retry:Boolean,
+                     expandRequest:PageMiniHostReturn.Expansion.Request<Lease>?=null,afterDetach:(()->Unit)?=null):Boolean {
         val l = lease
         if(expected!=null && ((l!=null && l.engine!==expected) ||
             (l==null && pending?.engine?.get()!==expected)))return true
+        if(expandRequest!=null && expansion.pending!==expandRequest)return false
+        if(PresentationExitPolicy.interruptsReturn(reason) || reason=="user-close")expansion.cancel()
         if(returning(l) && !PresentationExitPolicy.interruptsReturn(reason))return true
         invalidatePending()
         if (l == null) { cancelUncommitted();return true }
@@ -419,7 +427,11 @@ internal object PageMiniPresentation {
             if(retry) {
                 hostReturnRetries.cancel()
                 for(delay in longArrayOf(120L,350L,1000L))hostReturnRetries.postDelayed({
-                    if(lease===l)hide(reason,l.engine,retry=false,afterDetach=afterDetach)
+                    if(lease===l && !hide(reason,l.engine,retry=false,afterDetach=afterDetach,expandRequest=expandRequest) &&
+                        delay==1000L && expandRequest!=null && expansion.finish(expandRequest)) {
+                        if(returningOwner.get()===l.owner)returningOwner.clear()
+                        FeatureTrace.route("native-mini-frame-page-return",FeatureTrace.Stage.BLOCKED,"expand waiting for native host release")
+                    }
                 },delay)
             }
             log("恢复未确认，保留现有宿主 reason=$reason")
@@ -435,7 +447,8 @@ internal object PageMiniPresentation {
             // the new holder lays out. Keep its bookkeeping until verified.
             InAppMiniPlayer.setTransferredVisible(l.engine,l,false)
             l.returnAttempts=0
-            verifyReturn(l,reason)
+            if(lease===l)afterDetach?.invoke()
+            if(returning(l))verifyReturn(l,reason)
         } else {
             lease = null
             InAppMiniPlayer.unmountTransferred(l.engine,l,mini)
@@ -472,6 +485,9 @@ internal object PageMiniPresentation {
             hide("original-owner-resumed")
     }
     fun onDestroyed(a: Activity) {
+        expansion.pending?.lease?.let { pendingLease->
+            if(a===pendingLease.owner || a===pendingLease.display)expansion.cancel()
+        }
         if (pendingOwner() === a) invalidatePending()
         val hadMarker=returningOwner.get()===a || dismissedOwner.get()===a || failedOwner.get()===a
         if (returningOwner.get() === a) returningOwner.clear()
@@ -507,13 +523,22 @@ internal object PageMiniPresentation {
     private fun expand(l: Lease) {
         if (lease !== l) return
         val target = l.display ?: return
+        val request=expansion.begin(l) ?: return
         returningOwner = java.lang.ref.WeakReference(l.owner)
         cycle.requestNormal()
-        if (!hide("expand")) { returningOwner.clear(); fail(l.owner); return }
-        if (!alive(l.owner)) return
+        hide("expand",l.engine,retry=true,afterDetach={
+            if(expansion.finish(request) && alive(l.owner) && alive(target) &&
+                NativePlaybackSession.engine()===l.engine && NativePlaybackSession.generation()==l.generation) {
+                openExpandedPage(l,target)
+            }
+        },expandRequest=request)
+    }
+
+    private fun openExpandedPage(l:Lease,target:Activity) {
         if (target === l.owner) {
             when (NativeBusinessResolver.knownPage(l.owner.javaClass)) {
-                NativeBusinessResolver.Page.FEED -> InAppMiniPlayer.openHomeTab?.invoke(l.owner)
+                NativeBusinessResolver.Page.FEED -> runCatching { InAppMiniPlayer.openHomeTab?.invoke(l.owner) }
+                    .onFailure { LogUtil.error("V3 小窗返回首页播放失败",it) }
                 NativeBusinessResolver.Page.SERIES -> runCatching {
                     if (selectedPage(l.owner) == "page_series_detail") l.owner.onBackPressed()
                 }.onFailure { LogUtil.error("V3 小窗返回详情播放页失败",it) }

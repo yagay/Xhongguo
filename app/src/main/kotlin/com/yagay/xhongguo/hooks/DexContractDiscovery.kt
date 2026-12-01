@@ -172,6 +172,15 @@ internal object DexContractDiscovery {
         val feedRefreshCached=encoded("native_feed_manual_refresh",NativeFeedRefresh.ROUTE)
         var feedRefresh=feedRefreshCached?.let(NativeFeedRefresh.Match::decode)?.takeIf { NativeFeedRefresh.accept(loader,it) }
         if(feedRefreshCached!=null && feedRefresh==null)invalid.add(NativeFeedRefresh.ROUTE)
+        val nativeTabCached=encoded("native_tab_switch",NativeTabSwitchContract.ROUTE)
+        var nativeTab=nativeTabCached?.let(NativeTabSwitchContract.Match::decode)?.takeIf { NativeTabSwitchContract.accept(loader,it) }
+        if(nativeTabCached!=null && nativeTab==null)invalid.add(NativeTabSwitchContract.ROUTE)
+        val timelineCached=encoded("native_timeline_track",NativeTimelineContract.ROUTE)
+        var timeline=timelineCached?.let(NativeTimelineContract.Match::decode)?.takeIf { NativeTimelineContract.accept(loader,it) }
+        if(timelineCached!=null && timeline==null)invalid.add(NativeTimelineContract.ROUTE)
+        val oledCached=encoded("native_oled_actions",NativeOledActions.ROUTE)
+        var oled=oledCached?.let(NativeOledActions.Match::decode)?.takeIf { NativeOledActions.accept(loader,it) }
+        if(oledCached!=null && oled==null)invalid.add(NativeOledActions.ROUTE)
         val swipeCached=encoded("swipe_release","swipe-release")
         var swipe=swipeCached?.let(SwipeReleaseRoles.Match::decode)?.takeIf { NativeSwipeReleaseContract.accept(loader,it) }
         if(swipeCached!=null && swipe==null)invalid.add("swipe-release")
@@ -252,6 +261,9 @@ internal object DexContractDiscovery {
         val settingsLists=DexCandidatePool("native-settings-row",8) { it.nativeSettingsLists }
         val settingsRows=DexCandidatePool("native-settings-row",8) { it.nativeSettingsRows }
         val feedRefreshGates=DexCandidatePool(NativeFeedRefresh.ROUTE,8) { it.nativeFeedRefresh }
+        val nativeTabSwitches=DexCandidatePool(NativeTabSwitchContract.ROUTE,8) { it.nativeTabSwitches }
+        val nativeTimelines=DexCandidatePool(NativeTimelineContract.ROUTE,8) { it.nativeTimelines }
+        val nativeOled=DexCandidatePool(NativeOledActions.ROUTE,8) { it.nativeOledActions }
         val videoShopReads=DexCandidatePool(VideoShopEngineRead.ROUTE,8) { it.videoShopEngineReads }
         val downloads=DexCandidatePool(NativeDownloadConfig.ROUTE,8) { it.downloadConfigs }
         val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
@@ -274,7 +286,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            settingsLists,settingsRows,feedRefreshGates,videoShopReads,downloads)
+            settingsLists,settingsRows,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -461,6 +473,19 @@ internal object DexContractDiscovery {
             complete(NativeFeedRefresh.ROUTE,feedRefreshGates.size()!=1 || feedRefresh!=null,
                 feedRefreshGates.size(),feedRefresh!=null)
         }
+        if(NativeTabSwitchContract.ROUTE in requested) {
+            nativeTab=nativeTabSwitches.unique(failed) { NativeTabSwitchContract.accept(loader,it) }
+            complete(NativeTabSwitchContract.ROUTE,nativeTabSwitches.size()!=1 || nativeTab!=null,
+                nativeTabSwitches.size(),nativeTab!=null)
+        }
+        if(NativeTimelineContract.ROUTE in requested) {
+            timeline=nativeTimelines.unique(failed) { NativeTimelineContract.accept(loader,it) }
+            complete(NativeTimelineContract.ROUTE,nativeTimelines.size()!=1 || timeline!=null,nativeTimelines.size(),timeline!=null)
+        }
+        if(NativeOledActions.ROUTE in requested) {
+            oled=nativeOled.unique(failed) { NativeOledActions.accept(loader,it) }
+            complete(NativeOledActions.ROUTE,nativeOled.size()!=1 || oled!=null,nativeOled.size(),oled!=null)
+        }
         if(VideoShopEngineRead.ROUTE in requested) {
             videoShopRead=videoShopReads.unique(failed) { VideoShopEngineRead.accept(loader,it) }
             complete(VideoShopEngineRead.ROUTE,videoShopReads.size()!=1 || videoShopRead!=null,
@@ -488,6 +513,9 @@ internal object DexContractDiscovery {
             .putString("pause_ad_request",pauseAd?.encode())
             .putString("native_settings_row",settingsRow?.encode())
             .putString("native_feed_manual_refresh",feedRefresh?.encode())
+            .putString("native_tab_switch",nativeTab?.encode())
+            .putString("native_timeline_track",timeline?.encode())
+            .putString("native_oled_actions",oled?.encode())
             .putString("videoshop_engine_read",videoShopRead?.encode()).putString("download_config",downloadConfig?.encode())
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
             .putString("swipe_release",swipe?.encode())

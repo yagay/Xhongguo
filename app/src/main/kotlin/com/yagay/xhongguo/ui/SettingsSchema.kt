@@ -75,7 +75,7 @@ internal object SettingsSchema {
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
         Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
-        Item("oled_protect", "OLED 亮度保护", "仅阻止官方 OLED 亮度动作", "实验", note = "7.4.7.67 专用契约，默认关闭"),
+        Item("oled_protect", "OLED 亮度保护", "仅阻止官方 OLED 亮度动作", "实验", note = "识别到原生亮度动作时生效，默认关闭"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)

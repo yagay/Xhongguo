@@ -644,6 +644,143 @@ internal object DexSignatureIndex {
             }
             return output.toList()
         }
+        /** Locate the accepted selection between the native hide and commit operations. */
+        fun nativeTabSwitch():List<NativeTabSwitchContract.Match> {
+            val owner="L"+NativeTabSwitchContract.OWNER.replace('.','/')+";"
+            val tab="L"+NativeTabSwitchContract.TAB.replace('.','/')+";"
+            val string="Ljava/lang/String;"
+            val methods=declaredAt(owner)?.let(::declaredMembers)?.declarations.orEmpty()
+            val constructor=methods.singleOrNull { it.code>0 && call(it.index)==Call(owner,"<init>","V",emptyList()) }
+                ?: return emptyList()
+            val selected=swipeCode(constructor.code)?.fields?.filter { it.owner==owner && it.type==tab && it.op==0x5b }
+                ?.map { it.name }?.distinct()?.singleOrNull() ?: return emptyList()
+            val previousTab=findString("previous_tab_name") ?: return emptyList()
+            val transaction="Landroidx/fragment/app/FragmentTransaction;"
+            val fragment=listOf("Landroidx/fragment/app/Fragment;")
+            val hide=Call(transaction,"hide",transaction,fragment)
+            val show=Call(transaction,"show",transaction,fragment)
+            val commit=Call(transaction,"commitAllowingStateLoss","I",emptyList())
+            val bottomBar="Lcom/dragon/read/widget/BottomTabBarLayout;"
+            return methods.mapNotNull { method->
+                val signature=call(method.index)
+                if(method.code<=0 || signature.result!="V" || signature.args!=listOf(tab,"Z","Z",string,"Z","Z"))return@mapNotNull null
+                val body=swipeCode(method.code) ?: return@mapNotNull null
+                if(body.fields.none { it.owner==owner && it.type==tab && it.name==selected && it.op==0x5b })return@mapNotNull null
+                val callbacks=body.calls.withIndex().filter { (_,c)->c.owner==owner && c.result=="V" && c.args==listOf(tab,tab,string) }
+                val (index,callback)=callbacks.singleOrNull() ?: return@mapNotNull null
+                if(body.calls.take(index).none { it==hide })return@mapNotNull null
+                val later=body.calls.drop(index+1)
+                val showAt=later.indexOf(show)
+                if(showAt<0 || later.drop(showAt+1).none { it==commit })return@mapNotNull null
+                val lookup=later.take(showAt).zipWithNext().singleOrNull { (read,update)->
+                    read.owner==owner && read.args==listOf(tab) && read.result.startsWith("L") &&
+                        update.owner==bottomBar && update.result=="V" && update.args==listOf(read.result,"Z","Z")
+                }?.first ?: return@mapNotNull null
+                val lookupBody=methods.singleOrNull { it.code>0 && call(it.index)==lookup }?.let { swipeCode(it.code) }
+                    ?: return@mapNotNull null
+                if(lookupBody.fields.count { it.owner==owner && it.type==lookup.result && it.op==0x54 }<2 ||
+                    lookupBody.fields.any { it.op in 0x59..0x5f || it.op in 0x67..0x6d })return@mapNotNull null
+                val observed=methods.singleOrNull { it.code>0 && call(it.index)==callback } ?: return@mapNotNull null
+                val report=swipeCode(observed.code) ?: return@mapNotNull null
+                if(report.calls.count { it==Call(tab,"getValue","I",emptyList()) }<2 ||
+                    report.calls.none { it.owner=="Lcom/dragon/read/report/ReportUtils;" && it.name=="reportStayTab" })return@mapNotNull null
+                var marker=false
+                if(!walkCode(observed.code,8192) { at,_,op-> if(stringOperand(at,op)==previousTab)marker=true } || !marker)return@mapNotNull null
+                NativeTabSwitchContract.Match(callback.name,selected,lookup.name,javaName(lookup.result))
+            }
+        }
+
+        /** The same native track-length field is measured, drawn and exposed to clients. */
+        fun nativeTimeline():List<NativeTimelineContract.Match> {
+            val trackName=findString("getProgressLength") ?: return emptyList()
+            val framework="Landroid/view/View;"
+            val canvas="Landroid/graphics/Canvas;"
+            val motion="Landroid/view/MotionEvent;"
+            val owners=methodsNamed(trackName).map { call(it).owner }.distinct().toList()
+            return owners.mapNotNull { owner->
+                val off=declaredAt(owner) ?: return@mapNotNull null
+                val methods=declaredMembers(off)?.declarations.orEmpty()
+                fun body(name:String,result:String,args:List<String>):SwipeCode? =
+                    methods.singleOrNull { it.code>0 && call(it.index)==Call(owner,name,result,args) }?.let { swipeCode(it.code) }
+                val trackMethod=methods.singleOrNull { it.code>0 && call(it.index)==Call(owner,"getProgressLength","F",emptyList()) }
+                    ?: return@mapNotNull null
+                if(u32(trackMethod.code+12)!=3)return@mapNotNull null
+                val track=swipeCode(trackMethod.code) ?: return@mapNotNull null
+                val field=track.fields.singleOrNull()?.takeIf { it.owner==owner && it.type=="F" && it.op==0x52 }
+                    ?: return@mapNotNull null
+                val read=u16(trackMethod.code+16)
+                val ret=u16(trackMethod.code+20)
+                if(ret!=(0x0f or ((read shr 8 and 0xf) shl 8)))return@mapNotNull null
+                val draw=body("onDraw","V",listOf(canvas)) ?: return@mapNotNull null
+                if(field !in draw.fields || draw.calls.none { it.owner==canvas && it.name.startsWith("draw") })return@mapNotNull null
+                val sizeArgs=listOf("I","I")
+                val measure=body("onMeasure","V",sizeArgs) ?: return@mapNotNull null
+                if(field.copy(op=0x59) !in measure.fields ||
+                    Call(framework,"setMeasuredDimension","V",sizeArgs) !in measure.calls ||
+                    Call(framework,"getMeasuredWidth","I",emptyList()) !in measure.calls)return@mapNotNull null
+                val touch=body("onTouchEvent","Z",listOf(motion)) ?: return@mapNotNull null
+                if(Call(motion,"getActionMasked","I",emptyList()) !in touch.calls ||
+                    Call(motion,"getX","F",emptyList()) !in touch.calls)return@mapNotNull null
+                NativeTimelineContract.Match(javaName(owner),field.name)
+            }
+        }
+
+        fun nativeOledActions():List<NativeOledActions.Match> {
+            val marker=findString("ApplyBrightnessAction:%s,%s") ?: return emptyList()
+            val toString=findString("toString") ?: return emptyList()
+            val string="Ljava/lang/String;"
+            val candidates=methodsNamed(toString).map { call(it).owner }.distinct().mapNotNull { action->
+                val owner=declaredAt(action) ?: return@mapNotNull null
+                val methods=declaredMembers(owner)?.declarations.orEmpty()
+                val description=methods.singleOrNull { it.code>0 && call(it.index)==Call(action,"toString",string,emptyList()) }
+                    ?: return@mapNotNull null
+                var found=false
+                if(!walkCode(description.code,128) { at,_,op-> if(stringOperand(at,op)==marker)found=true } || !found)return@mapNotNull null
+                val ctor=methods.singleOrNull { it.code>0 && call(it.index)==Call(action,"<init>","V",listOf(string,"I")) }
+                    ?: return@mapNotNull null
+                val fields=swipeCode(ctor.code)?.fields.orEmpty()
+                val name=fields.singleOrNull { it.owner==action && it.type==string && it.op==0x5b } ?: return@mapNotNull null
+                val value=fields.singleOrNull { it.owner==action && it.type=="I" && it.op==0x59 } ?: return@mapNotNull null
+                Triple(action,name.name,value.name)
+            }.toList()
+            val (action,name,value)=candidates.singleOrNull() ?: return emptyList()
+            val actionType=findType(action) ?: return emptyList()
+            val params="Landroid/view/WindowManager\$LayoutParams;"
+            val window="Landroid/view/Window;"
+            val args=listOf("Ljava/util/List;")
+            val result=mutableListOf<NativeOledActions.Match>()
+            for(i in 0 until classes) {
+                val members=declaredMembers(classOff+32*i)?.declarations.orEmpty()
+                for(method in members) {
+                    if(method.code<=0 || method.access and (0x8 or 0x1000 or 0x40)!=0)continue
+                    val signature=call(method.index)
+                    if(signature.result!="V" || signature.args!=args)continue
+                    var test=-1
+                    var branchEnd=-1
+                    var register=-1
+                    var readsWindow=false
+                    var writesBrightness=false
+                    var submitsWindow=false
+                    if(!walkCode(method.code,4096) { at,word,op->
+                        if(op==0x20 && u16(at+2)==actionType && test<0) {
+                            test=at
+                            register=word shr 8 and 0xf
+                        } else if(test>=0 && at==test+4 && op==0x38 && word shr 8==register) {
+                            branchEnd=at+2*u16(at+2).toShort()
+                        } else if(at<branchEnd) {
+                            val invoked=invokeOperand(at,op)
+                            if(invoked==Call(window,"getAttributes",params,emptyList()))readsWindow=true
+                            if(readsWindow && op==0x59 && fieldUse(u16(at+2),op)==FieldUse(params,"F","screenBrightness",op))writesBrightness=true
+                            if(writesBrightness && invoked==Call(window,"setAttributes","V",listOf(params)))submitsWindow=true
+                        }
+                    } || !submitsWindow)continue
+                    result.add(NativeOledActions.Match(javaName(action),name,value,javaName(signature.owner),signature.name))
+                    require(result.size<=8)
+                }
+            }
+            return result
+        }
+
         /** Both native touch paths fall through to their superclass when manual admission is false. */
         fun nativeFeedRefresh():List<NativeFeedRefresh.Match> {
             val owner="L"+NativeFeedRefresh.LAYOUT.replace('.','/')+";"
@@ -2523,7 +2660,10 @@ internal object DexSignatureIndex {
         val nativeFeedRefresh:List<NativeFeedRefresh.Match> = emptyList(),
         val extraSurfaceSdk:List<Int> = emptyList(),
         val videoShopEngineReads:List<VideoShopEngineRead.Match> = emptyList(),
-        val downloadConfigs:List<NativeDownloadConfig.Match> = emptyList())
+        val downloadConfigs:List<NativeDownloadConfig.Match> = emptyList(),
+        val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
+        val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
+        val nativeOledActions:List<NativeOledActions.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2568,7 +2708,10 @@ internal object DexSignatureIndex {
             query("native-feed-manual-refresh") { reader.nativeFeedRefresh() },
             query("extra-surface-output") { reader.extraSurfaceSdkEvidence() },
             query(VideoShopEngineRead.ROUTE) { reader.videoShopEngineRead() },
-            query(NativeDownloadConfig.ROUTE) { reader.downloadConfigs() })
+            query(NativeDownloadConfig.ROUTE) { reader.downloadConfigs() },
+            query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
+            query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
+            query(NativeOledActions.ROUTE) { reader.nativeOledActions() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

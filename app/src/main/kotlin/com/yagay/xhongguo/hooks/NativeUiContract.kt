@@ -17,5 +17,5 @@ internal object NativeUiContract {
     @Synchronized private fun matches(type:Class<*>):Boolean=cache.getOrPut(type) {
         seekBars.any { NativeMetadataAccess.extendsType(type,it) }
     }
-    fun isVideoSeekBar(view: View): Boolean = matches(view.javaClass)
+    fun isVideoSeekBar(view: View): Boolean = matches(view.javaClass) || NativeTimelineContract.supports(view)
 }

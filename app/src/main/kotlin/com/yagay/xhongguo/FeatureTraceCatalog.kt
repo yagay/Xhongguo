@@ -18,6 +18,7 @@ internal object FeatureTraceCatalog {
         key in setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar","app_playback_mode","mini_window_ratio")->"player.host.session.v2"
         key in setOf("max_quality","quality_balanced","quality_smooth")->"player.stream.v4"
         key=="native_swipe_delayed_release"->"player.swipe.native.v1"
+        key=="oled_protect"->"display.oled.actions.v1"
         key in setOf("default_speed","default_speed_value")->"player.sdk.v1"
         key.startsWith("audio_")->"audio.session.v1"
         key in FeatureAvailabilityPolicy.local->"local.settings.v1"
@@ -68,6 +69,7 @@ internal object FeatureTraceCatalog {
         route=="dex-contract:surface-flag" || route=="continuity-surface-contract"->setOf("in_app_continuous_playback","in_app_mini_player")
         route=="dex-contract:radio-mode"->setOf("in_app_continuous_playback","in_app_mini_player")
         route in setOf("dex-contract:main-drawer","dex-contract:feed-continuity")->setOf("in_app_continuous_playback","in_app_mini_player")
+        route in setOf("native-tab-switch","dex-contract:native-tab-switch","dex-publish:native-tab-switch")->setOf("in_app_continuous_playback","in_app_mini_player")
         route=="dex-contract:renderer-modes"->setOf("in_app_mini_player","mini_window_ratio")
         route in setOf("native-series-page-listener","dynamic-normal-host-observe")->setOf("in_app_continuous_playback","in_app_mini_player")
         route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
@@ -84,7 +86,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("shopping")->setOf("disable_shopping_mall")
         route=="progressHide"->setOf("progress_off")
         route=="refreshAccessoryHide"->setOf("pull_refresh")
-        route=="oledBrightBlock"->setOf("oled_protect")
+        route in setOf("oledBrightBlock","dex-contract:native-oled-actions","dex-publish:oled","oled-action-filter")->setOf("oled_protect")
         route in setOf("topBlock","touch-dispatch")->setOf("top_zone")
         route in setOf("toolbarBlock","btmBlock","pb","gt7c","legacy-toolbar-toolbarBlock","legacy-toolbar-btmBlock")->setOf("player_bar")
         route in setOf("pt","ctS","legacy-toolbar-topBlock","legacy-toolbar-top-show-registration")->setOf("player_bar","top_zone")
@@ -102,6 +104,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("video-menu-settings")->setOf("video_longpress_settings")
         route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
         route.startsWith("timeline.") || route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
+        route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series","progress_off")
         route=="series-episode-label"->setOf("series_current_episode_label")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf("double_tap_comment")
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
@@ -145,7 +148,8 @@ internal object FeatureTraceCatalog {
         "menu.danmaku.popup.v2"->listOf("DanmakuActionId","ActionPanelBiz","show skipped, pause slot held by others","showHover, id=","shared state constructor")
         "player.timeline.native.v4"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position","getProgressLength","onMeasure(int,int)","onDraw(Canvas)","native touch/padding contract","local track reservation","native ViewOverlay drawable","bounded lifecycle discovery")
         "player.episode.identity.v2"->listOf("SaasVideoData","SaaSUgcPostData","AlbumDetailModel","vid","vidIndex","active engine identity","native selector label")
-        "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction")
+        "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction",
+            "BottomTabBarItemType selection, BottomTabBarLayout button, FragmentTransaction hide/show/commit")
         "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","VideoGestureDetectLayout","CenterAnimationResConfigsWrap")
         "mine.sidebar.enum.v1"->listOf("MineSidebarController","MyTabCellType")
         "mine.shortcut.model.v1"->listOf("JgZoneItemId","MineForegroundTone","MineAnchoredPromptDismissReason",
@@ -154,6 +158,7 @@ internal object FeatureTraceCatalog {
             "AdIconLayer","AdVideoEndLayer","onCreateView(Context, LayoutInflater)","returned Pair view identity",
             "VideoLiveModel","VideoTabSingleLiveModel","typed live conversion and feed callbacks")
         "player.sdk.v1"->listOf("TTVideoEngine","IVideoModel","getSupportResolutions","configResolution")
+        "display.oled.actions.v1"->listOf("ApplyBrightnessAction","typed action list branch","Window attributes screenBrightness")
         "audio.session.v1"->listOf("AudioManager","audio focus","confirmed playback session")
         else->emptyList()
     }

@@ -122,6 +122,7 @@ internal class LegacyUiController(
     val MAIN_TAB_ACTIVITY get()=navigation.MAIN_TAB_ACTIVITY
     fun isShoppingMallDisabled()=navigation.isShoppingMallDisabled()
     fun findMallBottomBarRoot(act:Activity)=navigation.findMallBottomBarRoot(act)
+    fun beforeDiscoveredNativeTabSwitch(act:Activity,button:View)=navigation.beforeDiscoveredNativeTabSwitch(act,button)
     fun restoreShoppingTabViews()=navigation.restoreShoppingTabViews()
     fun scanShoppingTabIfNeeded(act:Activity?,force:Boolean=false)=navigation.scanShoppingTabIfNeeded(act,force)
     fun isShoppingActivityIntent(intent:Intent?)=navigation.isShoppingActivityIntent(intent)

@@ -3,6 +3,7 @@ package com.yagay.xhongguo.hooks
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -33,6 +34,7 @@ internal class NativeNavigationController(
     private val tabBar="com.dragon.read.widget.BottomTabBarLayout"
     private val tabFrame="com.dragon.read.widget.BottomTabFrameLayout"
     private val shoppingTabClaims=UiVisibilityOwner("shopping-tab")
+    private val tabSignals=NativeTabSignals<Activity>()
     private var gNextShoppingTabScanAt = 0L
 
     fun isShoppingMallDisabled(): Boolean =
@@ -218,7 +220,7 @@ internal class NativeNavigationController(
                     kotlin.math.abs(ev.rawX-start.x)<dp(activity,24f) &&
                     kotlin.math.abs(ev.rawY-start.y)<dp(activity,24f) &&
                     nativeTabFromTouch(activity,ev.rawX,ev.rawY)==start.tab) {
-                    beforeNativeTabAction(activity,start.tab,"native-touch")
+                    beforeNativeTabAction(activity,start.tab,NativeTabSignals.Source.TOUCH)
                 }
             }
             android.view.MotionEvent.ACTION_CANCEL,
@@ -269,10 +271,7 @@ internal class NativeNavigationController(
         val act = gCurrentActivity ?: return
         if(view==null || !gMasterOn || !InAppPlaybackContinuity.enabled)return
         val bottom=findMallBottomBarRoot(act) ?: return
-        var ancestor:View?=view
-        var depth=0
-        while(ancestor!=null && ancestor!==bottom && depth++<16)ancestor=ancestor.parent as? View
-        if(ancestor!==bottom || view===bottom)return
+        if(!belongsToBottomBar(view,bottom))return
         val direct = nativeTabAction(view,bottom)
         val centerTab = if (direct == null) {
             val loc = IntArray(2)
@@ -282,12 +281,28 @@ internal class NativeNavigationController(
                     loc[1] + view.height / 2f)
             } catch (_: Throwable) { null }
         } else direct
-        if (centerTab != null) beforeNativeTabAction(act, centerTab, "performClick")
+        if(centerTab!=null)beforeNativeTabAction(act,centerTab,NativeTabSignals.Source.CLICK)
     }
 
-    private fun beforeNativeTabAction(act: Activity, tab: String, source: String) {
-        if (gMasterOn && InAppPlaybackContinuity.enabled &&
-            (tab != "商城" || !isShoppingMallDisabled())) InAppPlaybackContinuity.beforeTab(act,tab)
+    fun beforeDiscoveredNativeTabSwitch(act:Activity,button:View):Boolean {
+        if(act!==gCurrentActivity || !button.isAttachedToWindow || !gMasterOn || !InAppPlaybackContinuity.enabled)return false
+        val bottom=findMallBottomBarRoot(act) ?: return false
+        if(!belongsToBottomBar(button,bottom))return false
+        val tab=NativeNavigationIndex.labels.singleOrNull { hasExactText(button,it) } ?: return false
+        beforeNativeTabAction(act,tab,NativeTabSignals.Source.NATIVE)
+        return true
+    }
+
+    private fun belongsToBottomBar(view:View,bottom:ViewGroup):Boolean {
+        var ancestor:View?=view.parent as? View
+        var depth=0
+        while(ancestor!=null && ancestor!==bottom && depth++<15)ancestor=ancestor.parent as? View
+        return ancestor===bottom
+    }
+
+    private fun beforeNativeTabAction(act:Activity,tab:String,source:NativeTabSignals.Source) {
+        if(!gMasterOn || !InAppPlaybackContinuity.enabled || (tab=="商城" && isShoppingMallDisabled()))return
+        if(tabSignals.shouldDispatch(act,tab,SystemClock.uptimeMillis(),source))InAppPlaybackContinuity.beforeTab(act,tab)
     }
 
 }
