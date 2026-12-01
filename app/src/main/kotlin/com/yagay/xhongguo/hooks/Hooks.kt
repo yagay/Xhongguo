@@ -617,7 +617,6 @@ object Hooks {
                 port("dex-publish:live",{ LiveFeedCleaner.auditIds.all { bindingAudit.count(it)>0 } }) { LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) } }
                 port("dex-publish:feed-ad",{ FeedAdCleaner.auditIds.all { bindingAudit.count(it)>0 } }) { FeedAdCleaner.install(module,classLoader,bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.FEED) } }
                 port("dex-publish:pause-ad",{ PauseAdRequestContract.scopedReady(classLoader) }) { PauseAdRequestContract.install(module,classLoader,bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.PAUSE) } }
-                port("dex-publish:settings",{ bindingAudit.count("native-settings-row")>0 }) { settingsEntry.installDiscoveredRows(module,classLoader,bindingAudit) }
                 port("dex-publish:oled",{ oledBindingReady }) { installOled() }
                 port("dex-publish:refresh",{ bindingAudit.count(NativeFeedRefresh.ROUTE)>0 }) {
                     if(NativeFeedRefresh.install(module,classLoader,bindingAudit) { runtimeSettings.master && runtimeSettings.refresh }) {
@@ -717,7 +716,6 @@ object Hooks {
             { intent->legacyUi.isShoppingMallDisabled() && legacyUi.isShoppingActivityIntent(intent) })
         }
 
-        startup.port("settings-entry",{ NativeHookRegistrar.registered("xh_kmp_settings_content") && NativeHookRegistrar.registered("st1") }) { settingsEntry.install(module,classLoader) }
 
         startup.port("ad-cleaner",{ bindingAudit.allRegistered("adPauseEnabledBlocked","adCoinBoxBlocked","adMotionEnabledBlocked","adStoryInsertBlocked","adIcon","adEnd") && FeedAdCleaner.auditIds.all { bindingAudit.count(it)>0 } }) { NativeAdCleaner.install(module,classLoader,bindingAudit,pkg==TargetNames.CN_PACKAGE) { category -> adEnabled(category) } }
 
