@@ -352,11 +352,11 @@ internal object SystemMediaBridge {
             changed = true
         }
         val source = resolved.source
-        val identity = (activity?.javaClass?.simpleName ?: "?") + "|" +
+        val visibleInfoIdentity = (activity?.javaClass?.simpleName ?: "?") + "|" +
             (title ?: "") + "|" + (episode ?: "")
-        if (includeUi && (identity != lastVisibleInfoIdentity ||
+        if (includeUi && (visibleInfoIdentity != lastVisibleInfoIdentity ||
             source != lastVisibleInfoSource)) {
-            lastVisibleInfoIdentity = identity
+            lastVisibleInfoIdentity = visibleInfoIdentity
             lastVisibleInfoSource = source
             LogUtil.info("系统媒体: 统一媒体信息采集" +
                 " page=" + (currentMetadataPage ?: "?") +
