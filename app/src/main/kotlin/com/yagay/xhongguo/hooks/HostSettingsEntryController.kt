@@ -4,19 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import com.yagay.xhongguo.LogUtil
-import com.yagay.xhongguo.MainHook
-import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedInterface.Hooker
-import java.lang.ref.WeakReference
-import java.lang.reflect.Proxy
 
-/** Owns module entry discovery/injection in native settings and video menus.
+/** Owns module entry discovery/injection in native video menus.
  * The shared SettingsSurface remains the only settings UI. No player or
  * playback state is owned by this adapter. */
 internal class HostSettingsEntryController(
@@ -29,14 +23,7 @@ internal class HostSettingsEntryController(
     private val collectAllWindows:()->List<View>,
     private val collectUiTexts:(View?,Int)->List<String>
 ) {
-    private var settingsActivity=java.lang.ref.WeakReference<Activity>(null)
-    fun remember(a:Activity?) { settingsActivity=java.lang.ref.WeakReference(a) }
-    fun activity()=settingsActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
-    private val gXhongguoBtnTag="XHONGGUO_BTN_TAG"
-    private val gXhongguoSettingsWrapperTag="XHONGGUO_SETTINGS_WRAPPER_TAG"
     private val kmpSettings="com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity"
-    private val composeHost="androidx.compose.ui.platform.ComposeView"
-    private val nativeRows=WeakIdentityStore<Activity,WeakIdentityStore<Any,Unit>>()
 
     private data class PanelPalette(
         val page: Int,
@@ -90,46 +77,6 @@ internal class HostSettingsEntryController(
     }
 
 
-    private fun findNativeSettingsContainer(root: View?): ViewGroup? {
-        if (root !is ViewGroup) return null
-        var best: ViewGroup? = null
-        var bestScore = Int.MIN_VALUE
-        fun walk(group: ViewGroup, depth: Int) {
-            if (depth > 9) return
-            val name = group.javaClass.name
-            val isRecycler = name.contains("RecyclerView") || name.contains("ListView")
-            val isVerticalLinear = group is LinearLayout && group.orientation == LinearLayout.VERTICAL
-            if (!isRecycler && isVerticalLinear && group.childCount in 2..40) {
-                var textCount = 0
-                var clickableCount = 0
-                for (i in 0 until group.childCount) {
-                    val child = group.getChildAt(i)
-                    if (child is TextView) textCount++
-                    if (child.isClickable) clickableCount++
-                    if (child is ViewGroup) {
-                        for (j in 0 until child.childCount) if (child.getChildAt(j) is TextView) { textCount++; break }
-                    }
-                }
-                val widthOk = group.width <= 0 || group.width >= actWidthPx(group.context) * 0.72f
-                val score = textCount * 3 + clickableCount * 2 + group.childCount - depth * 2 + if (widthOk) 8 else 0
-                if (textCount >= 2 && score > bestScore) {
-                    best = group
-                    bestScore = score
-                }
-            }
-            for (i in 0 until group.childCount) {
-                val child = group.getChildAt(i)
-                if (child is ViewGroup && !child.javaClass.name.contains("RecyclerView")) walk(child, depth + 1)
-            }
-        }
-        walk(root, 0)
-        return best
-    }
-
-    private fun actWidthPx(ctx: Context): Int = try {
-        ctx.resources.displayMetrics.widthPixels
-    } catch (_: Throwable) { 1080 }
-
     private fun nearestSettingsTextColor(root: View?, fallback: Int): Int {
         if (root == null) return fallback
         if (root is TextView) {
@@ -143,63 +90,11 @@ internal class HostSettingsEntryController(
         return fallback
     }
 
-    private fun makeNativeSettingsEntry(act: Activity, parent: ViewGroup): View {
-        val p = panelPalette(act)
-        val textColor = nearestSettingsTextColor(parent, p.text)
-        return LinearLayout(act).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(act, 18f), 0, dp(act, 16f), 0)
-            minimumHeight = dp(act, 56f)
-            tag = gXhongguoBtnTag
-            isClickable = true
-            isFocusable = true
-            try {
-                val tv = android.util.TypedValue()
-                if (act.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true) && tv.resourceId != 0) {
-                    setBackgroundResource(tv.resourceId)
-                } else {
-                    background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-                }
-            } catch (_: Throwable) {
-                background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
-            }
-            addView(TextView(act).apply {
-                text = "模块设置"
-                textSize = 15f
-                setTextColor(textColor)
-                includeFontPadding = false
-                gravity = Gravity.CENTER_VERTICAL
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            addView(TextView(act).apply {
-                text = "›"
-                textSize = 25f
-                setTextColor(p.textSecondary)
-                includeFontPadding = false
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(dp(act, 30f), ViewGroup.LayoutParams.MATCH_PARENT))
-            setOnClickListener { if(!act.isFinishing && !act.isDestroyed)showPanel(act) }
-        }
-    }
-
-    private fun containsXhongguoEntry(root: View?): Boolean {
-        if (root == null) return false
-        if (root.tag == gXhongguoBtnTag) return true
-        if (root is TextView) {
-            val text = try { root.text?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
-            if (text == "模块设置" || text == "Xhongguo 模块设置") return true
-        }
-        if (root is ViewGroup) for (i in 0 until root.childCount) if (containsXhongguoEntry(root.getChildAt(i))) return true
-        return false
-    }
-
-
     // --- Native video long-press menu entry ---
     // Observe the original touch handling and native popup; never consume a gesture.
     private val VIDEO_LONG_PRESS_SETTINGS_TAG = "XHONGGUO_VIDEO_MENU_SETTINGS"
     private val holdTasks=EpochTaskGroup(mainHandler)
     private val menuTasks=EpochTaskGroup(mainHandler)
-    private val settingsTasks=EpochTaskGroup(mainHandler)
     private val scheduledMenuRoots=WeakIdentityStore<View,Long>()
     private var scheduledFallbackPress=-1L
     private fun resetMenuTasks() {
@@ -207,14 +102,12 @@ internal class HostSettingsEntryController(
         scheduledMenuRoots.clear();scheduledFallbackPress=-1L
     }
     fun onDestroyed(a:Activity) {
-        nativeRows.remove(a)
         if(gVideoLongPressOwner?.get()===a) {
             resetMenuTasks()
             gVideoLongPressOwner=null
             gVideoPressActive=false
             gVideoLongPressMenuUntil=0L
         }
-        if(settingsActivity.get()===a) { settingsTasks.cancel();settingsActivity.clear() }
     }
     private var gVideoPressActive = false
     private var gVideoPressDownAt = 0L
@@ -517,195 +410,4 @@ internal class HostSettingsEntryController(
             (lower.endsWith("settingsactivity") || lower.endsWith("settingactivity"))
     }
 
-    private fun settingsFooter(act:Activity):Pair<LinearLayout,FrameLayout> {
-        val wrapper=LinearLayout(act).apply {
-            orientation=LinearLayout.VERTICAL
-            tag=gXhongguoSettingsWrapperTag
-            layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        val stage=FrameLayout(act)
-        wrapper.addView(stage,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-        val divider=View(act).apply {
-            background=android.graphics.drawable.ColorDrawable(panelPalette(act).divider)
-        }
-        wrapper.addView(divider,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(act,1f)))
-        wrapper.addView(makeNativeSettingsEntry(act,wrapper),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(act,56f)))
-        return wrapper to stage
-    }
-
-    private fun installSettingsFooterFallback(act:Activity,content:ViewGroup):Boolean {
-        if(containsXhongguoEntry(content))return true
-        val oldChildren=(0 until content.childCount).map { index->
-            val child=content.getChildAt(index)
-            child to child.layoutParams
-        }
-        if(oldChildren.isEmpty())return false
-        // Compose content uses the before-attach route below.
-        if(oldChildren.any { NativeMetadataAccess.extendsType(it.first.javaClass,composeHost) })return false
-        val (wrapper,stage)=settingsFooter(act)
-        try {
-            for ((child, oldLp) in oldChildren) {
-                if(child.parent!==content)error("settings content changed during footer installation")
-                val lp = if (oldLp is FrameLayout.LayoutParams) oldLp else FrameLayout.LayoutParams(
-                    oldLp?.width ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                    oldLp?.height ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                content.removeView(child)
-                stage.addView(child, lp)
-            }
-            content.addView(wrapper)
-            LogUtil.info("设置页入口已使用固定布局 footer 兜底: children=${oldChildren.size}")
-            return true
-        } catch (e: Throwable) {
-            if(wrapper.parent===content)runCatching { content.removeView(wrapper) }
-            for((index,entry) in oldChildren.withIndex())runCatching {
-                val (child,params)=entry
-                if(child.parent===stage)stage.removeView(child)
-                if(child.parent==null)content.addView(child,index.coerceAtMost(content.childCount),params)
-            }.onFailure { LogUtil.error("设置页内容恢复失败",it) }
-            LogUtil.error("设置页 footer 兜底", e)
-            return false
-        }
-    }
-
-    private fun injectSettingsButton(act: Activity, allowFallback: Boolean = true) {
-        try {
-            if (act.isFinishing || !isLikelySettingsActivity(act)) return
-            if(nativeRows[act]?.isNotEmpty()==true)return
-            val content = act.findViewById<ViewGroup>(android.R.id.content) ?: return
-            if (containsXhongguoEntry(content)) return
-
-            val nativeContainer = findNativeSettingsContainer(content)
-            if (nativeContainer != null) {
-                val entry = makeNativeSettingsEntry(act, nativeContainer)
-                nativeContainer.addView(entry, ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 56f),
-                ))
-                LogUtil.info("设置页入口已注入原生容器: ${nativeContainer.javaClass.name}")
-                return
-            }
-
-            if (allowFallback) installSettingsFooterFallback(act, content)
-        } catch (e: Exception) { LogUtil.error("设置页入口", e) }
-    }
-
-    fun installDiscoveredRows(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        val binding=NativeSettingsRows.get(loader) ?: return
-        val registrar=NativeHookRegistrar(module,audit)
-        for((index,builder) in binding.builders.withIndex()) {
-            registrar.exact(builder,"native-settings-row","xh_native_settings_row_$index") { chain->
-                val original=chain.proceed()
-                val owner=chain.thisObject as? Activity
-                if(owner==null || original !is List<*> || Looper.myLooper()!=Looper.getMainLooper() ||
-                    owner.isFinishing || owner.isDestroyed || owner.findViewById<View>(android.R.id.content)
-                        ?.findViewWithTag<View>(gXhongguoBtnTag)!=null)return@exact original
-                // Different native list builders may retain different rows.
-                // Track all live injected models for this Activity by identity.
-                val rows=nativeRows.getOrPut(owner) { WeakIdentityStore<Any,Unit>() }
-                if(original.any { it!=null && rows.containsKey(it) })return@exact original
-                runCatching<List<*>> {
-                    val activity=WeakReference(owner)
-                    var model=WeakReference<Any>(null)
-                    val action=Proxy.newProxyInstance(loader,arrayOf(binding.action)) { proxy,method,args->
-                        when {
-                            method==binding.click -> {
-                                val host=activity.get()
-                                val view=args?.getOrNull(0) as? View
-                                val item=model.get()
-                                if(Looper.myLooper()==Looper.getMainLooper() && host!=null &&
-                                    current()===host && !host.isDestroyed && !host.isFinishing &&
-                                    item!=null && nativeRows[host]?.containsKey(item)==true &&
-                                    args?.getOrNull(1)===item && view?.rootView===host.window.decorView)
-                                    FeatureFaultGuard.run("native-settings-row-click") { showPanel(host) }
-                                null
-                            }
-                            method.name=="hashCode" -> System.identityHashCode(proxy)
-                            method.name=="equals" -> proxy===args?.getOrNull(0)
-                            method.name=="toString" -> "Module settings action"
-                            else -> null
-                        }
-                    }
-                    val row=binding.row.newInstance("模块设置",action)
-                    model=WeakReference(row)
-                    java.util.LinkedList<Any?>().apply {
-                        add(row)
-                        addAll(original)
-                        rows[row]=Unit
-                    }
-                }.onFailure { LogUtil.error("原生设置项构建失败",it) }.getOrDefault(original)
-            }
-        }
-    }
-
-    fun scheduleSettingsEntryInjection(act: Activity?) {
-        if (!isLikelySettingsActivity(act)) return
-        val a = act ?: return
-        remember(a)
-        settingsTasks.cancel()
-        val ref=java.lang.ref.WeakReference(a)
-
-        val attempts = arrayOf(
-            150L to false,
-            550L to false,
-            1400L to false,
-            2800L to true,
-            4600L to true,
-        )
-        for ((delay, allowFallback) in attempts) {
-            settingsTasks.postDelayed({
-                val owner=ref.get() ?: return@postDelayed
-                if(!owner.isFinishing && !owner.isDestroyed && current()===owner &&
-                    isLikelySettingsActivity(owner))injectSettingsButton(owner,allowFallback)
-            },delay)
-        }
-    }
-
-
-
-    fun install(module:MainHook,classLoader:ClassLoader) {
-        runCatching {
-            val settingsClass=Class.forName(kmpSettings,false,classLoader)
-            val setContent=settingsClass.getMethod("setContentView",View::class.java)
-            require(setContent.returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(setContent.modifiers))
-            NativeHookRegistrar.install(module,setContent,"xh_kmp_settings_content",Hooker { chain->
-                val host=chain.thisObject as? Activity
-                val original=chain.getArg(0) as? View
-                if(Looper.myLooper()!=Looper.getMainLooper() || host==null || !settingsClass.isInstance(host) ||
-                    original==null || original.parent!=null || !NativeMetadataAccess.extendsType(original.javaClass,composeHost))
-                    return@Hooker chain.proceed()
-                var staging:FrameLayout?=null
-                val replacement=runCatching {
-                    val (wrapper,stage)=settingsFooter(host)
-                    staging=stage
-                    stage.addView(original,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
-                    wrapper
-                }.onFailure {
-                    staging?.takeIf { original.parent===it }?.removeView(original)
-                    LogUtil.error("设置页 Compose 宿主准备失败",it)
-                }.getOrNull()
-                if(replacement==null)chain.proceed() else chain.proceed(arrayOf(replacement))
-            })
-        }.onFailure { LogUtil.warn("设置页 Compose 宿主未绑定 "+it.javaClass.simpleName) }
-        var settingsHookCount = 0
-        for ((index, settingsClassName) in listOf(
-            "com.dragon.read.component.biz.impl.mine.settings.SettingsActivity",
-            "com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity",
-        ).withIndex()) {
-            try {
-                val c = Class.forName(settingsClassName, false, classLoader)
-                NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"st$index",Hooker { chain ->
-                        val a = chain.thisObject as? Activity
-                        remember(a)
-                        val r = chain.proceed()
-                        if (a != null) scheduleSettingsEntryInjection(a)
-                        r
-                    })
-                settingsHookCount++
-                LogUtil.info("  ✓ settings $settingsClassName")
-            } catch (_: Throwable) {}
-        }
-        if (settingsHookCount == 0) LogUtil.warn("  设置页 Activity 未找到")
-
-    }
 }
