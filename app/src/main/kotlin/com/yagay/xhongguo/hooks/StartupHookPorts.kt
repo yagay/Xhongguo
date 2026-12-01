@@ -10,11 +10,7 @@ internal class StartupHookPorts(private val handler:Handler,private val audit:Ho
     private val delays=longArrayOf(350L,1500L,4000L)
     private var armed=false
     private fun run(id:String,port:Port) {
-        if(audit.portResult("startup:$id")?.state==HookPortResult.State.REGISTERED &&
-            port.ready?.let { runCatching(it).getOrDefault(false) }==true) { pending.remove(id);return }
-        val result=HookPortResult.run(audit,port.ready,port.work)
-        audit.recordPort("startup:$id",result)
-        HookPortResult.report("startup:$id",result)
+        val result=HookPortResult.execute("startup:$id",audit,port.ready,port.work)
         if(result.retry) {
             pending[id]=port
             LogUtil.warn("启动 Hook 待重试: $id ${result.detail}")

@@ -7,6 +7,16 @@ internal object HookPortResult {
     data class Result(val state:State,val detail:String) {
         val retry get()=state!=State.REGISTERED
     }
+    /** Common readiness, execution and reporting path for startup and discovery. */
+    fun execute(id:String,audit:HookBindingAudit?,ready:(()->Boolean)?,work:()->Unit):Result {
+        val previous=audit?.portResult(id)
+        if(previous?.state==State.REGISTERED && ready!=null &&
+            runCatching(ready).getOrDefault(false))return previous
+        return run(audit,ready,work).also {
+            audit?.recordPort(id,it)
+            report(id,it)
+        }
+    }
     fun run(audit:HookBindingAudit?,ready:(()->Boolean)?,work:()->Unit):Result {
         val before=audit?.failureRevision()
         val physical=NativeHookRegistrar.failureRevision()

@@ -144,7 +144,7 @@ object Hooks {
         OfficialPlaybackProbe.attach(ctx.applicationContext)
         val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady,settingsInstallation.get())
         val previous=appliedSettings
-        if(previous==snapshot && !RuntimeSettingsEngine.hasPending())return
+        if(previous==snapshot && !RuntimeSettingsEngine.hasPending() && !runtimeReconciliation.hasPending())return
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed

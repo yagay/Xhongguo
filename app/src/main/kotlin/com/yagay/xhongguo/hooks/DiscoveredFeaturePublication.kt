@@ -11,13 +11,7 @@ internal class DiscoveredFeaturePublication(private val audit:HookBindingAudit?=
     fun port(id:String,work:()->Unit)=execute(id,null,work)
     fun port(id:String,ready:()->Boolean,work:()->Unit)=execute(id,ready,work)
     private fun execute(id:String,ready:(()->Boolean)?,work:()->Unit) {
-        // A previously completed port must not reinstall on an unrelated
-        // missing role. Recheck readiness, since a later scan can add roles.
-        if(audit?.portResult(id)?.state==HookPortResult.State.REGISTERED &&
-            ready!=null && runCatching(ready).getOrDefault(false))return
-        val result=HookPortResult.run(audit,ready,work)
-        audit?.recordPort(id,result)
-        HookPortResult.report(id,result)
+        val result=HookPortResult.execute(id,audit,ready,work)
         if(result.retry) {
             pending[id]=result
             runCatching { report(id,IllegalStateException(result.detail)) }

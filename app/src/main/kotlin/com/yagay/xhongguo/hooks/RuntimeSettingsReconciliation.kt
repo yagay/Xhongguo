@@ -10,6 +10,8 @@ internal class RuntimeSettingsReconciliation {
     private val reconciled=mutableMapOf<Group,Map<String,*>>()
     private var runningGroup:Group?=null
 
+    fun hasPending()=execution.hasPending()
+
     fun seed(snapshot:Map<String,*>) {
         for(group in order)reconciled.putIfAbsent(group,snapshot)
     }
