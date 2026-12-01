@@ -1,0 +1,3 @@
+Release request: 2026-12-01
+Source baseline: 3434fd6b776220fbf144fa311c703e608ff82130
+Build, verify signature, and publish the signed APK.
