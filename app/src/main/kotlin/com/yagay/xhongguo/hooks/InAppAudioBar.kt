@@ -81,6 +81,7 @@ internal object InAppAudioBar {
         val play:Glyph,val previous:Glyph,val next:Glyph,val close:Glyph,val progress:ProgressBar,
         val elapsed:TextView,val duration:TextView) {
         var palette:BarPalette?=null
+        var themeSource:String?=null
         var vid:String?=null
         var generation:Long=-1L
         var mediaRevision:Long=-1L
@@ -308,30 +309,90 @@ internal object InAppAudioBar {
             InAppMiniPlayer.returnToPlayer(owner,b.activity,engine,drawer=p.reason.contains("drawer"))
         }.onFailure { LogUtil.error("迷你播放条返回失败",it) }
     }
-    /** Target activity configuration may override the application/system mode.
-     * A resolved Android isLightTheme flag covers hosts with a themed Activity.
-     * No app-specific private API, view traversal or pixel sampling. */
-    private fun autoDark(a:Activity):Boolean {
+    private data class ThemeDecision(val dark:Boolean,val source:String)
+    private data class AudioTheme(val theme:UiTheme,val source:String)
+
+    // Prefer the actual native navigation surface over a potentially static
+    // Activity theme. Never sample video pixels or our own playback bar.
+    private fun neutralTone(color:Int):Boolean? {
+        if(Color.alpha(color)<230)return null
+        val r=Color.red(color);val g=Color.green(color);val b=Color.blue(color)
+        if(maxOf(r,g,b)-minOf(r,g,b)>36)return null
+        val l=Color.luminance(color)
+        return when { l<=.15f -> true;l>=.65f -> false;else -> null }
+    }
+    private fun surfaceTone(v:View):Boolean? {
+        val drawable=v.background ?: return null
+        val color=v.backgroundTintList?.let { it.getColorForState(v.drawableState,it.defaultColor) }
+            ?: when(drawable) {
+                is android.graphics.drawable.ColorDrawable -> drawable.color
+                is GradientDrawable -> drawable.color?.let { it.getColorForState(v.drawableState,it.defaultColor) }
+                else -> null
+            }
+        if(drawable.alpha<230 || v.alpha<.9f)return null
+        return color?.let(::neutralTone)
+    }
+    private fun autoDark(a:Activity):ThemeDecision {
+        val nav=runCatching { bottomBar?.invoke(a) }.getOrNull()
+            ?.takeIf { it.isAttachedToWindow && it.isShown && it.width>0 && it.height>0 }
+        if(nav!=null) {
+            // A tab bar can be transparent while its native frame owns the
+            // background. Do not inspect full-screen ancestors or video views.
+            var node:View?=nav
+            repeat(3) {
+                val v=node ?: return@repeat
+                if(v.height>nav.height*2 || v.width<nav.width*.9f)node=null
+                else {
+                    surfaceTone(v)?.let { return ThemeDecision(it,"native-navigation-surface") }
+                    node=v.parent as? View
+                }
+            }
+            if(nav is ViewGroup) {
+                val tones=NativeNavigationIndex.visibleLabels(nav).mapNotNull { (view,label)->
+                    val text=view as? TextView ?: return@mapNotNull null
+                    if(text.alpha<.9f)return@mapNotNull null
+                    neutralTone(text.currentTextColor)?.let { label to !it }
+                }.distinctBy { it.first }.map { it.second }
+                if(tones.size>=2 && tones.all { it==tones.first() })
+                    return ThemeDecision(tones.first(),"native-navigation-labels")
+            }
+        }
         val mask=Configuration.UI_MODE_NIGHT_MASK
         val local=a.resources.configuration.uiMode and mask
-        val system=a.applicationContext.resources.configuration.uiMode and mask
-        if(local!=system && local!=Configuration.UI_MODE_NIGHT_UNDEFINED)
-            return local==Configuration.UI_MODE_NIGHT_YES
+        val app=a.applicationContext.resources.configuration.uiMode and mask
+        val system=android.content.res.Resources.getSystem().configuration.uiMode and mask
+        fun defined(mode:Int)=mode==Configuration.UI_MODE_NIGHT_YES || mode==Configuration.UI_MODE_NIGHT_NO
+        if(defined(local) && local!=app)
+            return ThemeDecision(local==Configuration.UI_MODE_NIGHT_YES,"activity-override")
+        // When the native navigation is absent, only use the content root's
+        // own solid neutral background, never arbitrary descendants.
+        a.findViewById<View>(android.R.id.content)?.let { root->
+            surfaceTone(root)?.let { return ThemeDecision(it,"native-content-surface") }
+        }
+        if(defined(local))return ThemeDecision(local==Configuration.UI_MODE_NIGHT_YES,"activity-configuration")
+        if(defined(app))return ThemeDecision(app==Configuration.UI_MODE_NIGHT_YES,"application-configuration")
+        if(defined(system))return ThemeDecision(system==Configuration.UI_MODE_NIGHT_YES,"system-configuration")
         val flag=TypedValue()
         val light=runCatching {
             if(a.theme.resolveAttribute(android.R.attr.isLightTheme,flag,true) &&
                 flag.type==TypedValue.TYPE_INT_BOOLEAN)flag.data!=0 else null
         }.getOrNull()
-        return light?.not() ?: ((if(local==Configuration.UI_MODE_NIGHT_UNDEFINED)system else local)==Configuration.UI_MODE_NIGHT_YES)
+        return ThemeDecision(light==false,"theme-attribute-fallback")
     }
-    private fun audioTheme(a:Activity):UiTheme {
+    private fun audioTheme(a:Activity):AudioTheme {
         val prefs=ModuleSettingsStore.prefs(a)
         val mode=prefs.getInt("mini_audio_bar_theme",0).coerceIn(0,2)
-        return UiTheme(a,prefs,if(mode==0) { if(autoDark(a))2 else 1 } else mode)
+        val decision=if(mode==0)autoDark(a) else ThemeDecision(mode==2,"manual")
+        return AudioTheme(UiTheme(a,prefs,if(decision.dark)2 else 1),decision.source)
     }
-    private fun updateTheme(b:Bar,theme:UiTheme=audioTheme(b.activity)) {
+    private fun updateTheme(b:Bar,choice:AudioTheme=audioTheme(b.activity)) {
+        val theme=choice.theme
         val palette=BarPalette(theme.dark,theme.accent,theme.surface,theme.outline,theme.muted,
             theme.text,theme.secondary,theme.cardRadius,theme.controlRadius)
+        if(b.themeSource!=choice.source || b.palette?.dark!=palette.dark) {
+            b.themeSource=choice.source
+            LogUtil.info("迷你播放条主题 dark="+theme.dark+" source="+choice.source)
+        }
         if(b.palette==palette)return
         b.palette=palette
         b.view.background=theme.card(theme.cardRadius)
@@ -346,11 +407,11 @@ internal object InAppAudioBar {
         b.close.recolor(theme.secondary,theme.dark)
         b.progress.progressTintList=ColorStateList.valueOf(theme.accent)
         b.progress.progressBackgroundTintList=ColorStateList.valueOf(theme.muted)
-        LogUtil.info("迷你播放条主题 dark="+theme.dark)
     }
     private fun mount(a:Activity,engine:Any,manager:Boolean):Bar? {
         val root=a.findViewById<View>(android.R.id.content) as? FrameLayout ?: return null
-        val theme=audioTheme(a)
+        val choice=audioTheme(a)
+        val theme=choice.theme
         val fg=theme.text
         val muted=theme.secondary
         val shape=theme.card(theme.cardRadius)
@@ -405,7 +466,7 @@ internal object InAppAudioBar {
         timeRow.addView(duration,LinearLayout.LayoutParams(-2,-2))
         bar.addView(timeRow,FrameLayout.LayoutParams(-1,dp(a,23),Gravity.BOTTOM))
         val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,previous,next,close,progress,elapsed,duration)
-        updateTheme(b,theme)
+        updateTheme(b,choice)
         cover.setOnClickListener { command(b) { returnToPage(b) } }
         labels.setOnClickListener { command(b) { returnToPage(b) } }
         play.setOnClickListener {
