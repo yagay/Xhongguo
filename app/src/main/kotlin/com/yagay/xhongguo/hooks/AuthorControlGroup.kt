@@ -77,16 +77,22 @@ internal object AuthorControlGroup {
         val anchors=(listOfNotNull(binding?.avatar)+nodes.filter {
             type(it,AVATAR) || (it is ImageView && matches(it,avatarLabels))
         }).distinct().filter { it!==right && inside(it,right) }
+        // The native author delegate applies visibility to the avatar and
+        // PugcSubscribeView separately. Its badge can be unlabelled, outside
+        // the avatar bounds, or attached before the avatar stub inflates.
+        val nativeFollow=nodes.filter {
+            it!==right && AuthorGroupPolicy.isNativeSubscribe(it.javaClass.name) && inside(it,right)
+        }
         if(anchors.isEmpty()) {
             retained.remove(right)
-            return emptyList()
+            return nativeFollow
         }
         val related=binding?.delegateViews.orEmpty().toSet()
-        val targets=linkedSetOf<View>()
+        val targets=linkedSetOf<View>().apply { addAll(nativeFollow) }
         val nextRetained=ArrayList<Retained>()
         fun safe(v:View)=v!==right && !RightControlPacking.isPackingGroup(right,v) &&
             index.children(v).none(::foreign)
-        fun explicit(v:View)=type(v,FOLLOW) ||
+        fun explicit(v:View)=AuthorGroupPolicy.isNativeSubscribe(v.javaClass.name) || type(v,FOLLOW) ||
             (matches(v,followLabels) && !matches(v,plusLabels))
         for(anchor in anchors) {
             targets.add(anchor)
@@ -149,7 +155,7 @@ internal object AuthorControlGroup {
         }
         retained[right]=nextRetained
         val outer=targets.filter { v->targets.none { it!==v && inside(v,it) } }
-        val signature="anchors="+anchors.size+" badgeBranches="+nextRetained.size+" targets="+outer.joinToString(",") {
+        val signature="anchors="+anchors.size+" nativeFollow="+nativeFollow.size+" badgeBranches="+nextRetained.size+" targets="+outer.joinToString(",") {
             it.javaClass.simpleName+"#"+ResourceNameIndex.entry(it)
         }
         if(signatures.put(right,signature)!=signature)LogUtil.info("右侧作者控件组: "+signature)
@@ -159,6 +165,9 @@ internal object AuthorControlGroup {
 
 /** Pure bounded local-overlay check; never applied to arbitrary screen icons. */
 internal object AuthorGroupPolicy {
+    fun isNativeSubscribe(className:String)=
+        className=="com.dragon.read.component.shortvideo.impl.rightview.PugcSubscribeView"
+
     fun overlapsBadge(al:Int,at:Int,ar:Int,ab:Int,bl:Int,bt:Int,br:Int,bb:Int):Boolean {
         val aw=ar-al;val ah=ab-at;val bw=br-bl;val bh=bb-bt
         if(aw<=0 || ah<=0 || bw<=0 || bh<=0)return false

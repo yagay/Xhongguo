@@ -142,7 +142,7 @@ internal object FeatureTraceCatalog {
     fun anchors(contract:String):List<String> = when(contract) {
         "player.stream.v4"->listOf("VideoModel","VideoInfo","getSupportResolutions","native play/preload","file hash + geometry","SDK actual resolution")
         "player.swipe.native.v1"->listOf("ShortPlayerDelayReleaseV733","PlayerHandlerExt","CUSTOM_DELAY","pending native release queue")
-        "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","native view type / ancestor / semantic role")
+        "player.control.v2"->listOf("ShortSeriesRightView","CommonTitleBar","ShortSeriesInfoBottomView","SeriesHotCommentView","KmpShortSeriesCatalogView","PugcMainInfoView","AvatarComposeComponent and PugcSubscribeView in the native right root","native view type / ancestor / semantic role")
         "menu.more.model.v2"->listOf("MorePanelScreenKt","MoreItemKey","five List fields + metadata","13/14 constructor roles")
         "menu.more.entry.v1"->listOf("MoreItemKey","MorePanelSlot","MorePanelItemTone","external action and event constructors",
             "Compose bitmap interface and native row signature")
