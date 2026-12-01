@@ -64,7 +64,6 @@ internal object HostActivityHooks {
                 pauseTasks.cancel()
                 if(a!=null)UiWorkBudget.navigation("activity-resume")
 
-                settingsEntry.scheduleSettingsEntryInjection(a)
 
                 try {
                     if (a != null) {
