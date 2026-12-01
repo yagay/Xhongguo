@@ -230,8 +230,6 @@ internal object InAppAudioBar {
         }
         updateTheme(b)
         position(b)
-        b.play.pause=NativePlaybackSession.playing(engine)
-        b.play.contentDescription=if(b.play.pause) "暂停" else "播放"
         val identity=NativePlaybackSession.identity(engine)
         if(identity==null) {
             RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
@@ -259,8 +257,6 @@ internal object InAppAudioBar {
                 if(b.artwork.bitmap==null)b.cover.setImageDrawable(null)
             }
         }
-        val detail=b.episode ?: if(b.play.pause)"持续播放中" else "已暂停"
-        if(b.detail.text.toString()!=detail)b.detail.text=detail
         if(changed || now-b.controlsAt>=1500L) {
             val controls=PlaybackDisplaySnapshot.controls(identity)
             b.controlsAt=if(controls!=null)now else 0L
@@ -274,6 +270,15 @@ internal object InAppAudioBar {
             RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
             return
         }
+        val playing=PlaybackDisplaySnapshot.playing(identity,sample)
+        if(playing==null || shown!==b || !PlaybackDisplaySnapshot.valid(identity)) {
+            RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
+            return
+        }
+        b.play.pause=playing
+        b.play.contentDescription=if(playing)"暂停" else "播放"
+        val detail=b.episode ?: if(playing)"持续播放中" else "已暂停"
+        if(b.detail.text.toString()!=detail)b.detail.text=detail
         val progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
         val elapsed=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
         val duration=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"

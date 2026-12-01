@@ -93,6 +93,8 @@ internal object NativePlaybackSession {
         val current=identity(candidate) ?: return false
         return current.generation==generation && current.videoId==vid
     }
+    /** The committed record changes even for pause/play on the same VID. */
+    fun eventRevision(engine:Any):Any?=current?.takeIf { it.engine.get()===engine }
     fun generation(): Long = current?.generation ?: -1L
     fun videoId(engine: Any?): String? = PlaybackSdkContract.videoId(engine)
 

@@ -7,7 +7,7 @@ import android.app.Activity
 internal object PlaybackDisplaySnapshot {
     data class Snapshot(val metadata:MediaMetadataRepository.Snapshot,
         val timeline:PlaybackTimelineProvider.Sample?,val controls:EpisodeNavigator.Controls,
-        val identity:NativePlaybackSession.Identity)
+        val identity:NativePlaybackSession.Identity,val playing:Boolean)
     // Each source owns its validated cache. An aggregate cache after all
     // three reads only duplicates identity state and cannot save reflection.
     fun invalidate() { PlaybackTimelineProvider.invalidate() }
@@ -16,8 +16,9 @@ internal object PlaybackDisplaySnapshot {
         val metadata=metadata(before,owner) ?: return null
         val timeline=timeline(before)
         val controls=readConfirmed(before) { controls(owner,engine) } ?: return null
+        val playing=playing(before,timeline) ?: return null
         if(!valid(before))return null
-        return Snapshot(metadata,timeline,controls,before)
+        return Snapshot(metadata,timeline,controls,before,playing)
     }
     fun valid(before:NativePlaybackSession.Identity):Boolean {
         val after=NativePlaybackSession.identity(before.engine) ?: return false
@@ -28,6 +29,13 @@ internal object PlaybackDisplaySnapshot {
         val result=read()
         return result.takeIf { valid(before) }
     }
+    /** Prefer the shared timeline sample; unknown duration must not disable
+     * the play/pause button. Native state remains the fallback. */
+    fun playing(before:NativePlaybackSession.Identity,sample:PlaybackTimelineProvider.Sample?=null):Boolean? =
+        readConfirmed(before) {
+            if(sample!=null && sample.generation==before.generation && sample.videoId==before.videoId)sample.playing
+            else NativePlaybackSession.playing(before.engine)
+        }
     fun timeline(engine:Any)=PlaybackTimelineProvider.readForDisplay(engine)
     fun controls(owner:Activity?,engine:Any?)=EpisodeNavigator.controls(owner,engine)
     fun metadata(owner:Activity?,engine:Any)=MediaMetadataRepository.read(owner,engine,false)

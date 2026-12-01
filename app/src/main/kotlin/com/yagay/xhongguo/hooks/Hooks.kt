@@ -248,6 +248,8 @@ object Hooks {
     private fun publishNativeEngine(engine: Any, action: String, activity: Activity?) {
         val event=PlaybackEvent.capture(engine,action,activity)
         PlaybackEventHub.publish(event)
+        // A feature can synchronously cause a replacement or a newer pause/play.
+        if(!event.current())return
         if (action == "play") com.yagay.xhongguo.RuntimeStatus.report(activity ?: appCtx, "playback")
         if (TargetNames.isUniversal(gNames)) {
             if (gCurrentActivity === activity) {

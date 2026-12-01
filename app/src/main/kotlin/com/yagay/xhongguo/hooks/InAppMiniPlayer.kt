@@ -65,10 +65,14 @@ internal object InAppMiniPlayer {
     }
     private fun isAlive(a: Activity) = !a.isFinishing && !a.isDestroyed
     private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
-    fun onEngineCommand(engine: Any?, action: String, activity: Activity?) {
-        val shown = session ?: return
-        if (shown.engine === engine && action in setOf("play","pause"))
-            main.post { if(session===shown) { updatePlayButton(shown); if(action=="play") layout(shown) } }
+    fun onPlaybackEvent(event:PlaybackEvent) {
+        val shown=session ?: return
+        if(shown.engine!==event.engine || event.kind !in setOf(PlaybackEventKind.PLAY,PlaybackEventKind.PAUSE))return
+        main.post {
+            if(session!==shown || !event.current())return@post
+            updatePlayButton(shown)
+            if(event.kind==PlaybackEventKind.PLAY)layout(shown)
+        }
     }
     fun onActivityClosed(activity: Activity) {
         val shown = session ?: return
@@ -376,9 +380,8 @@ internal object InAppMiniPlayer {
     private fun button(a: Activity, glyph: MiniGlyph, description: String,
                        primary: Boolean = false): MiniIconButton =
         MiniIconButton(a, glyph, description, primary)
-    private fun updatePlayButton(s: Session) {
-        if (session !== s) return
-        val playing = s.actions.playing()
+    private fun updatePlayButton(s:Session,playing:Boolean=s.actions.playing()) {
+        if(session!==s)return
         s.playButton?.glyph = if (playing) MiniGlyph.PAUSE else MiniGlyph.PLAY
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
@@ -387,7 +390,7 @@ internal object InAppMiniPlayer {
         val owner=NativePlaybackSession.owner()
         val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine) ?: return
         if(session!==s || !PlaybackDisplaySnapshot.valid(snapshot.identity))return
-        updatePlayButton(s)
+        updatePlayButton(s,snapshot.playing)
         val controls=snapshot.controls
         s.prev?.let { it.isEnabled=controls.previous;it.alpha=if(controls.previous)1f else .32f }
         s.next?.let { it.isEnabled=controls.next;it.alpha=if(controls.next)1f else .32f }

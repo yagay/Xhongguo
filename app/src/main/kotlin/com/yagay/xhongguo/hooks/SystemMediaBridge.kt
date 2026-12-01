@@ -861,7 +861,7 @@ internal object SystemMediaBridge {
         val ctx=appContext ?: return
         val created=platform.create(ctx,
             transport={ play,reason->requestTransport(play,reason) },
-            toggle={requestTransport(!knownPlaying,"notification-action")},
+            toggle={requestToggle()},
             seek={requestSeek(it,"system-seek")},
             episode={direction,reason->requestEpisode(direction,reason)}) ?: return
         notificationManager=created.manager
@@ -923,17 +923,29 @@ internal object SystemMediaBridge {
             requestTransport(true,"audio-focus-restored",recovery)
     }
 
-    private fun requestTransport(play: Boolean, reason: String,recovery:PlaybackTransport.Ticket?=null) {
+    private fun requestToggle() {
+        if(!enabled)return
+        val target=PlaybackTransport.current() ?: return
+        val identity=NativePlaybackSession.identity(target) ?: return
+        val playing=PlaybackDisplaySnapshot.playing(identity) ?: return
+        requestTransport(!playing,"notification-action",expected=identity)
+    }
+
+    private fun requestTransport(play:Boolean,reason:String,recovery:PlaybackTransport.Ticket?=null,
+                                 expected:NativePlaybackSession.Identity?=null) {
         if (!enabled) return
         val explicit = reason.startsWith("system") || reason == "notification-action"
         val target=if(explicit)PlaybackTransport.current() else recovery?.engine?.get()?.takeIf {
             PlaybackTransport.valid(recovery)
         }
         if(target==null)return
+        val identity=expected ?: NativePlaybackSession.identity(target) ?: return
+        if(identity.engine!==target || !PlaybackDisplaySnapshot.valid(identity))return
         if(!play && explicit) {
             background.end()
             nativeAllowance.restore()
         }
+        if(!PlaybackDisplaySnapshot.valid(identity))return
         userCommandInProgress = true
         try {
             val sent = if (explicit) PlaybackTransport.user(target,play,PlaybackTransport.Reason.MEDIA)

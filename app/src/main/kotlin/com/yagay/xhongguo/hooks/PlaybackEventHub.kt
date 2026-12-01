@@ -28,7 +28,7 @@ internal object PlaybackEventHub {
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_LABEL,32L,uiRefresh)
     }
     private val router=PlaybackEventRouter<PlaybackEvent>(
-        { event->event.identity?.let(PlaybackDisplaySnapshot::valid) ?: true },
+        PlaybackEvent::current,
         { it.kind.terminal },::timed)
     private fun port(id:String,accept:(PlaybackEvent)->Boolean={true},effect:(PlaybackEvent)->Unit)=
         PlaybackEventRouter.Port(id,accept,effect)
@@ -43,7 +43,7 @@ internal object PlaybackEventHub {
         port("episode-confirmation",{it.kind==PlaybackEventKind.PLAY}) { EpisodeNavigator.onNativePlayback(it.owner,it.engine,true) },
         port("continuity-observer") { InAppPlaybackContinuity.observeEngine(it.engine,it.action,it.owner) },
         port("mini-manager-observer") { NativeSeriesMiniBridge.onConfirmedEngine(it.engine,it.action) },
-        port("mini-view-observer") { InAppMiniPlayer.onEngineCommand(it.engine,it.action,it.owner) },
+        port("mini-view-observer") { InAppMiniPlayer.onPlaybackEvent(it) },
         port("display-refresh") { e->
             if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())queueUi(e.owner,e.generation)
             else main.post { queueUi(e.owner,e.generation) }
@@ -63,7 +63,7 @@ internal object PlaybackEventHub {
     fun publish(event:PlaybackEvent) {
         LogUtil.info("播放事件 generation="+event.generation+
             " engine="+System.identityHashCode(event.engine)+" action="+event.action+" owner="+NativePlaybackSession.ownership())
-        router.dispatch(event,ports)
+        router.dispatch(event,ports,PlaybackEvent::terminalCurrent)
     }
     private data class Lifecycle(val owner:Activity?,val preserveBackground:Boolean=false)
     private fun lifecyclePort(id:String,scoped:Boolean=false,effect:(Lifecycle)->Unit)=

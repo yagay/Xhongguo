@@ -33,6 +33,24 @@ class PlaybackEventRouterTest {
         ))
         assertEquals(listOf("a"),seen)
     }
+    @Test fun sameEngineReactivationStopsRemainingTerminalCleanup() {
+        val seen=mutableListOf<String>()
+        var terminalCurrent=true
+        val router=PlaybackEventRouter<String>({false},{true},{_,work->work()})
+        router.dispatch("stop",listOf(
+            PlaybackEventRouter.Port("first") { seen.add(it);terminalCurrent=false },
+            PlaybackEventRouter.Port("late") { fail("stale cleanup") }
+        ),{terminalCurrent})
+        assertEquals(listOf("stop"),seen)
+    }
+    @Test fun terminalFilterCannotRetireAReactivatedEngine() {
+        var terminalCurrent=true
+        val router=PlaybackEventRouter<String>({false},{true},{_,work->work()})
+        router.dispatch("release",listOf(
+            PlaybackEventRouter.Port("retire",{terminalCurrent=false;true}) { fail("stale cleanup") }
+        ),{terminalCurrent})
+        assertFalse(terminalCurrent)
+    }
     @Test fun terminalCleanupRunsEvenAfterReplacement() {
         val seen=mutableListOf<String>()
         val router=PlaybackEventRouter<String>({false},{it=="release"},{_,work->work()})
