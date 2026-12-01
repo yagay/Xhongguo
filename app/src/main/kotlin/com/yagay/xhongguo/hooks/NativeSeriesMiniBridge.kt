@@ -895,7 +895,7 @@ internal object NativeSeriesMiniBridge {
         if(a.retirement.requested)return
         guarded("toggle") {
             if (!owns(c,a)) { forget("toggle-owner-changed"); return@guarded }
-            PlaybackTransport.user(a.engine,!playing(),PlaybackTransport.Reason.MINI)
+            PlaybackTransport.toggle(a.engine,PlaybackTransport.Reason.MINI)
         }
     }
     fun expand(activity: Activity) {

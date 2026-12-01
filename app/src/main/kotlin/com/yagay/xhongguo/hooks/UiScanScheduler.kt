@@ -40,14 +40,18 @@ internal class UiScanScheduler(private val handler: Handler,
                 observer=a.window.decorView.viewTreeObserver
                 observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
             }
-            if(!handler.hasCallbacks(this))handler.postDelayed(this,2000L)
+            armWatchdog()
         }
+    }
+    private fun armWatchdog() {
+        if(running && enabled() && !RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.UI_WATCHDOG))
+            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.UI_WATCHDOG,2000L,fallback)
     }
     private val listener = ViewTreeObserver.OnGlobalLayoutListener { request() }
     fun start(a: Activity?) {
         if(running && activity.get()===a && observer?.isAlive==true) {
             request()
-            if(enabled() && !handler.hasCallbacks(fallback))handler.postDelayed(fallback,2000L)
+            armWatchdog()
             return
         }
         stop()
@@ -58,7 +62,7 @@ internal class UiScanScheduler(private val handler: Handler,
         observer = a.window.decorView.viewTreeObserver
         observer?.takeIf { it.isAlive }?.addOnGlobalLayoutListener(listener)
         request()
-        if(enabled() && !handler.hasCallbacks(fallback))handler.postDelayed(fallback,2000L)
+        armWatchdog()
     }
     fun request() {
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
@@ -66,12 +70,12 @@ internal class UiScanScheduler(private val handler: Handler,
         }
         if(!running)return
         if(!enabled()) {
-            handler.removeCallbacks(fallback)
+            RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_WATCHDOG)
             if(pending)RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.DIRTY_LAYOUT)
             pending=false
             return
         }
-        if(!handler.hasCallbacks(fallback))handler.postDelayed(fallback,2000L)
+        armWatchdog()
         val a=activity.get() ?: return
         if(a.isDestroyed || a.isFinishing)return
         // Foreground layout is only a hint. Full/dirty cooldown is owned by
@@ -85,7 +89,7 @@ internal class UiScanScheduler(private val handler: Handler,
         running = false
         pending = false
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.DIRTY_LAYOUT)
-        handler.removeCallbacks(fallback)
+        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_WATCHDOG)
         runCatching { observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(listener) }
         observer = null
         activity.clear()

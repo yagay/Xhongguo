@@ -517,7 +517,7 @@ internal object PageMiniPresentation {
     }
     private fun toggle(l: Lease) {
         if (lease !== l || NativePlaybackSession.engine() !== l.engine) return
-        PlaybackTransport.user(l.engine,!NativePlaybackSession.playing(l.engine),PlaybackTransport.Reason.MINI)
+        PlaybackTransport.toggle(l.engine,PlaybackTransport.Reason.MINI)
     }
     private fun expand(l: Lease) {
         if (lease !== l) return

@@ -35,7 +35,7 @@ internal object DisplayCadence {
 
 /** Optional work only; never gates native input, transport or audio arbitration. */
 internal object RuntimeWorkScheduler {
-    enum class Route { UI_CLEANUP,MINE_UI_SCAN,DIRTY_LAYOUT,TIMELINE_LABEL,TIMELINE_RECONCILE,TIMELINE_DATA,MINI_DISPLAY,AUDIO_BAR_DISPLAY,MEDIA_TICK,EPISODE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
+    enum class Route { UI_CLEANUP,MINE_UI_SCAN,DIRTY_LAYOUT,UI_WATCHDOG,TIMELINE_LABEL,TIMELINE_RECONCILE,TIMELINE_DATA,MINI_DISPLAY,AUDIO_BAR_DISPLAY,MEDIA_TICK,EPISODE_LABEL,METADATA_CAPTURE,MEDIA_PRESENTATION }
     private val main=Handler(Looper.getMainLooper())
     private val wake=Runnable { loop.drain() }
     private val loop:OptionalWorkLoop<Route> by lazy {

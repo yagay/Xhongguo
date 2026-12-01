@@ -45,10 +45,7 @@ internal object AudioFocusCoordinator {
         set(value) { PlaybackCoordinator.gate.set(PlaybackGate.Blocker.EXTERNAL,value && enabled) }
     private val resumeExternal get()=configuration.resumeExternal
     private val externalResumeDelayMs get()=configuration.externalResumeDelayMs
-    private val recovery=AudioResumeAuthority<PlaybackTransport.Ticket> { a,b ->
-        a.engine.get()!=null && a.engine.get()===b.engine.get() && a.videoId==b.videoId &&
-            a.generation==b.generation && a.userEpoch==b.userEpoch
-    }
+    private val recovery=AudioResumeAuthority<PlaybackTransport.Ticket>(PlaybackTransport::sameTicket)
     private class RecoveryRun(val grant:AudioResumeAuthority.Grant<PlaybackTransport.Ticket>,val reason:String) {
         var attempts=0
     }
@@ -522,7 +519,7 @@ internal object AudioFocusCoordinator {
         val reservation=recoveryCommand.reserve(ticket) ?: return null
         recoveryDispatching=true
         return try {
-            val sent=if(isPlaying(engine))true else if(validTicket(ticket) && !hardInterrupted())transport(engine,true) else false
+            val sent=if(isPlaying(engine))true else if(validTicket(ticket) && !hardInterrupted())transport(engine,true,ticket) else false
             RecoveryAttempt(reservation,sent)
         } catch(error:Throwable) {
             recoveryCommand.completeAttempt(reservation)
@@ -547,11 +544,11 @@ internal object AudioFocusCoordinator {
             complete(confirmed)
         },if(attempt?.sent==true)1200L else 350L)
     }
-    private fun transport(engine: Any, play: Boolean): Boolean {
+    private fun transport(engine: Any, play: Boolean,ticket:PlaybackTransport.Ticket?=null): Boolean {
         if (PlaybackTransport.current() !== engine) return false
         val prior=internalTransport.get()
         internalTransport.set(true)
-        return try { PlaybackTransport.send(engine,play,if(play)PlaybackTransport.Reason.RECOVERY else PlaybackTransport.Reason.INTERRUPTION) }
+        return try { if(play) PlaybackTransport.recover(ticket) else PlaybackTransport.send(engine,false,PlaybackTransport.Reason.INTERRUPTION) }
         finally { if(prior==null)internalTransport.remove() else internalTransport.set(prior) }
     }
 

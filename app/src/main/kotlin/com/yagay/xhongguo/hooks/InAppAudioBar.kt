@@ -399,7 +399,7 @@ internal object InAppAudioBar {
         cover.setOnClickListener { command(b) { returnToPage(b) } }
         labels.setOnClickListener { command(b) { returnToPage(b) } }
         play.setOnClickListener {
-            command(b) { PlaybackTransport.user(engine,!NativePlaybackSession.playing(engine),PlaybackTransport.Reason.AUDIO_BAR); refresh() }
+            command(b) { PlaybackTransport.toggle(engine,PlaybackTransport.Reason.AUDIO_BAR); refresh() }
         }
         fun navigate(direction:Int) {
             command(b) {

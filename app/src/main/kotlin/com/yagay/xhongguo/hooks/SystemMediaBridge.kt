@@ -937,7 +937,7 @@ internal object SystemMediaBridge {
         userCommandInProgress = true
         try {
             val sent = if (explicit) PlaybackTransport.user(target,play,PlaybackTransport.Reason.MEDIA)
-                else PlaybackTransport.send(target,play,PlaybackTransport.Reason.RECOVERY)
+                else play && PlaybackTransport.recover(recovery)
             if (!sent) { LogUtil.incr("systemMediaControlUnavailable"); return }
             if(!play)background.end()
             LogUtil.incr("systemMediaControl")

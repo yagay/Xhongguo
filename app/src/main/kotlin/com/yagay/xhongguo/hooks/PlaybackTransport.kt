@@ -29,6 +29,22 @@ internal object PlaybackTransport {
         return Ticket(java.lang.ref.WeakReference(engine),id.videoId,
             id.generation,PlaybackCoordinator.gate.epoch())
     }
+    fun sameTicket(a:Ticket,b:Ticket):Boolean =
+        a.engine.get()?.let { it===b.engine.get() }==true &&
+            a.videoId==b.videoId && a.generation==b.generation && a.userEpoch==b.userEpoch
+    private val recoveryDispatch=RecoveryCommandReservation<Ticket>()
+    /** All automatic recovery callers must carry the original authorization. */
+    fun recover(ticket:Ticket?):Boolean {
+        val t=ticket ?: return false
+        val engine=t.engine.get() ?: return false
+        if(!valid(t) || !PlaybackCoordinator.permitsAutomaticPlayback())return false
+        val attempt=recoveryDispatch.reserve(t) ?: return false
+        return try {
+            if(!valid(t))false
+            else if(NativePlaybackSession.playing(engine))valid(t) && PlaybackCoordinator.permitsAutomaticPlayback()
+            else sendChecked(engine,true,Reason.RECOVERY,t)
+        } finally { recoveryDispatch.completeAttempt(attempt) }
+    }
     fun valid(ticket:Ticket?):Boolean {
         val engine=ticket?.engine?.get() ?: return false
         if(current()!==engine || ticket.userEpoch!=PlaybackCoordinator.gate.epoch())return false
@@ -97,6 +113,11 @@ internal object PlaybackTransport {
         val confirmed=command.confirmed
         return PlaybackDisplaySnapshot.valid(confirmed)
     }
+    fun toggle(engine:Any,reason:Reason):Boolean {
+        val before=commandIdentity(engine) ?: return false
+        val play=!NativePlaybackSession.playing(engine)
+        return commandCurrent(before) && user(engine,play,reason)
+    }
     fun user(engine:Any,play:Boolean,reason:Reason):Boolean {
         val before=commandIdentity(engine) ?: return false
         if (play) { if (!AudioFocusCoordinator.userPlayAllowed()) return false }
@@ -107,7 +128,9 @@ internal object PlaybackTransport {
         if(!commandCurrent(before))return false
         return send(engine,play,reason)
     }
-    fun send(engine:Any,play:Boolean,reason:Reason):Boolean {
+    fun send(engine:Any,play:Boolean,reason:Reason):Boolean = sendChecked(engine,play,reason,null)
+    private fun sendChecked(engine:Any,play:Boolean,reason:Reason,expected:Ticket?):Boolean {
+        if(expected!=null && !valid(expected))return false
         if (current() !== engine || NativePlaybackSession.identity(engine)==null ||
             !NativePlaybackSession.isEngine(engine) ||
             NativeMetadataAccess.call(engine,"isReleased")==true) return false
@@ -115,7 +138,7 @@ internal object PlaybackTransport {
         val authorization=commandIdentity(engine) ?: return false
         val epoch=PlaybackCoordinator.gate.epoch()
         fun stillCurrent()=commandCurrent(authorization) && PlaybackCoordinator.gate.epoch()==epoch &&
-            (!play || PlaybackCoordinator.permitsAutomaticPlayback())
+            (expected==null || valid(expected)) && (!play || PlaybackCoordinator.permitsAutomaticPlayback())
         PlaybackTimelineProvider.invalidate()
         EpisodeNavigator.invalidateControls()
         val prior=executing.get()
