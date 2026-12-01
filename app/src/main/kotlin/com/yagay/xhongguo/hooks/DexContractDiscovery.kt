@@ -166,9 +166,6 @@ internal object DexContractDiscovery {
         val pauseAdCached=encoded("pause_ad_request","pause-ad-request")
         var pauseAd=pauseAdCached?.let(PauseAdRequestContract.Match::decode)?.takeIf { PauseAdRequestContract.accept(loader,it) }
         if(pauseAdCached!=null && pauseAd==null)invalid.add("pause-ad-request")
-        val settingsRowCached=encoded("native_settings_row","native-settings-row")
-        var settingsRow=settingsRowCached?.let(NativeSettingsRows.Match::decode)?.takeIf { NativeSettingsRows.accept(loader,it) }
-        if(settingsRowCached!=null && settingsRow==null)invalid.add("native-settings-row")
         val feedRefreshCached=encoded("native_feed_manual_refresh",NativeFeedRefresh.ROUTE)
         var feedRefresh=feedRefreshCached?.let(NativeFeedRefresh.Match::decode)?.takeIf { NativeFeedRefresh.accept(loader,it) }
         if(feedRefreshCached!=null && feedRefresh==null)invalid.add(NativeFeedRefresh.ROUTE)
@@ -261,8 +258,6 @@ internal object DexContractDiscovery {
         val extraSdk=DexCandidatePool("extra-surface-output",4) { it.extraSurfaceSdk }
         val feedAds=DexCandidatePool("feed-ad",8) { it.feedAdQueues }
         val pauseAds=DexCandidatePool("pause-ad-request",8) { it.pauseAdRequests }
-        val settingsLists=DexCandidatePool("native-settings-row",8) { it.nativeSettingsLists }
-        val settingsRows=DexCandidatePool("native-settings-row",8) { it.nativeSettingsRows }
         val feedRefreshGates=DexCandidatePool(NativeFeedRefresh.ROUTE,8) { it.nativeFeedRefresh }
         val nativeTabSwitches=DexCandidatePool(NativeTabSwitchContract.ROUTE,8) { it.nativeTabSwitches }
         val nativeTimelines=DexCandidatePool(NativeTimelineContract.ROUTE,8) { it.nativeTimelines }
@@ -290,7 +285,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            settingsLists,settingsRows,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues)
+            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -466,12 +461,6 @@ internal object DexContractDiscovery {
             pauseAd=pauseAds.unique(failed) { PauseAdRequestContract.accept(loader,it) }
             complete("pause-ad-request",pauseAds.size()!=1 || pauseAd!=null,pauseAds.size(),pauseAd!=null)
         }
-        if("native-settings-row" in requested) {
-            val candidates=NativeSettingsRows.join(settingsLists.values(),settingsRows.values())
-            settingsRow=if("native-settings-row" in failed)null
-                else candidates.singleOrNull()?.takeIf { NativeSettingsRows.accept(loader,it) }
-            complete("native-settings-row",candidates.size!=1 || settingsRow!=null,candidates.size,settingsRow!=null)
-        }
         if(NativeFeedRefresh.ROUTE in requested) {
             feedRefresh=feedRefreshGates.unique(failed) { NativeFeedRefresh.accept(loader,it) }
             complete(NativeFeedRefresh.ROUTE,feedRefreshGates.size()!=1 || feedRefresh!=null,
@@ -519,7 +508,7 @@ internal object DexContractDiscovery {
             .putString("extra_surface_output",extraOutput?.encode())
             .putString("feed_ad",feedAd?.encode())
             .putString("pause_ad_request",pauseAd?.encode())
-            .putString("native_settings_row",settingsRow?.encode())
+            .remove("native_settings_row")
             .putString("native_feed_manual_refresh",feedRefresh?.encode())
             .putString("native_tab_switch",nativeTab?.encode())
             .putString("native_timeline_track",timeline?.encode())
