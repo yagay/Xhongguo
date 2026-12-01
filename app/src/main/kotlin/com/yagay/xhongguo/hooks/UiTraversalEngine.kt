@@ -61,6 +61,18 @@ internal class UiTraversalEngine {
     companion object {
         private val local=ThreadLocal<UiTraversalEngine>()
         fun current():UiTraversalEngine?=local.get()
+        /** Identity-based membership. The limit counts examined nodes including self. */
+        fun ancestor(start:View?,limit:Int=Int.MAX_VALUE,match:(View)->Boolean):View? {
+            var node=start
+            var remaining=limit
+            while(node!=null && remaining-->0) {
+                if(match(node))return node
+                node=node.parent as? View
+            }
+            return null
+        }
+        fun contains(root:View,child:View?,limit:Int=Int.MAX_VALUE):Boolean =
+            ancestor(child,limit) { it===root }!=null
         private fun readLabels(v:View)=NodeLabels(
             (v as? android.widget.TextView)?.let { PlaybackTextCleanup.original(it).toString().trim() }.orEmpty(),
             v.contentDescription?.toString()?.trim().orEmpty())

@@ -73,11 +73,7 @@ internal object MineUiCleaner {
         LogUtil.incr("mineUiHidden")
     }
     private fun normalized(text: CharSequence?) = policy.normalize(text)
-    private fun isDescendant(child: View, ancestor: ViewGroup): Boolean {
-        var node: View? = child
-        repeat(25) { if (node === ancestor) return true; node = node?.parent as? View }
-        return false
-    }
+    private fun isDescendant(child:View,ancestor:ViewGroup)=UiTraversalEngine.contains(ancestor,child,25)
     private fun collectVisibleText(root: View, limit: Int = 1800): List<TextView> =
         collectText(root, limit, false)
     private fun collectText(root: View, limit: Int, includeHidden: Boolean): List<TextView> {

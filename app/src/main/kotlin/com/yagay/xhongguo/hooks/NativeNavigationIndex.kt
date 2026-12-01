@@ -19,11 +19,7 @@ internal object NativeNavigationIndex {
     private var scannedAt=0L
     private fun label(v:View):String?=(v as? TextView)?.text?.toString()?.trim()
         ?: v.contentDescription?.toString()?.trim()
-    private fun belongs(v:View,r:View):Boolean {
-        var p:View?=v
-        while(p!=null) { if(p===r)return true;p=p.parent as? View }
-        return false
-    }
+    private fun belongs(v:View,r:View)=UiTraversalEngine.contains(r,v)
     fun resolve(a:Activity,discover:()->ViewGroup?):ViewGroup? {
         root.get()?.takeIf { owner.get()===a && it.isAttachedToWindow &&
             it.rootView===a.window.decorView.rootView && !it.isLayoutRequested }?.let { return it }

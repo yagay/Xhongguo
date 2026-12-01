@@ -46,14 +46,7 @@ internal class UiCleanupCoordinator(
             core.dirty(owner,view,SystemClock.uptimeMillis(),::covers);arm()
         }
     }
-    private fun covers(ancestor:View,child:View):Boolean {
-        var cursor:View?=child
-        while(cursor!=null) {
-            if(cursor===ancestor)return true
-            cursor=cursor.parent as? View
-        }
-        return false
-    }
+    private fun covers(ancestor:View,child:View)=UiTraversalEngine.contains(ancestor,child)
     fun cancel() {
         if(Looper.myLooper()!=Looper.getMainLooper()) {
             val owner=WeakReference(current())

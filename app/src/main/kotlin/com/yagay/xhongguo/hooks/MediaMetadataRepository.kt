@@ -131,13 +131,16 @@ internal object MediaMetadataRepository {
         feedEvidence=FeedEvidence(WeakReference(owner),WeakReference(identity.engine),videoId,
             identity.generation,identity.ownership,info)
     }
+    private val metadataChangePosted=java.util.concurrent.atomic.AtomicBoolean(false)
     fun observedMetadataChanged() {
-        if(Looper.myLooper()!=Looper.getMainLooper()) {
-            main.post { observedMetadataChanged() };return
+        // Preloaded models can arrive in bursts. Publish one invalidation per main-loop turn.
+        if(!metadataChangePosted.compareAndSet(false,true))return
+        main.post {
+            metadataChangePosted.set(false)
+            shared=null
+            revision++
+            PlaybackEventHub.metadataChanged()
         }
-        shared=null
-        revision++
-        PlaybackEventHub.metadataChanged()
     }
     fun revision()=revision
     /** All consumers verify the live model, not just the decoder address. */

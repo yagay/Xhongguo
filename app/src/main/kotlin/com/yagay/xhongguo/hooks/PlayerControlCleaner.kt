@@ -62,16 +62,8 @@ internal object PlayerControlCleaner {
     private fun matches(v: View, vararg labels: String): Boolean =
         ownText(v) in labels || desc(v) in labels
     private fun children(root:View):List<View> = UiTraversalEngine.collect(root)
-    private fun inside(v: View, root: View): Boolean {
-        var p: View? = v
-        while (p != null) { if (p === root) return true; p = p.parent as? View }
-        return false
-    }
-    private fun exactAncestor(v: View, name: String): View? {
-        var p: View? = v
-        while (p != null) { if (type(p, name)) return p; p = p.parent as? View }
-        return null
-    }
+    private fun inside(v:View,root:View)=UiTraversalEngine.contains(root,v)
+    private fun exactAncestor(v:View,name:String)=UiTraversalEngine.ancestor(v) { type(it,name) }
     private fun nativeText(owner: View, field: String, model: String, member: String): String =
         runCatching {
             val modelType=Class.forName(model,false,owner.javaClass.classLoader)

@@ -78,13 +78,7 @@ internal class LegacyUiController(
     private fun isInsideCurrentActivityDecor(v: View?): Boolean {
         if (v == null) return false
         val decor = try { gCurrentActivity?.window?.decorView } catch (_: Throwable) { null } ?: return false
-        var node: View? = v
-        var guard = 0
-        while (node != null && guard++ < 80) {
-            if (node === decor) return true
-            node = node.parent as? View
-        }
-        return false
+        return UiTraversalEngine.contains(decor,v,80)
     }
 
     private fun viewEntryName(v:View?):String=ResourceNameIndex.entry(v)
