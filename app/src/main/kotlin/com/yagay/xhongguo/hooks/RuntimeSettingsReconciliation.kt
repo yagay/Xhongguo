@@ -2,34 +2,28 @@ package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.hooks.RuntimeSettingsDelta.Group
 
-/** UI and playback reconciliation share the ordered settings executor. Each
- * group retains its last successful snapshot so a retry keeps its old delta. */
+/** Reconciliation evidence only. RuntimeSettingsEngine owns the sole executor;
+ * a failed group retains its last successful snapshot for the next retry. */
 internal class RuntimeSettingsReconciliation {
-    private val order=listOf(Group.CLEANUP,Group.PRESENTATION,Group.WINDOW,Group.NOTIFICATION,Group.QUALITY,Group.SPEED)
-    private val execution=SettingsExecutionCore(order)
+    val order=listOf(Group.CLEANUP,Group.PRESENTATION,Group.WINDOW,Group.NOTIFICATION,Group.QUALITY,Group.SPEED)
     private val reconciled=mutableMapOf<Group,Map<String,*>>()
     private var runningGroup:Group?=null
-
-    fun hasPending()=execution.hasPending()
-
     fun seed(snapshot:Map<String,*>) {
         for(group in order)reconciled.putIfAbsent(group,snapshot)
     }
-
-    fun apply(snapshot:Map<String,*>,force:Boolean=false,
-              reconcile:(Group,Map<String,*>?,Set<String>)->Unit,failed:(Group,Throwable)->Unit) {
-        fun delta(group:Group):Set<String> {
-            val before=reconciled[group]
-            val keys=if(before==null)emptySet() else RuntimeSettingsDelta.changed(before,snapshot)
-            return if(force || before==null)keys+"master_on" else keys
-        }
-        val requested=order.filterTo(linkedSetOf()) { force || it==runningGroup || it in RuntimeSettingsDelta.groups(delta(it)) }
-        execution.apply(requested,{ group->
-            runningGroup=group
-            try {
-                reconcile(group,reconciled[group],delta(group))
-                reconciled[group]=snapshot
-            } finally { runningGroup=null }
-        },failed)
+    private fun delta(group:Group,snapshot:Map<String,*>,force:Boolean):Set<String> {
+        val before=reconciled[group]
+        val keys=if(before==null)emptySet() else RuntimeSettingsDelta.changed(before,snapshot)
+        return if(force || before==null)keys+"master_on" else keys
+    }
+    fun requested(snapshot:Map<String,*>,force:Boolean=false):Set<Group> =
+        order.filterTo(linkedSetOf()) { force || it==runningGroup || it in RuntimeSettingsDelta.groups(delta(it,snapshot,force)) }
+    fun execute(group:Group,snapshot:Map<String,*>,force:Boolean,
+                reconcile:(Group,Map<String,*>?,Set<String>)->Unit) {
+        runningGroup=group
+        try {
+            reconcile(group,reconciled[group],delta(group,snapshot,force))
+            reconciled[group]=snapshot
+        } finally { runningGroup=null }
     }
 }

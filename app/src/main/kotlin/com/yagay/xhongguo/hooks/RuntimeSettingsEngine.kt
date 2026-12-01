@@ -6,13 +6,64 @@ import com.yagay.xhongguo.FeatureTrace
 
 /** One subscription dispatcher for settings-driven native effects. */
 internal object RuntimeSettingsEngine {
-    private val execution=SettingsExecutionCore(RuntimeSettingsDelta.Feature.entries.toList(),
-        mapOf(RuntimeSettingsDelta.Feature.MINE to setOf(RuntimeSettingsDelta.Feature.AD)))
+    private sealed interface Route {
+        data class Feature(val value:RuntimeSettingsDelta.Feature):Route
+        data class Playback(val value:PlaybackRuntimeConfig.Port):Route
+        data class Reconcile(val value:RuntimeSettingsDelta.Group):Route
+    }
+    private val reconciliation=RuntimeSettingsReconciliation()
+    private var seeded=false
+    private val order=buildList<Route> {
+        for(feature in RuntimeSettingsDelta.Feature.entries) {
+            if(feature==RuntimeSettingsDelta.Feature.PRESENTATION)
+                PlaybackRuntimeConfig.Port.entries.forEach { add(Route.Playback(it)) }
+            else add(Route.Feature(feature))
+        }
+        reconciliation.order.forEach { add(Route.Reconcile(it)) }
+    }
+    private val execution=SettingsExecutionCore(order,mapOf<Route,Set<Route>>(
+        Route.Feature(RuntimeSettingsDelta.Feature.MINE) to setOf(Route.Feature(RuntimeSettingsDelta.Feature.AD)),
+        Route.Playback(PlaybackRuntimeConfig.Port.PAGE_DISPLAY) to setOf(Route.Playback(PlaybackRuntimeConfig.Port.CONTINUITY)),
+        Route.Playback(PlaybackRuntimeConfig.Port.MANAGER_DISPLAY) to setOf(Route.Playback(PlaybackRuntimeConfig.Port.CONTINUITY)),
+        Route.Reconcile(RuntimeSettingsDelta.Group.CLEANUP) to setOf(
+            Route.Feature(RuntimeSettingsDelta.Feature.CONTROLS),Route.Feature(RuntimeSettingsDelta.Feature.AD),
+            Route.Feature(RuntimeSettingsDelta.Feature.MINE),Route.Feature(RuntimeSettingsDelta.Feature.TIMELINE)),
+        Route.Reconcile(RuntimeSettingsDelta.Group.QUALITY) to setOf(Route.Feature(RuntimeSettingsDelta.Feature.QUALITY))
+    ))
     fun hasPending()=execution.hasPending()
-    fun configure(ctx:Context,prefs:RuntimeSettingsValues,settings:RuntimeFeatureSettings,
-                  configured:Set<RuntimeSettingsDelta.Feature>,full:Boolean) {
-        execution.apply(configured,{ feature->
-            when(feature) {
+    fun apply(ctx:Context,prefs:RuntimeSettingsValues,settings:RuntimeFeatureSettings,
+              snapshot:Map<String,*>,configured:Set<RuntimeSettingsDelta.Feature>,full:Boolean,
+              reconcileInitial:Boolean,reconcile:(RuntimeSettingsDelta.Group,Map<String,*>?,Set<String>)->Unit) {
+        val requested=linkedSetOf<Route>()
+        for(feature in configured) {
+            if(feature==RuntimeSettingsDelta.Feature.PRESENTATION)
+                PlaybackRuntimeConfig.prepare(PlaybackRuntimeConfig.read(prefs),full).forEach { requested.add(Route.Playback(it)) }
+            else requested.add(Route.Feature(feature))
+        }
+        val first=!seeded
+        if(first) { reconciliation.seed(snapshot);seeded=true }
+        val force=first && reconcileInitial
+        if(!first || reconcileInitial)
+            reconciliation.requested(snapshot,force).forEach { requested.add(Route.Reconcile(it)) }
+        val playback=PlaybackRuntimeConfig.current()
+        execution.apply(requested,{ route->
+            when(route) {
+                is Route.Feature->configureFeature(ctx,prefs,settings,route.value)
+                is Route.Playback->PlaybackRuntimeConfig.applyPort(ctx,playback,route.value)
+                is Route.Reconcile->reconciliation.execute(route.value,snapshot,force,reconcile)
+            }
+        },{ route,error->
+            val id=when(route) {
+                is Route.Feature->"runtime-settings:"+route.value.name
+                is Route.Playback->"playback-config:"+route.value.name
+                is Route.Reconcile->"runtime-reconcile:"+route.value.name
+            }
+            FeatureTrace.route(id,FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
+        })
+    }
+    private fun configureFeature(ctx:Context,prefs:RuntimeSettingsValues,settings:RuntimeFeatureSettings,
+                                 feature:RuntimeSettingsDelta.Feature) {
+        when(feature) {
             RuntimeSettingsDelta.Feature.CONTROLS -> {
             val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
                 .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet() else emptySet()
@@ -22,8 +73,7 @@ internal object RuntimeSettingsEngine {
         RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
         RuntimeSettingsDelta.Feature.VIDEO_MENU ->
             VideoMenuCleaner.configure(if(settings.master)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
-        RuntimeSettingsDelta.Feature.PRESENTATION ->
-            PlaybackRuntimeConfig.apply(ctx,PlaybackRuntimeConfig.read(prefs),force=full)
+        RuntimeSettingsDelta.Feature.PRESENTATION -> Unit // expanded into playback ports
         RuntimeSettingsDelta.Feature.TIMELINE ->
             PlayerTimelineOverlay.configure(prefs)
         RuntimeSettingsDelta.Feature.EPISODE_LABEL ->SeriesEpisodeLabel.configure(prefs)
@@ -50,9 +100,6 @@ internal object RuntimeSettingsEngine {
         RuntimeSettingsDelta.Feature.SWIPE ->
             NativeSwipePerformanceController.configure(settings.master,prefs.getBoolean(NativeSwipePerformanceController.KEY))
             }
-        },{ feature,error ->
-            FeatureTrace.route("runtime-settings:"+feature.name,FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
-        })
     }
 
     private fun configureAudioFocus(ctx:Context,p:RuntimeSettingsValues,master:Boolean) {

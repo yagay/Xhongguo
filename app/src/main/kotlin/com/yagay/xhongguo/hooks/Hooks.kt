@@ -108,8 +108,6 @@ object Hooks {
     private data class AppliedSettings(val values:Map<String,*>,val profile:String,val doubleTap:Boolean,val oled:Boolean,val installation:Long)
     private val settingsInstallation=java.util.concurrent.atomic.AtomicLong()
     private var appliedSettings:AppliedSettings?=null
-    private val runtimeReconciliation=RuntimeSettingsReconciliation()
-    private var reconciliationSeeded=false
     private var settingsApplying=false
     private var settingsRecheck=false
     private fun initPrefs(ctx:Context,mirror:Boolean=true) {
@@ -144,14 +142,16 @@ object Hooks {
         OfficialPlaybackProbe.attach(ctx.applicationContext)
         val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady,settingsInstallation.get())
         val previous=appliedSettings
-        if(previous==snapshot && !RuntimeSettingsEngine.hasPending() && !runtimeReconciliation.hasPending())return
+        if(previous==snapshot && !RuntimeSettingsEngine.hasPending())return
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
         val configured=RuntimeSettingsDelta.configure(changed,full)
-        RuntimeSettingsEngine.configure(ctx,values,runtimeSettings,configured,full)
+        RuntimeSettingsEngine.apply(ctx,values,runtimeSettings,snapshot.values,configured,full,!mirror) { group,before,delta->
+            reconcileRuntimeGroup(ctx,group,before,delta)
+        }
 
         // The generic View/Window and Android navigation hooks have no
         // dependence on old obfuscated IDs. Only unsafe hardcoded navigation
@@ -159,10 +159,6 @@ object Hooks {
         // Never silently disable user-selected feature preferences based on
         // a missing legacy compatibility entry.
         appliedSettings=snapshot
-        if(!reconciliationSeeded) {
-            runtimeReconciliation.seed(snapshot.values)
-            reconciliationSeeded=true
-        }
     }
 
     private fun applyMirroredSettings(context:Context) {
@@ -171,14 +167,7 @@ object Hooks {
         }
         if(settingsApplying) { settingsRecheck=true;return }
         com.yagay.xhongguo.RuntimeStatus.report(context,"settings_sync")
-        val initial=!reconciliationSeeded
         initPrefs(context,mirror=false)
-        val after=appliedSettings?.values ?: return
-        runtimeReconciliation.apply(after,initial,{ group,before,delta->
-            reconcileRuntimeGroup(context,group,before,delta)
-        },{ group,error->
-            FeatureTrace.route("runtime-reconcile:"+group.name,FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
-        })
     }
 
     private fun reconcileRuntimeGroup(context:Context,group:RuntimeSettingsDelta.Group,before:Map<String,*>?,delta:Set<String>) {

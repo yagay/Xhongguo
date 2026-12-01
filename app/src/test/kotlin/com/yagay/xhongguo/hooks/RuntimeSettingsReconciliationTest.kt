@@ -4,8 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RuntimeSettingsReconciliationTest {
+    private class Harness {
+        private val state=RuntimeSettingsReconciliation()
+        private val execution=SettingsExecutionCore(state.order)
+        fun seed(snapshot:Map<String,*>)=state.seed(snapshot)
+        fun apply(snapshot:Map<String,*>,reconcile:(RuntimeSettingsDelta.Group,Map<String,*>?,Set<String>)->Unit,
+                  failed:(RuntimeSettingsDelta.Group,Throwable)->Unit) {
+            execution.apply(state.requested(snapshot),{ group->state.execute(group,snapshot,false,reconcile) },failed)
+        }
+    }
     @Test fun failedGroupRetriesAgainstItsLastSuccessfulSnapshot() {
-        val settings=RuntimeSettingsReconciliation()
+        val settings=Harness()
         val original=mapOf("status_bar" to false,"default_speed" to false)
         val changed=mapOf("status_bar" to true,"default_speed" to true)
         val calls=mutableListOf<RuntimeSettingsDelta.Group>()
@@ -25,7 +34,7 @@ class RuntimeSettingsReconciliationTest {
     }
 
     @Test fun nestedRevertReconcilesTheGroupThatWasAlreadyRunning() {
-        val settings=RuntimeSettingsReconciliation()
+        val settings=Harness()
         val original=mapOf("status_bar" to false)
         val changed=mapOf("status_bar" to true)
         val revisions=mutableListOf<Boolean>()
