@@ -2,10 +2,14 @@ name: Signed Release APK
 
 on:
   workflow_dispatch:
-  # Signed releases remain manually dispatched; rewrite pushes build Debug only.
+  push:
+    branches: [rewrite]
+    paths:
+      - '.github/release-request.txt'
+  # Ordinary source pushes continue to build Debug only.
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release:
@@ -80,6 +84,14 @@ jobs:
           name: Xhongguo-release-apk
           path: release-artifacts/*.apk
           if-no-files-found: error
+      - name: Publish verified APK to GitHub Releases
+        if: github.ref == 'refs/heads/rewrite'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TAG="v1.1.0-test.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" release-artifacts/Xhongguo-release.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK from rewrite. Source commit: $GITHUB_SHA. Release unit tests and APK signature verification passed." --latest
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"
