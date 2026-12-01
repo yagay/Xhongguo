@@ -112,6 +112,33 @@ internal object MediaMetadataRepository {
         if(b.engineId!=cached.id || !PlaybackDisplaySnapshot.valid(identity))return null
         return cached.snapshot
     }
+    /** Repository-owned feed evidence, validated against the same session as series data. */
+    private data class FeedEvidence(val owner:WeakReference<Activity>,val engine:WeakReference<Any>,
+        val videoId:String,val generation:Long,val ownership:NativePlaybackSession.Ownership,
+        val info:FullSeriesMediaInfo.Info)
+    private var feedEvidence:FeedEvidence?=null
+    fun clearFeedEvidence() { feedEvidence=null }
+    fun feedSnapshot(identity:NativePlaybackSession.Identity,videoId:String):FullSeriesMediaInfo.Info? {
+        val evidence=feedEvidence ?: return null
+        return evidence.info.takeIf { evidence.owner.get()===identity.owner &&
+            evidence.engine.get()===identity.engine && evidence.videoId==videoId &&
+            evidence.generation==identity.generation && evidence.ownership==identity.ownership &&
+            PlaybackDisplaySnapshot.valid(identity) }
+    }
+    fun retainFeedSnapshot(identity:NativePlaybackSession.Identity,videoId:String,info:FullSeriesMediaInfo.Info) {
+        val owner=identity.owner ?: return
+        if(info.seriesId==null || !PlaybackDisplaySnapshot.valid(identity))return
+        feedEvidence=FeedEvidence(WeakReference(owner),WeakReference(identity.engine),videoId,
+            identity.generation,identity.ownership,info)
+    }
+    fun observedMetadataChanged() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            main.post { observedMetadataChanged() };return
+        }
+        shared=null
+        revision++
+        PlaybackEventHub.metadataChanged()
+    }
     fun revision()=revision
     /** All consumers verify the live model, not just the decoder address. */
     private fun verifiedBinding(engine:Any):Binding? {
@@ -342,6 +369,7 @@ internal object MediaMetadataRepository {
         val engine=event.engine
         if(event.kind.terminal) {
             seriesCache.retire(engine)
+            if(feedEvidence?.engine?.get()===engine)clearFeedEvidence()
             if(capture?.engine?.get()===engine) {
                 RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.METADATA_CAPTURE)
                 capture=null

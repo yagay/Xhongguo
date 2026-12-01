@@ -28,6 +28,7 @@ internal object MineUiCleaner {
         val parentRef: WeakReference<View>)
     private val rows = WeakIdentityStore<View, Saved>()
     private val adOwner=UiVisibilityOwner("mine-ad")
+    private val rowOwner=UiVisibilityOwner("mine-row")
     private var minePage = WeakReference<ViewGroup>(null)
     private var lastDiagnosticAt = 0L
     private var lastAdScanAt = 0L
@@ -107,7 +108,7 @@ internal object MineUiCleaner {
                 val changed=if(lp!=null && lp===saved.params && saved.height!=null && lp.height==0)
                     ViewLayoutMutation.heightMargins(view,lp,saved.height,saved.margins?.get(0),saved.margins?.get(1))
                     else false
-                if(!ViewMutationRegistry.release(view,"mine-row") { view.visibility=it } &&
+                if(!rowOwner.restore(view) &&
                     !ViewMutationRegistry.owns(view) && view.visibility==View.GONE)view.visibility=saved.visibility
                 ViewLayoutMutation.ensureLayout(view,changed || before!=view.visibility)
             }
@@ -129,7 +130,7 @@ internal object MineUiCleaner {
             if (collapse) lp else null, WeakReference(view.parent as? View))
         val changed=collapse && lp!=null && ViewLayoutMutation.heightMargins(view,lp,0,0,0)
         val before=view.visibility
-        ViewMutationRegistry.hide(view,"mine-row") { view.visibility=it }
+        rowOwner.hide(view)
         ViewLayoutMutation.ensureLayout(view,changed || before!=view.visibility)
         LogUtil.info("我的页面精简: " + (if (drawer) "右侧菜单" else "快捷入口") +
             " 已隐藏 " + label + " class=" + view.javaClass.name + " recycler=" + collapse)
@@ -364,7 +365,7 @@ internal object MineUiCleaner {
                 val changed=saved.height!=null && lp===saved.params && lp!=null &&
                     ViewLayoutMutation.heightMargins(view,lp,0,0,0)
                 val before=view.visibility
-                ViewMutationRegistry.hide(view,"mine-row") { view.visibility=it }
+                rowOwner.hide(view)
                 ViewLayoutMutation.ensureLayout(view,changed || before!=view.visibility)
             }
             val labels = collectVisibleText(decor)

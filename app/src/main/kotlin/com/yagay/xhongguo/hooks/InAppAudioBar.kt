@@ -271,9 +271,7 @@ internal object InAppAudioBar {
             b.previous.isEnabled=previous; b.previous.alpha=if(previous)1f else .32f
             b.next.isEnabled=next; b.next.alpha=if(next)1f else .32f
         }
-        val sample=PlaybackDisplaySnapshot.timeline(engine)?.takeIf {
-            it.generation==generation && it.videoId==id && PlaybackDisplaySnapshot.valid(identity)
-        }
+        val sample=PlaybackDisplaySnapshot.timeline(identity)
         if(shown!==b || !PlaybackDisplaySnapshot.valid(identity)) {
             RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
             return

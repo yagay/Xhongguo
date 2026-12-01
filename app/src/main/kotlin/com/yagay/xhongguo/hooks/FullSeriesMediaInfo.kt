@@ -95,7 +95,7 @@ internal object FullSeriesMediaInfo {
                 " title="+(title!=null)+" poster="+(poster!=null))
             LogUtil.incr("systemMediaVideoDataObserved")
         }
-        if (newMetadata && notify) SystemMediaBridge.onNativeSeriesMetadataAvailable()
+        if (newMetadata && notify) MediaMetadataRepository.observedMetadataChanged()
     }
 
     /**
@@ -179,7 +179,7 @@ internal object FullSeriesMediaInfo {
                 " poster="+(cover!=null)+" total="+(total!=null))
             LogUtil.incr("systemMediaSeriesDetailCaptured")
         }
-        if (newMetadata) SystemMediaBridge.onNativeSeriesMetadataAvailable()
+        if (newMetadata) MediaMetadataRepository.observedMetadataChanged()
     }
 
     private fun detailForSeries(id: String?)=

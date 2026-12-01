@@ -309,9 +309,7 @@ internal object SystemMediaBridge {
         expected:NativePlaybackSession.Identity?=NativePlaybackSession.identity(engine)
     ) {
         val identity=expected ?: return
-        fun collect()=MediaMetadataRepository.read(activity,engine,includeUi)
-        val resolved=PlaybackDisplaySnapshot.readConfirmed(identity,::collect)
-            ?.takeIf { it.engineVideoId==identity.videoId } ?: return
+        val resolved=PlaybackDisplaySnapshot.metadata(identity,activity,includeUi) ?: return
         if(videoEngine.get()!==engine)return
         val isFullSeries = resolved.series
         val home = resolved.home

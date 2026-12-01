@@ -55,6 +55,11 @@ internal object PlaybackEventHub {
             else AudioFocusCoordinator.onEngineEnded(e.engine,e.action)
         }
     )
+    /** Model changes use the common display event boundary. */
+    fun metadataChanged() {
+        timed("metadata-media-refresh") { SystemMediaBridge.onNativeSeriesMetadataAvailable() }
+        timed("metadata-audio-bar-refresh") { InAppAudioBar.refresh() }
+    }
     fun publish(event:PlaybackEvent) {
         LogUtil.info("播放事件 generation="+event.generation+
             " engine="+System.identityHashCode(event.engine)+" action="+event.action+" owner="+NativePlaybackSession.ownership())

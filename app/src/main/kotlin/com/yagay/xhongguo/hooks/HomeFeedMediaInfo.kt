@@ -159,19 +159,8 @@ internal object HomeFeedMediaInfo {
             })
     }
 
-    private var snapshotActivity = WeakReference<Activity>(null)
-    private var snapshotEngine = WeakReference<Any>(null)
-    private var snapshotEngineId: String? = null
-    private var snapshotGeneration:Long?=null
-    private var snapshotOwnership:NativePlaybackSession.Ownership?=null
-    private var snapshot = FullSeriesMediaInfo.Info()
-
     fun clearSnapshot() {
-        snapshotActivity.clear()
-        snapshotEngine.clear()
-        snapshotEngineId = null
-        snapshotGeneration=null;snapshotOwnership=null
-        snapshot = FullSeriesMediaInfo.Info()
+        MediaMetadataRepository.clearFeedEvidence()
         identityAgreement.clear()
     }
 
@@ -187,12 +176,8 @@ internal object HomeFeedMediaInfo {
         // A hidden pager cannot prove a new selection. Reuse only the
         // previously verified snapshot for the same engine AND concrete ID.
         if (!activity.hasWindowFocus()) {
-            if (engineId != null && snapshotEngine.get() === engine &&
-                snapshotActivity.get() === activity && snapshotEngineId == engineId &&
-                snapshotGeneration==identity.generation && snapshotOwnership==identity.ownership && PlaybackDisplaySnapshot.valid(identity)) {
-                return snapshot.copy(source = "home-verified-background")
-            }
-            return FullSeriesMediaInfo.Info()
+            return engineId?.let { MediaMetadataRepository.feedSnapshot(identity,it) }
+                ?.copy(source="home-verified-background") ?: FullSeriesMediaInfo.Info()
         }
         val root = try { activity.window?.decorView }
             catch (_: Throwable) { null } ?: return FullSeriesMediaInfo.Info()
@@ -272,19 +257,12 @@ internal object HomeFeedMediaInfo {
         }
         if (!verified) {
             // Do not keep an old snapshot across an unresolved foreground swipe.
-            snapshotEngine.clear()
-            snapshotEngineId = null
+            MediaMetadataRepository.clearFeedEvidence()
             return FullSeriesMediaInfo.Info()
         }
         val info = FullSeriesMediaInfo.infoForVideoData(selected!!.data)
         if(!PlaybackDisplaySnapshot.valid(identity))return FullSeriesMediaInfo.Info()
-        if (engine != null && engineId != null && info.seriesId != null) {
-            snapshotActivity = WeakReference(activity)
-            snapshotEngine = WeakReference(engine)
-            snapshotEngineId = engineId
-            snapshotGeneration=identity.generation;snapshotOwnership=identity.ownership
-            snapshot = info
-        }
+        if(engineId!=null)MediaMetadataRepository.retainFeedSnapshot(identity,engineId,info)
         val signature = activeVideoId + "|" + info.seriesId + "|" +
             (info.title != null) + "|" + (info.artworkUrl != null)
         if (signature != lastSuccessSignature) {
