@@ -10,12 +10,13 @@ import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Exact APK contracts: gate ad-specific eligibility or display, never fake reward/entitlement. */
 internal object NativeAdCleaner {
-    fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,enabled:(Category)->Boolean) {
-        fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category) {
+    val requiredGates=listOf("adPauseEnabledBlocked","adCoinBoxBlocked","adMotionEnabledBlocked","adStoryInsertBlocked")
+    fun installGates(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,enabled:(Category)->Boolean) {
+        fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category,physicalId:String="xh_ad_"+id) {
             require(!java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isSynthetic && !m.isBridge)
             audit.attempt(id,m.toGenericString()) {
-                    NativeHookRegistrar.install(module,m,"xh_ad_" + id,Hooker { chain ->
-                            if (!enabled(category) || (id=="adPauseRequestGateBlocked" && PauseAdRequestContract.scopedReady(loader))) chain.proceed() else {
+                    NativeHookRegistrar.install(module,m,physicalId,Hooker { chain ->
+                            if (!enabled(category)) chain.proceed() else {
                                 FeatureTrace.feature(category.key,Stage.APPLIED,m.declaringClass.name+"#"+m.name,id)
                                 AdRuntimeEvidence.record(id)
                                 block
@@ -31,7 +32,6 @@ internal object NativeAdCleaner {
                 bindMethod(m,id,block,category)
             }catch(e:Throwable){FeatureTrace.feature(category.key,Stage.MISSING,owner+"#"+name+" "+e.javaClass.simpleName,id);LogUtil.warn("广告清理: 未绑定 $id "+e.javaClass.simpleName)}
         }
-        if(cn)FeedAdCleaner.install(module,loader,audit){enabled(Category.FEED)}
         val pause = "com.dragon.read.ad.onestop.seriespause.impl.SeriesPauseAdImpl"
         val motion = "com.dragon.read.ad.onestop.motioncomicpatch.impl.MotionComicPatchAdImpl"
         val story = "com.dragon.read.ad.onestop.story.controller.StoryAdController"
@@ -87,15 +87,7 @@ internal object NativeAdCleaner {
             val c = Class.forName(story, false, loader)
             val m = c.getDeclaredMethod("insertStoryAdView", android.view.View::class.java, String::class.java, Integer.TYPE)
             require(m.returnType == bool)
-            audit.attempt("adStoryInsertBlocked", m.toGenericString()) {
-                NativeHookRegistrar.install(module,m,"xh_ad_story_insert",Hooker { chain ->
-                        if (!enabled(Category.STORY)) chain.proceed() else {
-                            AdRuntimeEvidence.record("adStoryInsertBlocked")
-                            false
-                        }
-                    })
-            }
+            bindMethod(m,"adStoryInsertBlocked",false,Category.STORY,"xh_ad_story_insert")
         } catch (e: Throwable) { LogUtil.warn("广告清理: 剧情广告插入未绑定 " + e.javaClass.simpleName) }
-        NativeAdLayerViews.install(module, loader, audit, enabled)
     }
 }

@@ -1,0 +1,44 @@
+package com.yagay.xhongguo.hooks
+
+import com.yagay.xhongguo.AdCleanupPolicy.Category
+import com.yagay.xhongguo.MainHook
+
+/** One catalog of ad feature registration obligations. Each port is retryable
+ * independently; dynamic roles are never guessed from unrelated signatures. */
+internal object NativeAdFeatureInstaller {
+    private enum class Role { GATES, LAYERS, RED_PACKET, FEED, PAUSE_REQUEST, LIVE }
+    private fun register(role:Role,module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
+        cn:Boolean,enabled:(Category)->Boolean,live:List<LiveFeedRoutes.Match>,
+        port:(String,()->Boolean,()->Unit)->Unit) {
+        when(role) {
+            Role.GATES->port("ad:gates",{ NativeAdCleaner.requiredGates.all { audit.count(it)>0 } }) {
+                NativeAdCleaner.installGates(module,loader,audit,cn,enabled)
+            }
+            Role.LAYERS->port("ad:layers",{ audit.allRegistered("adIcon","adEnd") }) {
+                NativeAdLayerViews.install(module,loader,audit,enabled)
+            }
+            Role.RED_PACKET->port("ad:red-packet",{ audit.count("rp")>0 }) {
+                NativeAdLayerViews.installRedPacket(module,loader,audit,enabled)
+            }
+            Role.FEED->port("ad:feed",{ FeedAdCleaner.auditIds.all { audit.count(it)>0 } }) {
+                FeedAdCleaner.install(module,loader,audit) { enabled(Category.FEED) }
+            }
+            Role.PAUSE_REQUEST->port("ad:pause-request",{ PauseAdRequestContract.scopedReady(loader) }) {
+                PauseAdRequestContract.install(module,loader,audit) { enabled(Category.PAUSE) }
+            }
+            Role.LIVE->port("ad:live",{ LiveFeedCleaner.auditIds.all { audit.count(it)>0 } }) {
+                LiveFeedCleaner.installResolved(module,loader,audit,live) { enabled(Category.LIVE) }
+            }
+        }
+    }
+    fun startup(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,
+        enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
+        val roles=listOf(Role.RED_PACKET,Role.GATES,Role.LAYERS)+(if(cn)listOf(Role.FEED) else emptyList())
+        roles.forEach { register(it,module,loader,audit,cn,enabled,emptyList(),port) }
+    }
+    fun discovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,live:List<LiveFeedRoutes.Match>,
+        enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
+        listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE)
+            .forEach { register(it,module,loader,audit,true,enabled,live,port) }
+    }
+}

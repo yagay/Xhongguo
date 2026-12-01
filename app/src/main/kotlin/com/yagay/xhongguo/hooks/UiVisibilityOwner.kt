@@ -10,9 +10,9 @@ internal class UiVisibilityOwner(private val id:String) {
     fun owns(view:View)=ViewMutationRegistry.owns(view,id)
     fun active()=ViewMutationRegistry.active(id)
     fun snapshot():List<View> = ViewMutationRegistry.snapshot(id)
-    fun hide(view:View,visibility:Int=View.GONE) {
+    fun hide(view:View,visibility:Int=View.GONE,desired:Int=ViewMutationRegistry.desired(view) ?: view.visibility) {
         if(!main())return
-        ViewMutationRegistry.hide(view,id,visibility,view.visibility) { view.visibility=it }
+        ViewMutationRegistry.hide(view,id,visibility,desired) { view.visibility=it }
     }
     /** Before-proceed hook path: claim and calculate, never call the native
      * setter again. It is invoked exactly once by the hook chain. */

@@ -18,6 +18,7 @@ import java.lang.reflect.Modifier
 internal object NativeAdLayerViews {
     private class Layer(val name: String, val category: Category, val route: String) {
         val views = WeakIdentityStore<View, Unit>()
+        val visibility=UiVisibilityOwner(route)
     }
 
     private val layers = listOf(
@@ -120,7 +121,7 @@ internal object NativeAdLayerViews {
 
     fun recordConstrainedVisibility(view: View, requested: Int, applied: Int) {
         if (requested != View.VISIBLE || applied != View.GONE || view.visibility != View.GONE) return
-        val layer = allLayers().firstOrNull { ViewMutationRegistry.owns(view, it.route) } ?: return
+        val layer = allLayers().firstOrNull { it.visibility.owns(view) } ?: return
         recordHidden(layer)
     }
 
@@ -134,10 +135,9 @@ internal object NativeAdLayerViews {
     private fun reconcile(layer: Layer, view: View, hide: Boolean) {
         if (hide) {
             val before = view.visibility
-            ViewMutationRegistry.hide(view, layer.route, View.GONE,
-                ViewMutationRegistry.desired(view) ?: before) { view.visibility = it }
+            layer.visibility.hide(view)
             if (before == View.VISIBLE && view.visibility == View.GONE) recordHidden(layer)
-        } else if (ViewMutationRegistry.release(view, layer.route) { view.visibility = it }) {
+        } else if (layer.visibility.restore(view)) {
             FeatureTrace.feature(layer.category.key, Stage.RESTORED, "dedicated view visibility claim released", layer.route)
         }
     }

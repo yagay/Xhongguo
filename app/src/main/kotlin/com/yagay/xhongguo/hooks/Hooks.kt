@@ -599,13 +599,7 @@ object Hooks {
                 port("dex-publish:download-config",{ bindingAudit.count(NativeDownloadConfig.ROUTE)>0 }) {
                     NativeDownloadConfig.installDiscovered(module,classLoader,bindingAudit,::downloadLimitsNow)
                 }
-                port("dex-publish:ad-views",{ bindingAudit.count("adIcon")>0 && bindingAudit.count("adEnd")>0 && bindingAudit.count("rp")>0 }) {
-                    NativeAdLayerViews.install(module,classLoader,bindingAudit,::adEnabled)
-                    NativeAdLayerViews.installRedPacket(module,classLoader,bindingAudit,::adEnabled)
-                }
-                port("dex-publish:live",{ LiveFeedCleaner.auditIds.all { bindingAudit.count(it)>0 } }) { LiveFeedCleaner.installResolved(module,classLoader,bindingAudit,live) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.LIVE) } }
-                port("dex-publish:feed-ad",{ FeedAdCleaner.auditIds.all { bindingAudit.count(it)>0 } }) { FeedAdCleaner.install(module,classLoader,bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.FEED) } }
-                port("dex-publish:pause-ad",{ PauseAdRequestContract.scopedReady(classLoader) }) { PauseAdRequestContract.install(module,classLoader,bindingAudit) { adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.PAUSE) } }
+                NativeAdFeatureInstaller.discovered(module,classLoader,bindingAudit,live,::adEnabled,publication::port)
                 port("dex-publish:oled",{ oledBindingReady }) { installOled() }
                 port("dex-publish:refresh",{ bindingAudit.count(NativeFeedRefresh.ROUTE)>0 }) {
                     if(NativeFeedRefresh.install(module,classLoader,bindingAudit) { runtimeSettings.master && runtimeSettings.refresh }) {
@@ -678,7 +672,6 @@ object Hooks {
         try { val c = Class.forName("com.bytedance.ug.sdk.novel.pendant.PlanPendantServiceImpl", false, classLoader); ham(c, "triggerEvent", "pd") { chain -> if (adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.PENDANT)) { AdRuntimeEvidence.record("adPendantBlocked"); null } else chain.proceed() }; LogUtil.info("  ✓ pendant") } catch (e: Exception) { LogUtil.warn("  PlanPendantServiceImpl 未找到") }
         }
 
-        startup.port("red-packet",{ bindingAudit.count("rp")>0 }) { NativeAdLayerViews.installRedPacket(module,classLoader,bindingAudit,::adEnabled) }
 
         startup.port("view-hooks",{ bindingAudit.allRegistered("sv","av","inf","native-recycler-bind") }) { legacyUi.installViewHooks(module,classLoader,bindingAudit,registrar) }
 
@@ -706,7 +699,7 @@ object Hooks {
         }
 
 
-        startup.port("ad-cleaner",{ bindingAudit.allRegistered("adPauseEnabledBlocked","adCoinBoxBlocked","adMotionEnabledBlocked","adStoryInsertBlocked","adIcon","adEnd") && FeedAdCleaner.auditIds.all { bindingAudit.count(it)>0 } }) { NativeAdCleaner.install(module,classLoader,bindingAudit,pkg==TargetNames.CN_PACKAGE) { category -> adEnabled(category) } }
+        NativeAdFeatureInstaller.startup(module,classLoader,bindingAudit,pkg==TargetNames.CN_PACKAGE,::adEnabled,startup::port)
 
 
         startup.port("oled-actions",{ oledBindingReady },::installOled)
