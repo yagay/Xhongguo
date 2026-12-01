@@ -12,6 +12,10 @@ class VerifiedVersionDisplayTest {
         assertTrue(VerifiedVersionDisplay.state(null).startsWith("当前适配范围外"))
         assertTrue(VerifiedVersionDisplay.state("7.4.7.67").contains("功能逐项验证"))
         assertTrue(TargetNames.OVERSEA_PACKAGE != TargetNames.CN_PACKAGE)
-        assertTrue(TargetNames.SUPPORTED_OVERSEA_VERSIONS.isNotEmpty())
+        assertTrue(TargetNames.SUPPORTED_OVERSEA_VERSIONS.isEmpty())
+        assertEquals(VerifiedVersionDisplay.versions, TargetNames.SUPPORTED_CN_VERSIONS)
+        assertTrue(TargetNames.isSupported(TargetNames.CN_PACKAGE, "7.4.7.67"))
+        assertFalse(TargetNames.isSupported(TargetNames.CN_PACKAGE, "7.4.2.32"))
+        assertFalse(TargetNames.isSupported(TargetNames.OVERSEA_PACKAGE, "7.4.7.67"))
     }
 }
