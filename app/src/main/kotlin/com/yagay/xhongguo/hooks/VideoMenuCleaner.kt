@@ -72,16 +72,13 @@ internal object VideoMenuCleaner {
                         val observed = mutableSetOf<String>()
                         val lists = fields.map { field ->
                             val source = field.get(original) as? List<*> ?: error("not a list: " + field.name)
-                            val filtered = source.filter { entry ->
-                                if (entry == null) true else {
-                                    val id = contract.id(entry)
-                                    if (id != null) { observed.add(id);if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry.javaClass.name,"video-menu-cleaner") }
-                                    val drop = VideoMenuPolicy.hide(id, selection)
-                                    if (drop && id != null) removed.add(id)
-                                    !drop
-                                }
+                            val filtered=NativeMenuFilter.filter(source,
+                                { entry->entry?.let(contract::id) },{ id->VideoMenuPolicy.hide(id,selection) }) { entry,id->
+                                observed.add(id)
+                                if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry?.javaClass?.name.orEmpty(),"video-menu-cleaner")
                             }
-                            if (filtered.size == source.size) source else filtered
+                            removed.addAll(filtered.removed)
+                            filtered.items
                         }
                         val updated = lists.toMutableList()
                         val settingsArgs = if (addSettings)

@@ -2,7 +2,6 @@ package com.yagay.xhongguo.hooks
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.Color
 import android.os.Handler
 import android.view.Gravity
 import android.view.View
@@ -25,57 +24,7 @@ internal class HostSettingsEntryController(
 ) {
     private val kmpSettings="com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity"
 
-    private data class PanelPalette(
-        val page: Int,
-        val surface: Int,
-        val surfaceAlt: Int,
-        val text: Int,
-        val textSecondary: Int,
-        val accent: Int,
-        val accentSoft: Int,
-        val divider: Int,
-        val switchOffThumb: Int,
-        val switchOffTrack: Int,
-        val switchOnTrack: Int,
-    )
-
-    private fun safeRgb(r: Int, g: Int, b: Int): Int = Color.rgb(r, g, b)
-    private fun safeArgb(a: Int, r: Int, g: Int, b: Int): Int = Color.argb(a, r, g, b)
     private fun dp(ctx: Context, value: Float): Int = (value * ctx.resources.displayMetrics.density + 0.5f).toInt()
-
-    private fun panelPalette(ctx: Context): PanelPalette {
-        val night = ((ctx.resources.configuration.uiMode and 0x30) == 0x20)
-        return if (night) {
-            PanelPalette(
-                page = safeRgb(15, 17, 20),
-                surface = safeRgb(25, 28, 32),
-                surfaceAlt = safeRgb(35, 39, 45),
-                text = safeRgb(245, 247, 250),
-                textSecondary = safeRgb(167, 175, 186),
-                accent = safeRgb(255, 107, 74),
-                accentSoft = safeRgb(52, 35, 31),
-                divider = safeArgb(30, 255, 255, 255),
-                switchOffThumb = safeRgb(210, 214, 220),
-                switchOffTrack = safeRgb(84, 90, 99),
-                switchOnTrack = safeRgb(151, 72, 55),
-            )
-        } else {
-            PanelPalette(
-                page = safeRgb(246, 247, 249),
-                surface = safeRgb(255, 255, 255),
-                surfaceAlt = safeRgb(241, 243, 246),
-                text = safeRgb(23, 25, 28),
-                textSecondary = safeRgb(108, 115, 126),
-                accent = safeRgb(255, 90, 60),
-                accentSoft = safeRgb(255, 237, 232),
-                divider = safeArgb(20, 0, 0, 0),
-                switchOffThumb = safeRgb(247, 247, 248),
-                switchOffTrack = safeRgb(194, 199, 206),
-                switchOnTrack = safeRgb(255, 168, 150),
-            )
-        }
-    }
-
 
     private fun nearestSettingsTextColor(root: View?, fallback: Int): Int {
         if (root == null) return fallback
@@ -280,8 +229,8 @@ internal class HostSettingsEntryController(
     private fun createLongPressSettingsRow(
         act: Activity, parent: ViewGroup, dismissMenu: () -> Unit,
     ): View {
-        val palette = panelPalette(act)
-        val textColor = nearestSettingsTextColor(parent, palette.text)
+        val fallback=com.yagay.xhongguo.ui.UiTheme(act,null,if(HostThemeResolver.resolve(act).dark)2 else 1).text
+        val textColor = nearestSettingsTextColor(parent, fallback)
         return LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL

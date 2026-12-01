@@ -119,19 +119,13 @@ internal object NativeMineMenu {
                             val title=binding.title;val typeId=binding.id
                             val selected=drawer
                             val discovered=linkedSetOf<String>()
-                            val removed=ArrayList<String>()
-                            val filtered=list.filter { item ->
+                            val filtered=NativeMenuFilter.filter(list,{ item->
                                 val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
-                                // Explicit labels win; use enum only when the display label is blank.
-                                val label=text.ifBlank { ids[typeId.get(item) as? Int].orEmpty() }
-                                if(label.isNotBlank())discovered.add(label)
-                                val drop=label.isNotBlank() && label in selected
-                                if(drop)removed.add(label)
-                                !drop
-                            }
+                                text.ifBlank { ids[typeId.get(item) as? Int].orEmpty() }.takeIf { it.isNotBlank() }
+                            },{ it in selected }) { _,label->discovered.add(label) }
                             discover(discovered)
-                            report(true, list.size, removed)
-                            if (removed.isEmpty()) original else filtered
+                            report(true,list.size,filtered.removed)
+                            filtered.items
                         } ?: original
                     })
             }

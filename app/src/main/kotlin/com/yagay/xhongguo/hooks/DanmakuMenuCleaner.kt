@@ -65,16 +65,14 @@ internal object DanmakuMenuCleaner {
                     }
                     if(c.hidden.isEmpty())return@Hooker chain.proceed()
                     val original=chain.getArg(1) as? List<*> ?: return@Hooker chain.proceed()
-                    val removed=linkedSetOf<String>()
-                    val filtered=FeatureFaultGuard.prepare("danmaku-menu-actions") { original.filter { item->
-                        val id=actionId(item)
-                        if(id!=null && id in DanmakuMenuPolicy.actions)FeatureTrace.feature(DanmakuMenuPolicy.key(id),Stage.MATCHED,item?.javaClass?.name.orEmpty(),"danmaku-click-menu")
-                        if(id!=null && id in c.hidden) {
-                            removed.add(id)
-                            if(synchronized(logged){logged.add(id)})LogUtil.info("弹幕点击菜单: 隐藏动作 "+id)
-                            false
-                        } else true
-                    } } ?: return@Hooker chain.proceed()
+                    val resultFilter=FeatureFaultGuard.prepare("danmaku-menu-actions") {
+                        NativeMenuFilter.filter(original,::actionId,{ it in c.hidden }) { item,id->
+                            if(id in DanmakuMenuPolicy.actions)FeatureTrace.feature(DanmakuMenuPolicy.key(id),Stage.MATCHED,item?.javaClass?.name.orEmpty(),"danmaku-click-menu")
+                        }
+                    } ?: return@Hooker chain.proceed()
+                    val removed=resultFilter.removed.toSet()
+                    removed.forEach { id->if(synchronized(logged){logged.add(id)})LogUtil.info("弹幕点击菜单: 隐藏动作 "+id) }
+                    val filtered=resultFilter.items
                     if(filtered.size==original.size)return@Hooker chain.proceed()
                     if(filtered.isEmpty()) {
                         removed.forEach { FeatureTrace.feature(DanmakuMenuPolicy.key(it),Stage.APPLIED,"empty menu suppressed","danmaku-click-menu") }
