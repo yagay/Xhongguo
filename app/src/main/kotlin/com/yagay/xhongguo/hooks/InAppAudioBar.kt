@@ -33,42 +33,48 @@ import java.lang.ref.WeakReference
 internal object InAppAudioBar {
     @Volatile private var configured=false
     @Volatile private var allowFallback=true
-    private data class Fallback(val engine:WeakReference<Any>,val owner:WeakReference<Activity>,val generation:Long)
-    private var fallbackSession:Fallback?=null
+    private val fallbackSession get()=VideoPresentationCoordinator.fallbackRecord()
     val enabled:Boolean get()=configured || isFallback(NativePlaybackSession.engine())
-    fun isFallback(engine:Any?):Boolean {
-        val f=fallbackSession ?: return false
-        return engine!=null && f.engine.get()===engine &&
-            f.generation==NativePlaybackSession.generation() && InAppMiniPlayer.displayEnabled
-    }
+    fun isFallback(engine:Any?)=VideoPresentationCoordinator.isFallback(engine)
     fun fallback(owner:Activity?,engine:Any,reason:String,force:Boolean=false) {
         if(!InAppMiniPlayer.displayEnabled || (!allowFallback && !force) ||
             NativePlaybackSession.engine()!==engine || NativeMetadataAccess.call(engine,"isReleased")==true)return
-        fallbackSession=Fallback(WeakReference(engine),WeakReference(owner),NativePlaybackSession.generation())
+        val identity=NativePlaybackSession.identity(engine) ?: return
+        if(owner!=null && identity.owner!==owner)return
+        if(!PlaybackDisplaySnapshot.valid(identity))return
+        if(!VideoPresentationCoordinator.chooseAudioFallback(identity,owner,force))return
         dismissed.clear()
         if(owner!=null)requestPage(owner,engine,reason) else refresh()
         LogUtil.info("统一显示: 视频小窗降级到迷你播放条 reason=$reason")
     }
     fun clearFallback(engine:Any?=null) {
-        val old=fallbackSession ?: return
-        if(engine!=null && old.engine.get()!==engine)return
+        val old=VideoPresentationCoordinator.clearFallback(engine) ?: return
         val had=old.engine.get()!=null
-        fallbackSession=null
         if(had && !configured) {
             page=null;pending=null;epoch.invalidate();hideWindow()
         }
     }
-    fun videoMounted(engine:Any) { clearFallback(engine) }
+    fun videoMounted(engine:Any) {
+        if(InAppMiniPlayer.hasLease(engine) && NativePlaybackSession.identity(engine)!=null)clearFallback(engine)
+    }
     var bottomBar:((Activity)->View?)?=null
     private val main=Handler(Looper.getMainLooper())
     private var front=WeakReference<Activity>(null)
     private data class Page(val owner:WeakReference<Activity>,val engine:WeakReference<Any>,
-        val reason:String,val task:Int)
+        val reason:String,val task:Int,val generation:Long,val videoId:String?,val ownership:NativePlaybackSession.Ownership)
     private var page:Page?=null
     private var pending:Page?=null
     private val epoch=PresentationTaskScope()
     private var shown:Bar?=null
+    fun visible()=shown?.view?.isAttachedToWindow==true
     private var dismissed=WeakReference<Any>(null)
+    private var dismissedGeneration=-1L
+    private fun isDismissed(engine:Any)=dismissed.get()===engine && dismissedGeneration==NativePlaybackSession.generation()
+    private fun currentPage(p:Page,engine:Any):Boolean {
+        val identity=NativePlaybackSession.identity(engine) ?: return false
+        return p.engine.get()===engine && identity.owner===p.owner.get() && identity.generation==p.generation &&
+            identity.videoId==p.videoId && identity.ownership==p.ownership
+    }
     private data class BarPalette(val dark:Boolean,val accent:Int,val surface:Int,val outline:Int,val muted:Int,
         val text:Int,val secondary:Int,val radius:Int,val controlRadius:Int)
     private class Bar(val activity:Activity,val engine:Any,val manager:Boolean,val root:FrameLayout,
@@ -91,7 +97,7 @@ internal object InAppAudioBar {
     fun configure(value:Boolean,fallback:Boolean=true) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { configure(value,fallback) };return }
         allowFallback=fallback
-        if(!InAppMiniPlayer.displayEnabled)clearFallback()
+        if(!InAppMiniPlayer.displayEnabled || (!fallback && fallbackSession?.forced==false))clearFallback()
         if(configured==value) return
         configured=value
         if(!value && !enabled) {
@@ -122,19 +128,20 @@ internal object InAppAudioBar {
     fun requestPage(owner:Activity,engine:Any,reason:String) {
         if(!enabled || (NativePlaybackSession.engine()!==engine) ||
             (!NativePlaybackSession.confirmedPlaying(engine) && !isFallback(engine))) return
-        if(page?.engine?.get()===engine && page?.owner?.get()===owner) { refresh(); return }
-        if(pending?.engine?.get()===engine && pending?.owner?.get()===owner) return
+        val identity=NativePlaybackSession.identity(engine) ?: return
+        if(identity.owner!==owner)return
+        if(page?.let { currentPage(it,engine) }==true) { refresh(); return }
+        if(pending?.let { currentPage(it,engine) }==true) return
         val ticket=epoch.next()
-        val p=Page(WeakReference(owner),WeakReference(engine),reason,owner.taskId)
+        val p=Page(WeakReference(owner),WeakReference(engine),reason,owner.taskId,identity.generation,identity.videoId,identity.ownership)
         pending=p
-        val generation=NativePlaybackSession.generation()
         epoch.postDelayed(ticket,{
             if(pending!==p)return@postDelayed
             pending=null
             val a=p.owner.get() ?: return@postDelayed
             val e=p.engine.get() ?: return@postDelayed
             if(!enabled || NativePlaybackSession.currentFor(a)!==e ||
-                NativePlaybackSession.generation()!=generation || PlaybackCoordinator.isAppBackground())return@postDelayed
+                !currentPage(p,e) || PlaybackCoordinator.isAppBackground())return@postDelayed
             page=p
             dismissed.clear()
             refresh()
@@ -160,9 +167,9 @@ internal object InAppAudioBar {
     private fun alive(a:Activity)=!a.isDestroyed && !a.isFinishing
     private fun eligible(a:Activity):Pair<Any,Boolean>? {
         if(!enabled || PlaybackCoordinator.isAppBackground() || !alive(a) || !a.hasWindowFocus() ||
-            InAppMiniPlayer.hasLease())return null
+            !VideoPresentationCoordinator.audioSlotAvailable())return null
         NativeSeriesMiniBridge.audioBarEngine(a)?.let {
-            if(dismissed.get()!==it && NativePlaybackSession.engine()===it)
+            if(!isDismissed(it) && NativePlaybackSession.identity(it)!=null)
                 return it to true
         }
         val p=page ?: return null
@@ -170,7 +177,7 @@ internal object InAppAudioBar {
         val owner=p.owner.get() ?: return null
         if(!alive(owner) || a.taskId!=p.task || a.packageName!=owner.packageName ||
             NativePlaybackSession.currentFor(owner)!==e || PlaybackTransport.current()!==e ||
-            dismissed.get()===e || NativeSeriesMiniBridge.ownsEngine(e)) return null
+            !currentPage(p,e) || isDismissed(e) || NativeSeriesMiniBridge.ownsEngine(e)) return null
         if(PlayerVisibilityController.resolve(owner,a,e)!=PlayerVisibilityPolicy.State.HIDDEN)return null
         return e to false
     }
@@ -210,7 +217,17 @@ internal object InAppAudioBar {
         var b=shown
         if(b==null || b.activity!==a || b.engine!==engine || b.manager!=manager || !b.view.isAttachedToWindow) {
             hideWindow()
+            val identity=NativePlaybackSession.identity(engine) ?: return
+            if(!VideoPresentationCoordinator.audioSlotAvailable(identity))return
             b=mount(a,engine,manager) ?: return
+            // addView may invoke native UI callbacks synchronously. A video
+            // reservation or an engine replacement during mount wins.
+            if(!VideoPresentationCoordinator.audioSlotAvailable(identity) || eligible(a)?.first!==engine) {
+                b.artwork.clear()
+                b.layoutListener?.let { b.root.removeOnLayoutChangeListener(it) }
+                (b.view.parent as? ViewGroup)?.removeView(b.view)
+                return
+            }
             shown=b
         }
         updateTheme(b)
@@ -226,6 +243,10 @@ internal object InAppAudioBar {
         val now=android.os.SystemClock.uptimeMillis()
         val generation=identity.generation
         val businessId=MediaMetadataRepository.businessIdentity(engine)
+        if(shown!==b || !PlaybackDisplaySnapshot.valid(identity)) {
+            RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
+            return
+        }
         val changed=id!=b.vid || generation!=b.generation || businessId!=b.businessId
         if(changed || b.mediaRevision!=MediaMetadataRepository.revision() || now-b.metadataAt>=2500L) {
             b.vid=id; b.generation=generation; b.businessId=businessId; b.metadataAt=now
@@ -253,6 +274,10 @@ internal object InAppAudioBar {
         val sample=PlaybackDisplaySnapshot.timeline(engine)?.takeIf {
             it.generation==generation && it.videoId==id && PlaybackDisplaySnapshot.valid(identity)
         }
+        if(shown!==b || !PlaybackDisplaySnapshot.valid(identity)) {
+            RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
+            return
+        }
         val progress=sample?.let { (it.position*1000/it.duration).toInt() } ?: 0
         val elapsed=sample?.let { PlaybackTimelineProvider.format(it.position) } ?: "--:--"
         val duration=sample?.let { PlaybackTimelineProvider.format(it.duration) } ?: "--:--"
@@ -263,6 +288,11 @@ internal object InAppAudioBar {
         RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
     }
     private fun valid(b:Bar)=shown===b && eligible(b.activity)?.first===b.engine
+    private fun command(b:Bar,work:()->Unit) {
+        if(!valid(b))return
+        val identity=NativePlaybackSession.identity(b.engine) ?: return
+        VideoPresentationCoordinator.command(b,identity) { if(valid(b))work() }
+    }
     private fun returnToPage(b:Bar) {
         if(!valid(b)) return
         if(b.manager) {
@@ -382,13 +412,13 @@ internal object InAppAudioBar {
         bar.addView(timeRow,FrameLayout.LayoutParams(-1,dp(a,23),Gravity.BOTTOM))
         val b=Bar(a,engine,manager,root,bar,title,detail,cover,play,previous,next,close,progress,elapsed,duration)
         updateTheme(b,theme)
-        cover.setOnClickListener { returnToPage(b) }
-        labels.setOnClickListener { returnToPage(b) }
+        cover.setOnClickListener { command(b) { returnToPage(b) } }
+        labels.setOnClickListener { command(b) { returnToPage(b) } }
         play.setOnClickListener {
-            if(valid(b)) { PlaybackTransport.user(engine,!NativePlaybackSession.playing(engine),PlaybackTransport.Reason.AUDIO_BAR); refresh() }
+            command(b) { PlaybackTransport.user(engine,!NativePlaybackSession.playing(engine),PlaybackTransport.Reason.AUDIO_BAR); refresh() }
         }
         fun navigate(direction:Int) {
-            if(valid(b)) {
+            command(b) {
                 EpisodeNavigator.navigate(direction,page?.owner?.get(),engine)
                 b.controlsAt=0L
                 refresh()
@@ -397,11 +427,12 @@ internal object InAppAudioBar {
         previous.setOnClickListener { navigate(-1) }
         next.setOnClickListener { navigate(1) }
         close.setOnClickListener {
-            if(valid(b)) {
+            command(b) {
                 if(manager) NativeSeriesMiniBridge.close("audio-bar-close")
                 else {
                     PlaybackTransport.user(engine,false,PlaybackTransport.Reason.AUDIO_BAR)
                     dismissed=WeakReference(engine)
+                    dismissedGeneration=NativePlaybackSession.generation()
                     clearPage("audio-bar-close")
                 }
                 hideWindow()

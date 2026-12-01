@@ -19,7 +19,7 @@ import android.util.Log
 internal object SystemAudioActivity {
     const val ACTION = "com.yagay.xhongguo.SYSTEM_AUDIO_ACTIVITY"
     const val SENDER_PERMISSION = "android.permission.MODIFY_AUDIO_ROUTING"
-    private val packages = listOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)
+    private val packages = listOf(TargetNames.CN_PACKAGE)
     private var installed = false
     private var callback: AudioManager.AudioPlaybackCallback? = null
     private val previous = HashMap<String, Pair<Boolean, Boolean>>()

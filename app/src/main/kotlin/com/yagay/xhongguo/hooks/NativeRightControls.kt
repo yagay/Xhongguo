@@ -38,12 +38,19 @@ internal object NativeRightControls {
             if(!belongs(avatar))return@runCatching null
             // A delegate field is supporting evidence, not by itself permission
             // to hide a View. The author resolver checks its local structure.
-            val related=ClassMemberIndex.fields(delegate.javaClass).mapNotNull { f->
+            // On the older APK the avatar is a direct field of the entire
+            // right-column View. Its other fields are unrelated actions, not
+            // avatar delegates. Only the newer dedicated delegate may supply
+            // additional local badge candidates.
+            val related=if(delegate===root)emptyList() else ClassMemberIndex.fields(delegate.javaClass).mapNotNull { f->
                 if(Modifier.isStatic(f.modifiers) || !View::class.java.isAssignableFrom(f.type))
                     null
                 else runCatching { f.isAccessible=true;f.get(delegate) as? View }.getOrNull()
                     ?.takeIf(::belongs)
-            }.distinct()
+            }.let { views->
+                val seen=java.util.IdentityHashMap<View,Boolean>()
+                views.filter { seen.put(it,true)==null }
+            }
             AuthorBinding(avatar,related)
         }.getOrNull()
     }
@@ -57,11 +64,18 @@ internal object NativeRightControls {
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         runCatching {
             val owner=Class.forName(TYPE,false,loader)
-            if(View::class.java.isAssignableFrom(owner))return
-            val root=ContractResolver.typedField(owner,FrameLayout::class.java) ?: return
+            val viewOwner=View::class.java.isAssignableFrom(owner)
+            val root=if(viewOwner)null else (ContractResolver.typedField(owner,FrameLayout::class.java) ?: return)
+            fun rootOf(value:Any):View?=if(viewOwner)value as? View else root?.get(value) as? FrameLayout
             avatarContract=runCatching {
                 val avatar=Class.forName(AVATAR,false,loader)
                 require(View::class.java.isAssignableFrom(avatar))
+                if(viewOwner) {
+                    val direct=owner.declaredFields.single {
+                        it.type==avatar && !Modifier.isStatic(it.modifiers) && !it.isSynthetic
+                    }.apply { isAccessible=true }
+                    return@runCatching AvatarContract(listOf(direct))
+                }
                 val path=TypedFieldPath.unique(owner,avatar) { t->
                     t.classLoader===loader && !t.isInterface && !t.isArray && !t.isEnum &&
                         !t.isPrimitive && !View::class.java.isAssignableFrom(t) &&
@@ -87,25 +101,36 @@ internal object NativeRightControls {
                 AvatarContract(verified)
             }.getOrNull()
             val constructors=owner.declaredConstructors.filter { c->
-                c.parameterTypes.toList()==listOf(android.content.Context::class.java,Boolean::class.javaPrimitiveType)
+                c.parameterTypes.toList()==(if(viewOwner)listOf(android.content.Context::class.java)
+                    else listOf(android.content.Context::class.java,Boolean::class.javaPrimitiveType))
             }
             val ctor=constructors.singleOrNull() ?: return
             fun observe(value:Any?) {
                 if(value==null || !owner.isInstance(value) || Looper.myLooper()!=Looper.getMainLooper())return
                 FeatureFaultGuard.run("right-controls-root") {
-                    val view=root.get(value) as? FrameLayout ?: return@run
+                    val view=rootOf(value) ?: return@run
+                    // Retire a previous root of the same manager before publishing its new container.
+                    for((old,ref) in managers.snapshot())if(old!==view && ref.get()===value)managers.removeIfSame(old,ref)
                     if(managers.put(view,WeakReference(value))==null)
                         LogUtil.info("播放器右侧: 原生管理器容器已注册 "+view.javaClass.name)
                 }
             }
-            audit.attempt("right-control-manager",ctor.toGenericString()) {
-                NativeHookRegistrar.install(module,ctor,"xh_right_control_manager",Hooker { chain->val result=chain.proceed();observe(chain.thisObject);result })
-            }
+            audit.observers.observeAfter(module,ctor,"right-control-manager","xh_right_control_manager") { chain,_->observe(chain.thisObject) }
             // Native callback covers a reattached or rebuilt container.
             val attach=owner.declaredMethods.singleOrNull { it.name=="onAttachedToWindow" &&
                 HookBindingAudit.instanceVoid(it) }
-            if(attach!=null)audit.attempt("right-control-manager-attach",attach.toGenericString()) {
-                NativeHookRegistrar.install(module,attach,"xh_right_control_manager_attach",Hooker { chain->val result=chain.proceed();observe(chain.thisObject);result })
+            if(attach!=null)audit.observers.observeAfter(module,attach,"right-control-manager-attach","xh_right_control_manager_attach") { chain,_->observe(chain.thisObject) }
+            val detach=owner.declaredMethods.singleOrNull { it.name=="onDetachedFromWindow" && HookBindingAudit.instanceVoid(it) }
+            if(detach!=null)audit.attempt("right-control-manager-detach",detach.toGenericString()) {
+                NativeHookRegistrar.install(module,detach,"xh_right_control_manager_detach",Hooker { chain->
+                    val value=chain.thisObject
+                    val before=if(value!=null && Looper.myLooper()==Looper.getMainLooper())
+                        runCatching { rootOf(value) }.getOrNull() else null
+                    val result=chain.proceed()
+                    if(before!=null && !before.isAttachedToWindow && managers[before]?.get()===value)
+                        managers.remove(before)
+                    result
+                })
             }
         }.onFailure { LogUtil.warn("播放器右侧管理器合同未绑定 "+it.javaClass.simpleName) }
     }

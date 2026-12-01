@@ -25,6 +25,9 @@ internal object NativeAdLayerViews {
         Layer("com.dragon.read.pages.video.layers.advideoendlayer.AdVideoEndLayer", Category.END, "adEnd")
     )
 
+    private val redPacket=Layer("com.dragon.read.component.biz.impl.bookmall.holder.video.VideoRedPacketHolder",Category.RED_PACKET,"adRedPacket")
+    private fun allLayers()=layers+redPacket
+
     private fun concrete(method: Method) = !Modifier.isStatic(method.modifiers) &&
         !Modifier.isAbstract(method.modifiers) && !method.isSynthetic && !method.isBridge
 
@@ -77,9 +80,36 @@ internal object NativeAdLayerViews {
         }
     }
 
+    fun installRedPacket(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:(Category)->Boolean) {
+        try {
+            val holder=Class.forName(redPacket.name,false,loader)
+            val field=holder.getField("itemView")
+            require(View::class.java.isAssignableFrom(field.type))
+            fun observe(receiver:Any?) {
+                if(!onMain() || receiver==null)return
+                FeatureFaultGuard.run(redPacket.route) {
+                    val view=field.get(receiver) as? View ?: return@run
+                    redPacket.views[view]=Unit
+                    reconcile(redPacket,view,enabled(redPacket.category))
+                }
+            }
+            holder.declaredConstructors.forEachIndexed { index,ctor ->
+                audit.observers.observeAfter(module,ctor,"rp","xh_ad_red_packet_ctor_$index") { chain,_->observe(chain.thisObject) }
+            }
+            // Rebinding the same physical holder must not lose the claim.
+            holder.declaredMethods.filter { concrete(it) && it.returnType==Void.TYPE &&
+                it.parameterTypes.map { type->type.name }==listOf(redPacket.name+"\$VideoRedPacketModel","int") }
+                .forEach { method -> audit.observers.observeAfter(module,method,"rp-bind","xh_ad_red_packet_bind") { chain,_->observe(chain.thisObject) } }
+        } catch(error:Exception) {
+            FeatureTrace.route(redPacket.route,Stage.MISSING,error.javaClass.simpleName)
+        } catch(error:LinkageError) {
+            FeatureTrace.route(redPacket.route,Stage.MISSING,error.javaClass.simpleName)
+        }
+    }
+
     fun applySettings(enabled: (Category) -> Boolean) {
         if (!onMain()) return
-        for (layer in layers) {
+        for (layer in allLayers()) {
             val hide = enabled(layer.category)
             for (view in layer.views.keys()) {
                 if (hide) FeatureFaultGuard.run(layer.route) { reconcile(layer, view, true) }
@@ -90,12 +120,12 @@ internal object NativeAdLayerViews {
 
     fun recordConstrainedVisibility(view: View, requested: Int, applied: Int) {
         if (requested != View.VISIBLE || applied != View.GONE || view.visibility != View.GONE) return
-        val layer = layers.firstOrNull { ViewMutationRegistry.owns(view, it.route) } ?: return
+        val layer = allLayers().firstOrNull { ViewMutationRegistry.owns(view, it.route) } ?: return
         recordHidden(layer)
     }
 
     private fun recordHidden(layer: Layer) {
-        AdRuntimeEvidence.record(layer.route + "ViewHidden")
+        AdRuntimeEvidence.record(if(layer===redPacket)"adRedPacketHidden" else layer.route + "ViewHidden")
         FeatureTrace.featureBatched(layer.category.key, Stage.APPLIED, "dedicated native view hidden", layer.route)
     }
 

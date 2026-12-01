@@ -121,6 +121,9 @@ internal object NativeBusinessResolver {
     fun boundEngine(candidate: Any?): Any? {
         if (candidate == null) return null
         if (NativeMetadataAccess.extendsType(candidate.javaClass, ENGINE)) return candidate
+        // For delegated SDK receivers, absence or ambiguity is authoritative.
+        // Never fall back to a getter that may create a decoder.
+        if(VideoShopEngineRead.applies(candidate))return VideoShopEngineRead.read(candidate)
         // 74767 getTTVideoEngine() can invoke the engine factory. Never call it
         // as a probe. Read the existing field on a verified wrapper instead.
         val hasGetter=listOf("getVideoEngine","getTTVideoEngine").any { name->

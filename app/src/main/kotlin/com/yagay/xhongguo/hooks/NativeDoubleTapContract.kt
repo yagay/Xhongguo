@@ -12,12 +12,6 @@ internal object NativeDoubleTapContract {
     private const val SIMPLE="android.view.GestureDetector\$SimpleOnGestureListener"
     private const val ADAPTER_PREFIX="com.dragon.read.component.shortvideo.impl.v2.view.adapter."
     private const val FULLSCREEN_PREFIX="com.dragon.read.component.shortvideo.impl.fullscreen."
-    val older = listOf(
-        Entry("yz4.h","a",GESTURE_LAYOUT,SIMPLE),
-        Entry("k15.m0","a",ADAPTER_PREFIX+"a","yz4.j"),
-        Entry(FULLSCREEN_PREFIX+"f\$d","a",FULLSCREEN_PREFIX+"f","yz4.j"),
-        Entry("il4.e","a","on4.b","android.widget.FrameLayout")
-    )
     fun gestureBase(loader:ClassLoader):Class<*>?=runCatching {
         val layout=Class.forName(GESTURE_LAYOUT,false,loader)
         layout.declaredMethods.filter { it.returnType==Void.TYPE && it.parameterCount==1 &&

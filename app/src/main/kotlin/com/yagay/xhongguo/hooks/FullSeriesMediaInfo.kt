@@ -34,36 +34,13 @@ internal object FullSeriesMediaInfo {
     // uo4.y0.x is only a short-lived Runnable holding SaasVideoDetailModel.
     // Cache only non-sensitive metadata for the same ShortSeriesActivity, not
     // the transient Runnable or the whole model (avoids retaining its video list).
-    private var cachedActivity = WeakReference<Activity>(null)
-    private var cachedSeriesKey: String? = null
-    private var cachedSeriesTitle: String? = null
-    private var cachedTotal: Long? = null
-    private var cachedCoverUrl: String? = null
+    private val seriesCache get()=MediaMetadataRepository.seriesCache
+    private fun cacheCurrent(activity:Activity,identity:NativePlaybackSession.Identity)=seriesCache.current(activity,identity)
 
     // The 7.3.5.32 detail is often held only by a short-lived uo4.y0.x
     // Runnable. Retain safe metadata keyed by the actual series ID, never
     // the Runnable, Activity, video list or a stale episode screenshot.
-    private data class DetailSnapshot(
-        val title: String?,
-        val artworkUrl: String?,
-        val total: Long?,
-        val observedAt: Long
-    )
-    private val detailLock = Any()
-    private val observedDetails = LinkedHashMap<String, DetailSnapshot>()
-    private const val DETAIL_TTL_MS = 30L * 60L * 1000L
-
-    // The native feed and full-series screens share these immutable, bounded
-    // snapshots. Key by the ACTUAL video ID from TTVideoEngine, never by UI
-    // position, autoplay neighbours or a recycled Activity.
-    private data class VideoSnapshot(
-        val seriesId: String?,
-        val title: String?,
-        val poster: String?,
-        val observedAt: Long
-    )
-    private val observedVideos = LinkedHashMap<String, VideoSnapshot>()
-    private const val VIDEO_TTL_MS = 15L * 60L * 1000L
+    private val observedModels get()=MediaMetadataRepository.observedModels
     private var lastObservedVideoDiagnosticAt = 0L
     private var lastDetailTypeDiagnosticAt = 0L
 
@@ -110,36 +87,13 @@ internal object FullSeriesMediaInfo {
         val poster=facts.poster
         if(title==null && poster==null && id==null)return
         val now = SystemClock.uptimeMillis()
-        var newMetadata = false
-        synchronized(detailLock) {
-            val previous = observedVideos.remove(videoId)
-            val sameSeries = previous != null &&
-                (id == null || previous.seriesId == null ||
-                    previous.seriesId == id)
-            val updated = VideoSnapshot(
-                id ?: previous?.seriesId,
-                title ?: if (sameSeries) previous?.title else null,
-                poster ?: if (sameSeries) previous?.poster else null, now)
-            observedVideos[videoId] = updated
-            newMetadata = previous == null ||
-                previous.seriesId != updated.seriesId ||
-                previous.title != updated.title ||
-                previous.poster != updated.poster
-            while (observedVideos.size > 250) {
-                val it = observedVideos.keys.iterator()
-                if (!it.hasNext()) break
-                it.next()
-                it.remove()
-            }
-            if (now - lastObservedVideoDiagnosticAt > 12000L) {
-                lastObservedVideoDiagnosticAt = now
-                LogUtil.info("系统媒体: 原生视频数据已观察" +
-                    " videoId=true seriesId=" + (id != null) +
-                    " title=" + (title != null) +
-                    " poster=" + (poster != null) +
-                    " cacheSize=" + observedVideos.size)
-                LogUtil.incr("systemMediaVideoDataObserved")
-            }
+        val newMetadata=observedModels.recordVideo(videoId,id,title,poster,now,
+            if(facts.directTitle!=null)2 else 1)
+        if (now - lastObservedVideoDiagnosticAt > 12000L) {
+            lastObservedVideoDiagnosticAt = now
+            LogUtil.info("系统媒体: 原生视频数据已观察 videoId=true seriesId="+(id!=null)+
+                " title="+(title!=null)+" poster="+(poster!=null))
+            LogUtil.incr("systemMediaVideoDataObserved")
         }
         if (newMetadata && notify) SystemMediaBridge.onNativeSeriesMetadataAvailable()
     }
@@ -153,11 +107,7 @@ internal object FullSeriesMediaInfo {
     fun infoForVideoData(model: Any?): Info {
         val facts=modelFacts(model) ?: return Info()
         recordVideoFacts(facts,false)
-        val cached=synchronized(detailLock) {
-            observedVideos[facts.videoId]?.takeIf {
-                SystemClock.uptimeMillis() - it.observedAt in 0L..VIDEO_TTL_MS
-            }
-        }
+        val cached=observedModels.video(facts.videoId,SystemClock.uptimeMillis())
         val modelSeriesId=facts.seriesId ?: cached?.seriesId
         val detail=detailForSeries(modelSeriesId)
         return Info(
@@ -173,11 +123,7 @@ internal object FullSeriesMediaInfo {
     fun observedForEngine(engine: Any?): Info {
         val videoId = seriesId(call(engine, "getVideoID")) ?: return Info()
         val now = SystemClock.uptimeMillis()
-        val video = synchronized(detailLock) {
-            observedVideos[videoId]?.takeIf {
-                now - it.observedAt in 0L..VIDEO_TTL_MS
-            }
-        } ?: return Info()
+        val video = observedModels.video(videoId,now) ?: return Info()
         val detail = detailForSeries(video.seriesId)
         return Info(detail?.title ?: video.title, null,
             "native-model-video-id",
@@ -227,42 +173,17 @@ internal object FullSeriesMediaInfo {
             }
         if (title == null && cover == null && total == null) return
         val now = SystemClock.uptimeMillis()
-        var newMetadata = false
-        synchronized(detailLock) {
-            val prev = observedDetails[id]
-            val updated = DetailSnapshot(title ?: prev?.title,
-                cover ?: prev?.artworkUrl, total ?: prev?.total, now)
-            observedDetails.remove(id)
-            observedDetails[id] = updated
-            val iterator = observedDetails.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next()
-                if (now - entry.value.observedAt > DETAIL_TTL_MS ||
-                    observedDetails.size > 24) iterator.remove()
-            }
-            newMetadata = prev == null || prev.title != updated.title ||
-                prev.artworkUrl != updated.artworkUrl ||
-                prev.total != updated.total
-            if (newMetadata) {
-                LogUtil.info("系统媒体: 已捕获官方全集详情" +
-                    " title=" + (updated.title != null) +
-                    " poster=" + (updated.artworkUrl != null) +
-                    " total=" + (updated.total != null))
-                LogUtil.incr("systemMediaSeriesDetailCaptured")
-            }
+        val newMetadata=observedModels.recordDetail(id,title,cover,total,now)
+        if(newMetadata) {
+            LogUtil.info("系统媒体: 已捕获官方全集详情 title="+(title!=null)+
+                " poster="+(cover!=null)+" total="+(total!=null))
+            LogUtil.incr("systemMediaSeriesDetailCaptured")
         }
         if (newMetadata) SystemMediaBridge.onNativeSeriesMetadataAvailable()
     }
 
-    private fun detailForSeries(id: String?): DetailSnapshot? {
-        if (id == null) return null
-        val now = SystemClock.uptimeMillis()
-        return synchronized(detailLock) {
-            observedDetails[id]?.takeIf {
-                now - it.observedAt in 0L..DETAIL_TTL_MS
-            }
-        }
-    }
+    private fun detailForSeries(id: String?)=
+        id?.let { observedModels.detail(it,SystemClock.uptimeMillis()) }
 
     private data class PagerState(
         val currentItem: Int? = null,
@@ -487,39 +408,6 @@ internal object FullSeriesMediaInfo {
         )
     }
 
-    private fun preserveCurrentSeries(
-        activity: Activity, seriesKey: String?, newTitle: String?,
-        newTotal: Long?, newCover: String?, verifiedPoster: Boolean
-    ): Pair<String?, Long?> {
-        if (cachedActivity.get() !== activity ||
-            seriesKey != null && cachedSeriesKey != null &&
-                cachedSeriesKey != seriesKey ||
-            // If IDs are known, they alone identify the series. A
-            // late title correction must never erase its cached poster.
-            (seriesKey == null && newTitle != null &&
-                cachedSeriesTitle != null &&
-                newTitle != cachedSeriesTitle)) {
-            cachedActivity = WeakReference(activity)
-            cachedSeriesTitle = null
-            cachedTotal = null
-            cachedCoverUrl = null
-            cachedSeriesKey = seriesKey
-        }
-        if (seriesKey != null) cachedSeriesKey = seriesKey
-        if (newTitle != null) cachedSeriesTitle = newTitle
-        if (newTotal != null && newTotal in 1..5000L) cachedTotal = newTotal
-        // The official detail poster must be allowed to REPLACE an early
-        // low-confidence SaasVideoData.cover. Never let a later episode frame
-        // replace a verified detail poster.
-        if (!newCover.isNullOrBlank() &&
-            (cachedCoverUrl.isNullOrBlank() || verifiedPoster &&
-                cachedCoverUrl != newCover)) {
-            cachedCoverUrl = newCover
-            LogUtil.info("系统媒体: 已确定当前短剧官方封面" +
-                " verified=$verifiedPoster")
-        }
-        return cachedSeriesTitle to cachedTotal
-    }
 
     private fun isDetailModel(model: Any?): Boolean {
         var type: Class<*>? = model?.javaClass
@@ -668,15 +556,17 @@ internal object FullSeriesMediaInfo {
         // The metadata resolver already verified the series ID against the
         // active inner fragment. Reuse that verified identity rather than
         // requiring observedForEngine(engine) to have a direct ID mapping.
-        val cachedKey = if (cachedActivity.get() === activity) cachedSeriesKey else null
-        val cachedCount = if (cachedActivity.get() === activity) cachedTotal else null
+        val identity=NativePlaybackSession.identity(engine) ?: return rejectedNavigation("unconfirmed-engine")
+        if(identity.owner!==activity)return rejectedNavigation("owner-changed")
+        val cachedKey = if (cacheCurrent(activity,identity)) seriesCache.cachedSeriesKey else null
+        val cachedCount = if (cacheCurrent(activity,identity)) seriesCache.cachedTotal else null
         val presenter = NativeBusinessResolver.seriesPresenter(activity, engine)
         val presenterKey = NativeMetadataAccess.typedFields(presenter, DATA)
             .filter { engineId != null && vid(it) == engineId }
             .mapNotNull { seriesId(field(it, "episodesId")) }
             .distinct().singleOrNull()
         val observedKey = observedForEngine(engine).seriesId
-        val seriesKey = cachedKey ?: observedKey ?: presenterKey
+        val seriesKey = presenterKey ?: observedKey ?: cachedKey
 
         val ranked = currentFragmentEntries(activity, seriesKey, cachedCount)
             .sortedWith(compareByDescending<ActiveFragmentEntry> {
@@ -797,9 +687,11 @@ internal object FullSeriesMediaInfo {
     fun read(activity: Activity?, engine: Any?): Info {
         if (activity == null ||
             NativeBusinessResolver.page(activity, engine) != NativeBusinessResolver.Page.SERIES) return Info()
+        val identity=engine?.let(NativePlaybackSession::identity) ?: return Info()
+        if(identity.owner!==activity)return Info()
         val presenter = NativeBusinessResolver.seriesPresenter(activity, engine)
-        val detail = NativeMetadataAccess.typedFields(presenter, DETAIL).singleOrNull()
-        rememberDetail(detail)
+        val observedDetail = NativeMetadataAccess.typedFields(presenter, DETAIL).singleOrNull()
+        rememberDetail(observedDetail)
         val videoId = call(engine, "getVideoID")?.toString()
             ?.takeIf { it.isNotBlank() && it != "null" }
 
@@ -814,8 +706,10 @@ internal object FullSeriesMediaInfo {
 
         // IDs are frequently numeric strings; the title validator deliberately
         // rejects numeric names and must NOT be used to validate series IDs.
-        val detailSeriesKey = seriesId(detailField(detail, "episodesId")) ?:
-            seriesId(field(active, "episodesId"))
+        val activeSeriesKey=seriesId(field(active,"episodesId")) ?: observedForEngine(engine).seriesId
+        val observedDetailKey=seriesId(detailField(observedDetail,"episodesId"))
+        val detail=observedDetail.takeIf { activeSeriesKey==null || observedDetailKey==activeSeriesKey }
+        val detailSeriesKey = activeSeriesKey ?: seriesId(detailField(detail, "episodesId"))
         val provisionalTotal = listOfNotNull(
             number(field(active, "episodesCount")),
             number(detailField(detail, "episodeTotalCnt")),
@@ -825,10 +719,8 @@ internal object FullSeriesMediaInfo {
         // 16:41 diagnostics. Read its series name and art at the same time.
         // Unlike the transient detail Runnable, this model stays attached to
         // the current playing video's internal list.
-        val previousSeriesKey = if (cachedActivity.get() === activity)
-            cachedSeriesKey else null
-        val previousTotal = if (cachedActivity.get() === activity)
-            cachedTotal else null
+        val previousSeriesKey = if (cacheCurrent(activity,identity)) seriesCache.cachedSeriesKey else null
+        val previousTotal = if (cacheCurrent(activity,identity)) seriesCache.cachedTotal else null
         val fragment = mediaFromActiveFragment(activity,
             detailSeriesKey ?: previousSeriesKey, provisionalTotal ?: previousTotal)
         val seriesKey = detailSeriesKey ?: fragment.seriesId ?:
@@ -879,9 +771,17 @@ internal object FullSeriesMediaInfo {
         val freshCoverUrl = verifiedCoverUrl ?: listOfNotNull(
             safeDataCover, fragment.artworkUrl, observedVideo.artworkUrl
         ).firstNotNullOfOrNull { MediaArtworkLoader.normalize(it) }
-        val retained = preserveCurrentSeries(activity, seriesKey,
+        if(!PlaybackDisplaySnapshot.valid(identity))return Info()
+        val retained = seriesCache.preserve(activity, identity, seriesKey,
             latestTitle, freshTotal, freshCoverUrl,
-            verifiedPoster = verifiedCoverUrl != null)
+            verifiedPoster = verifiedCoverUrl != null,
+            titleRank=when {
+                str(detailField(detail,"episodesTitle"))!=null || capturedDetail?.title!=null->4
+                str(field(active,"seriesName"))!=null || fragment.title!=null->3
+                intentTitle!=null->2
+                else->1
+            },
+            totalRank=if(provisionalTotal!=null || capturedDetail?.total!=null)2 else 1)
         val seriesTitle = retained.first
         val total = retained.second
         val pager = pagerState(presenter, detail, total)
@@ -914,7 +814,7 @@ internal object FullSeriesMediaInfo {
                 " seriesIdPresent=" + (seriesKey != null) +
                 " capturedDetail=" + (capturedDetail != null) +
                 " intentTitle=" + (intentTitle != null) +
-                " coverUrl=" + (cachedCoverUrl != null) +
+                " coverUrl=" + (seriesCache.cachedCoverUrl != null) +
                 " episode=" + (episode != null) +
                 " hasCurrentEpisode=" + (episode?.startsWith("第") == true) +
                 " total=" + (total != null) +
@@ -925,11 +825,12 @@ internal object FullSeriesMediaInfo {
                 " innerEpisodeProbe=" + (episode?.startsWith("第") == true))
             LogUtil.incr("systemMediaFullSeriesNativeProbe")
         }
+        if(!PlaybackDisplaySnapshot.valid(identity))return Info()
         return Info(seriesTitle, episode,
             if (active != null) "saas-current-video"
             else if (pager.pageAligned) "saas-fullseries-pager"
             else if (seriesTitle != null || total != null) "saas-series-detail"
             else "none",
-            cachedCoverUrl, seriesKey)
+            seriesCache.cachedCoverUrl, seriesKey)
     }
 }

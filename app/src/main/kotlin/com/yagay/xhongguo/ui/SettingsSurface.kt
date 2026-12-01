@@ -88,7 +88,7 @@ internal class SettingsSurface(
         rawEnabled(com.yagay.xhongguo.SettingsConsolidation.pairs.getValue(key)))
     private fun int(key: String, fallback: Int = 0) = revision.getInt(key, fallback)
     private var availability = FeatureAvailabilityRegistry.forUi(activity)
-    private fun state(key: String) = availability[FeatureAvailabilityPolicy.key(key)]?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
+    private fun state(key: String) = (availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)])?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
     private fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
     // Availability and dependencies affect interaction, never visibility.
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
@@ -448,7 +448,7 @@ internal class SettingsSurface(
             }.showStyled(theme)
     }
     private fun description(item: SettingsSchema.Item): String {
-        val status = availability[FeatureAvailabilityPolicy.key(item.key)]
+        val status = availability[item.key] ?: availability[FeatureAvailabilityPolicy.key(item.key)]
         return listOf(item.summary,item.note,
             if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
             if (!dependencyReady(item)) "需开启上级功能；原设置保留" else "",

@@ -8,6 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGE = "com.yagay.xhongguo"
 ENTRY = PACKAGE + ".MainHook"
 OLD = "xyz." + "kejiyu.hongguo"
+EXPECTED_SCOPE = {PACKAGE, "android", "com.phoenix.read"}
 app = ROOT / "app"
 gradle = (app / "build.gradle").read_text()
 assert re.search(r"namespace\s+['\"]" + re.escape(PACKAGE) + r"['\"]", gradle), "namespace mismatch"
@@ -16,7 +17,7 @@ manifest = (app / "src/main/AndroidManifest.xml").read_text()
 assert PACKAGE + ".settings" in manifest, "Provider authority mismatch"
 xposed = app / "src/main/resources/META-INF/xposed"
 assert (xposed / "java_init.list").read_text().strip() == ENTRY
-assert {PACKAGE, "android", "com.phoenix.read", "com.phoenix.read.oversea.gp"} <= set((xposed / "scope.list").read_text().splitlines())
+assert EXPECTED_SCOPE == set((xposed / "scope.list").read_text().splitlines()), "Unexpected current-only scope"
 assert (app / "src/main/assets/xposed_init").read_text().strip() == ENTRY
 for p in (app / "src").rglob("*"):
     if p.is_file() and p.suffix in {".kt", ".java", ".xml", ".list", ".prop"}:
@@ -29,7 +30,7 @@ if args.parse_args().apk:
     for apk in apks:
         with zipfile.ZipFile(apk) as z:
             assert z.read("META-INF/xposed/java_init.list").decode().strip() == ENTRY
-            assert PACKAGE in z.read("META-INF/xposed/scope.list").decode().splitlines()
+            assert EXPECTED_SCOPE == set(z.read("META-INF/xposed/scope.list").decode().splitlines()), "Packaged scope mismatch"
             assert "AndroidManifest.xml" in z.namelist()
             assert "classes.dex" in z.namelist()
 print("Module identity verified")

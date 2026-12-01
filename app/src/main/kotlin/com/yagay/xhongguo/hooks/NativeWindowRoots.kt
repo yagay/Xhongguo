@@ -32,6 +32,24 @@ internal object NativeWindowRoots {
         }
         return null
     }
+    /** Hot callbacks must not claim a foreign Activity's view while the
+     * former page is still the current cleanup owner. For unrecognized
+     * overlays, defer to the settled window inventory instead of scanning
+     * WindowManagerGlobal on every setter. */
+    fun acceptsHotView(activity:Activity?,view:View):Boolean {
+        if(activity==null || activity.isDestroyed || activity.isFinishing)return false
+        return runCatching {
+            val root=view.rootView
+            val decor=activity.window.peekDecorView() ?: return@runCatching false
+            val viewOwner=ownerOf(view)
+            val rootOwner=ownerOf(root)
+            if(viewOwner!=null && viewOwner!==activity || rootOwner!=null && rootOwner!==activity)
+                return@runCatching false
+            if(root===decor || rootOwner===activity || viewOwner===activity)return@runCatching true
+            val ownerToken=decor.applicationWindowToken ?: return@runCatching false
+            view.isAttachedToWindow && root.applicationWindowToken===ownerToken
+        }.getOrDefault(false)
+    }
     fun collect(activity:Activity?):MutableList<View> {
         val roots=mutableListOf<View>()
         runCatching {

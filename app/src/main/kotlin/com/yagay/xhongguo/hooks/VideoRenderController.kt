@@ -25,7 +25,8 @@ internal object VideoRenderController {
         return { hostTickets.ticket(engine)==ticket && check() }
     }
     private fun mutate(engine:Any,block:()->Boolean):Boolean {
-        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() || transaction.get()!=null)return false
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper() || transaction.get()!=null ||
+            !ExtraSurfaceMiniBackend.permitsHostTransfer(engine))return false
         transaction.set(engine)
         try {
             // A partially completed native bind can already invalidate an
@@ -45,24 +46,41 @@ internal object VideoRenderController {
         return Plan(true,size)
     }
     fun mount(owner:Any,wrapper:Any,engine:Any,from:FrameLayout?,host:FrameLayout,
-              snapshot:NativeVideoHostBridge.Snapshot,plan:Plan):Boolean {
+              snapshot:NativeVideoHostBridge.Snapshot,plan:Plan,
+              current:()->Boolean={true},prepare:()->Boolean={true},commit:()->Boolean={true}):Boolean {
         if(!InAppMiniPlayer.binding(owner,engine) || !NativeVideoHostBridge.baselineCurrent(snapshot,wrapper,engine) ||
             (plan.requiresFixed && plan.fixedSize==null))return false
-        return mutate(engine) { NativeVideoHostBridge.mount(wrapper,engine,from,host,
-            fixedOriginal=snapshot.takeIf { plan.requiresFixed }) }
+        return mutate(engine) {
+            if(!current() || !InAppMiniPlayer.binding(owner,engine) || !prepare() || !current() ||
+                !InAppMiniPlayer.binding(owner,engine) || !NativeVideoHostBridge.baselineCurrent(snapshot,wrapper,engine))return@mutate false
+            NativeVideoHostBridge.mount(wrapper,engine,from,host,
+                fixedOriginal=snapshot.takeIf { plan.requiresFixed }) && current() &&
+                NativeVideoHostBridge.bound(wrapper,engine,host) && commit() && current() &&
+                NativeVideoHostBridge.bound(wrapper,engine,host)
+        }
     }
-    fun restore(wrapper:Any,engine:Any,from:FrameLayout?,snapshot:NativeVideoHostBridge.Snapshot)=
-        mutate(engine) { NativeVideoHostBridge.restore(wrapper,engine,from,snapshot) }
+    fun recover(wrapper:Any,engine:Any,snapshot:NativeVideoHostBridge.Snapshot)=
+        mutate(engine) { NativeVideoHostBridge.recover(wrapper,engine,snapshot) }
+    fun restore(wrapper:Any,engine:Any,from:FrameLayout?,snapshot:NativeVideoHostBridge.Snapshot,
+                current:()->Boolean={true},prepare:()->Boolean={true},detached:()->Boolean={true})=
+        mutate(engine) {
+            current() && prepare() && current() && NativeVideoHostBridge.restore(wrapper,engine,from,snapshot) &&
+                NativeVideoHostBridge.bound(wrapper,engine,snapshot.host) && detached()
+        }
     /** Common success/verification transaction. The adapter retains its
      * native rollback and fallback policy; this layer owns display state. */
     fun mountedMini(cycle:VideoPresentationCoordinator.Cycle,wrapper:Any,engine:Any,host:FrameLayout?,
                     label:String,plan:Plan,snapshot:NativeVideoHostBridge.Snapshot,
                     current:()->Boolean,failed:()->Unit) {
-        InAppAudioBar.videoMounted(engine)
-        cycle.mounted()
-        if(host!=null)verifyMini(wrapper,engine,host,label,plan,snapshot,current) { ready->
+        val valid=guardedCurrent(engine,current)
+        if(host==null) { if(valid())failed();return }
+        verifyMini(wrapper,engine,host,label,plan,snapshot,valid) { ready->
+            if(!valid())return@verifyMini
             InAppMiniPlayer.describeTransferred(engine,label+"-host-check")
-            if(!ready)failed()
+            if(ready) {
+                cycle.mounted()
+                if(cycle.state==VideoPresentationCoordinator.State.MINI)InAppAudioBar.videoMounted(engine)
+            } else failed()
         }
     }
     fun verifyNormal(wrapper:Any,engine:Any,snapshot:NativeVideoHostBridge.Snapshot,

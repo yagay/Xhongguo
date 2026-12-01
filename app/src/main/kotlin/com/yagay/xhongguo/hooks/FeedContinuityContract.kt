@@ -21,9 +21,8 @@ internal object FeedContinuityContract {
         require(Match.decode(match.encode())==match)
         val type=Class.forName(LiveFeedRoutes.OWNER,false,loader)
         fun method(name:String)=NativeMethodRole.concrete(type,name,Void.TYPE)
-        NativeContractRegistry.put(loader,key,Binding(method(match.hidden),method(match.visible),
+        NativeContractRegistry.accept(loader,key,Binding(method(match.hidden),method(match.visible),
             method(match.drawerOpen),method(match.drawerClose)))
-        true
     }.getOrDefault(false)
 
     fun resolve(loader:ClassLoader)=NativeContractRegistry.get(loader,key)

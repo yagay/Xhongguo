@@ -10,19 +10,17 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import com.yagay.xhongguo.LogUtil
 
 /** Owns the system-bar leases only. Native player layout refresh is provided
- * by the verified compatibility adapter; unrelated navigation bits survive
+ * by the current native view adapter; unrelated navigation bits survive
  * status restoration. */
 internal class SystemBarsController(
     private val main:Handler,
     private val settings:()->RuntimeFeatureSettings,
-    private val names:()->TargetNames.Names,
     private val pkg:()->String,
     private val version:()->String?,
     private val context:()->Context?,
@@ -37,20 +35,14 @@ internal class SystemBarsController(
         val cutoutMode: Int,
         val lightAppearance: Int,
         val wasVisible: Boolean?,
+        val behavior: Int?,
     )
-    private val gOriginalStatusBars = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Activity, OriginalStatusBar>()
-    )
-    private val gHiddenGestureBars = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<Activity, Boolean>()
-    )
+    private val gOriginalStatusBars = WeakIdentityStore<Activity, OriginalStatusBar>()
+    private data class OriginalNavigationBar(val wasVisible:Boolean?,val flags:Int)
+    private val gHiddenGestureBars = WeakIdentityStore<Activity, OriginalNavigationBar>()
     // View hierarchy scans run often; never read Settings.Secure per View.
     @Volatile private var gGestureNavigationCache: Boolean? = null
 
-
-    private val gSavedTopMargins=java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View,LayoutLease<Int>>()
-    )
 
     private var gLastWindowedMode:Boolean?=null
     fun invalidateNavigation() { gGestureNavigationCache=null }
@@ -78,7 +70,7 @@ internal class SystemBarsController(
     /** System status/navigation bars use Android framework APIs, not
      * obfuscated resource IDs. Valid even in universal mode. */
     private fun canApplySystemBars(): Boolean =
-        hasVerifiedUiProfile() || TargetNames.isUniversal(names())
+        pkg()==TargetNames.CN_PACKAGE
 
     fun keepNativeNavigation(): Boolean =
         !hasVerifiedUiProfile() || !isGestureNavigation(context())
@@ -102,6 +94,7 @@ internal class SystemBarsController(
                 cutoutMode = if (Build.VERSION.SDK_INT >= 28) window.attributes.layoutInDisplayCutoutMode else 0,
                 lightAppearance = light,
                 wasVisible = visible,
+                behavior = if(Build.VERSION.SDK_INT>=30)decor.windowInsetsController?.systemBarsBehavior else null,
             )
         }
     }
@@ -127,32 +120,6 @@ internal class SystemBarsController(
 
     fun shouldHideStatusBar(): Boolean {
         return settings().master && settings().status
-    }
-
-    private fun updateSeriesMallTopMargin(act: Activity, statusHidden: Boolean) {
-        // 'is7' is a known legacy resource, never touch it on a new APK.
-        if (TargetNames.isUniversal(names())) return
-        try {
-
-            val topBarId = act.resources.getIdentifier("is7", "id", pkg())
-            if (topBarId == 0) return
-            val topBar = act.findViewById<View>(topBarId) ?: return
-            val params = topBar.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-            if (statusHidden) {
-                synchronized(gSavedTopMargins) {
-                    val now=params.topMargin
-                    val original=gSavedTopMargins[topBar]?.baseline(params,now) { v,old,applied->if(v==applied)old else v } ?: now
-                    gSavedTopMargins[topBar]=LayoutLease(params,original,0)
-                }
-                if(params.topMargin!=0)ViewLayoutMutation.heightMargins(topBar,params,params.height,0,null)
-            } else {
-                val lease=synchronized(gSavedTopMargins) { gSavedTopMargins.remove(topBar) } ?: return
-                if(lease.matches(params)) {
-                    val original=lease.baseline(params,params.topMargin) { v,old,applied->if(v==applied)old else v }
-                    ViewLayoutMutation.heightMargins(topBar,params,params.height,original,null)
-                }
-            }
-        } catch (_: Exception) {}
     }
 
     private fun applyWindowedTop(act: Activity) {
@@ -187,17 +154,7 @@ internal class SystemBarsController(
                     window.statusBarColor = Color.TRANSPARENT
                     decor.windowInsetsController?.apply {
                         setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
-                        if (Build.VERSION.SDK_INT >= 35) {
-                            setSystemBarsAppearance(
-                                WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND,
-                                WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND,
-                            )
-                        }
-                        var topTypes = WindowInsets.Type.statusBars() or WindowInsets.Type.captionBar()
-                        if (Build.VERSION.SDK_INT >= 34) {
-                            topTypes = topTypes or WindowInsets.Type.systemOverlays()
-                        }
-                        hide(topTypes)
+                        hide(WindowInsets.Type.statusBars())
                         systemBarsBehavior =
                             WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     }
@@ -212,7 +169,6 @@ internal class SystemBarsController(
                     window.statusBarColor = Color.BLACK
                 }
                 decor.requestApplyInsets()
-                updateSeriesMallTopMargin(act, true)
             }
 
             applyOnce()
@@ -289,7 +245,6 @@ internal class SystemBarsController(
                 View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             decor.requestApplyInsets()
-            updateSeriesMallTopMargin(act, true)
         } catch (_: Exception) {}
     }
     fun showStatusBar(act: Activity?) {
@@ -297,10 +252,11 @@ internal class SystemBarsController(
         // When disabled, leave Hongguo's native status bar untouched.
         // The previous unconditional restoration removed LAYOUT_FULLSCREEN,
         // causing white icons on white and shifting the video header down.
-        val saved = synchronized(gOriginalStatusBars) { gOriginalStatusBars.remove(act) } ?: return
+        val saved = gOriginalStatusBars[act] ?: return
         try {
             val window = act.window
             val decor = window.decorView
+            if(Build.VERSION.SDK_INT>=30 && decor.windowInsetsController==null)return
             val ownedFlags=WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
@@ -321,6 +277,8 @@ internal class SystemBarsController(
                 decor.windowInsetsController?.apply {
                     setSystemBarsAppearance(saved.lightAppearance,
                         WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
+                    if(saved.behavior!=null && systemBarsBehavior==WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE)
+                        systemBarsBehavior=saved.behavior
                     when (saved.wasVisible) {
                         true -> show(WindowInsets.Type.statusBars())
                         false -> hide(WindowInsets.Type.statusBars())
@@ -329,73 +287,64 @@ internal class SystemBarsController(
                 }
             }
             decor.requestApplyInsets()
-            updateSeriesMallTopMargin(act, false)
+            gOriginalStatusBars.removeIfSame(act,saved)
         } catch (e: Throwable) {
             LogUtil.warn("restore original status bar failed: " + e)
         }
     }
 
-    private fun applyBottomEdgeToEdge(act: Activity?, hideNavigationBar: Boolean) {
-        if (act == null || !hideNavigationBar || isWindowedMode(act) ||
-            !canApplySystemBars() || !isGestureNavigation(act)) return
+    private fun applyBottomEdgeToEdge(act: Activity) {
         try {
-            val decor = act.window.decorView
-            if (Build.VERSION.SDK_INT >= 30) {
-                decor.windowInsetsController?.hide(WindowInsets.Type.navigationBars())
-            } else {
-                @Suppress("DEPRECATION")
-                run {
-                    decor.systemUiVisibility = decor.systemUiVisibility or
-                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            val decor=act.window.decorView
+            if(Build.VERSION.SDK_INT>=30) {
+                val controller=decor.windowInsetsController ?: return
+                if(gHiddenGestureBars[act]==null) {
+                    val visible=decor.rootWindowInsets?.isVisible(WindowInsets.Type.navigationBars()) ?: return
+                    OriginalNavigationBar(visible,decor.systemUiVisibility).also { gHiddenGestureBars[act]=it }
                 }
+                controller.hide(WindowInsets.Type.navigationBars())
+            } else {
+                gHiddenGestureBars.getOrPut(act) { OriginalNavigationBar(null,decor.systemUiVisibility) }
+                @Suppress("DEPRECATION")
+                run { decor.systemUiVisibility=decor.systemUiVisibility or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION }
             }
-            synchronized(gHiddenGestureBars) { gHiddenGestureBars[act] = true }
             decor.requestApplyInsets()
-        } catch (e: Throwable) {
-            LogUtil.warn("gesture-only bar hide failed: " + e)
-        }
+        } catch(e:Throwable) { LogUtil.warn("gesture-only bar hide failed: $e") }
     }
-
 
     fun applyNavBar(act: Activity?) {
-        if (act == null) return
-        if (!settings().master || !settings().navBar || !isGestureNavigation(act) ||
-            !canApplySystemBars()) {
-            showNavBar(act)
-            return
+        if(act==null)return
+        if(!settings().master || !settings().navBar || !isGestureNavigation(act) ||
+            !canApplySystemBars() || isWindowedMode(act)) {
+            showNavBar(act);return
         }
-        applyBottomEdgeToEdge(act, true)
+        applyBottomEdgeToEdge(act)
     }
+
     fun showNavBar(act: Activity?) {
-        if (act == null) return
-        val hiddenByModule = synchronized(gHiddenGestureBars) {
-            gHiddenGestureBars.remove(act)
-        } == true
-        if (!hiddenByModule) return
+        if(act==null)return
+        val saved=gHiddenGestureBars[act] ?: return
         try {
-            val decor = act.window.decorView
-            if (Build.VERSION.SDK_INT >= 30) {
-                decor.windowInsetsController?.show(WindowInsets.Type.navigationBars())
+            val decor=act.window.decorView
+            if(Build.VERSION.SDK_INT>=30) {
+                val controller=decor.windowInsetsController ?: return
+                when(saved.wasVisible) {
+                    true->controller.show(WindowInsets.Type.navigationBars())
+                    false->controller.hide(WindowInsets.Type.navigationBars())
+                    null->return
+                }
             } else {
                 @Suppress("DEPRECATION")
-                run {
-                    decor.systemUiVisibility = decor.systemUiVisibility and
-                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION.inv()
-                }
+                run { decor.systemUiVisibility=WindowFlagPolicy.restore(decor.systemUiVisibility,saved.flags,View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) }
             }
             decor.requestApplyInsets()
-        } catch (e: Throwable) {
-            LogUtil.warn("restore gesture bar failed: " + e)
-        }
+            gHiddenGestureBars.removeIfSame(act,saved)
+        } catch(e:Throwable) { LogUtil.warn("restore gesture bar failed: $e") }
     }
-
-
 
     fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,legacyUi:LegacyUiController) {
         fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?):Int =
             registrar.methods(clazz,methodName,hookId,block)
-        fun hac(clazz:Class<*>,hookId:String,block:(XposedInterface.Chain)->Any?) =
-            registrar.constructors(clazz,hookId,block)
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onWindowFocusChanged", Boolean::class.java),"wf",Hooker { chain ->
@@ -473,24 +422,17 @@ internal class SystemBarsController(
             val className =
                 "com.dragon.read.component.shortvideo.impl.v2.ShortSeriesSingleFragment"
             val c = Class.forName(className, false, classLoader)
-            hac(c, "seriesFragmentCtor") { chain ->
-                val result = chain.proceed()
-                legacyUi.registerShortSeriesFragment(chain.thisObject)
-                result
-            }
             for (methodName in listOf(
                 "onCreateContent",
                 "onResume",
                 "onConfigurationChanged",
-                names().seriesFragmentRefreshMethod,
             )) {
                 ham(c, methodName, "seriesFragment_$methodName") { chain ->
                     val result = chain.proceed()
-                    legacyUi.registerShortSeriesFragment(chain.thisObject)
                     legacyUi.reapplySeriesPageState(
                         chain.thisObject,
                         "$className#$methodName",
-                        refreshLayout = methodName != names().seriesFragmentRefreshMethod,
+                        refreshLayout = methodName != "onResume",
                     )
                     result
                 }

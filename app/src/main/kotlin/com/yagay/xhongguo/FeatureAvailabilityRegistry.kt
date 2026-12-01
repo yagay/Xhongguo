@@ -12,18 +12,20 @@ import com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence
 
 /** Version-scoped capability evidence. No user configuration is overwritten. */
 internal object FeatureAvailabilityRegistry {
-    val packages = listOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)
+    val packages = listOf(TargetNames.CN_PACKAGE)
     val features = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
         "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "native_swipe_delayed_release", "default_speed",
         "double_tap_comment", "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
-        "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock")
+        "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock") + AdCleanupPolicy.keys
     val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("availability").build()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     @Volatile private var live: Map<String, Evidence> = emptyMap()
     @Volatile private var reportIdentity: String? = null
-    @Volatile private var sent = false
+    private var revision=0L
+    private var queuedRevision=-1L
+    private var queuedIdentity:String?=null
     private fun storage(ctx: Context) = ctx.getSharedPreferences("feature_availability_v1", Context.MODE_PRIVATE)
     @Suppress("DEPRECATION")
     private fun info(ctx: Context, pkg: String): PackageInfo? =
@@ -47,9 +49,8 @@ internal object FeatureAvailabilityRegistry {
         else null
     }
     private fun baseline(pkg: String, pi: PackageInfo, key: String): Evidence {
-        val profile = TargetNames.namesFor(pkg, pi.versionName)
-        if (TargetNames.isUniversal(profile) && key in setOf("oled_protect"))
-            return Evidence(State.UNSUPPORTED, "通用模式没有该功能的绑定")
+        if (key=="oled_protect" && pi.versionName!="7.4.7.67")
+            return Evidence(State.UNSUPPORTED, "当前 APK 未匹配亮度动作契约")
         return Evidence(State.UNKNOWN, "启动红果后检测实际 Hook")
     }
     fun snapshot(ctx: Context, pkg: String): Map<String, Evidence> {
@@ -81,9 +82,9 @@ internal object FeatureAvailabilityRegistry {
         FeatureAvailabilityPolicy.dependencies.forEach { (key, parent) -> all[parent]?.let { all[key] = it } }
         return all
     }
-    fun publishLocal(values: Map<String, Evidence>) {
-        live = values.filterKeys { it in features }.toMap()
-        sent = false
+    @Synchronized fun publishLocal(values: Map<String, Evidence>) {
+        val next=values.filterKeys { it in features }.toMap()
+        if(live!=next) { live=next;revision++ }
     }
     fun updateLocal(ctx:Context,key:String,value:Evidence) {
         updateLocal(ctx,mapOf(key to value))
@@ -91,29 +92,36 @@ internal object FeatureAvailabilityRegistry {
     fun updateLocal(ctx:Context,values:Map<String,Evidence>) {
         val allowed=values.filterKeys { it in features }
         if(allowed.isEmpty())return
-        synchronized(this) { live=live+allowed;sent=false }
+        synchronized(this) {
+            val next=live+allowed
+            if(next!=live) { live=next;revision++ }
+        }
         report(ctx)
     }
     fun report(ctx: Context?) {
-        if (ctx == null || ctx.packageName !in packages || Application.getProcessName() != ctx.packageName || live.isEmpty()) return
-        val pi = info(ctx, ctx.packageName) ?: return
-        val identity = fingerprint(pi)
-        reportIdentity = identity
-        val values = live
+        if(ctx==null || ctx.packageName !in packages || Application.getProcessName()!=ctx.packageName)return
+        val pi=info(ctx,ctx.packageName) ?: return
+        val identity=fingerprint(pi)
+        val app=ctx.applicationContext ?: ctx
         synchronized(this) {
-            if (sent) return
-            sent = true
-        }
-        val app = ctx.applicationContext ?: ctx
-        executor.execute {
-            val data = Bundle().apply {
-                putString("package", app.packageName); putString("identity", identity)
-                for ((key, value) in values) {
-                    putString("$key:state", value.state.name); putString("$key:reason", value.reason.take(240))
+            if(live.isEmpty() || (queuedIdentity==identity && queuedRevision==revision))return
+            val values=live
+            val ticket=revision
+            reportIdentity=identity
+            queuedRevision=ticket;queuedIdentity=identity
+            // Submit while holding the publication lock so older snapshots cannot overtake newer ones.
+            executor.execute {
+                val data=Bundle().apply {
+                    putString("package",app.packageName);putString("identity",identity)
+                    for((key,value) in values) {
+                        putString("$key:state",value.state.name);putString("$key:reason",value.reason.take(240))
+                    }
+                }
+                val ok=runCatching { app.contentResolver.call(ModuleSettingsStore.URI,"feature_availability",null,data)?.getBoolean("ok")==true }.getOrDefault(false)
+                if(!ok)synchronized(this@FeatureAvailabilityRegistry) {
+                    if(queuedRevision==ticket && queuedIdentity==identity)queuedRevision=-1L
                 }
             }
-            val ok = runCatching { app.contentResolver.call(ModuleSettingsStore.URI, "feature_availability", null, data)?.getBoolean("ok") == true }.getOrDefault(false)
-            if (!ok) sent = false
         }
     }
     fun accept(ctx: Context, data: Bundle?): Bundle {

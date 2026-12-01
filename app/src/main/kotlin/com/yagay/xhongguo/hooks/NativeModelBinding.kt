@@ -31,8 +31,7 @@ internal object NativeModelBinding {
             }
             Binding(host.engine,field,method)
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,result)
-        return true
+        return NativeContractRegistry.accept(loader,key,result)
     }
     @Synchronized fun current(loader:ClassLoader)=NativeContractRegistry.get(loader,key)
 }

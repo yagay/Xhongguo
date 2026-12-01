@@ -24,4 +24,18 @@ class NativeHostBindRevisionTest {
         assertTrue(revisions.current(b,second))
         assertFalse(revisions.current(a,second))
     }
+    @org.junit.Test fun pendingOrFailedBindCannotAuthorizeOldArguments() {
+        val revisions=NativeHostBindRevision()
+        val wrapper=Any()
+        val first=revisions.begin(wrapper)
+        org.junit.Assert.assertFalse(revisions.settled(wrapper,first))
+        org.junit.Assert.assertTrue(revisions.commit(wrapper,first))
+        org.junit.Assert.assertTrue(revisions.settled(wrapper,first))
+        val replacement=revisions.begin(wrapper)
+        org.junit.Assert.assertFalse(revisions.settled(wrapper,first))
+        org.junit.Assert.assertFalse(revisions.settled(wrapper,replacement))
+        org.junit.Assert.assertFalse(revisions.commit(wrapper,first))
+        org.junit.Assert.assertTrue(revisions.commit(wrapper,replacement))
+        org.junit.Assert.assertTrue(revisions.settled(wrapper,replacement))
+    }
 }

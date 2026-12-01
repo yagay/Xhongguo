@@ -12,6 +12,12 @@ import io.github.libxposed.api.XposedInterface.Hooker
 /** Activity lifecycle/launch routes; one native invocation per callback.
  * Host-specific UI reconciliation is supplied separately from the event hub. */
 internal object HostActivityHooks {
+    private class Runtime(handler:Handler) {
+        val resumeTasks=EpochTaskGroup(handler)
+        val pauseTasks=EpochTaskGroup(handler)
+        val lifecycle=ActivityLifecycleCore<Activity>()
+    }
+    private val runtimes=WeakIdentityStore<MainHook,Runtime>()
     fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,
                 mainHandler:Handler,settingsEntry:HostSettingsEntryController,
                 current:()->Activity?,foreground:(Activity?)->Unit,
@@ -20,9 +26,10 @@ internal object HostActivityHooks {
                 refreshPause:(String)->Unit,refreshUi:(Activity)->Unit,
                 blockLaunch:(Intent?)->Boolean):Boolean {
         var resumeInstalled=false
-        val resumeTasks=EpochTaskGroup(mainHandler)
-        val pauseTasks=EpochTaskGroup(mainHandler)
-        val lifecycle=ActivityLifecycleCore<Activity>()
+        val runtime=runtimes.getOrPut(module) { Runtime(mainHandler) }
+        val resumeTasks=runtime.resumeTasks
+        val pauseTasks=runtime.pauseTasks
+        val lifecycle=runtime.lifecycle
         try {
             val c = Class.forName("android.app.Activity", false, classLoader)
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"oc",Hooker { chain ->

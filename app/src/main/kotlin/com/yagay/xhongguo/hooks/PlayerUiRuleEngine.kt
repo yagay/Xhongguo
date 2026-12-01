@@ -9,39 +9,23 @@ import com.yagay.xhongguo.LogUtil
  * regardless of the observation entry. Native detectors remain injected. */
 internal class PlayerUiRuleEngine(
     private val bottom:LegacyBottomNavigationCleaner,
-    private val masks:LegacyVideoMaskController,
     private val refreshCleaner:RefreshControlCleaner,
     private val seriesToolbar:SeriesToolbarController,
     private val legacyViews:LegacyVisibilityOwners,
-    private val quickMatch:(View?)->Boolean,
-    private val shouldCollapseControl:(View?)->Boolean,
-    private val isProgressBar:(View?)->Boolean,
+    private val recognition:NativeControlRecognition,
     private val requestFullScan:()->Unit
 ) {
     private fun setModuleVisibility(v:View,visibility:Int,role:LegacyVisibilityRole) =
         legacyViews.hide(v,role,visibility)
-    private enum class QuickRule { NATIVE_NAV, NATIVE_MASK, BACKDROP, CONTROL }
-    private fun quickRule(v:View):QuickRule?=when {
-        bottom.isNativeMainBottomFrame(v)->QuickRule.NATIVE_NAV
-        bottom.isNativeVideoFeedBottomMask(v)->QuickRule.NATIVE_MASK
-        bottom.isHomeBottomBackdropMarker(v)->QuickRule.BACKDROP
-        bottom.isKnownBottomBackdrop(v) || bottom.isKnownMainBottomNav(v) || bottom.isMainBottomNavContainer(v) || quickMatch(v)->QuickRule.CONTROL
-        else->null
-    }
-    private data class ControlEffect(val role:LegacyVisibilityRole,val visibility:Int)
-    private fun controlEffect(v:View)=ControlEffect(
-        if(bottom.isKnownMainBottomNav(v) || bottom.isKnownBottomBackdrop(v) || bottom.isMainBottomNavContainer(v))
-            LegacyVisibilityRole.NAVIGATION else LegacyVisibilityRole.CONTROLS,
-        if(shouldCollapseControl(v))View.GONE else View.INVISIBLE)
-    private fun applyQuickRule(v:View,rule:QuickRule?):Boolean {
-        when(rule) {
-            QuickRule.NATIVE_NAV->bottom.collapseNativeMainBottomFrame(v)
-            QuickRule.NATIVE_MASK->bottom.collapseNativeVideoFeedBottomMask(v)
-            QuickRule.BACKDROP->bottom.collapseHomeBottomBackdrop(v)
-            QuickRule.CONTROL->{
+    private fun applyQuickRule(v:View,rule:NativeControlRecognition.QuickMatch?):Boolean {
+        when(rule?.kind) {
+            NativeControlRecognition.QuickKind.NATIVE_NAV->bottom.collapseNativeMainBottomFrame(v)
+            NativeControlRecognition.QuickKind.NATIVE_MASK->bottom.collapseNativeVideoFeedBottomMask(v)
+            NativeControlRecognition.QuickKind.BACKDROP->bottom.collapseHomeBottomBackdrop(v)
+            NativeControlRecognition.QuickKind.CONTROL->{
                 if(v.visibility==View.VISIBLE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                     val before=v.visibility
-                    val effect=controlEffect(v)
+                    val effect=rule ?: return false
                     setModuleVisibility(v,effect.visibility,effect.role)
                     if(before!=v.visibility) {
                         if(effect.visibility==View.GONE) {
@@ -55,54 +39,57 @@ internal class PlayerUiRuleEngine(
         }
         return true
     }
-    private data class RuleMatch(val quick:QuickRule?,val maskKnown:Boolean,val refresh:Boolean,
+    private data class RuleMatch(val quick:NativeControlRecognition.QuickMatch?,val refresh:Boolean,
         val toolbar:Int,val progress:Boolean)
     private fun matchRules(view:View,mask:Int):RuleMatch {
         val quick=mask and LegacyUiRules.QUICK!=0
-        return RuleMatch(if(quick)quickRule(view) else null,quick && masks.known(view),
+        return RuleMatch(if(quick)recognition.quick(view) else null,
             mask and LegacyUiRules.REFRESH!=0 && refreshCleaner.matches(view),
             if(mask and LegacyUiRules.TOOLBAR!=0)seriesToolbar.kind(view) else 0,
-            mask and LegacyUiRules.PROGRESS!=0 && isProgressBar(view))
+            mask and LegacyUiRules.PROGRESS!=0 && recognition.isProgressBar(view))
     }
     /** Before-proceed path shares classification with settled scans, but only
      * claims constraints: it never recursively invokes the native setter. */
-    fun claim(view:View,mask:Int):Int? {
+    fun claim(view:View,mask:Int,stillCurrent:()->Boolean={true}):Int? {
+        if(!stillCurrent())return null
         val match=matchRules(view,mask)
+        if(!stillCurrent())return null
         var effective:Int?=null
         fun claim(role:LegacyVisibilityRole,visibility:Int) {
-            effective=legacyViews.claim(view,role,visibility,View.VISIBLE) ?: effective
+            if(stillCurrent())effective=legacyViews.claim(view,role,visibility,View.VISIBLE) ?: effective
         }
         if(mask and LegacyUiRules.QUICK!=0) {
-            if(match.maskKnown)claim(LegacyVisibilityRole.MASK,View.INVISIBLE)
-            when(match.quick) {
-                QuickRule.NATIVE_NAV->{
+            when(match.quick?.kind) {
+                NativeControlRecognition.QuickKind.NATIVE_NAV->{
                     bottom.rememberNavigation(view)
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
-                QuickRule.NATIVE_MASK->{
+                NativeControlRecognition.QuickKind.NATIVE_MASK->{
                     bottom.rememberBackdrop(view)
                     requestFullScan()
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
-                QuickRule.BACKDROP->{
+                NativeControlRecognition.QuickKind.BACKDROP->{
                     requestFullScan()
                     claim(LegacyVisibilityRole.NAVIGATION,View.GONE)
                 }
-                QuickRule.CONTROL->controlEffect(view).let { claim(it.role,it.visibility) }
+                NativeControlRecognition.QuickKind.CONTROL->match.quick?.let { claim(it.role,it.visibility) }
                 null->Unit
             }
         }
-        if(match.refresh) {
+        if(match.refresh && stillCurrent()) {
             refreshCleaner.remember(view)
             claim(LegacyVisibilityRole.REFRESH,View.GONE)
         }
-        if(match.toolbar!=0) {
+        if(match.toolbar!=0 && stillCurrent()) {
             seriesToolbar.remember(view,match.toolbar)
             claim(LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
         }
         if(match.progress)
             claim(LegacyVisibilityRole.PROGRESS,View.GONE)
-        return effective
+        // If a newer owner appeared during recognition, keep the existing
+        // registry's constraint rather than publishing a stale decision.
+        return if(stillCurrent())effective else ViewMutationRegistry.hostVisibility(view,View.VISIBLE)
     }
     fun apply(node:View,active:Int,stillCurrent:()->Boolean={true}):Int {
             var matched=0
@@ -111,6 +98,7 @@ internal class PlayerUiRuleEngine(
             if(active and LegacyUiRules.TOOLBAR_GUARD!=0)seriesToolbar.installGuard(node)
             if(!stillCurrent())return matched
             val match=matchRules(node,active)
+            if(!stillCurrent())return matched
             if(!stillCurrent())return matched
             if(applyQuickRule(node,match.quick))matched=matched or LegacyUiRules.QUICK
             if(!stillCurrent())return matched

@@ -20,6 +20,7 @@ internal object PageMiniPresentation {
         var fixed:Boolean=false,var returnAttempts:Int=0,
         var extra:ExtraSurfaceMiniBackend.Lease?=null)
     @Volatile private var contract: Contract? = null
+    fun bindingReady()=contract!=null
     private var lease: Lease? = null
     private val cycle = VideoPresentationCoordinator.Cycle()
     private fun returning(l:Lease?)=l!=null && lease===l && cycle.returning
@@ -56,7 +57,7 @@ internal object PageMiniPresentation {
             // Surface ownership is already back, but geometry is not. Keep
             // the baseline and try a bounded second native measurement pass.
             if(l.returnAttempts++<1) {
-                NativeVideoHostBridge.recover(l.wrapper,l.engine,l.snapshot)
+                VideoRenderController.recover(l.wrapper,l.engine,l.snapshot)
                 verifyReturn(l,reason)
                 return
             }
@@ -117,31 +118,23 @@ internal object PageMiniPresentation {
     private fun log(s: String) = LogUtil.info("V3 页面小窗: $s")
     @Synchronized fun install(loader:ClassLoader,pkg:String) {
         if(pkg!=TargetNames.CN_PACKAGE || contract!=null)return
-        if(!NativeRuntimeProfile.reference(loader)) {
-            if(NativeSeriesPageContract.discoveredPages(loader)==null)return
-            val host=NativeHostContractResolver.resolve(loader) ?: return
-            contract=Contract(host.engineRead(),host.hostRead())
-            log("已绑定动态宿主及外层分页合同")
-            return
-        }
-        try {
-            val core=ReferenceHostContract.resolve(loader)
-            val candidate=Contract(NativeHostContractResolver.engineRead(loader,core.engine),
-                NativeHostContractResolver.hostRead(loader,core.host))
-            requireNotNull(NativeSeriesPageContract.resolve(loader))
-            contract=candidate
-            log("官方视频宿主和外层分页签名已绑定")
-        } catch (e: Throwable) { LogUtil.error("V3 页面小窗合同不可用",e) }
+        val discovered=NativeHostContractResolver.resolve(loader) ?: return
+        if(NativeSeriesPageContract.discoveredPages(loader)==null)return
+        contract=Contract(discovered.engineRead(),discovered.hostRead())
+        log("已绑定动态宿主及外层分页合同")
     }
     private fun alive(a: Activity) = !a.isFinishing && !a.isDestroyed
     private fun valid(c: Contract,l: Lease) =
         NativeMetadataAccess.call(l.engine,"isReleased") != true &&
             c.engine.invoke(l.wrapper) === l.engine && !NativeSeriesMiniBridge.ownsEngine(l.engine)
     private fun hostReturn(c:Contract,l:Lease,mini:FrameLayout?):PageMiniHostReturn.Action {
-        if(!c.host.canRead(l.wrapper) || !c.engine.canRead(l.wrapper))return PageMiniHostReturn.Action.WAIT
-        val current=c.host.invoke(l.wrapper)
-        val live=c.engine.invoke(l.wrapper)
-        val playingDecoder=live!=null && NativeMetadataAccess.call(live,"isReleased")!=true
+        val observedHost=c.host.observe(l.wrapper) as? NativeHostRead.Observation.Known ?: return PageMiniHostReturn.Action.WAIT
+        val observedEngine=c.engine.observe(l.wrapper) as? NativeHostRead.Observation.Known ?: return PageMiniHostReturn.Action.WAIT
+        val current=observedHost.value
+        val live=observedEngine.value
+        val released=live?.let { NativeMetadataAccess.call(it,"isReleased") as? Boolean }
+        if(mini!=null && current===mini && (live==null || released==null))return PageMiniHostReturn.Action.WAIT
+        val playingDecoder=live!=null && released!=true
         return PageMiniHostReturn.decide(current,mini,l.original,playingDecoder && live===l.engine &&
             !NativeSeriesMiniBridge.ownsEngine(l.engine),playingDecoder,
             mini!=null && !NativeSeriesMiniBridge.canDetachPageHost(mini))
@@ -194,10 +187,33 @@ internal object PageMiniPresentation {
             mount(owner,engine,wrapper,target,gen,reason,current)
         },maxOf(if (attempt == 0) 240L else 300L,UiWorkBudget.delay()))
     }
+    /** Release the exact extra-output lease, then continue only if no
+     * newer page or playback request superseded the retirement. */
+    private fun retireExtra(l:Lease,extra:ExtraSurfaceMiniBackend.Lease,reset:Boolean,
+                            continuation:(()->Unit)?=null) {
+        if(lease!==l || l.extra!==extra)return
+        l.extra=null
+        val host=l.mini
+        l.mini=null;l.display=null
+        lease=null
+        val ticket=mountTicket.next()
+        if(reset)cycle.normal()
+        if(continuation!=null)markPending(l.owner,l.engine,l.generation)
+        // Always start SDK retirement before removing the TextureView.
+        extra.close {
+            main.post {
+                if(!mountTicket.valid(ticket))return@post
+                pending=null
+                if(lease==null && NativePlaybackSession.generation()==l.generation &&
+                    NativePlaybackSession.engine()===l.engine)continuation?.invoke()
+            }
+        }
+        InAppMiniPlayer.unmountTransferred(l.engine,l,host)
+    }
     private fun mount(owner: Activity,engine: Any,wrapper: Any,target: Activity,gen: Long,reason: String,
                       current:()->Boolean,allowExtra:Boolean=true,placement:InAppMiniPlayer.Placement?=null) {
         val c = contract ?: return
-        if (NativeSeriesMiniBridge.ownsEngine(engine) || !mayPresent(owner,target,engine)) { cancelUncommitted();return }
+        if (!VideoPresentationCoordinator.authorizeVideo(engine,false) || !mayPresent(owner,target,engine)) { cancelUncommitted();return }
         try {
             val old = lease
             if (old != null && (old.engine !== engine || old.wrapper !== wrapper || old.owner !== owner ||
@@ -227,19 +243,11 @@ internal object PageMiniPresentation {
             if(active.extra!=null) {
                 if(active.display===target && active.mini?.isAttachedToWindow==true) return
                 val extra=active.extra ?: return
-                active.extra=null
-                lease=null
-                val fallbackTicket=mountTicket.next()
-                markPending(owner,engine,gen)
-                extra.close {
-                    if(!mountTicket.valid(fallbackTicket))return@close
-                    pending=null
-                    if(lease==null && current() &&
-                        NativePlaybackSession.generation()==gen && alive(target) && mayPresent(owner,target,engine))
-                        mount(owner,engine,wrapper,target,gen,reason,current,false)
+                val oldPlacement=InAppMiniPlayer.placement(active)
+                retireExtra(active,extra,true) {
+                    if(current() && alive(target) && mayPresent(owner,target,engine))
+                        mount(owner,engine,wrapper,target,gen,reason,current,false,oldPlacement)
                 }
-                InAppMiniPlayer.unmountTransferred(engine,active)
-                cycle.normal()
                 return
             }
             if (active.mini != null && c.host.invoke(wrapper) !== active.mini) {
@@ -262,11 +270,15 @@ internal object PageMiniPresentation {
             val actions = InAppMiniPlayer.DisplayActions(
                 { NativePlaybackSession.playing(engine) },
                 { toggle(active) }, { expand(active) },
-                { dismissedOwner = java.lang.ref.WeakReference(owner)
+                { if(lease===active) {
+                    dismissedOwner = java.lang.ref.WeakReference(owner)
                     cycle.dismiss()
-                    hide("user-close") },
-                { dismissedOwner=java.lang.ref.WeakReference(owner);cycle.dismiss()
-                    if(hide("user-close"))InAppAudioBar.fallback(owner,engine,reason,force=true) })
+                    hide("user-close",engine)
+                } },
+                { if(lease===active) {
+                    dismissedOwner=java.lang.ref.WeakReference(owner);cycle.dismiss()
+                    if(hide("user-close",engine))InAppAudioBar.fallback(owner,engine,reason,force=true)
+                } })
             // Same-Activity only: primary host remains native-owned. If the
             // renderer cannot sustain extra frames, retire this lease before
             // attempting the existing one-decoder transfer backend.
@@ -287,22 +299,13 @@ internal object PageMiniPresentation {
                     if(lease===active) {
                         val previous=active.extra
                         val retry=stillCurrent() && mayPresent(owner,target,engine)
-                        active.extra=null
-                        active.mini=null
-                        lease=null
-                        cycle.normal()
-                        val fallbackTicket=mountTicket.next()
-                        if(previous!=null)markPending(owner,engine,gen)
-                        previous?.close {
-                            if(!mountTicket.valid(fallbackTicket))return@close
-                            pending=null
-                            if(retry && lease==null && current() &&
-                                NativePlaybackSession.generation()==gen && alive(target) && mayPresent(owner,target,engine)) {
+                        val oldPlacement=InAppMiniPlayer.placement(active)
+                        if(previous!=null)retireExtra(active,previous,true) {
+                            if(retry && current() && alive(target) && mayPresent(owner,target,engine)) {
                                 if(failure=="native-handoff")InAppAudioBar.fallback(owner,engine,failure)
-                                else mount(owner,engine,wrapper,target,gen,reason,current,false)
+                                else mount(owner,engine,wrapper,target,gen,reason,current,false,oldPlacement)
                             }
                         }
-                        InAppMiniPlayer.unmountTransferred(engine,active)
                         log("额外渲染降级 reason=$failure")
                     }
                 })
@@ -317,9 +320,20 @@ internal object PageMiniPresentation {
                         log("采用官方额外 Surface，保留原生宿主")
                         return
                     }
-                    extra.close()
-                    active.extra=null;active.mini=null;active.display=null
+                    retireExtra(active,extra,true) {
+                        if(current() && alive(target) && mayPresent(owner,target,engine)) {
+                            cycle.leaveNormal()
+                            mount(owner,engine,wrapper,target,gen,reason,current,false,placement)
+                        }
+                    }
+                    return
                 }
+            }
+            if(!ExtraSurfaceMiniBackend.permitsHostTransfer(engine)) {
+                if(lease===active && active.mini==null)lease=null
+                cancelUncommitted()
+                InAppAudioBar.fallback(owner,engine,"extra-output-retiring")
+                return
             }
             val plan=VideoRenderController.plan(active.snapshot,engine,target)
             if(plan.requiresFixed && plan.fixedSize==null) {
@@ -336,12 +350,16 @@ internal object PageMiniPresentation {
                         }
                         PageMiniHostReturn.Action.TRANSFER -> {
                             active.mini=host;active.display=target
-                            VideoRenderController.restore(wrapper,engine,host,active.snapshot) && hostReturn(c,active,host).canDetach
+                            VideoRenderController.restore(wrapper,engine,host,active.snapshot,
+                                current={lease===active && hostReturn(c,active,host)==PageMiniHostReturn.Action.TRANSFER},
+                                detached={hostReturn(c,active,host).canDetach})
                         }
                     }
                 }) { host ->
                 val previous = active.mini ?: active.original
-                val ok=VideoRenderController.mount(active,wrapper,engine,previous,host,active.snapshot,plan)
+                val ok=VideoRenderController.mount(active,wrapper,engine,previous,host,active.snapshot,plan,
+                    current={lease===active && !returning(active) && current() && valid(c,active) &&
+                        NativePlaybackSession.generation()==gen})
                 if (ok || NativeVideoHostBridge.bound(wrapper,engine,host)) {
                     active.mini = host
                     active.display = target
@@ -376,23 +394,20 @@ internal object PageMiniPresentation {
         if (l == null) { cancelUncommitted();return true }
         val c = contract ?: return false
         l.extra?.let { extra ->
-            l.extra=null
-            lease=null
-            extra.close()
-            InAppMiniPlayer.unmountTransferred(l.engine,l)
-            if(lease!=null || pending!=null)return false
+            retireExtra(l,extra,reason!="user-close",afterDetach)
+            if(lease!=null)return false
             if(returningOwner.get()===l.owner)returningOwner.clear()
-            if(reason!="user-close")cycle.normal()
-            log("额外 Surface 关闭，原生宿主无需恢复 reason=$reason")
+            log("额外 Surface 窗口关闭，等待渲染资源退役 reason=$reason")
             return true
         }
         val mini=l.mini
         val restored = runCatching {
             when(hostReturn(c,l,mini)) {
-                PageMiniHostReturn.Action.TRANSFER -> VideoRenderController.restore(l.wrapper,l.engine,mini,l.snapshot) &&
-                    hostReturn(c,l,mini).canDetach
+                PageMiniHostReturn.Action.TRANSFER -> VideoRenderController.restore(l.wrapper,l.engine,mini,l.snapshot,
+                    current={lease===l && hostReturn(c,l,mini)==PageMiniHostReturn.Action.TRANSFER},
+                    detached={hostReturn(c,l,mini).canDetach})
                 PageMiniHostReturn.Action.REPAIR -> {
-                    NativeVideoHostBridge.recover(l.wrapper,l.engine,l.snapshot)
+                    VideoRenderController.recover(l.wrapper,l.engine,l.snapshot)
                     hostReturn(c,l,mini).canDetach
                 }
                 PageMiniHostReturn.Action.DETACH -> true

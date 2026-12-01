@@ -31,19 +31,37 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
     }
     companion object {
         private val physical=linkedMapOf<Executable,MutableSet<String>>()
+        private class Registrations {
+            val installed=linkedMapOf<Executable,MutableSet<String>>()
+            val pending=linkedSetOf<Pair<Executable,String>>()
+        }
+        private val byModule=WeakIdentityStore<MainHook,Registrations>()
+        private val failureSequence=java.util.concurrent.atomic.AtomicLong()
+        fun failureRevision():Long=failureSequence.get()
+        @Synchronized fun registered(id:String):Boolean = physical.values.any { id in it }
+        @Synchronized fun registeredPrefix(prefix:String):Boolean = physical.values.any { ids->ids.any { it.startsWith(prefix) } }
         @Synchronized fun physicalSummary():String {
             val overlaps=physical.filterValues { it.size>1 }
             return "members="+physical.size+" hooks="+physical.values.sumOf { it.size }+" overlaps="+overlaps.size
         }
         /** Shared physical registration; native exceptions remain native. */
-        fun install(module:MainHook,member:Executable,physicalId:String,hooker:Hooker) {
-            module.hook(member).setId(physicalId)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker)
-            synchronized(this) {
-                val ids=physical.getOrPut(member) { linkedSetOf() }
-                if(ids.add(physicalId) && ids.size>1)
-                    com.yagay.xhongguo.LogUtil.info("Hook physical overlap: "+member.toGenericString()+" ids="+ids.joinToString())
-            }
+        @Synchronized fun install(module:MainHook,member:Executable,physicalId:String,hooker:Hooker) {
+            val state=byModule.getOrPut(module) { Registrations() }
+            val registered=state.installed.getOrPut(member) { linkedSetOf() }
+            if(physicalId in registered)return
+            val key=member to physicalId
+            check(state.pending.add(key)) { "Hook registration still in flight: $physicalId" }
+            try {
+                module.hook(member).setId(physicalId)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker)
+                registered.add(physicalId)
+            } catch(error:Throwable) {
+                failureSequence.incrementAndGet()
+                throw error
+            } finally { state.pending.remove(key) }
+            val ids=physical.getOrPut(member) { linkedSetOf() }
+            if(ids.add(physicalId) && ids.size>1)
+                runCatching { com.yagay.xhongguo.LogUtil.info("Hook physical overlap: "+member.toGenericString()+" ids="+ids.joinToString()) }
         }
         fun proceed(chain:XposedInterface.Chain,args:Array<Any?>?):Any?=
             if(args==null)chain.proceed() else chain.proceed(args)

@@ -14,6 +14,24 @@ class WeakIdentityStoreTest {
         assertEquals("a",s.remove(a));assertNull(s[a]);assertEquals("b",s[b])
         assertNull(s[EqualKey(1)])
     }
+    @Test fun reentrantCreationRetainsLatestValue() {
+        val key=EqualKey(1)
+        val store=WeakIdentityStore<EqualKey,Any>()
+        val latest=Any()
+        val result=store.getOrPut(key) { store[key]=latest;Any() }
+        assertSame(latest,result)
+        assertSame(latest,store[key])
+        assertEquals(1,store.size())
+    }
+    @Test fun staleRemovalCannotRemoveReplacement() {
+        val key=EqualKey(1);val old=Any();val replacement=Any()
+        val store=WeakIdentityStore<EqualKey,Any>()
+        store[key]=old;store[key]=replacement
+        assertFalse(store.removeIfSame(key,old))
+        assertSame(replacement,store[key])
+        assertTrue(store.removeIfSame(key,replacement))
+        assertTrue(store.isEmpty())
+    }
     @Test fun independentUiClaimsDoNotCrossEqualObjects() {
         val a=EqualKey(1);val b=EqualKey(1)
         val ledger=VisibilityLedger<EqualKey>(0) { desired,claims->if(claims.isEmpty())desired else claims.max() }

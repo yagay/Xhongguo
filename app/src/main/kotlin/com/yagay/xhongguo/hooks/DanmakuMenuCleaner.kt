@@ -9,8 +9,10 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Modifier
 
-/** APK 7.4.2.32 classes24.dex: lt2.a.P(c0,List<e0>) builds action-popup state
- * o(f0,List<d0>,int,boolean), B(c0) builds the alternate empty-action state.
+/** Current APK 7.4.7.67 classes27.dex: tv2.a.K(c0,List) builds action-popup state.
+ * tv2.a.v(c0) calls CollectionsKt.emptyList() before interaction.q(f0,List,int,boolean).
+ * The alternate takes no provider list; individual action filtering applies
+ * only to the verified primary list. The master disable covers both routes.
  * Filter the original action providers before state creation; never intercept the
  * danmaku renderer, Composer, global touch dispatch, or send/settings methods. */
 internal object DanmakuMenuCleaner {

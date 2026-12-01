@@ -37,8 +37,7 @@ internal object FeedAdCleaner {
             Binding(staticVoid(match.request,String::class.java),staticVoid(match.transfer),
                 NativeMethodRole.concrete(manager,match.offer,Void.TYPE,item))
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,value)
-        return true
+        return NativeContractRegistry.accept(loader,key,value)
     }
     val auditIds = listOf("adFeedRequest", "adFeedCacheTransfer", "adFeedOffer", "adFeedGet")
     private fun hook(module:MainHook,audit:HookBindingAudit,method:java.lang.reflect.Method,id:String,
@@ -64,7 +63,7 @@ internal object FeedAdCleaner {
         hook(module,audit,binding.transfer,"adFeedCacheTransfer",enabled)
         hook(module,audit,binding.offer,"adFeedOffer",enabled)
     }
-    fun install(module: MainHook,loader:ClassLoader,audit:HookBindingAudit,reference:Boolean,enabled:()->Boolean) {
+    fun install(module: MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
         fun load(name: String) = Class.forName(name, false, loader)
         fun bind(id: String, owner: String, name: String, params: List<String>, result: String,
                  static: Boolean, consumeExisting: Boolean = false) {
@@ -75,11 +74,6 @@ internal object FeedAdCleaner {
             } catch (e: Throwable) {
                 LogUtil.error("Feed广告清理: 绑定失败 $id", e)
             }
-        }
-        if(reference) {
-            bind("adFeedRequest","c23.g","b",listOf("java.lang.String"),"void",true)
-            bind("adFeedCacheTransfer","c23.g","a",emptyList(),"void",true)
-            bind("adFeedOffer", MANAGER, "offer\$ad_impl_hongguoRelease", listOf(ITEM), "void", false)
         }
         installDiscovered(module,loader,audit,enabled)
         bind("adFeedGet", MANAGER, "getAd", emptyList(), ITEM, false, consumeExisting = true)

@@ -400,13 +400,16 @@ internal object NativePlaybackQuality {
     /** Observe actual SDK state only; no configResolution/play/seek calls. */
     @Synchronized fun observe(engine:Any?):Boolean {
         if(mode==OFFICIAL || engine==null || NativePlaybackSession.engine()!==engine)return false
+        val revision=policyRevision()
+        val identity=NativePlaybackSession.identity(engine) ?: return false
         return runCatching {
             val c=PlaybackSdkContract.quality(engine.javaClass) ?: return false
             val model=c.model.invoke(engine) ?: return false
             val current=c.current.invoke(engine) ?: return false
             val highest=PlaybackSdkContract.highestResolution(model,c) ?: return false
-            val gen=NativePlaybackSession.generation()
-            val vid=NativePlaybackSession.videoId(engine)
+            if(!policyValid(revision) || !PlaybackDisplaySnapshot.valid(identity))return false
+            val gen=identity.generation
+            val vid=identity.videoId
             if(lastEngine.get()!==engine || lastModel.get()!==model || lastCurrent!==current || lastGeneration!=gen || lastVideoId!=vid) {
                 lastEngine=WeakReference(engine);lastModel=WeakReference(model);lastCurrent=current;lastGeneration=gen;lastVideoId=vid
                 val planned=readDecision(model)
@@ -418,13 +421,16 @@ internal object NativePlaybackQuality {
     }
     fun onReleased(engine:Any)=VideoStreamRepository.released(engine)
     fun onRender(engine:Any) {
+        val revision=policyRevision()
+        val identity=NativePlaybackSession.identity(engine) ?: return
         fun rendered() {
-            if(NativePlaybackSession.engine()!==engine || mode==OFFICIAL)return
+            if(!policyValid(revision) || !PlaybackDisplaySnapshot.valid(identity) || mode==OFFICIAL)return
             FeatureFaultGuard.run("quality-render-evidence") {
                 val c=PlaybackSdkContract.quality(engine.javaClass) ?: return@run
                 val model=c.model.invoke(engine) ?: return@run
                 val resolution=c.current.invoke(engine) ?: return@run
-                VideoStreamRepository.rendered(engine,model,policyEpoch,resolution,NativePlaybackSession.generation())
+                if(policyValid(revision) && PlaybackDisplaySnapshot.valid(identity))
+                    VideoStreamRepository.rendered(engine,model,revision.epoch,resolution,identity.generation)
             }
             observe(engine)
         }

@@ -7,14 +7,13 @@ import android.os.Looper
 import android.view.View
 import com.yagay.xhongguo.LogUtil
 import java.lang.ref.WeakReference
-import java.util.WeakHashMap
 
 /** Presentation-only observer. It never pauses/starts an engine or owns a
  * Surface. Probe the exact original host, not the migrated mini renderer.
  * Poll only while there is a navigation/retained presentation; no tree scan. */
 internal object PlayerVisibilityController {
     private val main=Handler(Looper.getMainLooper())
-    private val feed=WeakHashMap<Activity,Boolean>()
+    private val feed=WeakIdentityStore<Activity,Boolean>()
     private data class Watch(val owner:WeakReference<Activity>,val engine:WeakReference<Any>,
         val generation:Long,var front:()->Activity?,var allowed:()->Boolean,
         var deliver:(PlayerVisibilityPolicy.State)->Unit,

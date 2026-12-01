@@ -35,7 +35,7 @@ internal object VideoMenuCleaner {
             fun bindSettings():NativeVideoMenuEntry? {
                 val entry=NativeVideoMenuEntry.bind(loader,f0,f1) ?: return null
                 val row=entry.row
-                audit.attempt("video-menu-settings-row-observer",row.toGenericString()) {
+                val registered=audit.attempt("video-menu-settings-row-observer",row.toGenericString()) {
                     NativeHookRegistrar.install(module,row,"xh_video_menu_settings_row",Hooker { chain ->
                         val ours=runCatching { entry.isOurItem(chain.getArg(0)) }.getOrDefault(false)
                         val result=chain.proceed()
@@ -47,7 +47,7 @@ internal object VideoMenuCleaner {
                         result
                     })
                 }
-                return entry
+                return entry.takeIf { registered }
             }
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
                 val selection = selected

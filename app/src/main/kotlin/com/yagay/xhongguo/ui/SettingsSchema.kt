@@ -75,7 +75,7 @@ internal object SettingsSchema {
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
         Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
-        Item("oled_protect", "OLED 亮度保护", "实验性亮度拦截", "实验", note = "最新 APK 待适配"),
+        Item("oled_protect", "OLED 亮度保护", "仅阻止官方 OLED 亮度动作", "实验", note = "7.4.7.67 专用契约，默认关闭"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
@@ -109,7 +109,7 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
     }.distinctBy { it.key }
-    private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases }
+    private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" }
         .map { item ->
             when {
                 item.key in com.yagay.xhongguo.SettingsConsolidation.pairs -> item.copy(
@@ -123,7 +123,6 @@ internal object SettingsSchema {
                 item.key=="control_hide" -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
                 item.key=="player_bar" -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
                 item.key=="progress_off" -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")
-                item.key=="vip_icon" -> item.copy(title="VIP 图标（未实现）")
                 else -> item
             }
         }

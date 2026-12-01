@@ -6,7 +6,8 @@ import android.app.Activity
  * path, and validate it again before reuse. No fallback heuristic is promoted. */
 internal object PlaybackDisplaySnapshot {
     data class Snapshot(val metadata:MediaMetadataRepository.Snapshot,
-        val timeline:PlaybackTimelineProvider.Sample?,val controls:EpisodeNavigator.Controls)
+        val timeline:PlaybackTimelineProvider.Sample?,val controls:EpisodeNavigator.Controls,
+        val identity:NativePlaybackSession.Identity)
     // Each source owns its validated cache. An aggregate cache after all
     // three reads only duplicates identity state and cannot save reflection.
     fun invalidate() { PlaybackTimelineProvider.invalidate() }
@@ -17,7 +18,7 @@ internal object PlaybackDisplaySnapshot {
         val controls=controls(owner,engine)
         if(!valid(before) || metadata.engineVideoId!=before.videoId)return null
         if(timeline!=null && (timeline.generation!=before.generation || timeline.videoId!=before.videoId))return null
-        return Snapshot(metadata,timeline,controls)
+        return Snapshot(metadata,timeline,controls,before)
     }
     fun valid(before:NativePlaybackSession.Identity):Boolean {
         val after=NativePlaybackSession.identity(before.engine) ?: return false
@@ -30,7 +31,7 @@ internal object PlaybackDisplaySnapshot {
     }
     fun timeline(engine:Any)=PlaybackTimelineProvider.readForDisplay(engine)
     fun controls(owner:Activity?,engine:Any?)=EpisodeNavigator.controls(owner,engine)
-    fun metadata(owner:Activity?,engine:Any)=MediaMetadataRepository.read(owner,engine,false,null,null,null)
+    fun metadata(owner:Activity?,engine:Any)=MediaMetadataRepository.read(owner,engine,false)
     fun metadata(before:NativePlaybackSession.Identity)=
         readConfirmed(before) { metadata(before.owner,before.engine) }?.takeIf { it.engineVideoId==before.videoId }
     fun controls(before:NativePlaybackSession.Identity)=

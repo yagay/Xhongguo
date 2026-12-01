@@ -14,7 +14,7 @@ internal class MoreMenuContract private constructor(
 ) {
     fun id(item:Any?)=ContractResolver.enumName(item,keyType)
     fun orderedFields():List<Field>? {
-        val names=synchronized(orders) { orders[model] }
+        val names=order?.names
         if(names!=null)return names.dropLast(1).map { name->
             candidates.singleOrNull { it.name==name } ?: return null
         }
@@ -29,15 +29,22 @@ internal class MoreMenuContract private constructor(
         return result.takeIf { value->fields.indices.all { fields[it].get(value)===lists[it] } &&
             metadata.get(value)===meta }
     }
+    private data class FieldOrder(val names:List<String>)
+    @Volatile private var order:FieldOrder?=null
+    @Synchronized private fun bindOrder(names:List<String>):Boolean {
+        val value=FieldOrder(names.toList())
+        val prior=order
+        if(prior!=null)return prior==value
+        order=value
+        return true
+    }
     companion object {
         private val key=NativeContractRegistry.Key("more-menu",MoreMenuContract::class.java)
-        private val orders=java.util.WeakHashMap<Class<*>,List<String>>()
         fun acceptOrder(loader:ClassLoader,names:List<String>):Boolean {
             val c=resolve(loader) ?: return false
             if(names.size!=6 || names.distinct().size!=6 || names.last()!=c.metadata.name ||
                 names.dropLast(1).toSet()!=c.candidates.map { it.name }.toSet())return false
-            synchronized(orders) { orders[c.model]=names.toList() }
-            return true
+            return c.bindOrder(names)
         }
         private const val PREFIX="com.dragon.read.component.shortvideo.ssbiz.panel.more."
         @Synchronized fun resolve(loader:ClassLoader):MoreMenuContract? {

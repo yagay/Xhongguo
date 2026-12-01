@@ -27,6 +27,21 @@ internal class WeakIdentityStore<K:Any,V:Any> {
         prune();return data.put(Key(key,queue),value)
     }
     operator fun set(key:K,value:V) { put(key,value) }
+    @Synchronized fun getOrPut(key:K,create:()->V):V {
+        prune()
+        data[Key(key)]?.let { return it }
+        val value=create()
+        // Creation may reenter on the same thread. Keep the newer publication.
+        return data[Key(key)] ?: value.also { data[Key(key,queue)]=it }
+    }
+    @Synchronized fun removeIfSame(key:K,expected:V):Boolean {
+        prune()
+        val lookup=Key(key)
+        if(data[lookup]!==expected)return false
+        data.remove(lookup)
+        return true
+    }
+    @Synchronized fun size():Int { prune();return data.size }
     fun containsKey(key:K?)=get(key)!=null
     @Synchronized fun remove(key:K):V? { prune();return data.remove(Key(key)) }
     @Synchronized fun clear() { data.clear();prune() }

@@ -36,6 +36,17 @@ internal object FeatureTraceCatalog {
         }
     }
     fun routeFeatures(route:String):Set<String> = when {
+        route.startsWith("native-install:")->when(route.substringAfter(':')) {
+            "host-observe","render-host","normal-observe","series-page","page-mini","series-mini","surface-contract"->setOf("in_app_mini_player","in_app_continuous_playback","in_app_audio_bar")
+            "feed-entry","continuity","main-drawer","continuity-visibility"->setOf("in_app_continuous_playback")
+            "timeline"->setOf("timeline_enabled")
+            "metadata"->setOf("system_media_playback")
+            "right-controls","product-hotspots"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
+            "mine"->MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys+setOf("hide_mine_drawer","hide_mine_shortcuts")
+            "danmaku"->DanmakuMenuPolicy.keys
+            "video-menu"->VideoMenuPolicy.keys+setOf(VideoMenuPolicy.MASTER,"video_longpress_settings")
+            else->emptySet()
+        }
         route.startsWith("runtime-settings:")->runCatching {
             val feature=com.yagay.xhongguo.hooks.RuntimeSettingsDelta.Feature.valueOf(route.substringAfter(':'))
             SettingsRegistry.allKeys.filterTo(linkedSetOf()) { feature.affected(it) }
@@ -48,11 +59,12 @@ internal object FeatureTraceCatalog {
         }.getOrDefault(emptySet())
         route.startsWith("playback-config:")->setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar")
         route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
+        route=="dex-contract:videoshop-engine-read" || route.startsWith("videoshop-") -> setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player")
         route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
         route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")
-        route.startsWith("defaultSpeed")->setOf("default_speed","default_speed_value")
+        route.startsWith("defaultSpeed") || route=="universalPlaybackParamsSpeed"->setOf("default_speed","default_speed_value")
         route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame") ||
-            route.startsWith("series-mini-host-") || route=="render-measure-native"->setOf("in_app_mini_player")
+            route.startsWith("series-mini-host-") || route.startsWith("mini-extra-") || route=="dex-contract:extra-surface-output" || route=="render-measure-native"->setOf("in_app_mini_player")
         route=="dex-contract:surface-flag" || route=="continuity-surface-contract"->setOf("in_app_continuous_playback","in_app_mini_player")
         route=="dex-contract:radio-mode"->setOf("in_app_continuous_playback","in_app_mini_player")
         route in setOf("dex-contract:main-drawer","dex-contract:feed-continuity")->setOf("in_app_continuous_playback","in_app_mini_player")
@@ -73,12 +85,12 @@ internal object FeatureTraceCatalog {
         route=="progressHide"->setOf("progress_off")
         route=="refreshAccessoryHide"->setOf("pull_refresh")
         route=="oledBrightBlock"->setOf("oled_protect")
-        route=="topBlock"->setOf("top_zone")
+        route in setOf("topBlock","touch-dispatch")->setOf("top_zone")
         route in setOf("toolbarBlock","btmBlock","pb","gt7c","legacy-toolbar-toolbarBlock","legacy-toolbar-btmBlock")->setOf("player_bar")
         route in setOf("pt","ctS","legacy-toolbar-topBlock","legacy-toolbar-top-show-registration")->setOf("player_bar","top_zone")
         route in setOf("shortMask","cnHomeMask","legacy-native-clean-args","home-mask-native-args","home-mask-native-after")->setOf("control_hide")
         route.startsWith("shortNativeClean") || route.startsWith("homeNativeClean") || route.startsWith("shortMaskDirect")->setOf("control_hide")
-        route.startsWith("downloadLimit")->setOf("download_limit_unlimit")
+        route.startsWith("downloadLimit") || route=="download-config-model" || route=="dex-contract:download-config-model"->setOf("download_limit_unlimit")
         route.startsWith("videoLongPress") || route.startsWith("nativeVideoMenuSettings")->setOf("video_longpress_settings")
         route.startsWith("liveRaw") || route.startsWith("liveFeed") || route.startsWith("liveFirstData") ||
             route.startsWith("liveMoreData") || route.startsWith("liveRefreshData") ||
@@ -102,6 +114,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("adIcon")->setOf("ad_hide_icon")
         route=="ad-layer-visibility-evidence"->setOf("ad_hide_end","ad_hide_icon")
         route.startsWith("adCoin")->setOf("ad_hide_coin")
+        route.startsWith("adRedPacket") || route.startsWith("ad-red-packet") || route=="rp"->setOf("ad_hide_red_packet")
         route.startsWith("dynamic-native-host")->setOf("in_app_continuous_playback","in_app_mini_player","system_media_playback")
         route=="native-series-mini-contract" || route=="dex-contract:series-exit"->setOf("in_app_mini_player","in_app_continuous_playback")
         route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")

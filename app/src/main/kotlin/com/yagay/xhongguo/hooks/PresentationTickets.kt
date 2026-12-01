@@ -1,18 +1,10 @@
 package com.yagay.xhongguo.hooks
 
-import java.lang.ref.WeakReference
-
-/** Identity-based per-engine revision; old frame checks cannot mutate a
- * newer host. Main-thread owner, no strong engine references. */
+/** Shared physical identity store; old frame checks cannot mutate a newer
+ * host. A retired engine never retains an entry via a strong key. */
 internal class PresentationTickets {
-    private data class Entry(val engine:WeakReference<Any>,val serial:Long)
-    private val entries=ArrayList<Entry>()
+    private val entries=WeakIdentityStore<Any,Long>()
     private var serial=0L
-    fun ticket(engine:Any):Long=entries.firstOrNull { it.engine.get()===engine }?.serial ?: 0L
-    fun advance(engine:Any):Long {
-        entries.removeAll { it.engine.get()==null || it.engine.get()===engine }
-        val value=++serial
-        entries.add(Entry(WeakReference(engine),value))
-        return value
-    }
+    @Synchronized fun ticket(engine:Any):Long=entries[engine] ?: 0L
+    @Synchronized fun advance(engine:Any):Long=(++serial).also { entries[engine]=it }
 }

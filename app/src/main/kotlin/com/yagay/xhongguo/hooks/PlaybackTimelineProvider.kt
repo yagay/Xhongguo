@@ -4,7 +4,14 @@ package com.yagay.xhongguo.hooks
 /** Read-only sample of the confirmed engine, never a preloaded player. */
 internal object PlaybackTimelineProvider {
     data class Sample(val generation: Long, val videoId: String?, val position: Long, val duration: Long, val playing: Boolean)
-    private data class Cached(val engine:java.lang.ref.WeakReference<Any>,val at:Long,val sample:Sample)
+    private data class Cached(val engine:java.lang.ref.WeakReference<Any>,val at:Long,val sample:Sample,
+                              val owner:java.lang.ref.WeakReference<android.app.Activity>,val hadOwner:Boolean,
+                              val ownership:NativePlaybackSession.Ownership) {
+        fun matches(identity:NativePlaybackSession.Identity):Boolean {
+            val page=owner.get()
+            return (!hadOwner || page!=null) && page===identity.owner && ownership==identity.ownership
+        }
+    }
     @Volatile private var cached:Cached?=null
     private data class CachedMedia(val engine:java.lang.ref.WeakReference<Any>,val at:Long,val sample:MediaSample)
     @Volatile private var cachedMedia:CachedMedia?=null
@@ -15,20 +22,43 @@ internal object PlaybackTimelineProvider {
     fun read(engine:Any):Sample?=read(engine,48L)
     data class MediaSample(val timeline:Sample,val loadedPercent:Int?,val speed:Float?)
     fun readMedia(engine:Any,fresh:Boolean):MediaSample? {
+        val before=NativePlaybackSession.identity(engine) ?: return null
         val sample=if(fresh)read(engine) else readForDisplay(engine)
         if(sample==null)return null
         val now=android.os.SystemClock.uptimeMillis()
         val onMain=android.os.Looper.myLooper()==android.os.Looper.getMainLooper()
         if(!fresh && onMain && !PlaybackTransport.inProgress())cachedMedia?.takeIf {
-            it.engine.get()===engine && it.sample.timeline===sample && now-it.at in 0L..160L
+            it.engine.get()===engine && it.sample.timeline===sample && now-it.at in 0L..160L &&
+                PlaybackDisplaySnapshot.valid(before)
         }?.let { return it.sample }
         val loaded=PlaybackSdkContract.loadedPercent(engine)
         val speed=PlaybackSdkContract.speed(engine)
         val identity=NativePlaybackSession.identity(engine) ?: return null
-        if(identity.generation!=sample.generation || identity.videoId!=sample.videoId)return null
+        if(identity.generation!=sample.generation || identity.videoId!=sample.videoId ||
+            !PlaybackDisplaySnapshot.valid(before))return null
         val result=MediaSample(sample,loaded,speed)
         if(onMain && !PlaybackTransport.inProgress())cachedMedia=CachedMedia(java.lang.ref.WeakReference(engine),now,result)
         return result
+    }
+    /** Compatibility data is never mixed with a confirmed engine's sample.
+     * The consumer must still hold its own exact engine when publishing. */
+    data class Projection(val duration:Long?,val position:Long?,val loadedPercent:Int?,val speed:Float?,
+                          val videoId:String?,val generation:Long?,val identity:NativePlaybackSession.Identity?=null)
+    fun projectionCurrent(engine:Any,sample:Projection):Boolean {
+        val id=sample.identity ?: return false
+        return id.engine===engine && PlaybackDisplaySnapshot.valid(id)
+    }
+    fun readProjection(engine:Any,fresh:Boolean):Projection? {
+        if(ContractResolver.legacyValue(engine,"isReleased")==true)return null
+        val before=NativePlaybackSession.identity(engine)
+        if(before!=null) {
+            val sample=readMedia(engine,fresh) ?: return null
+            val timeline=sample.timeline
+            if(timeline.generation!=before.generation || timeline.videoId!=before.videoId)return null
+            return Projection(timeline.duration,timeline.position,sample.loadedPercent,sample.speed,
+                timeline.videoId,timeline.generation,before).takeIf { projectionCurrent(engine,it) }
+        }
+        return null
     }
     private fun read(engine:Any,maxAge:Long):Sample? {
         val identity=NativePlaybackSession.identity(engine) ?: return null
@@ -38,16 +68,17 @@ internal object PlaybackTimelineProvider {
         val now=android.os.SystemClock.uptimeMillis()
         if(onMain && id!=null && !PlaybackTransport.inProgress()) {
             cached?.takeIf { it.engine.get()===engine && it.sample.generation==generation &&
-                it.sample.videoId==id && now-it.at in 0L..maxAge }?.let { return it.sample }
+                it.sample.videoId==id && now-it.at in 0L..maxAge && it.matches(identity) && PlaybackDisplaySnapshot.valid(identity) }?.let { return it.sample }
         }
         val duration=PlaybackSdkContract.duration(engine) ?: return null
         val position=PlaybackSdkContract.position(engine,duration) ?: return null
         val playing=NativePlaybackSession.playing(engine)
         val verified=NativePlaybackSession.identity(engine) ?: return null
-        if (generation!=verified.generation || id!=verified.videoId || duration !in 1000L..86_400_000L ||
+        if (generation!=verified.generation || id!=verified.videoId || !PlaybackDisplaySnapshot.valid(identity) || duration !in 1000L..86_400_000L ||
             position !in 0L..(duration + 5000L)) return null
         val result=Sample(generation, id, position.coerceAtMost(duration), duration, playing)
-        if(onMain && id!=null && !PlaybackTransport.inProgress())cached=Cached(java.lang.ref.WeakReference(engine),now,result)
+        if(onMain && id!=null && !PlaybackTransport.inProgress())cached=Cached(java.lang.ref.WeakReference(engine),now,result,
+            java.lang.ref.WeakReference(identity.owner),identity.owner!=null,identity.ownership)
         return result
     }
     fun format(ms: Long): String {

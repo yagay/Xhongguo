@@ -3,7 +3,6 @@ package com.yagay.xhongguo.hooks
 import android.text.SpannableStringBuilder
 import android.text.SpannedString
 import android.widget.TextView
-import java.util.WeakHashMap
 
 /** Native text is the baseline. Each feature owns only its original-coordinate
  * edits; a host rebind invalidates them all. Deletion wins over an overlapping
@@ -12,14 +11,14 @@ internal object PlaybackTextCleanup {
     private const val CLEANUP="player-control"
     private data class Edit(val original:CharSequence,var applied:String,
         val owners:MutableMap<String,List<TextReplacement>>)
-    private val edits=WeakHashMap<TextView,Edit>()
+    private val edits=WeakIdentityStore<TextView,Edit>()
     private fun current(v:TextView):Edit? {
         val old=edits[v] ?: return null
         if(v.text.toString()==old.applied)return old
         edits.remove(v)
         return null
     }
-    fun active()=edits.values.any { CLEANUP in it.owners }
+    fun active()=edits.snapshot().map { it.second }.any { CLEANUP in it.owners }
     fun original(v:TextView):CharSequence=current(v)?.original ?: v.text
     fun apply(v:TextView,ranges:List<IntRange>) {
         if(ranges.isEmpty())release(v,CLEANUP)
@@ -57,7 +56,7 @@ internal object PlaybackTextCleanup {
         } else render(v,e)
     }
     fun retain(keep:Set<TextView>) {
-        for(v in edits.keys.toList())if(v !in keep)release(v,CLEANUP)
+        for(v in edits.keys().toList())if(v !in keep)release(v,CLEANUP)
     }
     fun restoreAll()=retain(emptySet())
 }

@@ -7,7 +7,7 @@ import org.junit.Test
 class NativeRendererModesTest {
     private val match=NativeRendererModes.Match("Lfixture/Holder;","Lfixture/Surface;","displayHelper",
         "Lfixture/Texture;","textureHelper","Lfixture/Helper;","Lfixture/Prior;","modeValue",
-        "Lfixture/Current;","configuration","Lfixture/Config;","mode","extra","ratio")
+        "Lfixture/Current;","configuration","Lfixture/Config;","mode","extra","ratio","Lfixture/Custom;","displayMode")
 
     @Test fun cachedBindingPreservesSymbolicRolesWithoutVersionSpecificNames() {
         assertEquals(match,NativeRendererModes.Match.decode(match.encode()))

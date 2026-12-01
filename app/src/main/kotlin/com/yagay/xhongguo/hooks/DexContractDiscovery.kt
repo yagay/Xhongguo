@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v22"
+    private const val CACHE_SCHEMA="native-contract-roles-v30"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -50,24 +50,34 @@ internal object DexContractDiscovery {
             FeatureTrace.route("danmaku-click-menu",if(result.popup==null)Stage.MISSING else Stage.MATCHED,
                 result.popup?.encode().orEmpty())
             LogUtil.info("动态合同: "+result.evidence)
-            Handler(Looper.getMainLooper()).post {
-                var publicationFailed=false
-                try {
-                    selected.complete(app,result.methods,result.popup,result.quality,result.controller,result.prepared,result.live,result.evidence)
-                } catch(e:Throwable) {
-                    publicationFailed=true
-                    LogUtil.warn("动态合同发布失败: "+e.javaClass.simpleName)
-                    FeatureTrace.route("dex-contract-publication",Stage.ERROR,e.javaClass.simpleName)
-                } finally {
-                    val retry=synchronized(this) {
-                        running=false;finished=(!result.retry && !publicationFailed) || attempts>=3
-                        nextAttempt=SystemClock.uptimeMillis()+15000L
-                        !finished
-                    }
-                    if(retry)Handler(Looper.getMainLooper()).postDelayed({ attach(app) },15100L)
-                }
-            }
+            Handler(Looper.getMainLooper()).post { publish(app,selected,result,0) }
         },"xh-dex-contract").apply { isDaemon=true;start() }
+    }
+    // A late registration exception is not evidence that APK discovery failed.
+    // Reuse the exact resolved roles with a bounded main-thread retry schedule.
+    private fun publish(app:Context,selected:Job,result:Result,round:Int) {
+        var publicationFailed=false
+        var registrationRetry=false
+        try {
+            selected.complete(app,result.methods,result.popup,result.quality,result.controller,result.prepared,result.live,result.evidence)
+        } catch(e:Throwable) {
+            publicationFailed=true
+            registrationRetry=(e as? DiscoveredFeaturePublication.Pending)?.registrationRetry ?: true
+            LogUtil.warn("动态合同发布失败: "+e.javaClass.simpleName)
+            FeatureTrace.route("dex-contract-publication",Stage.ERROR,e.javaClass.simpleName)
+        }
+        if(publicationFailed && registrationRetry && round<4) {
+            val delay=listOf(1_000L,5_000L,20_000L,65_000L)[round]
+            Handler(Looper.getMainLooper()).postDelayed({ publish(app,selected,result,round+1) },delay)
+            return
+        }
+        val retry=synchronized(this) {
+            running=false
+            finished=(!result.retry && !publicationFailed) || attempts>=3
+            nextAttempt=SystemClock.uptimeMillis()+15000L
+            !finished
+        }
+        if(retry)Handler(Looper.getMainLooper()).postDelayed({ attach(app) },15100L)
     }
     private fun resolve(ctx:Context,loader:ClassLoader):Result {
         val info=ctx.applicationInfo
@@ -206,6 +216,12 @@ internal object DexContractDiscovery {
         }
         if("radio-mode" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner ||
             (radioCached!=null && radio==null)))invalid.add("radio-mode")
+        val videoShopReadCached=encoded("videoshop_engine_read",VideoShopEngineRead.ROUTE)
+        var videoShopRead=videoShopReadCached?.let(VideoShopEngineRead.Match::decode)?.takeIf { VideoShopEngineRead.accept(loader,it) }
+        if(videoShopReadCached!=null && videoShopRead==null)invalid.add(VideoShopEngineRead.ROUTE)
+        val downloadCached=encoded("download_config",NativeDownloadConfig.ROUTE)
+        var downloadConfig=downloadCached?.let(NativeDownloadConfig.Match::decode)?.takeIf { NativeDownloadConfig.accept(loader,it) }
+        if(downloadCached!=null && downloadConfig==null)invalid.add(NativeDownloadConfig.ROUTE)
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),
@@ -230,11 +246,14 @@ internal object DexContractDiscovery {
         val feedContinuityRoutes=DexCandidatePool("feed-continuity",8) { it.feedContinuity }
         val hotspotRoutes=DexCandidatePool("same-product-hotspots",8) { it.sameProductHotspots }
         val extraOutputs=DexCandidatePool("extra-surface-output",8) { it.extraSurfaceOutputs }
+        val extraSdk=DexCandidatePool("extra-surface-output",4) { it.extraSurfaceSdk }
         val feedAds=DexCandidatePool("feed-ad",8) { it.feedAdQueues }
         val pauseAds=DexCandidatePool("pause-ad-request",8) { it.pauseAdRequests }
         val settingsLists=DexCandidatePool("native-settings-row",8) { it.nativeSettingsLists }
         val settingsRows=DexCandidatePool("native-settings-row",8) { it.nativeSettingsRows }
         val feedRefreshGates=DexCandidatePool(NativeFeedRefresh.ROUTE,8) { it.nativeFeedRefresh }
+        val videoShopReads=DexCandidatePool(VideoShopEngineRead.ROUTE,8) { it.videoShopEngineReads }
+        val downloads=DexCandidatePool(NativeDownloadConfig.ROUTE,8) { it.downloadConfigs }
         val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
         val swipeResets=DexCandidatePool("swipe-release",8) { it.swipeEvidence.resets }
         val swipeSwitches=DexCandidatePool("swipe-release",8) { it.swipeEvidence.switches }
@@ -254,8 +273,8 @@ internal object DexContractDiscovery {
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
-            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,feedAds,pauseAds,
-            settingsLists,settingsRows,feedRefreshGates)
+            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
+            settingsLists,settingsRows,feedRefreshGates,videoShopReads,downloads)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -407,7 +426,7 @@ internal object DexContractDiscovery {
         if("surface-flag" in requested) {
             val candidates=surfaceFlags.values().filter { NativeSurfaceFlagContract.correspondsToExit(loader,it) }
             surfaceFlag=if("surface-flag" in failed)null else candidates.singleOrNull()?.takeIf { NativeSurfaceFlagContract.accept(loader,it) }
-            val dependencyReady="series-exit" in done || NativeRuntimeProfile.reference(loader)
+            val dependencyReady="series-exit" in done
             complete("surface-flag",dependencyReady && (candidates.size!=1 || surfaceFlag!=null),candidates.size,surfaceFlag!=null)
             FeatureTrace.route("continuity-surface-contract",if(surfaceFlag!=null)Stage.MATCHED else Stage.MISSING,"native exit role and exact boolean propagation")
         }
@@ -420,7 +439,7 @@ internal object DexContractDiscovery {
             complete("same-product-hotspots",hotspotRoutes.size()!=1 || hotspots!=null,hotspotRoutes.size(),hotspots!=null)
         }
         if("extra-surface-output" in requested) {
-            extraOutput=extraOutputs.unique(failed) { ExtraSurfaceMiniBackend.accept(loader,it) }
+            extraOutput=if(extraSdk.size()==1)extraOutputs.unique(failed) { ExtraSurfaceMiniBackend.accept(loader,it) } else null
             complete("extra-surface-output",extraOutputs.size()!=1 || extraOutput!=null,extraOutputs.size(),extraOutput!=null)
         }
         if("feed-ad" in requested) {
@@ -442,6 +461,15 @@ internal object DexContractDiscovery {
             complete(NativeFeedRefresh.ROUTE,feedRefreshGates.size()!=1 || feedRefresh!=null,
                 feedRefreshGates.size(),feedRefresh!=null)
         }
+        if(VideoShopEngineRead.ROUTE in requested) {
+            videoShopRead=videoShopReads.unique(failed) { VideoShopEngineRead.accept(loader,it) }
+            complete(VideoShopEngineRead.ROUTE,videoShopReads.size()!=1 || videoShopRead!=null,
+                videoShopReads.size(),videoShopRead!=null)
+        }
+        if(NativeDownloadConfig.ROUTE in requested) {
+            downloadConfig=downloads.unique(failed) { NativeDownloadConfig.accept(loader,it) }
+            complete(NativeDownloadConfig.ROUTE,downloads.size()!=1 || downloadConfig!=null,downloads.size(),downloadConfig!=null)
+        }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
@@ -460,6 +488,7 @@ internal object DexContractDiscovery {
             .putString("pause_ad_request",pauseAd?.encode())
             .putString("native_settings_row",settingsRow?.encode())
             .putString("native_feed_manual_refresh",feedRefresh?.encode())
+            .putString("videoshop_engine_read",videoShopRead?.encode()).putString("download_config",downloadConfig?.encode())
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
             .putString("swipe_release",swipe?.encode())
             .putInt("swipe_geometry_role_revision",1).putString("swipe_geometry",geometry?.encode())

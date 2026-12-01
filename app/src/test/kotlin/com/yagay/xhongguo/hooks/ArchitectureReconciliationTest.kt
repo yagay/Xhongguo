@@ -28,8 +28,9 @@ class ArchitectureReconciliationTest {
     @Test fun extraSurfaceCacheRequiresPositiveOptionAndOutput() {
         val role=ExtraSurfaceMiniBackend.OutputRole(141,1)
         assertEquals(role,ExtraSurfaceMiniBackend.OutputRole.decode(role.encode()))
-        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("141|0"))
-        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("0|1"))
+        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("141|0|2|3"))
+        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("141|1"))
+        assertNull(ExtraSurfaceMiniBackend.OutputRole.decode("0|1|2|3"))
     }
     @Test fun indexedAndListTraversalHaveSameOrderAndPruning() {
         val graph=mapOf(0 to listOf(1,2),1 to listOf(3),2 to listOf(4))

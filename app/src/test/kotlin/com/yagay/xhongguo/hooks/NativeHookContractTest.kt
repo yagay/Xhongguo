@@ -22,18 +22,16 @@ class NativeHookContractTest {
         assertFalse(c.has(cls, c.sig("staticProbe", "boolean")))
         assertTrue(c.has(cls, c.sig("staticProbe", "boolean", static = true)))
     }
-    @Test fun latestReferenceNeverInheritsHistoricalObfuscation() {
-        val names = TargetNames.namesFor(TargetNames.CN_PACKAGE, "7.4.2.32")
+    @Test fun profileContainsOnlyTargetIdentity() {
+        val names = TargetNames.namesFor(TargetNames.CN_PACKAGE, "7.4.7.67")
         assertTrue(TargetNames.isUniversal(names))
-        assertEquals("", names.shortHolder)
-        assertTrue(names.hideIdNames.isEmpty())
-        assertTrue(names.doubleTapHandlers.isEmpty())
-        assertEquals("AUTO-CN-7.4.2.32", names.profileId)
+        assertEquals("AUTO-CN-7.4.7.67",names.profileId)
+        assertEquals(setOf("profileId","packageName","versionName"),
+            TargetNames.Names::class.java.declaredFields.filterNot { it.isSynthetic }.map { it.name }.toSet())
     }
-    @Test fun unknownVersionAlsoUsesEmptyUniversalProfile() {
-        val names = TargetNames.namesFor(TargetNames.CN_PACKAGE, "99.0.0")
+    @Test fun unknownVersionHasNoHistoricalMapping() {
+        val names=TargetNames.namesFor(TargetNames.CN_PACKAGE,"99.0.0")
         assertTrue(TargetNames.isUniversal(names))
-        assertTrue(names.staticHideIds.isEmpty())
-        assertTrue(names.kmpAcctService.isEmpty())
+        assertFalse(TargetNames.isSupported(names.packageName,names.versionName))
     }
 }

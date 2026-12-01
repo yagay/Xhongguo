@@ -32,4 +32,18 @@ class SettingsExecutionCoreTest {
         c.apply(setOf(3,1),{ calls.add(it) },{ _,_->fail("unexpected") })
         assertEquals(listOf(1,3),calls)
     }
+    @Test fun reportingFailureDoesNotAbortOtherSubscribers() {
+        val c=SettingsExecutionCore(listOf("a","b"))
+        val calls=mutableListOf<String>()
+        c.apply(setOf("a","b"),{ feature->
+            calls.add(feature)
+            if(feature=="a")error("subscriber failed")
+        },{ _,_->error("diagnostics unavailable") })
+        assertEquals(listOf("a","b"),calls)
+        assertTrue(c.hasPending())
+        calls.clear()
+        c.apply(emptySet(),{ calls.add(it) },{ _,_->fail("unexpected") })
+        assertEquals(listOf("a"),calls)
+        assertFalse(c.hasPending())
+    }
 }

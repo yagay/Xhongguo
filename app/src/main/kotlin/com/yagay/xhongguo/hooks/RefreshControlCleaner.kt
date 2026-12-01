@@ -9,7 +9,7 @@ internal class RefreshControlCleaner(
     private val enabled:()->Boolean,private val inDecor:(View?)->Boolean,
     private val texts:(View?,Int)->List<String>,private val visibility:LegacyVisibilityOwners
 ) {
-    private val known=java.util.Collections.synchronizedMap(java.util.WeakHashMap<View,Boolean>())
+    private val known=WeakIdentityStore<View,Boolean>()
     fun matches(v:View)=synchronized(known) { known.containsKey(v) } || isRefreshAccessoryContainer(v)
     fun remember(v:View) { synchronized(known) { known[v]=true } }
     private fun isRefreshText(text: String): Boolean {

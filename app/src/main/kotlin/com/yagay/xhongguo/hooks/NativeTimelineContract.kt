@@ -25,7 +25,7 @@ internal object NativeTimelineContract {
         if(observed.add(key))FeatureTrace.feature("timeline_enabled",Stage.TRIGGERED,v.javaClass.name,route)
     }
     private val eligible=java.util.WeakHashMap<Class<*>,Boolean>()
-    fun supports(v:View):Boolean {
+    @Synchronized fun supports(v:View):Boolean {
         if(!installed)return false
         val base=type ?: return false
         if(length==null || !base.isInstance(v))return false

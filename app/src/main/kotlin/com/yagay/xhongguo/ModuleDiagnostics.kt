@@ -19,7 +19,7 @@ import com.yagay.xhongguo.hooks.TargetNames
 /** Root-assisted export of Xposed logs, Hongguo process logcat, and diagnostics. */
 object ModuleDiagnostics {
     const val REQUEST = 22017
-    private val targets = listOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)
+    private val targets = listOf(TargetNames.CN_PACKAGE)
 
     fun chooseDestination(activity: Activity) {
         val name = "Xhongguo-diagnostic-" +

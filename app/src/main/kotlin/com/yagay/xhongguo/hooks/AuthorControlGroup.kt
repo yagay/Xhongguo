@@ -7,7 +7,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import com.yagay.xhongguo.LogUtil
 import java.lang.ref.WeakReference
-import java.util.WeakHashMap
 
 /** The avatar, follow badge and its followed-state replacement are one
  * visibility group. No global '+' search and no generic right-column hide. */
@@ -25,8 +24,8 @@ internal object AuthorControlGroup {
         "com.dragon.read.component.shortvideo.impl.rightview.ShortVideoShareProductAdapter")
     private data class Retained(val anchor:WeakReference<View>,val badge:WeakReference<View>,
         val parent:WeakReference<ViewGroup>)
-    private val retained=WeakHashMap<View,List<Retained>>()
-    private val signatures=WeakHashMap<View,String>()
+    private val retained=WeakIdentityStore<View,List<Retained>>()
+    private val signatures=WeakIdentityStore<View,String>()
     fun clear() { retained.clear();signatures.clear() }
     private fun type(v:View,name:String)=NativeMetadataAccess.extendsType(v.javaClass,name)
     private fun text(v:View)=UiTraversalEngine.nodeLabels(v).text

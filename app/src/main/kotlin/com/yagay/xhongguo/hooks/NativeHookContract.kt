@@ -4,13 +4,13 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /**
- * Semantic signatures extracted from Hongguo CN 7.4.2.32, 25 DEX files.
+ * Semantic signatures extracted from Hongguo CN 7.4.7.67, 27 DEX files.
  * These are a contract, not a version/obfuscation lookup table.
  * Every later APK is independently checked by reflection before a hook binds.
  */
 internal object NativeHookContract {
-    const val APK_VERSION = "7.4.2.32"
-    const val APK_SHA256 = "340cff9073bf7bd6530bc79f0c9ba00ba89dd3e8482c0f0bcc27cfa71b891b84"
+    const val APK_VERSION = "7.4.7.67"
+    const val APK_SHA256 = "af92873f9e37d984c69adfa4afcaa7a8205facf128c217cceeeab730522f453c"
     const val ENGINE = "com.ss.ttvideoengine.TTVideoEngine"
     const val CONTEXT = "com.ss.android.videoshop.context.VideoContext"
     const val CONTROLLER = "com.ss.android.videoshop.controller.VideoController"

@@ -23,6 +23,8 @@ internal object PauseAdRequestContract {
     private class RequestScope(var gateReached:Boolean=false)
     private val key=NativeContractRegistry.Key("pause-ad-request",Binding::class.java)
     private val active=ThreadLocal<RequestScope>()
+    private val installed=WeakIdentityStore<ClassLoader,Binding>()
+    fun scopedReady(loader:ClassLoader)=installed[loader]!=null
 
     fun accept(loader:ClassLoader,match:Match):Boolean {
         val bound=runCatching {
@@ -40,16 +42,15 @@ internal object PauseAdRequestContract {
             }
             Binding(request,gate)
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,bound)
-        return true
+        return NativeContractRegistry.accept(loader,key,bound)
     }
 
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
         val b=NativeContractRegistry.get(loader,key) ?: return
-        val gate=audit.attempt("adPauseRequestGateBlocked",b.gate.toGenericString()) {
+        val gate=audit.attempt("adPauseRequestScopedGate",b.gate.toGenericString()) {
             NativeHookRegistrar.install(module,b.gate,"xh_pause_ad_request_gate",Hooker { chain->
                 val scope=active.get()
-                if(scope==null || scope.gateReached)return@Hooker chain.proceed()
+                if(installed[loader] != b || scope==null || scope.gateReached)return@Hooker chain.proceed()
                 scope.gateReached=true
                 val official=chain.proceed()
                 if(official!=true || !enabled())return@Hooker official
@@ -58,7 +59,7 @@ internal object PauseAdRequestContract {
             })
         }
         if(!gate)return
-        audit.attempt("adPauseRequestScope",b.request.toGenericString()) {
+        val request=audit.attempt("adPauseRequestScope",b.request.toGenericString()) {
             NativeHookRegistrar.install(module,b.request,"xh_pause_ad_request_scope",Hooker { chain->
                 val before=active.get()
                 active.set(RequestScope())
@@ -66,5 +67,6 @@ internal object PauseAdRequestContract {
                 finally { if(before==null)active.remove() else active.set(before) }
             })
         }
+        if(request)installed[loader]=b
     }
 }

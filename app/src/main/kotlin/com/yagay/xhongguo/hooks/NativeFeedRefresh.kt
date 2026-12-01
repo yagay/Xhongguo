@@ -27,8 +27,7 @@ internal object NativeFeedRefresh {
             NativeMethodRole.concrete(layout,"onTouchEvent",bool,MotionEvent::class.java)
             NativeMethodRole.concrete(layout,match.gate,bool)
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,gate)
-        return true
+        return NativeContractRegistry.accept(loader,key,gate)
     }
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean):Boolean {
         val gate=NativeContractRegistry.get(loader,key) ?: return false

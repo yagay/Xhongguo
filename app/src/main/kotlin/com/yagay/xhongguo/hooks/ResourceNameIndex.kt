@@ -2,12 +2,11 @@ package com.yagay.xhongguo.hooks
 
 import android.content.res.Resources
 import android.view.View
-import java.util.WeakHashMap
 
 /** Resource names are stable for a Resources instance, not for an arbitrary
  * package or resource number. Cache successful names only. */
 internal object ResourceNameIndex {
-    private val names=WeakHashMap<Resources,MutableMap<Int,String>>()
+    private val names=WeakIdentityStore<Resources,MutableMap<Int,String>>()
     fun entry(view:View?):String {
         if(view==null || view.id<=0)return ""
         return runCatching {
@@ -19,7 +18,7 @@ internal object ResourceNameIndex {
             }
         }.getOrDefault("")
     }
-    private val values=WeakHashMap<Resources,MutableMap<String,Int>>()
+    private val values=WeakIdentityStore<Resources,MutableMap<String,Int>>()
     @Synchronized fun id(resources:Resources,pkg:String,name:String):Int {
         val bucket=values.getOrPut(resources) { HashMap() }
         val key="$pkg:$name"

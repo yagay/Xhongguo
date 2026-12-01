@@ -181,9 +181,7 @@ internal object OfficialPlaybackCoverage {
             val key = className + "#" + methodName + "#" + index
             if (!installed.add(key)) continue
             try {
-                module.hook(m).setId("hgDeep_" + stage + "_" + index)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,m,"hgDeep_" + stage + "_" + index,Hooker { chain ->
                         // The original always runs and receives unchanged args.
                         if (!OfficialPlaybackProbe.allowDeepObservation()) return@Hooker chain.proceed()
                         val result = chain.proceed()
@@ -236,10 +234,7 @@ internal object OfficialPlaybackCoverage {
             val key = className + "#constructor#" + i
             if (!installed.add(key)) continue
             try {
-                module.hook(constructor).setId("hgDeep_dto_" +
-                    cls.simpleName.take(26) + "_" + i)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(Hooker { chain ->
+                NativeHookRegistrar.install(module,constructor,"hgDeep_dto_" + cls.simpleName.take(26) + "_" + i,Hooker { chain ->
                         val result = chain.proceed()
                         if (OfficialPlaybackProbe.allowDeepObservation()) {
                             try {

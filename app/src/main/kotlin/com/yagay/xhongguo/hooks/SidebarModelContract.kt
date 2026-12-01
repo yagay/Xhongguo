@@ -39,8 +39,7 @@ internal object SidebarModelContract {
     }.getOrNull()
     @Synchronized fun accept(loader:ClassLoader,match:Match):Boolean {
         val value=resolve(loader,match) ?: return false
-        NativeContractRegistry.put(loader,key,value)
-        return true
+        return NativeContractRegistry.accept(loader,key,value)
     }
     @Synchronized fun current(loader:ClassLoader)=NativeContractRegistry.get(loader,key)
     fun auditedFallback(loader:ClassLoader)=resolve(loader,Match(PREFIX+"n",listOf("a","b","c","d","e","f")))

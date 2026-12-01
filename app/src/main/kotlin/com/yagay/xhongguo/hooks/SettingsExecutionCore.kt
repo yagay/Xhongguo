@@ -8,6 +8,10 @@ internal class SettingsExecutionCore<F:Any>(private val order:List<F>,private va
     private val pending=linkedSetOf<F>()
     private var running=false
     private var queued:Work<F>?=null
+    private fun report(work:Work<F>,feature:F,error:Throwable) {
+        // Diagnostics must not prevent unrelated subscribers from executing.
+        try { work.failed(feature,error) } catch(_:Exception) {} catch(_:LinkageError) {}
+    }
     @Synchronized fun hasPending()=pending.isNotEmpty()
     @Synchronized fun apply(requested:Set<F>,run:(F)->Unit,failed:(F,Throwable)->Unit) {
         pending.addAll(requested)
@@ -25,8 +29,8 @@ internal class SettingsExecutionCore<F:Any>(private val order:List<F>,private va
                     // feature must remain pending for the newer revision.
                     pending.remove(feature)
                     try { work.run(feature) }
-                    catch(error:Exception) { pending.add(feature);work.failed(feature,error) }
-                    catch(error:LinkageError) { pending.add(feature);work.failed(feature,error) }
+                    catch(error:Exception) { pending.add(feature);report(work,feature,error) }
+                    catch(error:LinkageError) { pending.add(feature);report(work,feature,error) }
                 }
             }
         } finally { running=false }

@@ -35,7 +35,7 @@ internal object InAppMiniPlayer {
         main.post { session?.let { layout(it);(it.source.parent as? FixedViewport)?.requestLayout() } }
     }
     data class DisplayActions(val playing: () -> Boolean, val toggle: () -> Unit,
-                              val expand: () -> Unit, val close: () -> Unit,val minimize:(()->Unit)?=null)
+                              val expand: () -> Unit, val close: () -> Unit,val minimize:()->Unit)
     data class Placement(val x:Float,val y:Float,val large:Boolean)
     private val main = Handler(Looper.getMainLooper())
     private const val FLOAT_TAG = "XHONGGUO_IN_APP_VIDEO_WINDOW"
@@ -47,7 +47,7 @@ internal object InAppMiniPlayer {
         var display: Activity? = null,
         var x: Float = 1f, var y: Float = 0.78f, var large: Boolean = false,
         var controls: List<View> = emptyList(), var playButton: MiniIconButton? = null,
-        var controlsGeneration: Int = 0, val actions: DisplayActions? = null,
+        var controlsGeneration: Int = 0, val actions: DisplayActions,
         var prev:MiniIconButton?=null,var next:MiniIconButton?=null,
         var info:android.widget.TextView?=null,
         var controlsRefresh:Runnable?=null,var controlsHide:Runnable?=null
@@ -124,18 +124,25 @@ internal object InAppMiniPlayer {
 
     /** Same controls and layout, but the native manager owns this renderer.
      * Each Activity receives a fresh host. No renderer is dragged across a destroyed window. */
-    fun mountTransferred(activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?=null,
+    fun mountTransferred(activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions,
                          fixedSize:FixedHostGeometry.Size?=null,
                          placement:Placement?=null,
                          rollback:((FrameLayout)->Boolean)?=null,
                          bind: (FrameLayout) -> Boolean): Boolean {
         if(!displayEnabled || !onMain() || !isAlive(activity))return false
-        if(PlaybackTransport.authoritative() && NativePlaybackSession.identity(engine)==null)return false
+        if(!VideoPresentationCoordinator.videoSlotAvailable(leaseOwner,engine))return false
         val ticket=displayLease.reserve(leaseOwner,engine) ?: return false
-        try { return mountReserved(ticket,activity,engine,leaseOwner,actions,fixedSize,placement,rollback,bind) }
-        finally { displayLease.finish(ticket) }
+        try {
+            // Reserve first: reentrant audio-bar layout cannot claim the
+            // same slot while we remove the previous presentation.
+            InAppAudioBar.hideWindow()
+            return mountReserved(ticket,activity,engine,leaseOwner,actions,fixedSize,placement,rollback,bind)
+        } finally {
+            displayLease.finish(ticket)
+            if(!displayLease.occupied())InAppAudioBar.refresh()
+        }
     }
-    private fun mountReserved(ticket:DisplayLeaseCore.Reservation,activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions?,
+    private fun mountReserved(ticket:DisplayLeaseCore.Reservation,activity:Activity,engine:Any,leaseOwner:Any,actions:DisplayActions,
                               fixedSize:FixedHostGeometry.Size?,placement:Placement?,rollback:((FrameLayout)->Boolean)?,
                               bind:(FrameLayout)->Boolean):Boolean {
         val root = content(activity) ?: return false
@@ -152,6 +159,7 @@ internal object InAppMiniPlayer {
         val next = Session(activity,source,overlay,engine,leaseOwner,fixedSize,
             display=activity,x=placement?.x ?: 1f,y=placement?.y ?: 0.78f,large=placement?.large ?: false,actions=actions)
         var committed=false
+        var nativeBindStarted=false
         fun publishCandidate() {
             if(!committed) {
                 displayLease.publish(ticket,next)
@@ -160,8 +168,11 @@ internal object InAppMiniPlayer {
         }
         fun rollbackCandidate():Boolean {
             if(committed)return false // Native ownership already committed; do not republish or detach it.
-            val restored=runCatching { rollback?.invoke(source) ?: true }.getOrDefault(false)
-            if(restored) (overlay.parent as? ViewGroup)?.removeView(overlay)
+            val restored=!nativeBindStarted || runCatching { rollback?.invoke(source)==true }.getOrDefault(false)
+            if(restored) {
+                cancelControlsWork(next)
+                (overlay.parent as? ViewGroup)?.removeView(overlay)
+            }
             else {
                 // A partially bound decoder must not lose its Surface before
                 // the owning adapter can restore the original native host.
@@ -177,6 +188,7 @@ internal object InAppMiniPlayer {
             addControls(next)
             root.addView(overlay, FrameLayout.LayoutParams(dp(activity,124f),dp(activity,220f),
                 Gravity.BOTTOM or Gravity.RIGHT))
+            nativeBindStarted=true
             if (!bind(source)) {
                 rollbackCandidate()
             } else {
@@ -185,7 +197,7 @@ internal object InAppMiniPlayer {
                 root.post { if (session === next) layout(next) }
                 LogUtil.incr("seriesMiniHostAttached")
                 LogUtil.info("应用内小窗显示 backend="+(if(fixedSize!=null) "fixed-viewport" else "native-transfer")+
-                    " fixedSize="+fixedSize+" engine="+System.identityHashCode(engine))
+                    " fixedSize="+fixedSize+" engine="+System.identityHashCode(engine)+" displaySlot="+VideoPresentationCoordinator.displayedState())
                 true
             }
         } catch (e: Throwable) {
@@ -221,6 +233,9 @@ internal object InAppMiniPlayer {
         }.onFailure { LogUtil.warn("V3 小窗布局诊断失败 " + it.javaClass.simpleName) }
     }
     fun hasLease():Boolean=session!=null
+    fun displayPhase()=displayLease.phase()
+    fun displayOccupied():Boolean=displayLease.occupied()
+    fun hasLease(engine:Any):Boolean=session?.engine===engine
     fun setTransferredVisible(engine:Any,leaseOwner:Any,visible:Boolean) {
         session?.takeIf { it.engine===engine && it.leaseOwner===leaseOwner }?.overlay?.visibility=
             if(visible)View.VISIBLE else View.INVISIBLE
@@ -230,7 +245,10 @@ internal object InAppMiniPlayer {
         (old.overlay.parent as? ViewGroup)?.removeView(old.overlay)
     }
     fun unmountTransferred(engine:Any?,leaseOwner:Any,host:FrameLayout?=null) {
-        displayLease.remove(leaseOwner,engine) { host==null || it.source===host }?.let(::detach)
+        displayLease.remove(leaseOwner,engine) { host==null || it.source===host }?.let {
+            detach(it)
+            if(!displayLease.occupied())InAppAudioBar.refresh()
+        }
     }
     private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
     private fun bounds(s: Session, root: FrameLayout, w: Int, h: Int): Bounds {
@@ -359,7 +377,7 @@ internal object InAppMiniPlayer {
         MiniIconButton(a, glyph, description, primary)
     private fun updatePlayButton(s: Session) {
         if (session !== s) return
-        val playing = s.actions?.playing?.invoke() ?: NativeSeriesMiniBridge.playing()
+        val playing = s.actions.playing()
         s.playButton?.glyph = if (playing) MiniGlyph.PAUSE else MiniGlyph.PLAY
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
@@ -367,7 +385,7 @@ internal object InAppMiniPlayer {
         if(session!==s || NativePlaybackSession.engine()!==s.engine)return
         val owner=NativePlaybackSession.owner()
         val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine) ?: return
-        if(session!==s)return
+        if(session!==s || !PlaybackDisplaySnapshot.valid(snapshot.identity))return
         updatePlayButton(s)
         val controls=snapshot.controls
         s.prev?.let { it.isEnabled=controls.previous;it.alpha=if(controls.previous)1f else .32f }
@@ -404,6 +422,14 @@ internal object InAppMiniPlayer {
         refresh.run()
         if(session===s && generation==s.controlsGeneration)main.postDelayed(hide,3000L)
     }
+    private fun command(s:Session,action:(DisplayActions)->Unit) {
+        if(session!==s || PlaybackTransport.current()!==s.engine)return
+        val identity=NativePlaybackSession.identity(s.engine) ?: return
+        VideoPresentationCoordinator.command(s.leaseOwner,identity) {
+            if(session===s && PlaybackDisplaySnapshot.valid(identity))
+                FeatureFaultGuard.run("mini-display-command") { action(s.actions) }
+        }
+    }
     private fun addControls(s: Session) {
         val a = s.activity
         val overlay = s.overlay
@@ -439,27 +465,37 @@ internal object InAppMiniPlayer {
         overlay.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         s.prev=previous;s.next=next;s.info=info
         minimize.setOnClickListener {
-            if(session===s) s.actions?.minimize?.invoke() ?: NativeSeriesMiniBridge.minimizeDisplay()
+            command(s) { it.minimize() }
         }
-        previous.setOnClickListener { if(session===s) EpisodeNavigator.navigate(-1,NativePlaybackSession.owner(),s.engine);showControls(s,true) }
-        next.setOnClickListener { if(session===s) EpisodeNavigator.navigate(1,NativePlaybackSession.owner(),s.engine);showControls(s,true) }
+        previous.setOnClickListener {
+            if(session!==s)return@setOnClickListener
+            command(s) { EpisodeNavigator.navigate(-1,NativePlaybackSession.owner(),s.engine) }
+            if(session===s)showControls(s,true)
+        }
+        next.setOnClickListener {
+            if(session!==s)return@setOnClickListener
+            command(s) { EpisodeNavigator.navigate(1,NativePlaybackSession.owner(),s.engine) }
+            if(session===s)showControls(s,true)
+        }
         s.controls = listOf(expand, close, play,minimize,nav,info)
         s.controls.forEach { it.visibility = View.GONE }
-        expand.setOnClickListener { returnToVideo() }
+        expand.setOnClickListener { if(session===s)returnToVideo() }
         close.setOnClickListener {
-            if (s.actions != null) s.actions.close()
-            else NativeSeriesMiniBridge.dismissDisplay()
+            if(session!==s)return@setOnClickListener
+            command(s) { it.close() }
         }
         play.setOnClickListener {
-            if (s.actions != null) s.actions.toggle() else NativeSeriesMiniBridge.togglePlayback()
-            // showControls performs an immediate update and owns the refresh.
-            showControls(s,true)
+            if(session!==s)return@setOnClickListener
+            command(s) { it.toggle() }
+            // A native command may synchronously replace the display.
+            if(session===s)showControls(s,true)
         }
         var downX = 0f; var downY = 0f; var baseX = 0; var baseY = 0
         var dragging = false; var lastTap = 0L
         val slop = ViewConfiguration.get(a).scaledTouchSlop
-        gesture.setOnClickListener { showControls(s, s.controls.none { it.visibility == View.VISIBLE }) }
+        gesture.setOnClickListener { if(session===s)showControls(s, s.controls.none { it.visibility == View.VISIBLE }) }
         gesture.setOnTouchListener { view, event ->
+            if(session!==s)return@setOnTouchListener false
             val root = overlay.parent as? FrameLayout ?: return@setOnTouchListener false
             val params = overlay.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
             val b = bounds(s, root, overlay.width, overlay.height)
@@ -509,7 +545,6 @@ internal object InAppMiniPlayer {
     var openHomeTab: ((Activity) -> Unit)? = null
     fun returnToVideo() {
         val s = session ?: return
-        val display = s.display ?: return
-        if (s.actions != null) s.actions.expand() else NativeSeriesMiniBridge.expand(display)
+        command(s) { it.expand() }
     }
 }

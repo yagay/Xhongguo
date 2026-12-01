@@ -24,13 +24,11 @@ internal object NativeVideoHostBridge {
         val holder: Field,val getView: Method,val available: Method,val setMode: Method?,
         val surfaceHelper: Field?,val textureHelper: Field?,val oldMode: Field?,
         val newModeConfig: Field?,val configMode: Field?,val customMode: Field?,
-        val configExtra: Field?,val configRatio: Field?,val configCtor: Constructor<*>?,val setVideoSize: Method,
-        val modern:Boolean=false)
-    private data class HostMembers(val engine:NativeHostRead,val host:NativeHostRead,val bind:Method,val holder:Field)
-    private data class RenderTypes(val surface:Class<*>,val texture:Class<*>,val config:Class<*>)
+        val configExtra: Field?,val configRatio: Field?,val configCtor: Constructor<*>?,val setVideoSize: Method)
     @Volatile private var contract: Contract? = null
     private data class Args(val host: WeakReference<FrameLayout>,val first: Boolean,
-        val second: Boolean,val delayed: Boolean,val mode: Int?,val identity:RenderBaselineIdentity)
+        val second: Boolean,val delayed: Boolean,val mode: Int?,val identity:RenderBaselineIdentity,
+        val revision:NativeHostBindRevision.Ticket?)
     private val observed = WeakIdentityStore<Any,Args>()
     private val bindRevision=NativeHostBindRevision()
     // One latest host observation per wrapper; shared binding and normal
@@ -53,37 +51,7 @@ internal object NativeVideoHostBridge {
     private data class NormalGeometry(val id:String?,val generation:Long,val snapshot:RendererSnapshot)
     private val normalGeometry=WeakIdentityStore<Any,NormalGeometry>()
     private fun log(s: String) = LogUtil.info("V3 统一视频宿主: $s")
-    private fun field(owner:Class<*>,name:String,type:Class<*>):Field = owner.getDeclaredField(name).apply {
-        require(this.type==type && !java.lang.reflect.Modifier.isStatic(modifiers))
-        isAccessible=true
-    }
-    private fun referenceRenderContract(loader:ClassLoader,host:HostMembers):Contract {
-        fun load(name:String)=Class.forName(name,false,loader)
-        val mappingRender=NativeFamilyContract.referenceRender
-        val types=RenderTypes(load(mappingRender.surface),load(mappingRender.texture),load(mappingRender.config))
-        val holder=host.holder.type
-        fun method(name:String,result:Class<*>,vararg args:Class<*>):Method =
-            holder.getDeclaredMethod(name,*args).apply {
-                require(returnType==result && !java.lang.reflect.Modifier.isStatic(modifiers))
-                isAccessible=true
-            }
-        val int=Integer.TYPE
-        val float=java.lang.Float.TYPE
-        val boxedInt=java.lang.Integer::class.java
-        val helper=load(mappingRender.helper)
-        val config=types.config
-        val c=Contract(host.engine,host.host,host.bind,host.holder,method("getView",View::class.java),
-            method("isSurfaceAvailable",Boolean::class.javaPrimitiveType!!),method("a",Void.TYPE,int),
-            field(types.surface,"a",helper),field(types.texture,"a",helper),
-            field(load(mappingRender.oldMode),"j",int),field(load(mappingRender.newMode),"j",config),
-            field(config,"a",int),field(load("q65.h"),"m",int),
-            field(config,"b",boxedInt),field(config,"c",float),
-            config.getDeclaredConstructor(int,boxedInt,float).apply { isAccessible=true },
-            method("setVideoSize",Void.TYPE,int,int))
-        return c
-    }
-
-    private fun modernRenderContract(loader:ClassLoader,host:NativeHostContractResolver.Contract):Contract {
+    private fun discoveredRenderContract(loader:ClassLoader,host:NativeHostContractResolver.Contract):Contract {
         fun method(name:String,type:Class<*>,vararg args:Class<*>):Method=host.holder.type.getMethod(name,*args).apply {
             require(returnType==type && !java.lang.reflect.Modifier.isStatic(modifiers))
         }
@@ -91,12 +59,12 @@ internal object NativeVideoHostBridge {
         val attach=NativeRenderAttachContract.verified(loader)
         return Contract(host.engineRead(),host.hostRead(),host.bind,host.holder,method("getView",View::class.java),
             method("isSurfaceAvailable",java.lang.Boolean.TYPE),attach?.setter,modes?.surfaceHelper,modes?.textureHelper,
-            modes?.oldMode,modes?.newModeConfig,modes?.configMode,null,modes?.configExtra,modes?.configRatio,modes?.configCtor,
-            method("setVideoSize",Void.TYPE,Integer.TYPE,Integer.TYPE),modern=true)
+            modes?.oldMode,modes?.newModeConfig,modes?.configMode,modes?.customMode,modes?.configExtra,modes?.configRatio,modes?.configCtor,
+            method("setVideoSize",Void.TYPE,Integer.TYPE,Integer.TYPE))
     }
-    private fun observeNativeBind(module:MainHook,audit:HookBindingAudit,c:Contract,route:String):Boolean =
-        audit.observers.observe(module,c.bind,route) { chain ->
-            if(internal.get()==true || Looper.myLooper()!=Looper.getMainLooper())return@observe null
+    private fun observeNativeBind(module:MainHook,audit:HookBindingAudit,registered:Contract,route:String):Boolean =
+        audit.observers.observe(module,registered.bind,route) { chain ->
+            if(internal.get()==true)return@observe null
             val wrapper=chain.thisObject ?: return@observe null
             val target=chain.getArg(0) as? FrameLayout ?: return@observe null
             val first=chain.getArg(2) as? Boolean ?: return@observe null
@@ -105,14 +73,18 @@ internal object NativeVideoHostBridge {
             val mode=chain.getArg(5) as? Int
             val ticket=bindRevision.begin(wrapper)
             fun publish() {
+                if(Looper.myLooper()!=Looper.getMainLooper())return
+                // Discovery may complete after this observer was installed. Reuse
+                // only the matching physical binding; do not keep partial roles.
+                val c=contract?.takeIf { it.bind==registered.bind } ?: return
                 if(!bindRevision.current(wrapper,ticket))return
                 val engine=c.engine.invoke(wrapper) ?: return
                 val identity=identity(wrapper,engine)
                 if(c.host.invoke(wrapper)!==target || c.engine.invoke(wrapper)!==engine ||
-                    !bindRevision.current(wrapper,ticket))return
-                observed[wrapper]=Args(WeakReference(target),first,second,delayed,mode,identity)
-                if(c.modern)renderer(c,wrapper)?.takeIf { within(it,target) }?.let { rendererObservers?.observeMeasure(it) }
-                if(c.modern)log("原生共享宿主参数已采集 mode=$mode")
+                    !bindRevision.commit(wrapper,ticket))return
+                observed[wrapper]=Args(WeakReference(target),first,second,delayed,mode,identity,ticket)
+                renderer(c,wrapper)?.takeIf { within(it,target) }?.let { rendererObservers?.observeMeasure(it) }
+                log("原生共享宿主参数已采集 mode=$mode")
             }
             ::publish
         }
@@ -121,34 +93,17 @@ internal object NativeVideoHostBridge {
         if(rendererObservers==null)rendererObservers=NativeRendererObservers(module,audit,{ view,parent,width,height ->
             measures[view]=Measure(WeakReference(parent),width,height)
         },verification::watching,verification::frame)
-        if(!NativeRuntimeProfile.reference(loader)) {
-            installModern(module,loader,audit)
-            ExtraSurfaceMiniBackend.install(module,loader,audit)
-            return
-        }
-        try {
-            val core=ReferenceHostContract.resolve(loader)
-            val host=HostMembers(NativeHostContractResolver.engineRead(loader,core.engine),
-                NativeHostContractResolver.hostRead(loader,core.host),core.bind,ReferenceHostContract.holderField(core))
-            val candidate=referenceRenderContract(loader,host)
-            val existing=contract
-            if(existing!=null && (existing.bind!=candidate.bind || existing.modern))return
-            val c=existing ?: candidate
-            val ok=existing!=null || observeNativeBind(module,audit,c,"unified-native-host-observe")
-            if (ok) {
-                contract=c
-                log("已绑定官方宿主及完整原生显示模式读取合同")
-            }
-        } catch(e:Throwable) { LogUtil.error("统一视频宿主合同绑定失败",e) }
+        installDiscovered(module,loader,audit)
+        ExtraSurfaceMiniBackend.install(module,loader,audit)
     }
     /** Record the flags from the native bind before reusing them in a transfer.
      * The rendering roles are required before a snapshot or mount can proceed. */
-    private fun installModern(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+    private fun installDiscovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         runCatching {
             val d=NativeHostContractResolver.resolve(loader) ?: return
-            val candidate=modernRenderContract(loader,d)
+            val candidate=discoveredRenderContract(loader,d)
             val existing=contract
-            if(existing!=null && (existing.bind!=candidate.bind || !existing.modern))return@runCatching
+            if(existing!=null && existing.bind!=candidate.bind)return@runCatching
             val c=if(existing==null || candidate.configCtor!=null && candidate.setMode!=null)candidate else existing
             val ok=existing!=null || observeNativeBind(module,audit,c,"unified-native-host-modern")
             if(ok) {
@@ -161,9 +116,11 @@ internal object NativeVideoHostBridge {
                     audit.observers.observeAfter(module,first,"native-series-surface-first-frame","xh_series_surface_first_frame") { chain,_->
                         val wrapper=chain.thisObject ?: return@observeAfter
                         val engine=chain.getArg(0) ?: return@observeAfter
-                        if(c.engine.invoke(wrapper)!==engine)return@observeAfter
-                        val host=c.host.invoke(wrapper) as? FrameLayout ?: return@observeAfter
+                        val current=contract?.takeIf { it.bind==c.bind } ?: return@observeAfter
+                        if(current.engine.invoke(wrapper)!==engine)return@observeAfter
+                        val host=current.host.invoke(wrapper) as? FrameLayout ?: return@observeAfter
                         val snapshot=identity(wrapper,engine)
+                        val revision=bindRevision.stamp(wrapper)
                         val wrapperRef=WeakReference(wrapper)
                         val engineRef=WeakReference(engine)
                         val hostRef=WeakReference(host)
@@ -173,8 +130,8 @@ internal object NativeVideoHostBridge {
                             val h=hostRef.get() ?: return@run
                             if(!snapshot.matchesDeferred(w,e,NativePlaybackSession.videoId(e),
                                     NativePlaybackSession.identity(e)?.generation) ||
-                                c.engine.invoke(w)!==e || c.host.invoke(w)!==h)return@run
-                            val r=renderer(c,w)
+                                !bindRevision.current(w,revision) || current.engine.invoke(w)!==e || current.host.invoke(w)!==h || contract?.bind!=current.bind)return@run
+                            val r=renderer(current,w)
                             if(r!=null && within(r,h) && r.isAttachedToWindow)UiWorkBudget.surfaceFirstFrame(e,h)
                         } }
                         if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
@@ -187,7 +144,7 @@ internal object NativeVideoHostBridge {
     }
     private var normalBinding:NativeRenderAttachContract.Binding?=null
     @Synchronized fun installNormalObservation(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        val c=contract?.takeIf { it.modern } ?: return
+        val c=contract ?: return
         val d=NativeHostContractResolver.resolve(loader) ?: return
         val roles=NativeRenderAttachContract.verified(loader) ?: return
         if(roles.setter!=c.setMode || d.bind!=c.bind)return
@@ -195,51 +152,76 @@ internal object NativeVideoHostBridge {
             LogUtil.warn("正常宿主动态合同与已注册合同冲突，保留原合同")
             return
         }
-        fun captureAttach(w:Any,e:Any,host:FrameLayout,mode:Int) {
-            if(c.engine.invoke(w)!==e || c.host.invoke(w)!==host || roles.mode.getInt(w)!=mode)return
-            val view=renderer(c,w) ?: return
+        fun liveContract()=contract?.takeIf { it.bind==c.bind && it.setMode==roles.setter }
+        fun captureAttach(w:Any,e:Any,host:FrameLayout,mode:Int,revision:NativeHostBindRevision.Ticket?,normalAttach:Boolean) {
+            val live=liveContract() ?: return
+            if(!bindRevision.settled(w,revision) || live.engine.invoke(w)!==e || live.host.invoke(w)!==host || roles.mode.getInt(w)!=mode)return
+            val view=renderer(live,w) ?: return
             if(!within(view,host))return
             rendererObservers?.observeMeasure(view)
-            val shared=observed[w]
-            if(shared!=null && shared.host.get()===host && shared.mode==mode && matches(shared.identity,w,e))return
-            observed[w]=Args(WeakReference(host),false,false,false,mode,identity(w,e))
+            // A frame callback alone cannot prove the shared bind boolean arguments.
+            // Only an observed normal attach authorizes the default flag set.
+            if(!normalAttach)return
+            if(!bindRevision.current(w,revision) || live.engine.invoke(w)!==e || live.host.invoke(w)!==host)return
+            // An actual normal attach supersedes the previous shared-bind flags.
+            observed[w]=Args(WeakReference(host),false,false,false,mode,identity(w,e),revision)
             log("正常播放宿主参数已采集 mode=$mode renderer="+view.javaClass.simpleName)
         }
         val attached=audit.observers.observe(module,roles.attach,"unified-native-host-normal-attach") { chain->
             val w=chain.thisObject;val target=chain.getArg(0) as? FrameLayout;val mode=chain.getArg(1) as? Int
-            if(w==null || target==null || mode==null || Looper.myLooper()!=Looper.getMainLooper())null else ({
-                FeatureFaultGuard.run("native-normal-host-capture") {
-                    val live=c.engine.invoke(w)
-                    if(live!=null)captureAttach(w,live,target,mode)
-                }
-                Unit
-            })
+            if(w==null || target==null || mode==null || internal.get()==true)null else {
+                val revision=bindRevision.begin(w)
+                ({
+                    FeatureFaultGuard.run("native-normal-host-capture") {
+                        if(Looper.myLooper()!=Looper.getMainLooper() || !bindRevision.current(w,revision))return@run
+                        val live=liveContract()?.engine?.invoke(w)
+                        if(live!=null && liveContract()?.host?.invoke(w)===target && roles.mode.getInt(w)==mode &&
+                            bindRevision.commit(w,revision))captureAttach(w,live,target,mode,revision,true)
+                    }
+                    Unit
+                })
+            }
         }
         val rendered=runCatching {
             val render=d.wrapper.getDeclaredMethod("onRenderStart",d.engine.type)
             audit.observers.observe(module,render,"unified-native-host-render-mode") { chain->
                 val w=chain.thisObject;val e=chain.getArg(0)
-                if(w==null || e==null)null else ({
+                if(w==null || e==null || internal.get()==true)null else {
                     val expected=identity(w,e)
-                    val work=Runnable {
-                        FeatureFaultGuard.run("native-render-host-capture") {
-                            if(!expected.matchesDeferred(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation))return@run
-                            val actual=c.host.invoke(w) as? FrameLayout ?: return@run
-                            captureAttach(w,e,actual,roles.mode.getInt(w))
+                    val host=liveContract()?.host?.observe(w) as? NativeHostRead.Observation.Known
+                    val target=host?.value as? FrameLayout
+                    val revision=bindRevision.stamp(w)
+                    if(target==null)null else ({
+                        val work=Runnable {
+                            FeatureFaultGuard.run("native-render-host-capture") {
+                                if(!expected.matchesDeferred(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation) ||
+                                    !bindRevision.current(w,revision) || liveContract()?.host?.invoke(w)!==target)return@run
+                                captureAttach(w,e,target,roles.mode.getInt(w),revision,false)
+                            }
                         }
-                    }
-                    if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
-                    Unit
-                })
+                        if(Looper.myLooper()==Looper.getMainLooper())work.run() else main.post(work)
+                        Unit
+                    })
+                }
             }
         }.getOrDefault(false)
         if(attached || rendered)normalBinding=roles
         log("原生正常宿主合同 attach=$attached render=$rendered")
     }
-    fun available()=contract!=null
+    /** A read-only observation contract is not a presentation capability. */
+    private fun canTransfer(c:Contract,loader:ClassLoader):Boolean =
+        c.configCtor!=null && NativeRenderAttachContract.authorizes(loader,c.bind,c.setMode)
+    fun available():Boolean {
+        val c=contract ?: return false
+        val loader=c.bind.declaringClass.classLoader ?: return false
+        return canTransfer(c,loader)
+    }
     private fun identity(w:Any,e:Any)=RenderBaselineIdentity(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation)
     private fun matches(id:RenderBaselineIdentity,w:Any,e:Any)=id.matches(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation)
     fun baselineCurrent(snapshot:Snapshot,w:Any,e:Any)=matches(snapshot.identity,w,e)
+    private fun arguments(w:Any,e:Any,host:FrameLayout?):Args?=observed[w]?.takeIf {
+        it.host.get()===host && matches(it.identity,w,e) && bindRevision.settled(w,it.revision)
+    }
     private fun mode(c:Contract,w:Any):Int? = runCatching {
         val holder=c.holder.get(w) ?: return@runCatching null
         val view=c.getView.invoke(holder) ?: return@runCatching null
@@ -286,11 +268,15 @@ internal object NativeVideoHostBridge {
     private fun applyRenderer(c:Contract,w:Any,engine:Any,host:FrameLayout,r:RendererSnapshot?,
                               nativeMode:Int?,recovery:Boolean):Boolean {
         val view=renderer(c,w) ?: return false
-        if(!within(view,host) || !bound(w,engine,host))return false
+        val baseline=identity(w,engine)
         val holder=c.holder.get(w) ?: return false
+        val revision=bindRevision.stamp(w)
+        fun current()=bindRevision.settled(w,revision) && matches(baseline,w,engine) && bound(w,engine,host) &&
+            c.holder.get(w)===holder && renderer(c,w)===view && within(view,host)
+        if(!current())return false
         val same=r!=null && geometryCompatible(r,host,view,engine)
         if(nativeMode!=null)c.setMode?.invoke(holder,nativeMode)
-        if(!bound(w,engine,host) || c.holder.get(w)!==holder || renderer(c,w)!==view)return false
+        if(!current())return false
         if(r!=null && sameVideo(r,view,engine)) {
             val helper=helper(c,view)
             val q=r.config
@@ -298,12 +284,20 @@ internal object NativeVideoHostBridge {
             // original host geometry still matches. Rotation uses native mode.
             if(same && q!=null && helper!=null && c.newModeConfig?.declaringClass?.isInstance(helper)==true)
                 c.newModeConfig.set(helper,c.configCtor?.newInstance(q.mode,q.extra,q.ratio) ?: return false)
+            if(!current())return false
             if(same) {
                 val lp=r.layout
                 if(lp!=null && view.parent===host && view.layoutParams is FrameLayout.LayoutParams)
                     view.layoutParams=FrameLayout.LayoutParams(lp)
-                view.scaleX=r.scaleX;view.scaleY=r.scaleY
-                view.translationX=r.translationX;view.translationY=r.translationY
+                if(!current())return false
+                view.scaleX=r.scaleX
+                if(!current())return false
+                view.scaleY=r.scaleY
+                if(!current())return false
+                view.translationX=r.translationX
+                if(!current())return false
+                view.translationY=r.translationY
+                if(!current())return false
                 if(view is TextureView && r.matrix!=null)view.setTransform(Matrix(r.matrix))
             } else if(recovery && view.parent===host && view.layoutParams is FrameLayout.LayoutParams) {
                 // Never restore portrait pixel dimensions into landscape.
@@ -316,8 +310,10 @@ internal object NativeVideoHostBridge {
                     }
                 }
             }
+            if(!current())return false
             val sz=r.videoSize
             if(sz!=null && sz.width>0 && sz.height>0)c.setVideoSize.invoke(holder,sz.width,sz.height)
+            if(!current())return false
             // Force the native onMeasure implementation to recompute its
             // helper state even when setVideoSize() sees the same video size.
             if(recovery && same && view.parent===host && r.measureWidth!=null && r.measureHeight!=null) {
@@ -326,6 +322,7 @@ internal object NativeVideoHostBridge {
                 log("原生渲染恢复测量 specs="+View.MeasureSpec.getSize(r.measureWidth)+"x"+View.MeasureSpec.getSize(r.measureHeight))
             }
         }
+        if(!current())return false
         view.forceLayout();view.requestLayout()
         val parent=view.parent as? View
         if(parent!==host)parent?.requestLayout()
@@ -346,15 +343,17 @@ internal object NativeVideoHostBridge {
     }
     fun snapshot(w:Any,engine:Any,expected:FrameLayout):Snapshot? {
         val c=contract ?: return null
-        if(c.modern && (c.configCtor==null || c.setMode==null))return null
+        val loader=w.javaClass.classLoader ?: return null
+        if(!canTransfer(c,loader))return null
         return runCatching {
             if(c.engine.invoke(w)!==engine || c.host.invoke(w)!==expected) return@runCatching null
             val baseline=identity(w,engine)
-            val args=observed[w]?.takeIf { it.host.get()===expected && matches(it.identity,w,engine) }
+            val revision=bindRevision.stamp(w)
+            val args=arguments(w,engine,expected)
             // A normal attach stores explicit mode and false booleans. The
             // native command still manages the holder and Surface lifetime.
-            val actual=if(c.modern)args?.mode ?: mode(c,w) else mode(c,w) ?: args?.mode
-            if((c.modern && args==null) || (actual==null && args==null)) {
+            val actual=args?.mode ?: mode(c,w)
+            if(args==null) {
                 log("原生显示参数尚未验证，跳过小窗 engine="+System.identityHashCode(engine))
                 return@runCatching null
             }
@@ -367,7 +366,7 @@ internal object NativeVideoHostBridge {
                 }
             log("原生渲染快照 renderer="+render?.type?.simpleName+" size="+render?.width+"x"+render?.height+
                 " video="+render?.videoSize+" config="+render?.config)
-            if(!bound(w,engine,expected) || !matches(baseline,w,engine))return@runCatching null
+            if(!bound(w,engine,expected) || !matches(baseline,w,engine) || !bindRevision.settled(w,revision))return@runCatching null
             Snapshot(expected,actual,args?.first?:false,args?.second?:false,args?.delayed?:false,args!=null,render,baseline)
         }.onFailure { LogUtil.error("保存原生宿主失败",it) }.getOrNull()
     }
@@ -375,11 +374,21 @@ internal object NativeVideoHostBridge {
                          first:Boolean,second:Boolean,delayed:Boolean,mode:Int?):Boolean {
         val c=contract ?: return false
         if(Looper.myLooper()!=Looper.getMainLooper()) return false
+        val loader=w.javaClass.classLoader ?: return false
+        // Read-only host discovery alone is never permission to reparent a
+        // renderer. Require joined factory/host/holder evidence and verified
+        // native mode storage. No historical mutation fallback.
+        if(!canTransfer(c,loader))return false
         return runCatching {
             if(c.engine.invoke(w)!==engine || NativeMetadataAccess.call(engine,"isReleased")==true)
                 return@runCatching false
-            val current=c.host.invoke(w)
+            val hostObservation=c.host.observe(w) as? NativeHostRead.Observation.Known ?: return@runCatching false
+            val current=hostObservation.value
             if(current!==target && current!==from) return@runCatching false
+            val baseline=identity(w,engine)
+            val existingArgs=arguments(w,engine,target)
+            val revision=if(current===target)bindRevision.stamp(w) else bindRevision.begin(w)
+            if(current===target && !bindRevision.settled(w,revision))return@runCatching false
             val prior=internal.get()
             internal.set(true)
             try {
@@ -391,9 +400,21 @@ internal object NativeVideoHostBridge {
                     try { c.bind.invoke(w,target,null,first,second,delayed,mode) }
                     finally { UiWorkBudget.record("native-host-bind",started) }
                 }
-                if(c.host.invoke(w)!==target || c.engine.invoke(w)!==engine) return@runCatching false
-                // Modern e() already applies the mode to the new holder.
-                if(mode!=null && !c.modern)c.holder.get(w)?.let { c.setMode?.invoke(it,mode) }
+                fun isCurrent()=bindRevision.current(w,revision) && matches(baseline,w,engine) &&
+                    c.host.invoke(w)===target && c.engine.invoke(w)===engine
+                if(!isCurrent())return@runCatching false
+                // Both audited shared binds dispatch a supplied mode to the new holder.
+                // Do not invoke the native mode setter twice after a real bind.
+                if(current===target && mode!=null && NativeVideoHostBridge.mode(c,w)!=mode)
+                    c.holder.get(w)?.let { c.setMode?.invoke(it,mode) }
+                if(!isCurrent())return@runCatching false
+                // Our own bind bypasses the observer. Publish its actual host
+                // only after native ownership and media identity are confirmed.
+                if(current!==target) {
+                    if(revision==null || !bindRevision.commit(w,revision))return@runCatching false
+                    observed[w]=Args(WeakReference(target),first,second,delayed,mode,baseline,revision)
+                }
+                else if(existingArgs!=null && mode!=null)observed[w]=existingArgs.copy(mode=mode)
                 log("原生宿主切换 engine="+System.identityHashCode(engine)+" target="+
                     System.identityHashCode(target)+" mode=$mode")
                 true
@@ -416,14 +437,15 @@ internal object NativeVideoHostBridge {
     fun mount(w:Any,engine:Any,from:FrameLayout?,target:FrameLayout,
               fixedOriginal:Snapshot?=null):Boolean {
         val backend=contract ?: return false
-        if(backend.modern && (backend.configCtor==null || backend.setMode==null))return false
+        val loader=w.javaClass.classLoader ?: return false
+        if(!canTransfer(backend,loader))return false
         if(fixedOriginal!=null && !baselineCurrent(fixedOriginal,w,engine))return false
         if(bound(w,engine,target)) {
             val view=renderer(backend,w) ?: return false
-            return if(backend.modern) (view is TextureView)==(fixedOriginal!=null) else true
+            return (view is TextureView)==(fixedOriginal!=null)
         }
-        if(backend.modern) {
-            val args=observed[w]?.takeIf { matches(it.identity,w,engine) }
+        run {
+            val args=arguments(w,engine,from)
                 ?: return false
             if(!transfer(w,engine,from,target,args.first,args.second,false,args.mode))return false
             // A native holder factory can choose a different renderer on
@@ -436,31 +458,16 @@ internal object NativeVideoHostBridge {
             }
             return true
         }
-        if(!transfer(w,engine,from,target,false,false,false,fixedOriginal?.mode ?: 0)) return false
-        if(fixedOriginal==null) return true
-        val c=contract ?: return false
-        return runCatching {
-            val view=renderer(c,w) as? TextureView ?: return@runCatching false
-            if(!within(view,target)) return@runCatching false
-            val q=fixedOriginal.renderer?.config
-            val helper=helper(c,view)
-            if(q!=null && helper!=null && c.newModeConfig?.declaringClass?.isInstance(helper)==true)
-                c.newModeConfig.set(helper,c.configCtor?.newInstance(q.mode,q.extra,q.ratio) ?: return false)
-            view.requestLayout()
-            target.requestLayout()
-            log("固定尺寸宿主绑定，沿用原生模式="+fixedOriginal.mode)
-            true
-        }.onFailure { LogUtil.error("固定宿主配置失败",it) }.getOrDefault(false)
     }
     fun restore(w:Any,engine:Any,from:FrameLayout?,original:Snapshot):Boolean {
         // Restore the leased host only for the exact wrapper/decoder. If the
         // decoder has advanced, do not replay the previous video's geometry.
         if(!original.identity.owns(w,engine))return false
         val same=baselineCurrent(original,w,engine)
-        val latest=if(same)null else observed[w]?.takeIf { matches(it.identity,w,engine) && it.host.get()===from }
-        if(!same && latest==null && contract?.modern==true)return false
+        val latest=if(same)null else arguments(w,engine,from)
+        if(!same && latest==null)return false
         if(!transfer(w,engine,from,original.host,latest?.first ?: original.first,latest?.second ?: original.second,
-                if(contract?.modern==true)false else latest?.delayed ?: original.delayed,
+                false,
                 if(same)original.mode else latest?.mode ?: contract?.let { mode(it,w) })) return false
         val c=contract ?: return false
         // The native binding already succeeded; a renderer not yet attached
@@ -503,7 +510,7 @@ internal object NativeVideoHostBridge {
                     val view=c.getView.invoke(holder) as? View ?: return@runCatching false
                     if(!within(view,host)) return@runCatching false
                     val texture=view as? TextureView
-                    if(c.modern)rendererObservers?.observeMeasure(view)
+                    rendererObservers?.observeMeasure(view)
                     val source=texture?.let { rendererObservers?.observeFrames(it) }
                     session.watch(view,source)
                     val bounds=Rect(); val visible=view.getGlobalVisibleRect(bounds)

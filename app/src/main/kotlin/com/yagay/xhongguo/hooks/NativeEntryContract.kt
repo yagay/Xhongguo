@@ -42,18 +42,9 @@ internal object NativeEntryContract {
                 field(handler,match.access.current,player),field(adapter,match.context,Context::class.java))
             methods(loader,access,host.engineRead(),match.open,match.pause,match.cache,match.restore)
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,result)
-        NativeAdapterContract.publish(loader,result.access)
-        return true
+        return NativeContractRegistry.acceptAll(loader,
+            NativeContractRegistry.claim(key,result) { old,new->old.samePhysical(new) && old.engine.samePhysical(new.engine) },
+            NativeAdapterContract.claim(result.access))
     }
-    fun resolve(loader:ClassLoader):Binding? {
-        NativeContractRegistry.get(loader,key)?.let { return it }
-        if(!NativeRuntimeProfile.reference(loader))return null
-        return runCatching {
-            val entry=NativeFamilyContract.referenceEntry
-            val access=requireNotNull(NativeAdapterContract.resolve(loader))
-            val engine=NativeHostContractResolver.engineRead(loader,ReferenceHostContract.resolve(loader,true).engine)
-            methods(loader,access,engine,entry.open,entry.pause,entry.cache,entry.restore)
-        }.getOrNull()
-    }
+    fun resolve(loader:ClassLoader):Binding? = NativeContractRegistry.get(loader,key)
 }

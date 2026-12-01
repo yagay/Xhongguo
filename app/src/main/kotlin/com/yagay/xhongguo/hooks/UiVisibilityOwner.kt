@@ -22,7 +22,7 @@ internal class UiVisibilityOwner(private val id:String) {
         return ViewMutationRegistry.hostVisibility(view,desired)
     }
     fun restore(view:View):Boolean {
-        if(!owns(view))return false
+        if(!main() || !owns(view))return false
         val before=view.visibility
         val released=ViewMutationRegistry.release(view,id) { view.visibility=it }
         ViewLayoutMutation.ensureLayout(view,before!=view.visibility)

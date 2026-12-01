@@ -97,8 +97,7 @@ internal class NativeVideoMenuEntry private constructor(
             type(match.image.implementation).getDeclaredConstructor(Bitmap::class.java)
             val row=type(m.rowOwner).getDeclaredMethod(m.rowMethod,*MoreMenuEntryRoles.rowArgs(m.item,m.image).map(::type).toTypedArray())
             require(java.lang.reflect.Modifier.isStatic(row.modifiers) && row.returnType==Void.TYPE)
-            NativeContractRegistry.put(loader,matchKey,match)
-            true
+            NativeContractRegistry.accept(loader,matchKey,match)
         }.getOrDefault(false)
         private fun unwrap(error: Throwable): Throwable {
             var cause = error

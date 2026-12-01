@@ -21,7 +21,6 @@ import java.lang.reflect.Proxy
  * playback state is owned by this adapter. */
 internal class HostSettingsEntryController(
     private val mainHandler:Handler,
-    private val names:()->TargetNames.Names,
     private val pkg:()->String,
     private val master:()->Boolean,
     private val longPressEnabled:()->Boolean,
@@ -37,7 +36,7 @@ internal class HostSettingsEntryController(
     private val gXhongguoSettingsWrapperTag="XHONGGUO_SETTINGS_WRAPPER_TAG"
     private val kmpSettings="com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity"
     private val composeHost="androidx.compose.ui.platform.ComposeView"
-    private val nativeRows=WeakIdentityStore<Activity,WeakReference<Any>>()
+    private val nativeRows=WeakIdentityStore<Activity,WeakIdentityStore<Any,Unit>>()
 
     private data class PanelPalette(
         val page: Int,
@@ -131,117 +130,6 @@ internal class HostSettingsEntryController(
         ctx.resources.displayMetrics.widthPixels
     } catch (_: Throwable) { 1080 }
 
-    private fun setFieldValue(instance: Any, fieldName: String, value: Any?): Boolean =
-        ContractResolver.legacyWriteField(instance,fieldName,value)
-
-    private fun callNoArgMethod(instance: Any, methodName: String): Any? =
-        ContractResolver.legacyInvokeDeclared(instance,methodName)
-
-    data class NativeSettingsSpec(
-        val listMethods: Set<String>,
-        val itemClass: String,
-        val clickClass: String,
-        val checkedClass: String?,
-        val style: String,
-    )
-
-    fun nativeSettingsSpec(): NativeSettingsSpec = when {
-        TargetNames.isUniversal(names()) -> NativeSettingsSpec(
-            listMethods = emptySet(),
-            itemClass = "",
-            clickClass = "",
-            checkedClass = null,
-            style = "universal-no-legacy-settings-items",
-        )
-        pkg() == TargetNames.OVERSEA_PACKAGE -> NativeSettingsSpec(
-            listMethods = setOf("e1", "f1"),
-            itemClass = "vr5.e",
-            clickClass = "vr5.b",
-            checkedClass = null,
-            style = "oversea-arrow",
-        )
-        names().profileId == "CN-7.3.3.18" -> NativeSettingsSpec(
-            listMethods = setOf("X0", "Y0"),
-            itemClass = "mz5.e",
-            clickClass = "mz5.b",
-            checkedClass = "mz5.c",
-            style = "atomic-arrow",
-        )
-        names().profileId == "CN-7.3.2.32" -> NativeSettingsSpec(
-            listMethods = setOf("c1", "d1"),
-            itemClass = "qv5.e",
-            clickClass = "qv5.b",
-            checkedClass = "qv5.c",
-            style = "grouped-atomic-arrow",
-        )
-        else -> NativeSettingsSpec(
-
-            listMethods = setOf("c1", "d1"),
-            itemClass = "pv5.e",
-            clickClass = "pv5.b",
-            checkedClass = "pv5.c",
-            style = "grouped-atomic-arrow",
-        )
-    }
-
-    fun injectNativeSettingsList(
-        listObj: Any?,
-        classLoader: ClassLoader,
-        spec: NativeSettingsSpec = nativeSettingsSpec(),
-    ): Boolean {
-        val list = listObj as? MutableList<Any?> ?: return false
-        try {
-            for (item in list) {
-                if (item == null) continue
-                val title = ContractResolver.legacyReadField(item, "e")?.toString()
-                if (title == "模块设置") return true
-            }
-
-            val itemClass = Class.forName(spec.itemClass, false, classLoader)
-            val ctor = itemClass.declaredConstructors.firstOrNull { it.parameterCount == 0 } ?: return false
-            ctor.isAccessible = true
-            val item = ctor.newInstance()
-            if (!setFieldValue(item, "e", "模块设置")) return false
-            setFieldValue(item, "f", "点击打开模块菜单")
-
-            when (spec.style) {
-                "oversea-arrow" -> {
-
-                    setFieldValue(item, "i", true)
-                    setFieldValue(item, "k", true)
-                }
-                "grouped-atomic-arrow" -> {
-
-                    setFieldValue(item, "i", true)
-                    setFieldValue(item, "a", true)
-                    setFieldValue(item, "b", true)
-                    setFieldValue(item, "c", true)
-                    setFieldValue(item, "o", java.util.concurrent.atomic.AtomicBoolean(master()))
-                }
-                else -> {
-
-                    setFieldValue(item, "i", true)
-                    setFieldValue(item, "o", java.util.concurrent.atomic.AtomicBoolean(master()))
-                }
-            }
-
-            list.add(0, item)
-            LogUtil.info("原生设置数据项已注入: ${spec.itemClass} / index=0 / profile=${names().profileId}")
-            return true
-        } catch (e: Throwable) {
-            LogUtil.warn("原生设置数据项注入失败(${spec.itemClass}): $e")
-            return false
-        }
-    }
-
-    fun boundSettingsTitle(clickHost: Any): String? {
-        return try {
-            val holder = ContractResolver.legacyReadField(clickHost, "a") ?: return null
-            val data = callNoArgMethod(holder, "getBoundData") ?: return null
-            ContractResolver.legacyReadField(data, "e")?.toString()
-        } catch (_: Throwable) { null }
-    }
-
     private fun nearestSettingsTextColor(root: View?, fallback: Int): Int {
         if (root == null) return fallback
         if (root is TextView) {
@@ -312,7 +200,7 @@ internal class HostSettingsEntryController(
     private val holdTasks=EpochTaskGroup(mainHandler)
     private val menuTasks=EpochTaskGroup(mainHandler)
     private val settingsTasks=EpochTaskGroup(mainHandler)
-    private val scheduledMenuRoots=java.util.WeakHashMap<View,Long>()
+    private val scheduledMenuRoots=WeakIdentityStore<View,Long>()
     private var scheduledFallbackPress=-1L
     private fun resetMenuTasks() {
         holdTasks.cancel();menuTasks.cancel()
@@ -337,9 +225,7 @@ internal class HostSettingsEntryController(
     private var gVideoLastEventDownTime = -1L
     private var gVideoLastEventAt = -1L
     private var gVideoLastEventAction = -1
-    private val gVideoMenuInjected = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
+    private val gVideoMenuInjected = WeakIdentityStore<View, Boolean>()
     private val gVideoMenuStrongLabels = listOf(
         "不感兴趣", "举报", "播放设置", "画质", "清晰度", "倍速", "倍速播放",
         "弹幕", "静音", "音量", "屏幕锁定", "锁屏", "自动连播", "画面比例",
@@ -686,7 +572,7 @@ internal class HostSettingsEntryController(
     private fun injectSettingsButton(act: Activity, allowFallback: Boolean = true) {
         try {
             if (act.isFinishing || !isLikelySettingsActivity(act)) return
-            if(nativeRows[act]?.get()!=null)return
+            if(nativeRows[act]?.isNotEmpty()==true)return
             val content = act.findViewById<ViewGroup>(android.R.id.content) ?: return
             if (containsXhongguoEntry(content)) return
 
@@ -705,7 +591,6 @@ internal class HostSettingsEntryController(
     }
 
     fun installDiscoveredRows(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        if(!TargetNames.isUniversal(names()))return
         val binding=NativeSettingsRows.get(loader) ?: return
         val registrar=NativeHookRegistrar(module,audit)
         for((index,builder) in binding.builders.withIndex()) {
@@ -715,8 +600,10 @@ internal class HostSettingsEntryController(
                 if(owner==null || original !is List<*> || Looper.myLooper()!=Looper.getMainLooper() ||
                     owner.isFinishing || owner.isDestroyed || owner.findViewById<View>(android.R.id.content)
                         ?.findViewWithTag<View>(gXhongguoBtnTag)!=null)return@exact original
-                val prior=nativeRows[owner]?.get()
-                if(prior!=null && original.any { it===prior })return@exact original
+                // Different native list builders may retain different rows.
+                // Track all live injected models for this Activity by identity.
+                val rows=nativeRows.getOrPut(owner) { WeakIdentityStore<Any,Unit>() }
+                if(original.any { it!=null && rows.containsKey(it) })return@exact original
                 runCatching<List<*>> {
                     val activity=WeakReference(owner)
                     var model=WeakReference<Any>(null)
@@ -728,8 +615,8 @@ internal class HostSettingsEntryController(
                                 val item=model.get()
                                 if(Looper.myLooper()==Looper.getMainLooper() && host!=null &&
                                     current()===host && !host.isDestroyed && !host.isFinishing &&
-                                    item!=null && args?.getOrNull(1)===item &&
-                                    view?.rootView===host.window.decorView)
+                                    item!=null && nativeRows[host]?.containsKey(item)==true &&
+                                    args?.getOrNull(1)===item && view?.rootView===host.window.decorView)
                                     FeatureFaultGuard.run("native-settings-row-click") { showPanel(host) }
                                 null
                             }
@@ -744,7 +631,7 @@ internal class HostSettingsEntryController(
                     java.util.LinkedList<Any?>().apply {
                         add(row)
                         addAll(original)
-                        nativeRows[owner]=model
+                        rows[row]=Unit
                     }
                 }.onFailure { LogUtil.error("原生设置项构建失败",it) }.getOrDefault(original)
             }
@@ -776,9 +663,8 @@ internal class HostSettingsEntryController(
 
 
 
-    fun install(module:MainHook,classLoader:ClassLoader,saveMaster:(Boolean)->Unit) {
-        val settingsSpec = nativeSettingsSpec()
-        if(TargetNames.isUniversal(names()))runCatching {
+    fun install(module:MainHook,classLoader:ClassLoader) {
+        runCatching {
             val settingsClass=Class.forName(kmpSettings,false,classLoader)
             val setContent=settingsClass.getMethod("setContentView",View::class.java)
             require(setContent.returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(setContent.modifiers))
@@ -801,70 +687,6 @@ internal class HostSettingsEntryController(
                 if(replacement==null)chain.proceed() else chain.proceed(arrayOf(replacement))
             })
         }.onFailure { LogUtil.warn("设置页 Compose 宿主未绑定 "+it.javaClass.simpleName) }
-        var nativeSettingsListHookCount = 0
-        for ((classIndex, settingsClassName) in listOf(
-            "com.dragon.read.component.biz.impl.mine.settings.SettingsActivity",
-            "com.dragon.read.component.biz.impl.mine.settings.KmpSettingsActivity",
-        ).withIndex()) {
-            try {
-                val settingsClass = Class.forName(settingsClassName, false, classLoader)
-                settingsClass.declaredMethods
-                    .filter { it.name in settingsSpec.listMethods && java.util.List::class.java.isAssignableFrom(it.returnType) }
-                    .forEachIndexed { methodIndex, method ->
-                        NativeHookRegistrar.install(module,method,"nativeSettingsList_${classIndex}_$methodIndex",Hooker { chain ->
-                                val result = chain.proceed()
-                                injectNativeSettingsList(result, classLoader, settingsSpec)
-                                result
-                            })
-                        nativeSettingsListHookCount++
-                        LogUtil.info("  ✓ native settings list $settingsClassName.${method.name} -> ${settingsSpec.itemClass}")
-                    }
-            } catch (_: Throwable) {}
-        }
-
-        if (settingsSpec.clickClass.isNotBlank()) try {
-            val clickClass = Class.forName(settingsSpec.clickClass, false, classLoader)
-            clickClass.declaredMethods.filter { it.name == "onClick" }.forEachIndexed { index, method ->
-                NativeHookRegistrar.install(module,method,"nativeSettingsClick_$index",Hooker { chain ->
-                        val host = chain.thisObject
-                        if (host != null && boundSettingsTitle(host) == "模块设置") {
-                            LogUtil.info("点击原生模块设置项 | ${settingsSpec.clickClass}")
-                            mainHandler.post { showPanel(activity() ?: current()) }
-                            null
-                        } else chain.proceed()
-                    })
-            }
-            LogUtil.info("  ✓ native settings click ${settingsSpec.clickClass}")
-        } catch (e: Throwable) {
-            LogUtil.warn("  ${settingsSpec.clickClass} 设置点击 Hook 失败: $e")
-        }
-
-        settingsSpec.checkedClass?.let { checkedClassName ->
-            try {
-                val checkedClass = Class.forName(checkedClassName, false, classLoader)
-                checkedClass.declaredMethods.filter { it.name == "onCheckedChanged" }.forEachIndexed { index, method ->
-                    NativeHookRegistrar.install(module,method,"nativeSettingsChecked_$index",Hooker { chain ->
-                            val host = chain.thisObject
-                            if (host != null && boundSettingsTitle(host) == "模块设置") {
-                                val checked = try { chain.getArg(1) as? Boolean } catch (_: Throwable) { null }
-                                if (checked != null) {
-                                    saveMaster(checked)
-                                    LogUtil.info("原生设置项同步模块总开关 -> $checked")
-                                }
-                            }
-                            chain.proceed()
-                        })
-                }
-                LogUtil.info("  ✓ native settings checked $checkedClassName")
-            } catch (e: Throwable) {
-                LogUtil.warn("  $checkedClassName 设置开关 Hook 失败: $e")
-            }
-        }
-
-        if (nativeSettingsListHookCount == 0) {
-            LogUtil.warn("  原生设置列表 Hook 未找到 | profile=${names().profileId} | methods=${settingsSpec.listMethods}")
-        }
-
         var settingsHookCount = 0
         for ((index, settingsClassName) in listOf(
             "com.dragon.read.component.biz.impl.mine.settings.SettingsActivity",

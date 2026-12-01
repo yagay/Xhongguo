@@ -21,6 +21,8 @@ internal object NativeMineMenu {
         private set
     @Volatile var shortcutsBound = false
         private set
+    fun drawerReady(loader:ClassLoader)=drawerBound &&
+        (SidebarModelContract.current(loader)!=null || SidebarModelContract.auditedFallback(loader)!=null)
     private var lastDrawer = ""
     private var lastShortcuts = ""
     @Volatile private var context: android.content.Context? = null
@@ -83,9 +85,7 @@ internal object NativeMineMenu {
             isAccessible = true
         }
     fun install(module: MainHook, loader: ClassLoader, pkg: String, audit: HookBindingAudit) {
-        drawerBound = false
-        shortcutsBound = false
-        if(pkg!=TargetNames.CN_PACKAGE)return
+        if(pkg!=TargetNames.CN_PACKAGE || drawerBound)return
         // Sidebar and shortcut presentation are independent structural contracts.
         // The shortcut installer validates the complete capture and model shape.
         fun load(name: String) = Class.forName(name, false, loader)

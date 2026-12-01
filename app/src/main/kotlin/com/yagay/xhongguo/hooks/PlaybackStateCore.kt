@@ -13,7 +13,7 @@ internal class PlaybackStateCore<O:Any,K:Any>(private val pageKind:K) {
     data class Change<O:Any,K:Any>(val before:Record<O,K>?,val after:Record<O,K>?)
     @Volatile var current:Record<O,K>?=null
         private set
-    var pending:Request<O>?=null
+    @Volatile var pending:Request<O>?=null
         private set
     private var serial=0L
 

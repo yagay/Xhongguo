@@ -8,9 +8,7 @@ internal object PlaybackTransport {
     enum class Reason { MINI, AUDIO_BAR, MEDIA, INTERRUPTION, RECOVERY, HANDOFF, BACKGROUND }
     private val executing = ThreadLocal<Boolean>()
     fun inProgress() = executing.get() == true
-    @Volatile private var confirmedAuthority=false
-    fun configureAuthority(universal:Boolean) { confirmedAuthority=universal }
-    fun authoritative()=confirmedAuthority
+    fun authoritative()=true
     fun current():Any? {
         val confirmed=NativePlaybackSession.engine()
         if(confirmed!=null) {
@@ -19,42 +17,39 @@ internal object PlaybackTransport {
                 NativeSeriesMiniBridge.managerEngine()!==confirmed)return null
             return confirmed
         }
-        if(confirmedAuthority)return null
-        // Legacy playback callbacks are not a second authority for modern APKs.
-        return NativeSeriesMiniBridge.managerEngine()
-            ?: SystemMediaBridge.legacyTransportCandidate()?.takeIf { NativePlaybackSession.isEngine(it) }
+        return null
     }
     /** Automatic actions capture the exact decoder, video, generation and user
      * epoch before scheduling. A later explicit user action invalidates them. */
     data class Ticket(val engine:java.lang.ref.WeakReference<Any>,val videoId:String?,val generation:Long,val userEpoch:Long)
     fun ticket(engine:Any?):Ticket? {
         if(engine==null || current()!==engine)return null
-        val id=NativePlaybackSession.identity(engine)
-        if(confirmedAuthority && (id==null || id.videoId==null))return null
-        return Ticket(java.lang.ref.WeakReference(engine),id?.videoId ?: NativePlaybackSession.videoId(engine),
-            id?.generation ?: -1L,PlaybackCoordinator.gate.epoch())
+        val id=NativePlaybackSession.identity(engine) ?: return null
+        if(id.videoId==null)return null
+        return Ticket(java.lang.ref.WeakReference(engine),id.videoId,
+            id.generation,PlaybackCoordinator.gate.epoch())
     }
     fun valid(ticket:Ticket?):Boolean {
         val engine=ticket?.engine?.get() ?: return false
         if(current()!==engine || ticket.userEpoch!=PlaybackCoordinator.gate.epoch())return false
-        if(ticket.generation>=0)return NativePlaybackSession.matches(engine,engine,ticket.videoId,ticket.generation)
-        return !confirmedAuthority && NativePlaybackSession.videoId(engine)==ticket.videoId
+        return NativePlaybackSession.matches(engine,engine,ticket.videoId,ticket.generation)
     }
     /** A single command boundary for the current decoder. The native page
      * and manager are the two implementation ports, not command authorities. */
     fun navigate(engine:Any?,owner:android.app.Activity?,direction:Int):Boolean {
-        if(engine==null || current()!==engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null) || direction !in setOf(-1,1) ||
+        if(engine==null || current()!==engine || NativePlaybackSession.identity(engine)==null || direction !in setOf(-1,1) ||
             !PlaybackCoordinator.permitsAutomaticPlayback() || AudioFocusCoordinator.blocksEpisodeNavigation())return false
         val accepted=EpisodeNavigator.dispatch(direction,owner,engine)
         if(accepted)PlaybackCoordinator.gate.userAction()
         return accepted
     }
     fun seek(engine:Any?,position:Long,legacyDuration:Long=-1L):Boolean {
-        if(engine==null || current()!==engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null) || AudioFocusCoordinator.blocksEpisodeNavigation())return false
-        val duration=PlaybackTimelineProvider.read(engine)?.duration
-            ?: legacyDuration.takeIf { !confirmedAuthority && it in 1000L..86_400_000L } ?: return false
+        if(engine==null || current()!==engine || NativePlaybackSession.identity(engine)==null || AudioFocusCoordinator.blocksEpisodeNavigation())return false
+        val authorization=ticket(engine) ?: return false
+        val duration=PlaybackTimelineProvider.read(engine)?.duration ?: return false
         val method=PlaybackSdkContract.seek(engine.javaClass) ?: return false
         val target=position.coerceIn(0L,duration).toInt()
+        if(!valid(authorization))return false
         return runCatching {
             if(method.parameterCount==2) {
                 val type=method.parameterTypes[1]
@@ -62,9 +57,11 @@ internal object PlaybackTransport {
                     if(callback.name=="onCompletion")LogUtil.incr("nativeSeekCompletion")
                     null
                 }
+                if(!valid(authorization))return@runCatching false
                 method.invoke(engine,target,listener)
             } else method.invoke(engine,target)
-            PlaybackCoordinator.gate.userAction()
+            // A native callback may already have started the next session.
+            if(valid(authorization))PlaybackCoordinator.gate.userAction()
             PlaybackTimelineProvider.invalidate()
             true
         }.onFailure { LogUtil.warn("统一进度跳转失败 "+it.javaClass.simpleName) }.getOrDefault(false)
@@ -80,31 +77,57 @@ internal object PlaybackTransport {
             NativeTransitionContext.withOldEngine(engine) {
                 val actual=wrapper?.takeIf { NativePlaybackSession.boundEngine(it)===engine } ?: engine
                 val method=ContractResolver.method(actual.javaClass,"pause","void") ?: return@withOldEngine false
+                if(current()===engine || NativeSeriesMiniBridge.ownsEngine(engine) ||
+                    (successor!=null && current()!==successor) ||
+                    (videoId!=null && NativePlaybackSession.videoId(engine)!=videoId) ||
+                    (actual!==engine && NativePlaybackSession.boundEngine(actual)!==engine))return@withOldEngine false
                 method.invoke(actual);true
             }
         }.getOrDefault(false)
     }
+    private class CommandIdentity(val engine:Any,val videoId:String?,val confirmed:NativePlaybackSession.Identity)
+    private fun commandIdentity(engine:Any):CommandIdentity? {
+        if(current()!==engine)return null
+        val confirmed=NativePlaybackSession.identity(engine) ?: return null
+        return CommandIdentity(engine,confirmed.videoId,confirmed)
+            .takeIf { commandCurrent(it) }
+    }
+    private fun commandCurrent(command:CommandIdentity):Boolean {
+        if(current()!==command.engine)return false
+        val confirmed=command.confirmed
+        return PlaybackDisplaySnapshot.valid(confirmed)
+    }
     fun user(engine:Any,play:Boolean,reason:Reason):Boolean {
-        if (current() !== engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null)) return false
+        val before=commandIdentity(engine) ?: return false
         if (play) { if (!AudioFocusCoordinator.userPlayAllowed()) return false }
         else AudioFocusCoordinator.userPaused()
+        // Focus acquisition/release can call back into native playback. The
+        // user action itself changes the epoch; compare the original video
+        // and owner independently before issuing the command.
+        if(!commandCurrent(before))return false
         return send(engine,play,reason)
     }
     fun send(engine:Any,play:Boolean,reason:Reason):Boolean {
-        if (current() !== engine || (confirmedAuthority && NativePlaybackSession.identity(engine)==null) ||
+        if (current() !== engine || NativePlaybackSession.identity(engine)==null ||
             !NativePlaybackSession.isEngine(engine) ||
             NativeMetadataAccess.call(engine,"isReleased")==true) return false
         if (play && !PlaybackCoordinator.permitsAutomaticPlayback()) return false
+        val authorization=commandIdentity(engine) ?: return false
+        val epoch=PlaybackCoordinator.gate.epoch()
+        fun stillCurrent()=commandCurrent(authorization) && PlaybackCoordinator.gate.epoch()==epoch &&
+            (!play || PlaybackCoordinator.permitsAutomaticPlayback())
         PlaybackTimelineProvider.invalidate()
         EpisodeNavigator.invalidateControls()
         val prior=executing.get()
         executing.set(true)
         return try {
+            if(!stillCurrent())return false
             val ok = if (NativeSeriesMiniBridge.audioOwned(engine))
-                NativeSeriesMiniBridge.managerTransport(play)
+                NativeSeriesMiniBridge.managerTransport(engine,play)
             else {
                 val method=ContractResolver.method(engine.javaClass,if(play)"play" else "pause","void")
                     ?.takeIf { HookBindingAudit.instanceVoid(it) } ?: return false
+                if(!stillCurrent())return false
                 method.invoke(engine)
                 true
             }

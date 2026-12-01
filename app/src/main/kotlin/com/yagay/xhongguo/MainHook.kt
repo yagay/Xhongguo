@@ -17,7 +17,6 @@ class MainHook : XposedModule() {
 
         private val TARGET_PACKAGES = setOf(
             "com.phoenix.read",
-            "com.phoenix.read.oversea.gp",
         )
     }
 

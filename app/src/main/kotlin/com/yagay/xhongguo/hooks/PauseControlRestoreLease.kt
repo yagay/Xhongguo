@@ -13,13 +13,14 @@ internal class PauseControlRestoreLease {
         if(!main() || view==null || ViewMutationRegistry.owns(view))return
         runCatching {
             val revision=states.reveal(view) { State(view.visibility,view.alpha,view.translationX,view.translationY) }
+            fun writable()=states.valid(view,revision) && !ViewMutationRegistry.owns(view)
             ViewMutationRegistry.mutate {
-                if(!ViewMutationRegistry.owns(view))view.visibility=View.VISIBLE
-                if(states.valid(view,revision))view.alpha=1f
-                if(states.valid(view,revision))view.translationX=0f
-                if(states.valid(view,revision))view.translationY=0f
+                if(writable())view.visibility=View.VISIBLE
+                if(writable())view.alpha=1f
+                if(writable())view.translationX=0f
+                if(writable())view.translationY=0f
             }
-            if(states.valid(view,revision))view.requestLayout()
+            if(writable())view.requestLayout()
         }
     }
     fun restore():Int {

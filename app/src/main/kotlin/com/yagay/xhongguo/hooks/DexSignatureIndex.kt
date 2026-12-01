@@ -452,12 +452,60 @@ internal object DexSignatureIndex {
             val data=u32(off+24);if(data==0)return emptyList()
             val frame="Landroid/widget/FrameLayout;"
             val video="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
-            val bodies=classMembers(data).declarations.mapNotNull { d->
+            val declarations=classMembers(data).declarations
+            val bodies=declarations.mapNotNull { d->
                 if(d.code==0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)return@mapNotNull null
                 val m=call(d.index)
                 if(m.result!="V" || !(m.args==listOf(frame,"I",video) ||
                     (m.args.size==6 && m.args.first()==frame && m.args.drop(2)==listOf("Z","Z","Z","Ljava/lang/Integer;"))))return@mapNotNull null
                 swipeCode(d.code)?.let { m to it }
+            }
+            // 74232 and 74767 both call the factory with the original receiver
+            // and target FrameLayout before examining the optional old holder.
+            // Require register-level evidence, not just equal method signatures.
+            fun declaration(role:Call)=declarations.singleOrNull { it.code>0 && call(it.index)==role }
+            fun sharedHolder(bind:Call,factory:Call):String? {
+                val d=declaration(bind) ?: return null
+                val self=u16(d.code)-u16(d.code+2)
+                if(u16(d.code+2)!=7 || self !in 0..9)return null
+                val start=d.code+16
+                if(u32(d.code+12)<10)return null
+                // Exact prefix of both audited bind implementations: const/4,
+                // null-check of target, invoke-virtual factory(this,target),
+                // move-result-object. A new holder must be stored on this.
+                if(u16(start) and 255!=0x12 || u16(start+2)!=0x2071 ||
+                    u16(start+8)!=0x206e || call(u16(start+10))!=factory ||
+                    u16(start+12)!=(self or ((self+1) shl 4)))return null
+                val resultWord=u16(start+14)
+                if(resultWord and 255!=0x0c)return null
+                val reg=resultWord ushr 8
+                val fields=linkedSetOf<String>()
+                val valid=walkCode(d.code,8192) { at,word,op->
+                    if(op==0x5b && word ushr 12==self && (word ushr 8 and 15)==reg) {
+                        val f=fieldUse(u16(at+2),op)
+                        if(f.owner==desc && f.type==factory.result)fields.add(f.name)
+                    }
+                }
+                return fields.singleOrNull().takeIf { valid }
+            }
+            fun factoryHost(factory:Call):String? {
+                val d=declaration(factory) ?: return null
+                val self=u16(d.code)-u16(d.code+2)
+                if(u16(d.code+2)!=2 || self !in 0..14)return null
+                val writes=linkedSetOf<String>()
+                var attach=false
+                val valid=walkCode(d.code,8192) { at,word,op->
+                    if(op==0x5b && word ushr 12==self && (word ushr 8 and 15)==self+1) {
+                        val f=fieldUse(u16(at+2),op)
+                        if(f.owner==desc && f.type==frame)writes.add(f.name)
+                    }
+                    if(op==0x72 && word ushr 12==2) {
+                        val c=call(u16(at+2));val regs=u16(at+4)
+                        if(c.owner==factory.result && c.args==listOf(frame) && c.result=="V" &&
+                            (regs ushr 4 and 15)==self+1)attach=true
+                    }
+                }
+                return writes.singleOrNull().takeIf { valid && attach }
             }
             val result=ArrayList<NativeRenderAttachContract.Match>()
             for((bind,b) in bodies) {
@@ -469,7 +517,9 @@ internal object DexSignatureIndex {
                     val factory=shared.singleOrNull { it.owner==desc && it.result==holder && it.args==listOf(frame) } ?: continue
                     val setter=shared.singleOrNull { it.owner==holder && it.result=="V" && it.args==listOf("I") } ?: continue
                     val mode=a.fields.filter { it.op==0x59 && it.owner==desc && it.type=="I" }.map { it.name }.distinct().singleOrNull() ?: continue
-                    result.add(NativeRenderAttachContract.Match(owner,bind.name,attach.name,mode,factory.name,setter.name))
+                    val holderField=sharedHolder(bind,factory) ?: continue
+                    val hostField=factoryHost(factory) ?: continue
+                    result.add(NativeRenderAttachContract.Match(owner,bind.name,attach.name,mode,factory.name,setter.name,hostField,holderField))
                 }
             }
             return result.distinct()
@@ -544,6 +594,34 @@ internal object DexSignatureIndex {
                 }
                 return if(valid)old.singleOrNull() to modern.singleOrNull() else null to null
             }
+            // The third renderer in both APKs is a TTPlayerView subclass.
+            // Its mode setter stores the incoming integer on the view itself.
+            val custom=types.mapNotNull { off->
+                if(!declaresParent(off,"Lcom/ss/ttm/player/TTPlayerView;"))return@mapNotNull null
+                val own=descriptor(u32(off))
+                val members=declaredMembers(off)?.declarations.orEmpty().map { call(it.index) }
+                if(Call(own,"getSurfaceHolder",holder,emptyList()) !in members ||
+                    Call(own,"getRenderView",view,emptyList()) !in members)return@mapNotNull null
+                val d=body(off,"setDisplayMode",listOf("I")) ?: return@mapNotNull null
+                val self=u16(d.code)-u16(d.code+2)
+                if(u16(d.code+2)!=2 || self !in 0..14)return@mapNotNull null
+                val writes=linkedSetOf<FieldUse>()
+                val valid=walkCode(d.code,512) { at,word,op->
+                    if(op==0x59 && word ushr 12==self && (word ushr 8 and 15)==self+1) {
+                        val f=fieldUse(u16(at+2),op)
+                        if(f.owner==own && f.type=="I")writes.add(f)
+                    }
+                }
+                writes.singleOrNull()?.takeIf { valid }?.let { own to it.name }
+            }.singleOrNull() ?: return emptyList()
+            fun delegates(renderer:Renderer,setter:Call):Boolean {
+                val off=declaredAt(renderer.type) ?: return false
+                val d=body(off,"setDisplayMode",listOf("I")) ?: return false
+                if(u16(d.code)!=3 || u16(d.code+2)!=2 || u32(d.code+12)!=6)return false
+                val at=d.code+16
+                return u16(at)==0x1054 && fieldUse(u16(at+2),0x5b)==renderer.field &&
+                    u16(at+4)==0x2072 && call(u16(at+6))==setter && u16(at+8)==0x0020 && u16(at+10)==0x000e
+            }
             val output=linkedSetOf<NativeRendererModes.Match>()
             for(surface in renderers("Landroid/view/SurfaceView;"))for(texture in renderers("Landroid/view/TextureView;")) {
                 val helper=surface.field.type
@@ -551,6 +629,7 @@ internal object DexSignatureIndex {
                 val iface=declaredAt(helper) ?: continue
                 val methods=declaredMembers(iface)?.declarations.orEmpty().map { call(it.index) }
                 for(setter in methods.filter { it.result=="V" && it.args==listOf("I") }) {
+                    if(!delegates(surface,setter) || !delegates(texture,setter))continue
                     val pairs=surface.implementations.mapNotNull { type->
                         val off=declaredAt(type) ?: return@mapNotNull null
                         body(off,setter.name,listOf("I"))?.let { modeWrites(it,type) }
@@ -560,7 +639,7 @@ internal object DexSignatureIndex {
                     if(old.owner==modern.field.owner)continue
                     val (mode,extra,ratio)=modern.members
                     output.add(NativeRendererModes.Match(holder,surface.type,surface.field.name,texture.type,texture.field.name,helper,
-                        old.owner,old.name,modern.field.owner,modern.field.name,modern.field.type,mode.name,extra.name,ratio.name))
+                        old.owner,old.name,modern.field.owner,modern.field.name,modern.field.type,mode.name,extra.name,ratio.name,custom.first,custom.second))
                 }
             }
             return output.toList()
@@ -851,7 +930,101 @@ internal object DexSignatureIndex {
             }
             return matches.toList()
         }
-        /** Read the option and output index used together by native handoff. */
+        /** Independent SDK proof for the add/remove/all operation dispatch.
+         * Both audited APKs have the same instruction operands apart from
+         * DEX-local method and field indexes. This proof lives in another DEX
+         * from the business handoff and is joined before publishing its role. */
+        fun extraSurfaceSdkEvidence():List<Int> {
+            val surface="Landroid/view/Surface;"
+            val videoSurface="Lcom/ss/texturerender/VideoSurface;"
+            val texture="Lcom/ss/texturerender/VideoSurfaceTexture;"
+            val renderer="Lcom/ss/texturerender/VideoTextureRenderer;"
+            val message="Landroid/os/Message;"
+            fun declared(owner:String,name:String,args:List<String>):Declaration? {
+                val off=declaredAt(owner) ?: return null
+                return declaredMembers(off)?.declarations?.singleOrNull {
+                    it.code>0 && call(it.index)==Call(owner,name,"V",args)
+                }
+            }
+            fun words(d:Declaration,size:Int,registers:Int,ins:Int):((Int)->Int)? {
+                range(d.code,1,16)
+                if(u16(d.code)!=registers || u16(d.code+2)!=ins || u32(d.code+12)!=size)return null
+                range(d.code+16,size,2)
+                return { i:Int->u16(d.code+16+2*i) }
+            }
+            val forward=declared(videoSurface,"setExtraRenderSurface",listOf(surface,"I")) ?: return emptyList()
+            val f=words(forward,8,4,3) ?: return emptyList()
+            if(f(0)!=0x1054 || f(2)!=0x0038 || f(3)!=5 || f(4)!=0x306e || f(6)!=0x0320 || f(7)!=0x000e ||
+                fieldUse(f(1),0x54).let { it.owner!=videoSurface || it.type!=texture || it.name!="mSurfaceTexture" } ||
+                call(f(5))!=Call(texture,"setExtraSurface","V",listOf(surface,"I")))return emptyList()
+            val option=words(declared(videoSurface,"setIntOption",listOf("I","I")) ?: return emptyList(),89,5,3) ?: return emptyList()
+            if(option(15)!=0x2054 || fieldUse(option(16),0x54)!=fieldUse(f(1),0x54) ||
+                option(17)!=0x0038 || option(19)!=0x306e || option(21)!=0x0430 ||
+                call(option(20))!=Call(texture,"setOption","V",listOf("I","I")) ||
+                declared(texture,"setOption",listOf("I","I"))==null)return emptyList()
+            // The common option-141 sparse-switch branch writes the actual
+            // callback-enable integer, not a guessed facade property.
+            val flagSetter=declared(texture,"setOption",listOf("I","I")) ?: return emptyList()
+            val flagSize=u32(flagSetter.code+12)
+            if(flagSize !in 1200..1400)return emptyList()
+            val flagWords=words(flagSetter,flagSize,28,3) ?: return emptyList()
+            if(flagWords(0)!=0x0108 || flagWords(1)!=25 || flagWords(2)!=0x0002 || flagWords(3)!=26 ||
+                flagWords(4)!=0x0202 || flagWords(5)!=27 || flagWords(118)!=0x002c)return emptyList()
+            fun signedWordPair(i:Int)=flagWords(i) or (flagWords(i+1) shl 16)
+            val switchAt=118+signedWordPair(119)
+            if(switchAt !in 0 until flagSize-1 || flagWords(switchAt)!=0x0200)return emptyList()
+            val count=flagWords(switchAt+1)
+            if(count !in 1..128 || switchAt.toLong()+2L+4L*count>flagSize)return emptyList()
+            val optionIndex=(0 until count).singleOrNull { signedWordPair(switchAt+2+it*2)==141 } ?: return emptyList()
+            val flagTarget=118+signedWordPair(switchAt+2+2*count+2*optionIndex)
+            if(flagTarget !in 0 until flagSize-1 || flagWords(flagTarget)!=0x1259 ||
+                fieldUse(flagWords(flagTarget+1),0x59).let { it.owner!=texture || it.name!="mEnableExtraSurfaceRenderCallback" || it.type!="I" })return emptyList()
+            fun primary(owner:String):Declaration? {
+                val off=declaredAt(owner) ?: return null
+                return declaredMembers(off)?.declarations?.singleOrNull {
+                    it.code>0 && call(it.index)==Call(owner,"getRenderSurface",surface,emptyList())
+                }
+            }
+            val primaryForward=words(primary(videoSurface) ?: return emptyList(),11,2,1) ?: return emptyList()
+            if(primaryForward(0)!=0x1054 || fieldUse(primaryForward(1),0x54)!=fieldUse(f(1),0x54) ||
+                primaryForward(2)!=0x0038 || primaryForward(4)!=0x106e || primaryForward(6)!=0 ||
+                call(primaryForward(5))!=Call(texture,"getRenderSurface",surface,emptyList()) || primary(texture)==null)return emptyList()
+            val enqueue=declared(texture,"setExtraSurface",listOf(surface,"I")) ?: return emptyList()
+            val q=words(enqueue,79,7,3) ?: return emptyList()
+            if(q(34)!=0x0113 || q(35)!=25 || q(36)!=0x206e || q(38)!=0x0010 ||
+                call(q(37))!=Call("Landroid/os/Handler;","obtainMessage",message,listOf("I")) ||
+                q(40)!=0x0659 || fieldUse(q(41),0x59).let { it.owner!=message || it.name!="arg1" || it.type!="I" } ||
+                q(62)!=0x206e || call(q(63))!=Call("Landroid/os/Handler;","sendMessage","Z",listOf(message)))return emptyList()
+            val dispatch=declared(renderer,"handleGLThreadMessage",listOf(message)) ?: return emptyList()
+            val w=words(dispatch,318,8,2) ?: return emptyList()
+            val literal=mapOf(2 to 0x7152,8 to 0x0213,9 to 25,14 to 0x1512,15 to 0x2132,16 to 0x00b9,
+                216 to 0x7752,218 to 0x5733,219 to 6,220 to 0x206e,222 to 0x0010,224 to 0x2212,
+                225 to 0x2733,226 to 6,227 to 0x206e,229 to 0x0010,231 to 0x3112,232 to 0x1733,
+                233 to 6,234 to 0x106e,236 to 0)
+            if(literal.any { (i,value)->w(i)!=value } ||
+                fieldUse(w(3),0x52).let { it.owner!=message || it.name!="what" || it.type!="I" } ||
+                fieldUse(w(217),0x52).let { it.owner!=message || it.name!="arg1" || it.type!="I" } ||
+                call(w(221))!=Call(texture,"initExtraSurface","V",listOf(surface)) ||
+                call(w(228))!=Call(texture,"releaseExtraSurface","V",listOf(surface)) ||
+                call(w(235))!=Call(texture,"releaseAllExtraSurface","V",emptyList()))return emptyList()
+            // The same physical map is written by add and read/removed by
+            // retirement, including the clear-all iterator. The SDK API
+            // itself only enqueues a message, so its return is not proof.
+            val add=words(declared(texture,"initExtraSurface",listOf(surface)) ?: return emptyList(),105,7,2) ?: return emptyList()
+            val remove=words(declared(texture,"releaseExtraSurface",listOf(surface)) ?: return emptyList(),109,7,2) ?: return emptyList()
+            val clear=words(declared(texture,"releaseAllExtraSurface",emptyList()) ?: return emptyList(),85,7,1) ?: return emptyList()
+            val map=fieldUse(add(59),0x54)
+            if(map.owner!=texture || map.name!="mExtraSurfaceMap" || map.type!="Ljava/util/HashMap;" ||
+                add(58)!=0x5154 || add(60)!=0x306e ||
+                call(add(61))!=Call("Ljava/util/HashMap;","put","Ljava/lang/Object;",listOf("Ljava/lang/Object;","Ljava/lang/Object;")) ||
+                remove(43)!=0x5054 || fieldUse(remove(44),0x54)!=map ||
+                remove(62)!=0x5154 || fieldUse(remove(63),0x54)!=map || remove(64)!=0x206e ||
+                call(remove(65))!=Call("Ljava/util/HashMap;","remove","Ljava/lang/Object;",listOf("Ljava/lang/Object;")) ||
+                clear(0)!=0x6054 || fieldUse(clear(1),0x54)!=map || clear(80)!=0x1072 ||
+                call(clear(81))!=Call("Ljava/util/Iterator;","remove","V",emptyList()))return emptyList()
+            return listOf(1)
+        }
+        /** Read the option and add operation used together by native handoff. */
         fun extraSurfaceOutputs():List<ExtraSurfaceMiniBackend.OutputRole> {
             val owner="Lcom/dragon/read/component/shortvideo/impl/v2/core/render/TextureRenderSurfaceHandoffSession;"
             val videoSurface="Lcom/ss/texturerender/VideoSurface;"
@@ -1114,6 +1287,10 @@ internal object DexSignatureIndex {
                 val flags=b.calls.drop(b.calls.indexOf(bind)+1).filter { it.owner==player && it.result=="V" && it.args==listOf("Z") }
                 if(flags.size!=2 || flags[0]==flags[1])continue
                 val mg=SeriesExitRoles.Manager(manager,singleton.name,wrapper.name,model.name,queue.name,player)
+                // The exit writes more than one integer. Join the actual queue
+                // cursor with the independent manager transport body below.
+                val positions=b.fields.filter { it.owner==manager && it.type=="I" && it.op==0x67 }.map { it.name }.distinct()
+                if(positions.isEmpty() || positions.size>8)continue
                 for(e in fragmentMethods) {
                     val em=call(e.index)
                     if(em.result!="Z" || em !in b.calls || !hasStrings(e.code,"key_exit_with_audio_player"))continue
@@ -1144,8 +1321,8 @@ internal object DexSignatureIndex {
                         }
                         if(!readOnly(ad,0))continue
                         val ctx=SeriesExitRoles.Context(context.name,context.type,cm.owner,cm.name,cm.result,bf.owner,bf.name)
-                        transfers.add(SeriesExitRoles.Transfer(mg,getter.name,current.name,bind.name,flags[0].name,flags[1].name,
-                            m.name,m.result,em.name,pm.name,ad.name,ctx))
+                        for(position in positions)transfers.add(SeriesExitRoles.Transfer(mg,getter.name,current.name,bind.name,flags[0].name,flags[1].name,
+                            m.name,m.result,em.name,pm.name,ad.name,ctx,position))
                         require(transfers.size<=8)
                     }
                 }
@@ -1164,6 +1341,22 @@ internal object DexSignatureIndex {
                     val nd=named("playNext") ?: continue
                     if(!hasStrings(nd.code,"playNext, nextPosition = "))continue
                     val nb=body(nd) ?: continue
+                    // Both audited implementations start by reading the static
+                    // cursor and adding one. The old APK uses add-int/lit8,
+                    // the newer one uses const/4 + add-int/2addr.
+                    fun position(d:Declaration,delta:Int):FieldUse? {
+                        range(d.code,1,16)
+                        if(u32(d.code+12)<4)return null
+                        range(d.code+16,4,2)
+                        val at=d.code+16
+                        if(u16(at)!=0x0060)return null
+                        val literal=if(delta==1)0x0100 else 0xff00
+                        val direct=u16(at+4)==0x00d8 && u16(at+6)==literal
+                        val plus=delta==1 && u16(at+4)==0x1112 && u16(at+6)==0x10b0
+                        if(!direct && !plus)return null
+                        return fieldUse(u16(at+2),0x60).takeIf { it.owner==owner && it.type=="I" }
+                    }
+                    val cursor=position(nd,1) ?: continue
                     val rd=named("release") ?: continue
                     val rb=body(rd) ?: continue
                     val pause=body(named("pause") ?: continue) ?: continue
@@ -1176,14 +1369,15 @@ internal object DexSignatureIndex {
                     fun transport(code:SwipeCode,method:String)=field(code,owner,player,0x62)?.name==wrapper.name &&
                         Call(player,method,"V",emptyList()) in code.calls
                     fun episode(code:SwipeCode)=wrapper in code.fields && model in code.fields && queue in code.fields &&
+                        cursor in code.fields && cursor.copy(op=0x67) in code.fields &&
                         Call(array,"get","Ljava/lang/Object;",listOf("I")) in code.calls &&
                         Call(player,"release","V",emptyList()) in code.calls
                     if(!transport(pause,"pause") || !transport(resume,"resume") ||
-                        Call(array,"clear","V",emptyList()) !in rb.calls || !episode(nb))continue
+                        cursor.copy(op=0x67) !in rb.fields || Call(array,"clear","V",emptyList()) !in rb.calls || !episode(nb))continue
                     val previous=methods.filter { hasStrings(it.code,"playPre, nextPosition = ") }
-                        .filter { body(it)?.let(::episode)==true }.map { call(it.index).name }.distinct()
+                        .filter { position(it,-1)==cursor && body(it)?.let(::episode)==true }.map { call(it.index).name }.distinct()
                     if(previous.size>1)continue
-                    managers.add(SeriesExitRoles.ManagerEvidence(owner,wrapper.name,model.name,queue.name,player,previous.singleOrNull()))
+                    managers.add(SeriesExitRoles.ManagerEvidence(owner,wrapper.name,model.name,queue.name,player,previous.singleOrNull(),cursor.name))
                     require(managers.size<=8)
                 }
             }
@@ -1711,6 +1905,86 @@ internal object DexSignatureIndex {
             }
             return output
         }
+        /** Current download configuration: ordered serializer keys, exact indexed
+         * integer fields, presence-mask constructor and the key-specific factory. */
+        fun downloadConfigs():List<NativeDownloadConfig.Match> {
+            val markers=NativeDownloadConfig.elements.map { findString(it) ?: return emptyList() }
+            val key=findString(NativeDownloadConfig.CONFIG_KEY) ?: return emptyList()
+            val serialize=findString("serialize") ?: return emptyList()
+            val serializerOwners=methodsNamed(serialize).map { u16(methodOff+8*it) }.distinct().toList()
+            val found=ArrayList<NativeDownloadConfig.Match>()
+            for(off in classesFor(serializerOwners)) {
+                val declarations=declaredMembers(off)?.declarations ?: continue
+                val init=declarations.singleOrNull { it.code>0 && call(it.index).name=="<clinit>" } ?: continue
+                if(u32(init.code+12) !in 1..512)continue
+                val strings=ArrayList<Int>();var added=0
+                if(!walkCode(init.code,512) { at,_,op->
+                    stringOperand(at,op)?.takeIf { it in markers }?.let(strings::add)
+                    invokeOperand(at,op)?.let { c->if(c.owner=="Lkotlinx/serialization/internal/PluginGeneratedSerialDescriptor;" &&
+                        c.name=="addElement" && c.args==listOf("Ljava/lang/String;","Z"))added++ }
+                } || strings!=markers || added!=3)continue
+                val writer=declarations.singleOrNull { d->val c=call(d.index)
+                    d.code>0 && c.name=="serialize" && c.result=="V" &&
+                    c.args==listOf("Lkotlinx/serialization/encoding/Encoder;","Ljava/lang/Object;") } ?: continue
+                if(u32(writer.code+12) !in 1..2048)continue
+                val constants=HashMap<Int,Int>();val fieldsByIndex=linkedMapOf<Int,FieldUse>()
+                var lastRead:Pair<Int,FieldUse>?=null;var valid=true
+                if(!walkCode(writer.code,2048) { at,word,op->
+                    if(!valid)return@walkCode
+                    var nextRead:Pair<Int,FieldUse>?=null
+                    when(op) {
+                        0x12->constants[(word ushr 8) and 15]=word.toShort().toInt() shr 12
+                        0x13->constants[word ushr 8]=u16(at+2).toShort().toInt()
+                        0x14->constants[word ushr 8]=u32(at+2)
+                        0x0a,0x0b,0x0c,0x1f,0x62->constants.remove(word ushr 8)
+                        0x52->{ val dest=(word ushr 8) and 15;constants.remove(dest);nextRead=dest to fieldUse(u16(at+2),op) }
+                        0x72->{
+                            val c=call(u16(at+2))
+                            if(c.owner=="Lkotlinx/serialization/encoding/CompositeEncoder;" && c.name=="encodeIntElement" &&
+                                c.args==listOf("Lkotlinx/serialization/descriptors/SerialDescriptor;","I","I") && c.result=="V") {
+                                val regs=u16(at+4);val idx=constants[(regs ushr 8) and 15]
+                                val read=lastRead
+                                if((word ushr 12)!=4 || idx==null || idx !in 0..2 || read==null ||
+                                    read.first!=((regs ushr 12) and 15) || read.second.type!="I" || fieldsByIndex.put(idx,read.second)!=null)valid=false
+                            }
+                        }
+                    }
+                    lastRead=nextRead
+                } || !valid || fieldsByIndex.keys!=setOf(0,1,2))continue
+                val ordered=(0..2).map { fieldsByIndex.getValue(it) }
+                val model=ordered.map { it.owner }.distinct().singleOrNull() ?: continue
+                if(ordered.map { it.name }.distinct().size!=3)continue
+                val modelOffset=declaredAt(model) ?: continue
+                val modelMembers=declaredMembers(modelOffset) ?: continue
+                if(modelMembers.instanceFields.map { fieldUse(it,0).name }.toSet()!=ordered.map { it.name }.toSet())continue
+                val ctor=modelMembers.declarations.singleOrNull { d->val c=call(d.index)
+                    d.code>0 && c.name=="<init>" && c.args==listOf("I","I","I","I") } ?: continue
+                val decoder=declarations.singleOrNull { d->val c=call(d.index)
+                    d.code>0 && c.name=="deserialize" && c.args==listOf("Lkotlinx/serialization/encoding/Decoder;") && c.result=="Ljava/lang/Object;" } ?: continue
+                if(swipeCode(decoder.code)?.calls?.none { it==call(ctor.index) }!=false)continue
+                val factoryProtos=(0 until protos).filter { proto(it)==(model to emptyList<String>()) }
+                val factoryOwners=methodsForProtos(factoryProtos).map { u16(methodOff+8*it) }.distinct().toList()
+                for(factoryOff in classesFor(factoryOwners)) {
+                    for(d in declaredMembers(factoryOff)?.declarations.orEmpty()) {
+                        val factory=call(d.index)
+                        if(d.code<=0 || d.access and 8==0 || factory.result!=model || factory.args.isNotEmpty() || u32(d.code+12) !in 1..8192)continue
+                        var keyRead=false;var kmpRead=false;var serializerRead=false
+                        if(!walkCode(d.code,8192) { at,_,op->
+                            if(stringOperand(at,op)==key)keyRead=true
+                            invokeOperand(at,op)?.let { c->
+                                if(c.owner.startsWith("Lcom/dragon/read/kmp/service/") && c.result=="Ljava/lang/String;" &&
+                                    c.args==listOf("Ljava/lang/String;","Ljava/lang/String;","Z","Z"))kmpRead=true
+                                if(c.name=="serializer" && c.result=="Lkotlinx/serialization/KSerializer;" && c.owner==factory.owner)serializerRead=true
+                            }
+                        } || !keyRead || !kmpRead || !serializerRead)continue
+                        found.add(NativeDownloadConfig.Match(javaName(factory.owner),factory.name,javaName(model),ordered.map { it.name }))
+                        require(found.size<=8)
+                    }
+                }
+            }
+            return found.distinct()
+        }
+
         fun sidebarModels():List<SidebarModelContract.Match> {
             val expected=listOf(SidebarModelContract.SERIAL_NAME)+SidebarModelContract.elements
             val markerIds=expected.map { findString(it) ?: return emptyList() }
@@ -2028,6 +2302,65 @@ internal object DexSignatureIndex {
             return (0 until count).any { descriptor(u16(at+4+2*it))==type }
         }
 
+        fun videoShopEngineRead():List<VideoShopEngineRead.Match> {
+            val context="Lcom/ss/android/videoshop/context/VideoContext;"
+            val patch="Lcom/ss/android/videoshop/mediaview/VideoPatchLayout;"
+            val layer="Lcom/ss/android/videoshop/mediaview/LayerHostMediaLayout;"
+            val engine="Lcom/ss/ttvideoengine/TTVideoEngine;"
+            val contextOff=declaredAt(context) ?: return emptyList()
+            val patchOff=declaredAt(patch) ?: return emptyList()
+            val layerOff=declaredAt(layer) ?: return emptyList()
+            if(!declaresParent(layerOff,patch))return emptyList()
+            fun getter(off:Int):Declaration?=declaredMembers(off)?.declarations.orEmpty().singleOrNull { d->
+                val m=call(d.index)
+                m.name=="getVideoEngine" && m.result==engine && m.args.isEmpty() &&
+                    d.code>0 && d.access and (0x8 or 0x400 or 0x1000 or 0x40)==0
+            }
+            fun words(d:Declaration,size:Int):List<Int>? {
+                val code=d.code
+                range(code,1,16)
+                if(u16(code)!=2 || u16(code+2)!=1 || u16(code+6)!=0 || u32(code+12)!=size)return null
+                range(code+16,size,2)
+                return List(size) { u16(code+16+2*it) }
+            }
+            fun instance(off:Int,index:Int)=declaredMembers(off)?.instanceFields?.contains(index)==true
+            val cw=getter(contextOff)?.let { words(it,11) } ?: return emptyList()
+            val pw=getter(patchOff)?.let { words(it,11) } ?: return emptyList()
+            if(!VideoShopEngineReadShape.delegated(cw,false) || !VideoShopEngineReadShape.delegated(pw,true))return emptyList()
+            val cf=fieldUse(cw[1],0x54);val pf=fieldUse(pw[1],0x54)
+            if(cf.owner!=context || cf.type!=layer || !instance(contextOff,cw[1]) ||
+                pf.owner!=patch || !instance(patchOff,pw[1]))return emptyList()
+            if(call(cw[5])!=Call(patch,"getVideoEngine",engine,emptyList()) ||
+                call(pw[5])!=Call(pf.type,"getVideoEngine",engine,emptyList()))return emptyList()
+            val ifaceOff=declaredAt(pf.type) ?: return emptyList()
+            if(u32(ifaceOff+4) and 0x200==0)return emptyList()
+            val ifaceGetter=declaredMembers(ifaceOff)?.declarations.orEmpty().singleOrNull { d->
+                call(d.index)==Call(pf.type,"getVideoEngine",engine,emptyList()) &&
+                    d.access and 0x400!=0 && d.access and 0x8==0
+            } ?: return emptyList()
+            if(ifaceGetter.code!=0)return emptyList()
+            val result=ArrayList<VideoShopEngineRead.Match>()
+            // Candidate owners come from the method-name index, not all DEX classes.
+            val name=findString("getVideoEngine") ?: return emptyList()
+            val owners=methodsNamed(name).filter { i->
+                val m=call(i);m.result==engine && m.args.isEmpty()
+            }.map { u16(methodOff+8*it) }.toSet()
+            for(off in classesFor(owners)) {
+                if(!declaresParent(off,pf.type))continue
+                val w=getter(off)?.let { words(it,5) } ?: continue
+                if(!VideoShopEngineReadShape.directPair(w))continue
+                val first=fieldUse(w[1],0x54);val second=fieldUse(w[3],0x54)
+                if(first.owner!=descriptor(u32(off)) || !instance(off,w[1]) ||
+                    first.type!=second.owner || second.type!=engine)continue
+                val holderOff=declaredAt(first.type) ?: continue
+                if(!instance(holderOff,w[3]))continue
+                result.add(VideoShopEngineRead.Match(cf.name,pf.name,javaName(pf.type),javaName(first.owner),
+                    first.name,javaName(first.type),second.name))
+                require(result.size<=8)
+            }
+            return result
+        }
+
         fun moreMenuEntries(ownerName:String):List<MoreMenuEntryRoles.Model> {
             val model="L"+ownerName.replace('.','/')+";"
             if(declaredAt(model)==null)return emptyList()
@@ -2187,7 +2520,10 @@ internal object DexSignatureIndex {
         val pauseAdRequests:List<PauseAdRequestContract.Match> = emptyList(),
         val nativeSettingsLists:List<NativeSettingsRows.ListRole> = emptyList(),
         val nativeSettingsRows:List<NativeSettingsRows.RowRole> = emptyList(),
-        val nativeFeedRefresh:List<NativeFeedRefresh.Match> = emptyList())
+        val nativeFeedRefresh:List<NativeFeedRefresh.Match> = emptyList(),
+        val extraSurfaceSdk:List<Int> = emptyList(),
+        val videoShopEngineReads:List<VideoShopEngineRead.Match> = emptyList(),
+        val downloadConfigs:List<NativeDownloadConfig.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2229,7 +2565,10 @@ internal object DexSignatureIndex {
             query("pause-ad-request") { reader.pauseAdRequest() },
             query("native-settings-row") { reader.nativeSettingsLists() },
             query("native-settings-row") { reader.nativeSettingsRows() },
-            query("native-feed-manual-refresh") { reader.nativeFeedRefresh() })
+            query("native-feed-manual-refresh") { reader.nativeFeedRefresh() },
+            query("extra-surface-output") { reader.extraSurfaceSdkEvidence() },
+            query(VideoShopEngineRead.ROUTE) { reader.videoShopEngineRead() },
+            query(NativeDownloadConfig.ROUTE) { reader.downloadConfigs() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

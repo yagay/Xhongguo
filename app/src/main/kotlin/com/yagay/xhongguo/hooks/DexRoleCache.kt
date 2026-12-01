@@ -14,7 +14,7 @@ internal object DexRoleCache {
         matched->Outcome.MATCHED
         else->Outcome.DEFERRED
     }
-    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","menu-entry","live-feed","live-raw","sidebar","model-binding","swipe-release","swipe-geometry","series-page","native-entry","series-exit","render-attach","renderer-modes","surface-flag","radio-mode","mine-shortcuts","main-drawer","feed-continuity","same-product-hotspots","extra-surface-output","feed-ad","pause-ad-request","native-settings-row","native-feed-manual-refresh")
+    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","menu-entry","live-feed","live-raw","sidebar","model-binding","swipe-release","swipe-geometry","series-page","native-entry","series-exit","render-attach","renderer-modes","surface-flag","radio-mode","mine-shortcuts","main-drawer","feed-continuity","same-product-hotspots","extra-surface-output","feed-ad","pause-ad-request","native-settings-row","native-feed-manual-refresh",VideoShopEngineRead.ROUTE,NativeDownloadConfig.ROUTE)
     fun reusable(completed:Set<String>,invalid:Set<String>):Set<String> {
         var result=(completed intersect roles)-invalid
         if("selector" !in result)result=result-"controller"

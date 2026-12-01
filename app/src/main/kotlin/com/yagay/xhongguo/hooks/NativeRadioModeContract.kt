@@ -26,8 +26,7 @@ internal object NativeRadioModeContract {
         require(host.wrapper.name==m.owner && host.engine.name==m.engine)
         val method=NativeMethodRole.concrete(host.wrapper,m.setter,Void.TYPE,java.lang.Boolean.TYPE)
         NativeMethodRole.interfaceDispatch(host.wrapperInterface,m.setter,Void.TYPE,java.lang.Boolean.TYPE)
-        NativeContractRegistry.put(loader,key,method)
-        true
+        NativeContractRegistry.accept(loader,key,method)
     }.getOrDefault(false)
 
     fun resolve(loader:ClassLoader)=NativeContractRegistry.get(loader,key)

@@ -30,10 +30,11 @@ internal class NativeRendererObservers(
                 val candidate=chain.thisObject as? View
                 val width=chain.getArg(0) as? Int
                 val height=chain.getArg(1) as? Int
-                if(!onMain() || candidate==null || measuredViews[candidate]==null || width==null || height==null) null
+                val parent=candidate?.parent as? View
+                if(!onMain() || candidate==null || parent==null || measuredViews[candidate]==null || width==null || height==null) null
                 else ({
-                    val parent=candidate.parent as? View
-                    if(parent!=null && View.MeasureSpec.getSize(width)>0 && View.MeasureSpec.getSize(height)>0)
+                    if(candidate.parent===parent && measuredViews[candidate]!=null &&
+                        View.MeasureSpec.getSize(width)>0 && View.MeasureSpec.getSize(height)>0)
                         measured(candidate,parent,width,height)
                     Unit
                 })

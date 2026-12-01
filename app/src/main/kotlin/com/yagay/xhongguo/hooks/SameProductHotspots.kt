@@ -16,7 +16,6 @@ import com.yagay.xhongguo.PlayerControlPolicy.Item
 import com.yagay.xhongguo.PlayerControlPolicy.Scope
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import java.util.WeakHashMap
 import java.lang.reflect.Modifier
 
 /** Track the entrance session that owns the pooled Lynx host. */
@@ -38,13 +37,13 @@ internal object SameProductHotspots {
     private val key=NativeContractRegistry.Key(OWNER,Binding::class.java)
     private val main=Handler(Looper.getMainLooper())
     @Volatile private var selected=emptySet<Scope>()
-    private val roots=WeakHashMap<View,Scope>()
+    private val roots=WeakIdentityStore<View,Scope>()
 
     fun configure(master:Boolean,options:Set<PlayerControlPolicy.Option>) {
         val next=if(master) options.filter { it.item==Item.SAME_PRODUCT_HOTSPOTS }.map { it.scope }.toSet() else emptySet()
         if(next==selected)return
         selected=next
-        main.post { roots.entries.toList().forEach { (v,scope)->apply(v,scope) } }
+        main.post { roots.snapshot().toList().forEach { (v,scope)->apply(v,scope) } }
     }
 
     private fun scope(context:Context?):Scope? {
@@ -93,8 +92,7 @@ internal object SameProductHotspots {
                 NativeMethodRole.concrete(parent.type,match.recycle,Void.TYPE,java.lang.Boolean.TYPE),
                 NativeMethodRole.concrete(observer,"emit",Any::class.java,Any::class.java,load("kotlin.coroutines.Continuation")))
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,binding)
-        return true
+        return NativeContractRegistry.accept(loader,key,binding)
     }
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
         val binding=NativeContractRegistry.get(loader,key) ?: return

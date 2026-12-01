@@ -19,7 +19,6 @@ import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.TimelinePreferences
 import java.lang.ref.WeakReference
-import java.util.WeakHashMap
 import kotlin.math.ceil
 
 /** Event-driven native timeline. One data timer, no recurring view-tree
@@ -32,7 +31,7 @@ internal object TimelineController {
     private val main=Handler(Looper.getMainLooper())
     private var activity=WeakReference<Activity>(null)
     private var root=WeakReference<View>(null)
-    private val nativeViews=WeakHashMap<View,Boolean>()
+    private val nativeViews=WeakIdentityStore<View,Boolean>()
     private var session:TimelineSession?=null
     private var rendererHost:ViewGroup?=null
     private val renderTimeoutMs=3500L
@@ -119,7 +118,7 @@ internal object TimelineController {
             RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_DATA,0L,dataTask)
     }
     private fun clearNativeViews() {
-        for(view in nativeViews.keys.toList())view.removeOnAttachStateChangeListener(attach)
+        for(view in nativeViews.keys().toList())view.removeOnAttachStateChangeListener(attach)
         nativeViews.clear()
     }
     private fun detachRoot() {
@@ -199,7 +198,7 @@ internal object TimelineController {
         var matched=0
         for(v in nodes)if(NativeUiContract.isVideoSeekBar(v)) { matched++;register(v,"bounded lifecycle discovery") }
         val seen=nodes.size
-        report("timeline.anchor",Stage.OBSERVED,"lifecycle discovery visited="+seen+" native="+matched+" registered="+nativeViews.size)
+        report("timeline.anchor",Stage.OBSERVED,"lifecycle discovery visited="+seen+" native="+matched+" registered="+nativeViews.size())
     }
     fun onMeasured(v:View) {
         // onMeasure may run before the view is attached. Record actual native
@@ -324,7 +323,7 @@ internal object TimelineController {
     }
     private data class Candidate(val view:View,val band:TimelineLayoutEngine.Box)
     private fun candidates(r:View):List<Candidate> {
-        val visible=nativeViews.keys.toList().mapNotNull { v->
+        val visible=nativeViews.keys().toList().mapNotNull { v->
             if(!NativeTimelineContract.supports(v))return@mapNotNull null
             val result=visibility(v,r)
             result.band?.let { Candidate(v,it) }
@@ -437,9 +436,9 @@ internal object TimelineController {
         val selected=found.singleOrNull()
         if(selected==null) {
             release("native candidate not unique")
-            val evidence=nativeViews.keys.toList().sortedByDescending { it.isAttachedToWindow && it.isShown }.take(5)
+            val evidence=nativeViews.keys().toList().sortedByDescending { it.isAttachedToWindow && it.isShown }.take(5)
                 .joinToString(";") { it.javaClass.simpleName+":"+visibility(it,r).reason }
-            report("timeline.session",Stage.MISSING,"page="+p+" candidates="+found.size+" registered="+nativeViews.size+" reasons="+evidence)
+            report("timeline.session",Stage.MISSING,"page="+p+" candidates="+found.size+" registered="+nativeViews.size()+" reasons="+evidence)
             return
         }
         val view=selected.view

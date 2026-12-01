@@ -14,7 +14,7 @@ internal object HostPopupHooks {
         // Hook native popup presentation rather than replacing the video's
         // long-press listener. The original menu and gesture always proceed.
         try {
-            NativeHookRegistrar.install(module,Dialog::class.java.getDeclaredMethod("show"),"xh_video_longpress_dialog",Hooker { chain ->
+            val installed=registrar.exact(Dialog::class.java.getDeclaredMethod("show"),"xh_video_longpress_dialog","xh_video_longpress_dialog") { chain ->
                     val result = chain.proceed()
                     try {
                         val dialog = chain.thisObject as? Dialog
@@ -27,8 +27,8 @@ internal object HostPopupHooks {
                         }
                     } catch (e: Throwable) { LogUtil.warn("长按菜单 Dialog 观察失败: " + e.message) }
                     result
-                })
-            count++
+                }
+            if(installed)count++
             LogUtil.info("  ✓ video long-press Dialog observer")
         } catch (e: Throwable) {
             LogUtil.warn("video long-press Dialog hook unavailable: " + e.message)
@@ -36,7 +36,7 @@ internal object HostPopupHooks {
         try {
             val popup = Class.forName("android.widget.PopupWindow", false, classLoader)
             for (methodName in listOf("showAtLocation", "showAsDropDown")) {
-                registrar.methods(popup, methodName, "xh_video_longpress_popup_" + methodName) { chain ->
+                val registered=registrar.methods(popup, methodName, "xh_video_longpress_popup_" + methodName) { chain ->
                     val result = chain.proceed()
                     try {
                         val instance = chain.thisObject as? android.widget.PopupWindow
@@ -50,8 +50,8 @@ internal object HostPopupHooks {
                     } catch (e: Throwable) { LogUtil.warn("长按菜单 Popup 观察失败: " + e.message) }
                     result
                 }
+                if(registered>0)count++
             }
-            count++
             LogUtil.info("  ✓ video long-press PopupWindow observers")
         } catch (e: Throwable) {
             LogUtil.warn("video long-press PopupWindow hooks unavailable: " + e.message)

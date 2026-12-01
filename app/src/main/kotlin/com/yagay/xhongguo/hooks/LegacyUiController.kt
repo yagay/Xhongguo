@@ -36,13 +36,11 @@ import io.github.libxposed.api.XposedInterface
 internal class LegacyUiController(
     private val mainHandler:Handler,
     private val settings:()->RuntimeFeatureSettings,
-    private val names:()->TargetNames.Names,
     private val pkg:()->String,
     private val current:()->Activity?,
     private val nativeNavigation:()->Boolean,
     private val windowReapply:(Activity?,String,Boolean)->Unit
 ) {
-    private val gNames get()=names()
     private val gPkg get()=pkg()
     private val gCurrentActivity get()=current()
     private val gMasterOn get()=settings().master
@@ -58,74 +56,24 @@ internal class LegacyUiController(
     private fun reapplyAfterWindowModeChange(a:Activity?,reason:String,refresh:Boolean)=windowReapply(a,reason,refresh)
     fun invalidateMineScan() { gNextMineUiScanAt=0L }
     private val navigation=NativeNavigationController(settings,pkg,current)
-    private val resources=LegacyResourceContract(names,pkg)
-    fun resetResourceIds()=resources.resetResourceIds()
-    fun seedResourceIds()=resources.seedResourceIds()
     fun invalidateShoppingScan()=navigation.invalidateShoppingScan()
     private val pauseState=PauseUiStateCore<Activity>()
-    private val lastAppliedPause get()=pauseState.paused
-    val gVideoPaused:Boolean get()=if(TargetNames.isUniversal(gNames))
-        NativePlaybackSession.pausedFor(gCurrentActivity) ?: false else lastAppliedPause
+    val gVideoPaused:Boolean get()=NativePlaybackSession.pausedFor(gCurrentActivity) ?: false
 
     private val legacyViews=LegacyVisibilityOwners()
-    private val bottom=LegacyBottomNavigationCleaner(names,pkg,current,::keepNativeNavigation,
+    private val bottom=LegacyBottomNavigationCleaner(pkg,current,::keepNativeNavigation,
         {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},
         ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
-    private val masks=LegacyVideoMaskController(legacyViews)
     private val refreshCleaner=RefreshControlCleaner({gMasterOn && gRefreshOff},::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
-    private val seriesToolbar=SeriesToolbarController(names,current,{gMasterOn && gPlayerOn},
+    private val seriesToolbar=SeriesToolbarController(current,{gMasterOn && gPlayerOn},
         {gMasterOn && gPlayerOn && !(gRestoreControlsOnPause && gVideoPaused)},
         ::isInsideCurrentActivityDecor,::collectUiTexts,legacyViews)
 
-    private val nativePauseControls=NativePauseControls(resources,seriesToolbar,::isInsideCurrentActivityDecor,
-        {TargetNames.isUniversal(gNames)})
+    private val nativePauseControls=NativePauseControls(seriesToolbar,::isInsideCurrentActivityDecor)
 
     private val viewport=PlayerViewportController(mainHandler,{gCurrentActivity},{gPkg},
-        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()},
-        {TargetNames.isUniversal(gNames)})
+        {gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) && !keepNativeNavigation()})
     private val seriesLayoutTasks=EpochTaskGroup(mainHandler)
-
-    private val nativeToolbar=LegacyNativeToolbarController(mainHandler,names,current,
-        {gMasterOn && gRestoreControlsOnPause && gVideoPaused})
-    fun setVideoToolbarsVisible(visible:Boolean)=nativeToolbar.setVisible(visible)
-    private val nativeControls=NativePageControls(names,current,{gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},masks)
-
-
-    private fun quickMatch(v: View?): Boolean {
-        if (v == null) return false
-        if (keepNativeNavigation()) {
-            val entry = viewEntryName(v)
-            if (v.javaClass.name == "com.dragon.read.widget.BottomTabFrameLayout" ||
-                entry == "bottom_bar_layout" || entry == "aot" ||
-                entry == "bottom_tab_mask" || entry == "ar8" || entry == "ar9") return false
-        }
-        LogUtil.incr("matchCall")
-        try { val id = v.id; if (id > 0 && resources.hideIds.contains(id)) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
-        try { if (v.javaClass.name in resources.hideClasses) { LogUtil.incr("matchHit"); return true } } catch (_: Exception) {}
-        if (isFullscreenWatchControl(v)) { LogUtil.incr("matchHit"); return true }
-        if (bottom.isKnownFullSeriesEntry(v) || bottom.isHomeFullSeriesEntry(v)) { LogUtil.incr("matchHit"); return true }
-        if (bottom.isKnownBottomBackdrop(v) || bottom.isHomeBottomBackdropMarker(v)) { LogUtil.incr("matchHit"); return true }
-        return false
-    }
-
-    private fun isFullscreenWatchControl(v: View?): Boolean {
-        if (!gNames.structuralFullscreenWatch || v !is LinearLayout) return false
-        try { if (v.id > 0) return false } catch (_: Throwable) {}
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val widthDp = width / density
-        val heightDp = height / density
-        val leftDp = v.paddingLeft / density
-        val topDp = v.paddingTop / density
-        val rightDp = v.paddingRight / density
-        val bottomDp = v.paddingBottom / density
-        val bgOk = try { v.background?.javaClass?.name == "android.graphics.drawable.GradientDrawable" } catch (_: Throwable) { false }
-        return bgOk && widthDp in 84f..94f && heightDp in 25f..32f &&
-            leftDp in 8f..12f && rightDp in 8f..12f &&
-            topDp in 4f..8f && bottomDp in 4f..8f
-    }
 
     private fun isInsideCurrentActivityDecor(v: View?): Boolean {
         if (v == null) return false
@@ -181,24 +129,16 @@ internal class LegacyUiController(
     fun nativeTabClickForLabel(act:Activity,label:String)=navigation.nativeTabClickForLabel(act,label)
     private fun isKnownShoppingTabView(view:View?)=navigation.isKnownShoppingTabView(view)
 
-    private fun shouldCollapseControl(v: View?): Boolean {
-        if (v == null) return false
-        val idName = viewEntryName(v)
-
-        if (idName == "iu1" || idName == "is7") return true
-        if (bottom.isKnownFullSeriesEntry(v) || bottom.isHomeFullSeriesEntry(v)) return true
-        if (bottom.isNativeMainBottomFrame(v) || bottom.isNativeVideoFeedBottomMask(v)) return true
-        if (bottom.isKnownBottomBackdrop(v) || bottom.isHomeBottomBackdropMarker(v)) return true
-        return bottom.isMainBottomNavContainer(v)
-    }
-
     private fun restoreView(v:View?,role:LegacyVisibilityRole) { if(v!=null)legacyViews.restore(v,role) }
+
+    fun restoreToolbarVisibility() {
+        legacyViews.restore(LegacyVisibilityRole.TOOLBAR)
+    }
 
     fun restoreAllSavedViews() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { restoreAllSavedViews() };return }
         restoreFeedViewportBottomMargins(clear=true)
         val count=legacyViews.restoreAll()
-                masks.clearEvidence()
         if(count>0)LogUtil.info("restore saved views: "+count)
     }
     private fun forcePauseRestoreControls(ticket:PauseUiStateCore.Ticket<Activity>) {
@@ -210,16 +150,23 @@ internal class LegacyUiController(
 
     private fun restorePauseForcedViews()=nativePauseControls.restore()
 
+    private val controlRecognition=NativeControlRecognition(current,::keepNativeNavigation,
+        bottom,::isInsideCurrentActivityDecor)
     private val uiRules by lazy {
-        PlayerUiRuleEngine(bottom,masks,refreshCleaner,seriesToolbar,legacyViews,
-            ::quickMatch,::shouldCollapseControl,::isProgressBar,::requestFullScan)
+        PlayerUiRuleEngine(bottom,refreshCleaner,seriesToolbar,legacyViews,
+            controlRecognition,::requestFullScan)
     }
     private fun activeLegacyMask():Int {
         val s=settings()
         return UiRuleActivation.mask(s.master,gVideoPaused,s.restorePause,s.controls,s.player,s.progress,s.refresh)
     }
-    private fun claimLegacyVisibility(view:View,mask:Int)=uiRules.claim(view,mask)
-    private fun applyLegacyNode(node:View,active:Int)=uiRules.apply(node,active)
+    private fun captureHotViewRevision(view:View):()->Boolean {
+        val owner=gCurrentActivity
+        val revision=captureUiRevision()
+        return { revision() && NativeWindowRoots.acceptsHotView(owner,view) }
+    }
+    private fun claimLegacyVisibility(view:View,mask:Int)=uiRules.claim(view,mask,captureHotViewRevision(view))
+    private fun applyLegacyNode(node:View,active:Int)=uiRules.apply(node,active,captureHotViewRevision(node))
     private fun captureUiRevision():()->Boolean {
         val owner=gCurrentActivity
         val config=settings()
@@ -232,36 +179,27 @@ internal class LegacyUiController(
         uiRules.scan(root,mask,limit,stillCurrent)
     private fun restoreAllControls() {
         restoreFeedViewportBottomMargins(clear = false)
-        restoreShortVideoNativeControls()
         restoreKnownLegacyViews(false)
+        PlayerControlCleaner.restore()
     }
 
-    fun registerShortSeriesFragment(fragment:Any?)=nativeControls.registerSeries(fragment)
-    private fun activityFromFragment(fragment:Any?)=nativeControls.activityFromFragment(fragment)
-    private fun detectPausedFromShortVideoHolders()=nativeControls.paused()
-    private fun syncShortVideoMasks()=nativeControls.reconcileMasks()
-    private fun syncCnHomeFragmentMasks()=nativeControls.reconcileHomeMasks()
-    fun restoreShortVideoNativeControls()=nativeControls.restoreControls()
+    private fun activityFromFragment(fragment:Any?)=
+        fragment?.let { NativeMetadataAccess.call(it,"getActivity") as? Activity }
     private data class PauseProbe(val owner:java.lang.ref.WeakReference<Activity>,val generation:Long,
-        val reason:String,val fallback:Boolean?)
+        val reason:String)
     private var pendingPauseProbe:PauseProbe?=null
     private val pauseProbeTask=Runnable {
         val probe=pendingPauseProbe ?: return@Runnable
         pendingPauseProbe=null
         val owner=probe.owner.get() ?: return@Runnable
         if(owner!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return@Runnable
-        val universal=TargetNames.isUniversal(gNames)
-        val nativePaused=if(universal)NativePlaybackSession.pausedFor(owner) else null
-        val shortState=if(!universal)detectPausedFromShortVideoHolders() else null
-        val detected=if(universal)nativePaused else shortState ?: nativeToolbar.detectPaused() ?: probe.fallback
-        if(detected!=null) {
-            val source=if(nativePaused!=null)"verified-engine" else if(shortState!=null)"short-holder" else "layer"
-            setVideoPaused(detected,probe.reason+"/"+source)
-        } else LogUtil.warn("video state undetermined: "+probe.reason)
+        val paused=NativePlaybackSession.pausedFor(owner)
+        if(paused!=null)setVideoPaused(paused,probe.reason+"/verified-engine")
+        else LogUtil.warn("video state undetermined: "+probe.reason)
     }
     fun refreshVideoPauseState(reason:String,fallback:Boolean?=null) {
         val owner=gCurrentActivity ?: return
-        val probe=PauseProbe(java.lang.ref.WeakReference(owner),NativePlaybackSession.generation(),reason,fallback)
+        val probe=PauseProbe(java.lang.ref.WeakReference(owner),NativePlaybackSession.generation(),reason)
         fun enqueue() {
             if(probe.owner.get()!==gCurrentActivity || probe.generation!=NativePlaybackSession.generation())return
             pendingPauseProbe=probe
@@ -281,22 +219,18 @@ internal class LegacyUiController(
             if(ticket.paused) {
                 restoreAllControls()
                 if(!pauseTicketValid(ticket))return
-                setVideoToolbarsVisible(true)
-                if(!pauseTicketValid(ticket))return
                 forcePauseRestoreControls(ticket)
             } else {
                 restorePauseForcedViews()
-                if(gPlayerOn && pauseTicketValid(ticket))setVideoToolbarsVisible(false)
             }
             if(!pauseTicketValid(ticket))return
             pauseState.applied(ticket)
             if(ticket.paused) {
-                val delays=if(gNames.profileId=="CN-7.3.2.32")longArrayOf(120L,360L,720L) else longArrayOf(120L,360L)
+                val delays=longArrayOf(120L,360L)
                 pauseRestoreTasks.cancel()
                 for(delay in delays)pauseRestoreTasks.postDelayed({
                     if(pauseTicketValid(ticket)) {
                         restoreAllControls()
-                        if(pauseTicketValid(ticket))setVideoToolbarsVisible(true)
                         if(pauseTicketValid(ticket))forcePauseRestoreControls(ticket)
                     }
                 },delay)
@@ -342,7 +276,6 @@ internal class LegacyUiController(
         if(!clean || !gControlOn) {
             legacyViews.restore(LegacyVisibilityRole.CONTROLS)
             legacyViews.restore(LegacyVisibilityRole.MASK)
-            masks.clearEvidence()
                     }
         if(!clean || !gControlOn || keepNativeNavigation())legacyViews.restore(LegacyVisibilityRole.NAVIGATION)
         if(!clean || !gPlayerOn)legacyViews.restore(LegacyVisibilityRole.TOOLBAR)
@@ -358,51 +291,38 @@ internal class LegacyUiController(
         }
     }
 
-    private val progressPages=setOf("com.dragon.read.pages.main.MainFragmentActivity",
-        "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity")
-    private fun isProgressBar(v: View?): Boolean {
-        if (v == null) return false
-        try { val id = v.id; if (id > 0 && resources.progressIds.contains(id)) return true } catch (_: Exception) {}
-        try { if (v.javaClass.name == gNames.progressBar) return true } catch (_: Exception) {}
-        if (!TargetNames.isUniversal(gNames)) return false
-        val activity = gCurrentActivity ?: return false
-        if(activity.javaClass.name !in progressPages)return false
-        // Only plausible progress candidates require a parent walk or live engine
-        // check. Timeline anchoring continues to require the exact native class.
-        val exact=NativeUiContract.isVideoSeekBar(v)
-        if(!exact && v !is android.widget.SeekBar)return false
-        if(!isInsideCurrentActivityDecor(v))return false
-        if(exact)return true
-        if(NativePlaybackSession.currentFor(activity)==null)return false
-        val dm = activity.resources.displayMetrics
-        val w = if (v.width > 0) v.width else v.measuredWidth
-        val h = if (v.height > 0) v.height else v.measuredHeight
-        if (w < dm.widthPixels * 0.62f || h > dm.density * 42f) return false
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-        return loc[1] > dm.heightPixels * 0.50f &&
-            loc[1] < dm.heightPixels * 0.96f
-    }
     fun collectAllWindows():MutableList<View> = NativeWindowRoots.collect(gCurrentActivity)
 
-    private var mineScanPending = false
-    private val mineCoalescedScan = Runnable {
-        mineScanPending = false
-        if(UiWorkBudget.busy()) { requestMineWindowScan();return@Runnable }
-        scanMineUiIfNeeded()
-    }
+    private var mineScanOwner=java.lang.ref.WeakReference<Activity>(null)
+    private var mineScanRevision=0L
     fun requestMineWindowScan() {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return
-        if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity) || mineScanPending) return
-        mineScanPending = true
-        RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MINE_UI_SCAN,180L,mineCoalescedScan)
+        val owner=gCurrentActivity ?: return
+        if (!MineUiCleaner.active() || !MineUiCleaner.isMain(owner)) return
+        val route=RuntimeWorkScheduler.Route.MINE_UI_SCAN
+        if(mineScanOwner.get()===owner && RuntimeWorkScheduler.pending(route))return
+        val expected=java.lang.ref.WeakReference(owner)
+        val revision=++mineScanRevision
+        mineScanOwner=expected
+        RuntimeWorkScheduler.submit(route,180L,Runnable {
+            if(revision!=mineScanRevision)return@Runnable
+            val currentOwner=expected.get()
+            mineScanOwner.clear()
+            if(currentOwner==null)return@Runnable
+            if(gCurrentActivity!==currentOwner || currentOwner.isDestroyed || currentOwner.isFinishing)return@Runnable
+            if(UiWorkBudget.busy()) { requestMineWindowScan();return@Runnable }
+            scanMineUiIfNeeded()
+        })
     }
     private fun scanMineUiIfNeeded(force: Boolean = false,roots:List<View>?=null) {
-        if (!MineUiCleaner.active() || !MineUiCleaner.isMain(gCurrentActivity)) return
+        val owner=gCurrentActivity ?: return
+        if (!MineUiCleaner.active() || !MineUiCleaner.isMain(owner) || owner.isFinishing || owner.isDestroyed) return
         val now = android.os.SystemClock.uptimeMillis()
         if (!force && now < gNextMineUiScanAt) return
         gNextMineUiScanAt = now + 750L
-        UiTraversalEngine.scoped { MineUiCleaner.scan(gCurrentActivity,roots ?: collectAllWindows()) }
+        val scanRoots=roots ?: NativeWindowRoots.collect(owner)
+        if(gCurrentActivity!==owner)return
+        UiTraversalEngine.scoped { if(gCurrentActivity===owner)MineUiCleaner.scan(owner,scanRoots) }
     }
 
     private val cleanupCoordinator by lazy {
@@ -415,6 +335,7 @@ internal class LegacyUiController(
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
+        if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view)) { requestFullScan();return }
         if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !PlayerTimelineOverlay.active() && !PlayerControlCleaner.active()) {
             requestFullScan();return
         }
@@ -429,16 +350,15 @@ internal class LegacyUiController(
         for(view in roots) {
             if(!stillCurrent())return gCurrentActivity===owner
             if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
-            resources.resolve(view)
             if(!scanLegacyRules(view,mask,128,stillCurrent))fallback=true
             if(!stillCurrent())return gCurrentActivity===owner
             PlayerTimelineOverlay.onViewAdded(view)
         }
-        if(gCurrentActivity!==owner)return false
+        if(!stillCurrent())return gCurrentActivity===owner
         if(!fallback && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
             PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
             val scoped=runCatching {
-                PlayerControlCleaner.scanRight(owner,roots) { v->
+                PlayerControlCleaner.scanRight(owner,roots,stillCurrent) { v->
                     legacyViews.owns(v) || isKnownShoppingTabView(v)
                 }
             }.onFailure { LogUtil.warn("右侧增量清理失败 "+it.javaClass.simpleName) }.getOrDefault(false)
@@ -462,6 +382,7 @@ internal class LegacyUiController(
     private fun performFullScan(owner:Activity) {
         if(gCurrentActivity!==owner)return
         val scanStarted=android.os.SystemClock.uptimeMillis()
+        val passCurrent=captureUiRevision()
         try {
             UiTraversalEngine.scoped { index->
                 val decor=owner.window.decorView
@@ -475,7 +396,6 @@ internal class LegacyUiController(
                         roots=(if(observed.isEmpty())listOf(decor) else observed).distinct()
                         scanMineUiIfNeeded(roots=roots)
                         index.nextPhase()
-                        resources.resolve(decor)
                     },
                     UiReconciliationCore.Port("ui-scan-pause-restore") {
                         if(pauseUiPending) {
@@ -489,7 +409,7 @@ internal class LegacyUiController(
                         }
                     },
                     UiReconciliationCore.Port("ui-scan-visibility") {
-                        val stillCurrent=captureUiRevision()
+                        val stillCurrent=passCurrent
                         val mask=activeLegacyMask()
                         val common=mask and LegacyUiRules.TOOLBAR.inv()
                         val toolbar=(mask and LegacyUiRules.TOOLBAR) or seriesToolbar.guardMask()
@@ -506,21 +426,20 @@ internal class LegacyUiController(
                         restoreKnownLegacyViews(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused))
                         index.nextPhase()
                     },
-                    UiReconciliationCore.Port("ui-scan-independent-controls") { scanIndependentPlayerControls() },
-                    UiReconciliationCore.Port("series-episode-label") { SeriesEpisodeLabel.scan(it) }
-                ))
+                    UiReconciliationCore.Port("ui-scan-independent-controls") { scanIndependentPlayerControls(it,passCurrent) },
+                    UiReconciliationCore.Port("series-episode-label") { SeriesEpisodeLabel.scan(it) },
+                    UiReconciliationCore.Port("ui-scan-bottom-navigation") { a->
+                        if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
+                            bottom.enforceNativeMainBottomHidden(a)
+                    },
+                    UiReconciliationCore.Port("ui-scan-viewport") { enforceKnownFeedViewportBottomMargin() }
+                ),passCurrent)
             }
-            reconciliation.run(owner,listOf(
-                UiReconciliationCore.Port("ui-scan-series-masks") { syncShortVideoMasks() },
-                UiReconciliationCore.Port("ui-scan-home-masks") { syncCnHomeFragmentMasks() },
-                UiReconciliationCore.Port("ui-scan-bottom-navigation") { a->
-                    if(gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused))
-                        bottom.enforceNativeMainBottomHidden(a)
-                },
-                UiReconciliationCore.Port("ui-scan-viewport") { enforceKnownFeedViewportBottomMargin() }
-            ))
         } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) }
-        finally { UiWorkBudget.record("full-ui-scan",scanStarted) }
+        finally {
+            if(gCurrentActivity===owner && !passCurrent())requestFullScan()
+            UiWorkBudget.record("full-ui-scan",scanStarted)
+        }
     }
 
     private val uiScanScheduler by lazy {
@@ -531,13 +450,14 @@ internal class LegacyUiController(
     /** All dirty-layout hints converge on the same settled scan executor.
      * No second whole-window traversal with an independent cooldown. */
     private fun scanVisibleUi() { cleanupCoordinator.requestLayoutHint() }
-    private fun scanIndependentPlayerControls() {
-        if (!PlayerControlCleaner.active()) return
+    private fun scanIndependentPlayerControls(owner:Activity,stillCurrent:()->Boolean) {
+        if (!stillCurrent() || gCurrentActivity!==owner || !PlayerControlCleaner.active()) return
         if(!FeatureFaultGuard.available("player-control-scan")) { PlayerControlCleaner.restore();return }
         FeatureFaultGuard.run("player-control-scan") {
-            PlayerControlCleaner.scan(gCurrentActivity, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
+            if(!stillCurrent() || gCurrentActivity!==owner)return@run
+            PlayerControlCleaner.scan(owner, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
                 { NativeUiContract.isVideoSeekBar(it) }, { bottom.isKnownFullSeriesEntry(it) }, { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
-                { v -> legacyViews.owns(v) || isKnownShoppingTabView(v) })
+                { v -> legacyViews.owns(v) || isKnownShoppingTabView(v) },stillCurrent)
         }
     }
     fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
@@ -552,7 +472,8 @@ internal class LegacyUiController(
         seriesLayoutTasks.cancel()
         cleanupCoordinator.cancel()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN)
-        mineScanPending=false
+        mineScanRevision++
+        mineScanOwner.clear()
     }
     fun applyToCurrent() {
         mainHandler.post {
@@ -562,7 +483,14 @@ internal class LegacyUiController(
     }
 
 
-    fun refreshShortVideoWindowLayout(act:Activity)=nativeControls.refreshLayout(act)
+    fun refreshShortVideoWindowLayout(act:Activity) {
+        if(Looper.myLooper()!=Looper.getMainLooper() || current()!==act || act.isDestroyed || act.isFinishing)return
+        // The native configuration callback has already run. Re-layout the real
+        // page instead of invoking empty historical holder method names.
+        act.window.peekDecorView()?.requestLayout()
+        viewport.reconcile()
+        requestFullScan()
+    }
 
     fun reapplySeriesPageState(
         owner: Any?,
@@ -593,9 +521,9 @@ internal class LegacyUiController(
         registrar: NativeHookRegistrar,
     ) {
         NativePlayerNavigationHooks(
-            mainHandler, names, this.pkg, current,
+            mainHandler, current,
             { gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused) },
-            ::keepNativeNavigation, navigation, bottom, viewport, nativePauseControls::registerRightViewAgency,
+            ::keepNativeNavigation, navigation, bottom, viewport,
         ).install(module, classLoader, pkg, bindingAudit, registrar)
     }
 
@@ -605,31 +533,31 @@ internal class LegacyUiController(
         scheduleDefaultSpeedApply: (String) -> Unit,
     ) {
         seriesToolbar.installNative(classLoader,registrar)
-        NativePlayerUiHooks(mainHandler, names, pkg, settings, nativeControls, nativeToolbar,
-            { gVideoPaused }, ::refreshVideoPauseState, { paused, reason -> setVideoPaused(paused, reason) })
-            .install(classLoader, registrar, scheduleDefaultSpeedApply)
+        NativePlayerUiHooks(::refreshVideoPauseState)
+            .install(classLoader, registrar)
     }
 
     fun installViewHooks(
         module:MainHook,classLoader:ClassLoader,bindingAudit:HookBindingAudit,registrar:NativeHookRegistrar,
     ) {
         NativeViewHooks(
-            names,{gMasterOn && gControlOn && !(gRestoreControlsOnPause && gVideoPaused)},navigation,
-            ::onViewInflated,::onVisibilityChanged,::onViewAdded,::onRecyclerBound,
+            navigation,
+            ::onViewInflated,::onVisibilityChanged,::onViewAdded,bottom::hasRebindEvidence,bottom::beforeBind,::onRecyclerBound,
         ).install(module,classLoader,bindingAudit,registrar)
     }
 
     private fun onViewInflated(result:Any?) {
         if (result is ViewGroup && gMasterOn) {
             if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return }
+            val stillCurrent=captureHotViewRevision(result)
+            if(!stillCurrent()) { requestFullScan();return }
             if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return
             if(UiWorkBudget.fastInteractive()) {
                 UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return
             }
             LogUtil.incr("inflate")
             if(UiWorkBudget.busy()) { requestDirtyRoot(result);return }
-            resources.resolve(result)
-            scanLegacyRules(result,activeLegacyMask() or seriesToolbar.guardMask())
+            if(stillCurrent())scanLegacyRules(result,activeLegacyMask() or seriesToolbar.guardMask(),stillCurrent=stillCurrent)
         }
     }
 
@@ -651,6 +579,7 @@ internal class LegacyUiController(
 
         if (!gMasterOn) return chain.proceed()
         if(targetVisibility!=View.VISIBLE || view==null)return chain.proceed()
+        if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view))return chain.proceed()
         if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
             !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
             !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
@@ -684,6 +613,10 @@ internal class LegacyUiController(
         try {
             if(v!=null) {
                 UiTraversalEngine.current()?.structureChanged(parent)
+                if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,v) ||
+                    (parent!=null && !NativeWindowRoots.acceptsHotView(gCurrentActivity,parent))) {
+                    requestFullScan();return
+                }
                 if(gMasterOn && UiWorkBudget.fastInteractive()) {
                     UiWorkBudget.deferHotPath(1);requestDirtyRoot(v);return
                 }

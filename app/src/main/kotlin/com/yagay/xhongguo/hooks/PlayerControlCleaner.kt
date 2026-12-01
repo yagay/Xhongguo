@@ -47,6 +47,7 @@ internal object PlayerControlCleaner {
     }
     private val saved = WeakIdentityStore<View, Saved>()
     private val logged = mutableSetOf<String>()
+    private var scanRevision=0L
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
     fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
     private fun type(v: View, name: String) = if(name==RIGHT)NativeRightControls.isRoot(v) else NativeMetadataAccess.extendsType(v.javaClass, name)
@@ -89,13 +90,17 @@ internal object PlayerControlCleaner {
     }
     fun restore() {
         if (Looper.myLooper() != Looper.getMainLooper()) return
+        ++scanRevision
         RightControlPacking.restoreAll()
         AuthorControlGroup.clear()
         PlaybackTextCleanup.restoreAll()
-        val previous = saved.snapshot()
-        saved.clear()
-        for ((v, old) in previous) runCatching {
-            release(v,old)
+        val revision=scanRevision
+        val previous=saved.snapshot()
+        for((v,old) in previous) {
+            if(revision!=scanRevision)return
+            if(saved[v]!==old)continue
+            saved.remove(v)
+            runCatching { release(v,old) }
         }
     }
     private fun release(v:View,old:Saved) {
@@ -190,7 +195,7 @@ internal object PlayerControlCleaner {
     }
     /** A partial pass is legal only for exact native right roots inside the
      * current confirmed player page. No sweep of claims on other regions. */
-    fun scanRight(activity:Activity?,dirty:List<View>,legacyOwns:(View)->Boolean):Boolean {
+    fun scanRight(activity:Activity?,dirty:List<View>,stillCurrent:()->Boolean={true},legacyOwns:(View)->Boolean):Boolean {
         if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper() ||
             !activity.hasWindowFocus() || NativePlaybackSession.currentFor(activity)==null)return false
         val scope=when(NativeBusinessResolver.knownPage(activity.javaClass)) {
@@ -198,33 +203,45 @@ internal object PlayerControlCleaner {
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->return false
         }
-        val chosen=selection.filter { it.scope==scope && it.item in rightItems }.map { it.item }.toSet()
+        val selected=selection
+        val chosen=selected.filter { it.scope==scope && it.item in rightItems }.map { it.item }.toSet()
         val rights=linkedSetOf<View>()
         for(node in dirty) {
             val right=exactAncestor(node,RIGHT) ?: return false
             if(!right.isAttachedToWindow || !right.isShown || !inside(right,activity.window.decorView))return false
             rights.add(right)
         }
+        val revision=++scanRevision
+        val decor=activity.window.decorView
+        val playback=NativePlaybackSession.generation()
+        fun valid()=stillCurrent() && playback==NativePlaybackSession.generation() && revision==scanRevision && selected===selection && activity.window.decorView===decor &&
+            !activity.isDestroyed && !activity.isFinishing && activity.hasWindowFocus()
         return UiTraversalEngine.scoped { index->
             val targets=linkedMapOf<View,Item>()
             fun add(v:View?,item:Item) { if(v!=null && item in chosen && v.isAttachedToWindow)targets.putIfAbsent(v,item) }
             for(right in rights)collectRight(right,chosen,index,::add)
-            reconcileControls(scope,targets,rights.toList(),legacyOwns,scoped=true)
-            true
+            if(!valid())return@scoped false
+            reconcileControls(scope,targets,rights.toList(),legacyOwns,scoped=true,valid=::valid)
+            valid()
         }
     }
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
-             bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false }) {
-        if (Looper.myLooper() != Looper.getMainLooper()) return
+             bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true}) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !stillCurrent()) return
         val scope=when(NativeBusinessResolver.knownPage(activity?.javaClass)) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->if(NativeMetadataAccess.extendsType(activity?.javaClass,ALBUM_ACTIVITY))Scope.SERIES else null
         }
-        val chosen = selection.filter { it.scope == scope }.map { it.item }.toSet()
+        val selected=selection
+        val chosen = selected.filter { it.scope == scope }.map { it.item }.toSet()
         if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
             activity.isDestroyed || activity.isFinishing) { restore(); return }
         val decor = activity.window.decorView
+        val revision=++scanRevision
+        val playback=NativePlaybackSession.generation()
+        fun valid()=stillCurrent() && playback==NativePlaybackSession.generation() && revision==scanRevision && selected===selection && activity.window.decorView===decor &&
+            !activity.isDestroyed && !activity.isFinishing
         val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
         fun children(root:View)=traversal.children(root)
         val nodes=children(decor)
@@ -462,8 +479,10 @@ internal object PlayerControlCleaner {
         // an independent rule. Special non-registry native owners stay excluded.
         excludeSpecialOwners(targets,legacyOwns)
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
+        if(!valid())return
         PlaybackTextCleanup.retain(textTargets.keys)
         for((view,ranges) in textTargets) {
+            if(!valid())return
             val before=PlaybackTextCleanup.original(view).toString()
             PlaybackTextCleanup.apply(view,ranges)
             if(view.text.toString()!=before) {
@@ -473,7 +492,7 @@ internal object PlayerControlCleaner {
         }
         for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
-        reconcileControls(scope,targets,rights,legacyOwns,scoped=false)
+        if(valid())reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
     }
     /** The same selector boundary drives explicit cleanup and the pause reveal. */
     private fun episodeSelector(decor:View,nodes:List<View>,progress:(View)->Boolean,
@@ -520,18 +539,22 @@ internal object PlayerControlCleaner {
         targets.keys.removeAll { legacyOwns(it) && !ViewMutationRegistry.owns(it) }
     }
     private fun reconcileControls(scope:Scope,targets:MutableMap<View,Item>,rights:List<View>,
-                                  legacyOwns:(View)->Boolean,scoped:Boolean) {
+                                  legacyOwns:(View)->Boolean,scoped:Boolean,valid:()->Boolean) {
+        if(!valid())return
         if(scoped)excludeSpecialOwners(targets,legacyOwns)
-        reconcileVisibility(scope,targets) { v->!scoped || rights.any { inside(v,it) } }
+        reconcileVisibility(scope,targets,valid) { v->!scoped || rights.any { inside(v,it) } }
+        if(!valid())return
         RightControlPacking.update(rights,targets.filterValues { it in packedItems }.keys,scoped=scoped)
     }
-    private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,affected:(View)->Boolean={true}) {
+    private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,valid:()->Boolean,affected:(View)->Boolean={true}) {
         val stale = saved.keys().filter { affected(it) && targets.keys.none { target->target===it } }
         for (v in stale) {
+            if(!valid())return
             val old = saved.remove(v) ?: continue
             release(v,old)
         }
         for ((v,item) in targets) {
+            if(!valid())return
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
@@ -539,7 +562,8 @@ internal object PlayerControlCleaner {
                 val next=Saved(scope,item)
                 val old=saved.put(v,next)
                 ViewMutationRegistry.hide(v,next.owner) { state -> setVisibility(v,state) }
-                if(old!=null && old!=next)release(v,old)
+                if(old!=null && old!=next && saved[v]?.owner!=old.owner)release(v,old)
+                if(!valid())return
                 if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
             }

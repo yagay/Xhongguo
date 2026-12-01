@@ -2,39 +2,46 @@ package com.yagay.xhongguo.hooks
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.yagay.xhongguo.hooks.ExtraOutputClaims.Kind
 
 class ExtraOutputClaimsTest {
     @Test fun optionClearDoesNotReleaseNativeOutput() {
-        val c=ExtraOutputClaims()
-        c.finish(c.begin(ExtraOutputClaims.OPTION,true),true)
-        c.finish(c.begin(ExtraOutputClaims.output(1),true),true)
-        c.finish(c.begin(ExtraOutputClaims.OPTION,false),true)
+        val c=ExtraOutputClaims();val surface=Any()
+        c.finish(c.begin(Kind.OPTION,enable=true),true)
+        c.finish(c.begin(Kind.ADD,surface),true)
+        c.finish(c.begin(Kind.OPTION,enable=false),true)
         assertTrue(c.busy())
-        c.finish(c.begin(ExtraOutputClaims.output(1),false),true)
+        c.finish(c.begin(Kind.REMOVE,surface),true)
         assertFalse(c.busy())
     }
-    @Test fun inFlightOlderEnableBlocksEvenAfterNewerClear() {
-        val c=ExtraOutputClaims();val ch=ExtraOutputClaims.output(1)
-        val enable=c.begin(ch,true)
-        c.finish(c.begin(ch,false),true)
+    @Test fun operationTargetsPhysicalSurfaceNotEquals() {
+        val c=ExtraOutputClaims();val a=String(charArrayOf('x'));val b=String(charArrayOf('x'))
+        c.finish(c.begin(Kind.ADD,a),true)
+        c.finish(c.begin(Kind.ADD,b),true)
+        c.finish(c.begin(Kind.REMOVE,a),true)
         assertTrue(c.busy())
-        c.finish(enable,true)
-        assertTrue(c.busy())
-        c.finish(c.begin(ch,false),true)
+        c.finish(c.begin(Kind.REMOVE,b),true)
         assertFalse(c.busy())
     }
-    @Test fun olderAndFailedClearsNeverAuthorizeOverlay() {
-        val c=ExtraOutputClaims()
-        val ch=ExtraOutputClaims.output(1)
-        val old=c.begin(ch,false)
-        c.finish(c.begin(ch,true),true)
-        c.finish(old,true)
+    @Test fun staleCompletionDoesNotAuthorizeRetirement() {
+        val c=ExtraOutputClaims();val surface=Any()
+        val old=c.begin(Kind.REMOVE,surface)
+        assertTrue(c.inFlight())
+        assertTrue(c.finish(c.begin(Kind.ADD,surface),true))
+        assertFalse(c.finish(old,true))
+        assertFalse(c.inFlight())
         assertTrue(c.busy())
-        c.finish(c.begin(ch,false),false)
+    }
+    @Test fun overlappingAndFailedCommandsRequireSettledClearAll() {
+        val c=ExtraOutputClaims();val surface=Any()
+        val add=c.begin(Kind.ADD,surface)
+        c.finish(c.begin(Kind.REMOVE,surface),true)
         assertTrue(c.busy())
-        val fresh=c.begin(ch,false)
+        c.finish(add,true)
         assertTrue(c.busy())
-        c.finish(fresh,true)
+        c.finish(c.begin(Kind.CLEAR_ALL),false)
+        assertTrue(c.busy())
+        c.finish(c.begin(Kind.CLEAR_ALL),true)
         assertFalse(c.busy())
     }
 }

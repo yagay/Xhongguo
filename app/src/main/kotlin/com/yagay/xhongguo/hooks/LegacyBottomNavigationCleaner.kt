@@ -8,34 +8,56 @@ import com.yagay.xhongguo.LogUtil
 /** Legacy app-bottom navigation, feed backdrop and full-series entry evidence.
  * The modern native navigation adapter owns shopping clicks; this adapter only
  * owns its reversible view visibility. */
-internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.Names,
-    private val pkg:()->String,private val current:()->Activity?,private val keepNavigation:()->Boolean,
+internal class LegacyBottomNavigationCleaner(private val pkg:()->String,private val current:()->Activity?,private val keepNavigation:()->Boolean,
     private val enabled:()->Boolean,private val inDecor:(View?)->Boolean,
     private val texts:(View?,Int)->List<String>,private val visibility:LegacyVisibilityOwners) {
-    private val gKnownMainBottomNavViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
+    private val gKnownMainBottomNavViews = WeakIdentityStore<View, java.lang.ref.WeakReference<Activity>>()
 
-    private val gKnownFullSeriesEntryViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
+    private val gKnownFullSeriesEntryViews = WeakIdentityStore<View, java.lang.ref.WeakReference<Activity>>()
 
-    private val gKnownBottomBackdropViews = java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<View, Boolean>()
-    )
+    private val gKnownBottomBackdropViews = WeakIdentityStore<View, java.lang.ref.WeakReference<Activity>>()
     private val bottomFrameType="com.dragon.read.widget.BottomTabFrameLayout"
 
 
 
-    fun rememberNavigation(v:View) { synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v]=true } }
-    fun rememberBackdrop(v:View) { synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[v]=true } }
+    private fun remember(store:WeakIdentityStore<View,java.lang.ref.WeakReference<Activity>>,v:View) {
+        val owner=current() ?: return
+        if(!inDecor(v))return
+        synchronized(store) { store[v]=java.lang.ref.WeakReference(owner) }
+    }
+    private fun known(store:WeakIdentityStore<View,java.lang.ref.WeakReference<Activity>>,v:View):Boolean {
+        val owner=current() ?: return false
+        return inDecor(v) && synchronized(store) { store[v]?.get()===owner }
+    }
+    fun rememberNavigation(v:View)=remember(gKnownMainBottomNavViews,v)
+    fun rememberBackdrop(v:View)=remember(gKnownBottomBackdropViews,v)
+    fun hasRebindEvidence()=gKnownFullSeriesEntryViews.isNotEmpty() || gKnownMainBottomNavViews.isNotEmpty() || gKnownBottomBackdropViews.isNotEmpty()
+    fun beforeBind(root:View?) {
+        if(root==null)return
+        fun descendant(view:View):Boolean {
+            var node:View?=view
+            repeat(80) {
+                if(node===root)return true
+                node=node?.parent as? View ?: return false
+            }
+            return false
+        }
+        fun release(store:WeakIdentityStore<View,java.lang.ref.WeakReference<Activity>>,role:LegacyVisibilityRole) {
+            val matched=synchronized(store) { store.keys().filter(::descendant) }
+            for(view in matched) {
+                synchronized(store) { store.remove(view) }
+                visibility.restore(view,role)
+            }
+        }
+        release(gKnownFullSeriesEntryViews,LegacyVisibilityRole.CONTROLS)
+        release(gKnownMainBottomNavViews,LegacyVisibilityRole.NAVIGATION)
+        release(gKnownBottomBackdropViews,LegacyVisibilityRole.NAVIGATION)
+    }
     fun isHomeFullSeriesEntry(v: View?): Boolean {
         if (keepNavigation()) return false
-        if (pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) ||
+        if (pkg() != TargetNames.CN_PACKAGE ||
             v !is ViewGroup || !inDecor(v)) return false
-        synchronized(gKnownFullSeriesEntryViews) {
-            if (gKnownFullSeriesEntryViews.containsKey(v)) return true
-        }
+        if(isKnownFullSeriesEntry(v))return true
         if (v.javaClass.name != "android.widget.FrameLayout") return false
         if (ResourceNameIndex.entry(v) != "root_layout") return false
 
@@ -62,29 +84,23 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
                 lower.contains("watchall") || lower.contains("allepisodes") || lower.contains("fullseries") ||
                 (text.contains("观看") && Regex("全\\d+集").containsMatchIn(text))
         }
-        val matched = matchedByText || pkg() == TargetNames.OVERSEA_PACKAGE
+        val matched = matchedByText
         if (!matched) return false
 
-        synchronized(gKnownFullSeriesEntryViews) { gKnownFullSeriesEntryViews[v] = true }
+        remember(gKnownFullSeriesEntryViews,v)
         LogUtil.info("home full-series entry recognized: root_layout, h=${"%.1f".format(hDp)}dp")
         return true
     }
 
-    fun isKnownFullSeriesEntry(v: View?): Boolean = if (v == null) false else
-        synchronized(gKnownFullSeriesEntryViews) { gKnownFullSeriesEntryViews.containsKey(v) }
+    fun isKnownFullSeriesEntry(v: View?): Boolean = v!=null && !keepNavigation() &&
+        ResourceNameIndex.entry(v)=="root_layout" && known(gKnownFullSeriesEntryViews,v)
 
     fun isHomeBottomBackdropMarker(v: View?): Boolean {
         if (keepNavigation()) return false
-        if (pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) ||
+        if (pkg() != TargetNames.CN_PACKAGE ||
             v == null || !inDecor(v)) return false
         val markerName = ResourceNameIndex.entry(v)
-        val markerMatched = when {
-            TargetNames.isUniversal(names()) -> markerName == "bottom_tab_mask"
-            pkg() == TargetNames.OVERSEA_PACKAGE -> markerName == "bottom_tab_mask"
-            names().profileId == "CN-7.3.3.18" -> markerName == "ar9"
-            names().profileId == "CN-7.3.2.32" || names().profileId == "CN-7.3.1.32" -> markerName == "ar8"
-            else -> markerName == "ar9" || markerName == "ar8"
-        }
+        val markerMatched = markerName == "bottom_tab_mask"
         if (!markerMatched) return false
         val dm = try { v.resources.displayMetrics } catch (_: Throwable) { return false }
         val density = dm.density.coerceAtLeast(0.1f)
@@ -100,32 +116,22 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
     }
 
     fun isKnownBottomBackdrop(v: View?): Boolean = if (v == null || keepNavigation()) false else
-        synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews.containsKey(v) }
+        known(gKnownBottomBackdropViews,v)
 
     fun isNativeMainBottomFrame(v: View?): Boolean {
         if (keepNavigation()) return false
-        if (pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) || v == null) return false
+        if (pkg() != TargetNames.CN_PACKAGE || v == null) return false
         return try {
-            if(NativeMetadataAccess.extendsType(v.javaClass,bottomFrameType))return true
-            if(TargetNames.isUniversal(names()))return false
-            val idName = ResourceNameIndex.entry(v)
-            v is ViewGroup && (idName == "aot" || idName == "bottom_bar_layout")
+            NativeMetadataAccess.extendsType(v.javaClass,bottomFrameType)
         } catch (_: Throwable) { false }
     }
 
     fun isNativeVideoFeedBottomMask(v: View?): Boolean {
         if (keepNavigation()) return false
-        if (pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE) || v == null) return false
+        if (pkg() != TargetNames.CN_PACKAGE || v == null) return false
         return try {
             val idName = ResourceNameIndex.entry(v)
-            when {
-                TargetNames.isUniversal(names()) -> idName == "bottom_tab_mask" && inDecor(v)
-                pkg() == TargetNames.OVERSEA_PACKAGE -> idName == "bottom_tab_mask"
-                names().profileId == "CN-7.3.3.18" -> idName == "ar9"
-                names().profileId == "CN-7.3.2.32" || names().profileId == "CN-7.3.1.32" -> idName == "ar8"
-                pkg() == TargetNames.CN_PACKAGE -> idName == "ar9" || idName == "ar8"
-                else -> false
-            }
+            idName == "bottom_tab_mask" && inDecor(v)
         } catch (_: Throwable) { false }
     }
 
@@ -133,10 +139,10 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
 
     fun collapseNativeMainBottomFrame(v: View?) {
         if (keepNavigation()) return
-        if (v == null || !enabled()) return
+        if (v == null || !enabled() || !NativeWindowRoots.acceptsHotView(current(),v)) return
         if (!isNativeMainBottomFrame(v)) return
         try {
-            synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
+            rememberNavigation(v)
             if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
                 visibility.hide(v,LegacyVisibilityRole.NAVIGATION,View.GONE)
@@ -152,10 +158,10 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
     }
 
     fun collapseNativeVideoFeedBottomMask(v: View?) {
-        if (v == null || !enabled()) return
+        if (v == null || !enabled() || !NativeWindowRoots.acceptsHotView(current(),v)) return
         if (!isNativeVideoFeedBottomMask(v)) return
         try {
-            synchronized(gKnownBottomBackdropViews) { gKnownBottomBackdropViews[v] = true }
+            rememberBackdrop(v)
             if (v.visibility != View.GONE || ViewMutationRegistry.desired(v)==View.VISIBLE) {
                 val oldHeight = if (v.height > 0) v.height else v.measuredHeight
                 visibility.hide(v,LegacyVisibilityRole.NAVIGATION,View.GONE)
@@ -170,38 +176,12 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
     }
 
     private fun findNativeMainBottomFrame(act: Activity?): View? {
-        if (act == null || pkg() !in setOf(TargetNames.CN_PACKAGE, TargetNames.OVERSEA_PACKAGE)) return null
+        if (act == null || pkg() != TargetNames.CN_PACKAGE) return null
         val fieldView=runCatching {
             val type=Class.forName(bottomFrameType,false,act.classLoader)
             ContractResolver.typedField(act.javaClass,type)?.get(act) as? View
         }.getOrNull()
         if(isNativeMainBottomFrame(fieldView) && fieldView?.rootView===act.window?.decorView)return fieldView
-        val universal=TargetNames.isUniversal(names())
-        val fieldCandidates = if(universal)emptyList() else when (pkg()) {
-            TargetNames.CN_PACKAGE -> listOf("H", "G")
-            TargetNames.OVERSEA_PACKAGE -> listOf("G", "H")
-            else -> emptyList()
-        }
-        for (fieldName in fieldCandidates) {
-            try {
-                val byField = ContractResolver.legacyReadField(act,fieldName) as? View
-                if (isNativeMainBottomFrame(byField)) return byField
-            } catch (_: Throwable) {}
-        }
-        val idCandidates = if(universal)emptyList() else when (pkg()) {
-            TargetNames.CN_PACKAGE -> listOf("aot", "bottom_bar_layout")
-            TargetNames.OVERSEA_PACKAGE -> listOf("bottom_bar_layout", "aot")
-            else -> emptyList()
-        }
-        for (entry in idCandidates) {
-            try {
-                val id = ResourceNameIndex.id(act.resources,pkg(),entry)
-                if (id != 0) {
-                    val byId = act.findViewById<View>(id)
-                    if (isNativeMainBottomFrame(byId)) return byId
-                }
-            } catch (_: Throwable) {}
-        }
         fun walk(v: View?): View? {
             if (v == null) return null
             if (isNativeMainBottomFrame(v)) return v
@@ -215,7 +195,7 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
     }
 
     fun enforceNativeMainBottomHidden(act: Activity?) {
-        if (!enabled()) return
+        if (!enabled() || act==null || current()!==act) return
         collapseNativeMainBottomFrame(findNativeMainBottomFrame(act))
     }
 
@@ -233,7 +213,7 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
     fun isMainBottomNavContainer(v: View?): Boolean {
         if (keepNavigation()) return false
         if (pkg() != TargetNames.CN_PACKAGE || v !is ViewGroup || !inDecor(v)) return false
-        synchronized(gKnownMainBottomNavViews) { if (gKnownMainBottomNavViews.containsKey(v)) return true }
+        if(isKnownMainBottomNav(v))return true
         if(NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.widget.BottomTabBarLayout")) {
             rememberNavigation(v)
             return true
@@ -270,11 +250,11 @@ internal class LegacyBottomNavigationCleaner(private val names:()->TargetNames.N
                 (v.childCount == 5 && hDp in 48f..88f)
             )
         if (hitCount < 4 && !structuralMatch) return false
-        synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews[v] = true }
+        rememberNavigation(v)
         LogUtil.info("main bottom nav recognized: ${v.javaClass.name}, h=${"%.1f".format(hDp)}dp, labels=$hitCount, slots=$structuralSlots")
         return true
     }
 
     fun isKnownMainBottomNav(v: View?): Boolean = if (v == null || keepNavigation()) false else
-        synchronized(gKnownMainBottomNavViews) { gKnownMainBottomNavViews.containsKey(v) }
+        known(gKnownMainBottomNavViews,v)
 }

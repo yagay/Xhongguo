@@ -44,12 +44,12 @@ internal object NativeSeriesPageContract {
             Binding(field(activity,match.presenterField,presenter),field(presenter,match.pagerField,pager),
                 field(presenter,match.adapterField,adapter),method(adapter,match.key,String::class.java,Integer.TYPE))
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,semanticSlot,binding)
-        match.listener?.let { matchListener->
-            val listener=buildListener(loader,binding,matchListener.owner,matchListener.presenterField,matchListener.detailPause)
-            if(listener!=null)NativeContractRegistry.put(loader,listenerSlot,listener)
+        val listener=match.listener?.let { role->
+            buildListener(loader,binding,role.owner,role.presenterField,role.detailPause)
         }
-        return true
+        val pageClaim=NativeContractRegistry.claim(semanticSlot,binding)
+        return if(listener==null)NativeContractRegistry.acceptAll(loader,pageClaim)
+        else NativeContractRegistry.acceptAll(loader,pageClaim,NativeContractRegistry.claim(listenerSlot,listener))
     }
     private fun buildListener(loader:ClassLoader,pages:Binding,name:String,fieldName:String?,
         pauseRole:SeriesPageRoles.DetailPause?=null):ListenerBinding?=runCatching {
@@ -74,22 +74,26 @@ internal object NativeSeriesPageContract {
         }
         ListenerBinding(pages,presenter,callback("onPageSelected"),callback("onPageScrollStateChanged"),detailPause)
     }.getOrNull()
+    /** Both audited presenters inherit the same direct Activity getter.
+     * The reverse presenter field must also still point at this receiver. */
+    fun activityOf(binding:Binding,presenter:Any):Activity?=runCatching {
+        if(!binding.presenter.type.isInstance(presenter))return@runCatching null
+        val getter=presenter.javaClass.getMethod("getActivity").apply {
+            require(parameterCount==0 && !Modifier.isStatic(modifiers) &&
+                Activity::class.java.isAssignableFrom(returnType))
+        }
+        val activity=getter.invoke(presenter) as? Activity ?: return@runCatching null
+        activity.takeIf { !it.isFinishing && !it.isDestroyed && binding.presenter.get(it)===presenter }
+    }.getOrNull()
     fun discoveredListener(loader:ClassLoader)=NativeContractRegistry.get(loader,listenerSlot)
     fun discoveredPages(loader:ClassLoader)=NativeContractRegistry.get(loader,semanticSlot)
-    fun resolveListener(loader:ClassLoader):ListenerBinding? {
-        discoveredListener(loader)?.let { return it }
-        if(!NativeRuntimeProfile.reference(loader))return null
-        val pages=resolve(loader) ?: return null
-        return buildListener(loader,pages,NativeFamilyContract.referencePage.outer,null)
-    }
+    fun resolveListener(loader:ClassLoader):ListenerBinding? = discoveredListener(loader)
     fun observeDiscoveredListener(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        if(NativeRuntimeProfile.reference(loader))return
         val listener=NativeContractRegistry.get(loader,listenerSlot) ?: return
         audit.observers.observeAfter(module,listener.selected,"native-series-page-listener") { chain,_->
             if(Looper.myLooper()!=Looper.getMainLooper())return@observeAfter
             val presenter=listener.presenter.get(chain.thisObject) ?: return@observeAfter
-            val owner=NativeMetadataAccess.call(presenter,"getActivity") as? Activity ?: return@observeAfter
-            if(owner.isFinishing || owner.isDestroyed || listener.pages.presenter.get(owner)!==presenter)return@observeAfter
+            val owner=activityOf(listener.pages,presenter) ?: return@observeAfter
             val key=selected(listener.pages,presenter) ?: return@observeAfter
             val index=chain.getArg(0) as? Int ?: return@observeAfter
             if(selected(listener.pages,presenter,index)==key)
@@ -125,24 +129,9 @@ internal object NativeSeriesPageContract {
                     a.apply { isAccessible=true },k.apply { isAccessible=true })
             }
             candidates.single()
-        }.getOrNull() ?: audited(loader) ?: return null
+        }.getOrNull() ?: return null
         return NativeContractRegistry.put(loader,slot,found)
     }
-    private fun audited(loader:ClassLoader):Binding?=runCatching {
-        require(NativeRuntimeProfile.reference(loader))
-        val page=NativeFamilyContract.referencePage
-        fun load(n:String)=Class.forName(n,false,loader)
-        val presenter=load(page.presenter)
-        val adapter=load(page.adapter)
-        fun field(type:Class<*>,name:String,value:Class<*>)=type.getDeclaredField(name).apply {
-            require(this.type==value && !Modifier.isStatic(modifiers));isAccessible=true
-        }
-        Binding(field(load(NativeHookContract.SERIES),"a",presenter),
-            field(presenter,"h",load(page.pager)),field(presenter,"i",adapter),
-            adapter.getDeclaredMethod("c",Integer.TYPE).apply {
-                require(returnType==String::class.java && !Modifier.isStatic(modifiers));isAccessible=true
-            })
-    }.getOrNull()
     fun selected(binding:Binding,presenter:Any,index:Int?=null):String?=runCatching {
         val pager=binding.pager.get(presenter) ?: return@runCatching null
         val adapter=binding.adapter.get(presenter) ?: return@runCatching null
@@ -154,9 +143,7 @@ internal object NativeSeriesPageContract {
     }.getOrNull()
     fun selected(owner:Activity):String?=runCatching {
         val loader=owner.javaClass.classLoader ?: return@runCatching null
-        val semantic=discoveredPages(loader)
-        if(semantic==null && !NativeRuntimeProfile.reference(loader))return@runCatching null
-        val binding=semantic ?: resolve(loader) ?: return@runCatching null
+        val binding=discoveredPages(loader) ?: return@runCatching null
         val presenter=binding.presenter.get(owner) ?: return@runCatching null
         selected(binding,presenter)
     }.getOrNull()

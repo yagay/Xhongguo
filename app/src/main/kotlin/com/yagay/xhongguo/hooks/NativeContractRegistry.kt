@@ -6,19 +6,20 @@ package com.yagay.xhongguo.hooks
 internal object NativeContractRegistry {
     enum class State { DISCOVERED, REGISTERED, FAILED }
     class Key<T:Any>(val id:String,val type:Class<T>)
-    private val contracts=object:LinkedHashMap<ClassLoader,MutableMap<Key<*>,Any>>(4,.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<ClassLoader,MutableMap<Key<*>,Any>>)=size>4
-    }
-    @Synchronized fun <T:Any> get(loader:ClassLoader,key:Key<T>):T? =
-        contracts[loader]?.get(key)?.let { key.type.cast(it) }
-    @Synchronized fun <T:Any> put(loader:ClassLoader,key:Key<T>,value:T):T {
-        val bucket=contracts.getOrPut(loader) { linkedMapOf() }
-        require(key in bucket || bucket.size<64)
-        bucket[key]=value
-        return value
-    }
-    @Synchronized fun <T:Any> clear(loader:ClassLoader,key:Key<T>) {
-        contracts[loader]?.remove(key)
+    private val contracts=NativeContractStore()
+    @Synchronized fun <T:Any> get(loader:ClassLoader,key:Key<T>):T? = contracts.get(loader,key)
+    /** Lazy, deterministic compatibility caches may reuse the original binding,
+     * but must never overwrite a binding used by installed callbacks. */
+    @Synchronized fun <T:Any> put(loader:ClassLoader,key:Key<T>,value:T):T =
+        contracts.cache(loader,key,value)
+    fun <T:Any> claim(key:Key<T>,value:T,same:(T,T)->Boolean={ a,b->a==b }) =
+        NativeContractStore.Claim(key,value) { existing->same(key.type.cast(existing),value) }
+    fun <T:Any> accept(loader:ClassLoader,key:Key<T>,value:T,same:(T,T)->Boolean={ a,b->a==b }):Boolean =
+        acceptAll(loader,claim(key,value,same))
+    @Synchronized fun acceptAll(loader:ClassLoader,vararg claims:NativeContractStore.Claim):Boolean {
+        val accepted=contracts.accept(loader,claims.toList())
+        if(!accepted)runCatching { com.yagay.xhongguo.LogUtil.warn("Native contract publication rejected: "+claims.joinToString { it.key.id }) }
+        return accepted
     }
     private val entries=LinkedHashMap<Pair<String,String>,State>()
     @Synchronized fun mark(id:String,signature:String,state:State) {

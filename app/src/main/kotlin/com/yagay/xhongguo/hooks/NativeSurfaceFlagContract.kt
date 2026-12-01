@@ -22,17 +22,14 @@ internal object NativeSurfaceFlagContract {
     fun correspondsToExit(loader:ClassLoader,m:SurfaceFlagRoles.Match):Boolean {
         val host=NativeHostContractResolver.resolve(loader)
         val exit=NativeSeriesExitContract.semanticNoSurface(loader)
-        return if(exit!=null && host!=null)
-            m.owner==host.wrapper.name && exit.name==m.setter && exit.declaringClass==host.wrapperInterface
-        else NativeRuntimeProfile.reference(loader) && m.owner==NativeFamilyContract.reference.host.wrapper &&
-            m.setter==NativeFamilyContract.referenceSeries.noSurface
+        return exit!=null && host!=null && m.owner==host.wrapper.name && exit.name==m.setter && exit.declaringClass==host.wrapperInterface
     }
     fun accept(loader:ClassLoader,m:SurfaceFlagRoles.Match):Boolean {
         val b=runCatching {
             require(correspondsToExit(loader,m))
             val owner=Class.forName(m.owner,false,loader)
             val host=NativeHostContractResolver.resolve(loader)
-            val iface=host?.wrapperInterface ?: Class.forName(NativeFamilyContract.reference.host.iface,false,loader)
+            val iface=requireNotNull(host).wrapperInterface
             require(iface.isAssignableFrom(owner))
             val bool=Boolean::class.javaPrimitiveType!!
             val setter=NativeMethodRole.concrete(owner,m.setter,Void.TYPE,bool)
@@ -48,25 +45,11 @@ internal object NativeSurfaceFlagContract {
             childFlag.isAccessible=true
             Binding(owner,setter,flag,ChildFlag(child,childFlag))
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,b)
-        return true
+        return NativeContractRegistry.accept(loader,key,b)
     }
     fun verified(loader:ClassLoader):Binding?=NativeContractRegistry.get(loader,key)
-    fun resolve(loader:ClassLoader):Binding? {
-        verified(loader)?.let { return it }
-        if(!NativeRuntimeProfile.reference(loader))return null
-        return runCatching {
-            val owner=Class.forName(NativeFamilyContract.reference.host.wrapper,false,loader)
-            val bool=Boolean::class.javaPrimitiveType!!
-            val method=NativeMethodRole.concrete(owner,NativeFamilyContract.referenceSeries.noSurface,Void.TYPE,bool)
-            val flag=owner.getDeclaredField("S").apply {
-                require(type==bool && !Modifier.isStatic(modifiers));isAccessible=true
-            }
-            Binding(owner,method,flag)
-        }.getOrNull()
-    }
+    fun resolve(loader:ClassLoader):Binding? = verified(loader)
     fun resolveForContinuity(loader:ClassLoader):Binding? {
-        if(NativeRuntimeProfile.reference(loader))return resolve(loader)?.copy(child=null)
         val flag=verified(loader) ?: return null
         val host=NativeHostContractResolver.resolve(loader) ?: return null
         val attach=NativeRenderAttachContract.verified(loader) ?: return null

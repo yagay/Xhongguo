@@ -1,28 +1,41 @@
 package com.yagay.xhongguo.hooks
 
-/** Native command channels share one renderer but have independent lifetimes.
- * The caller serializes access alongside lease reservation. */
+import java.util.IdentityHashMap
+
+/** Per-renderer claims over the physical extra Surface. The SDK operation
+ * number is not a channel index. The caller serializes calls with its lease. */
 internal class ExtraOutputClaims {
-    data class Ticket(val channel:Long,val serial:Long,val enable:Boolean)
-    private data class Claim(var serial:Long,var busy:Boolean,val pending:MutableSet<Long>)
+    enum class Kind { OPTION, ADD, REMOVE, CLEAR_ALL, UNKNOWN }
+    class Ticket internal constructor(val serial:Long,val kind:Kind,val target:Any?,val enable:Boolean,
+                                      internal val isolated:Boolean)
     private var serial=0L
-    private val claims=HashMap<Long,Claim>()
-    fun begin(channel:Long,enable:Boolean):Ticket {
-        val t=Ticket(channel,++serial,enable)
-        val c=claims.getOrPut(channel) { Claim(t.serial,true,linkedSetOf()) }
-        c.serial=t.serial;c.busy=true;c.pending.add(t.serial)
+    private var latestCompleted=0L
+    private var optionBusy=false
+    private var uncertain=false
+    private val outputs=IdentityHashMap<Any,Boolean>()
+    private val pending=linkedMapOf<Long,Ticket>()
+    fun begin(kind:Kind,target:Any?=null,enable:Boolean=false):Ticket {
+        val t=Ticket(++serial,kind,target,enable,pending.isEmpty())
+        pending[t.serial]=t
         return t
     }
-    fun finish(t:Ticket,success:Boolean) {
-        val c=claims[t.channel] ?: return
-        if(!c.pending.remove(t.serial))return
-        if(c.serial==t.serial)c.busy=!success || t.enable
-        else if(!success || t.enable)c.busy=true
-        if(!c.busy && c.pending.isEmpty())claims.remove(t.channel)
+    fun finish(t:Ticket,success:Boolean):Boolean {
+        if(pending.remove(t.serial)!==t)return false
+        val ordered=t.serial>latestCompleted
+        latestCompleted=maxOf(latestCompleted,t.serial)
+        if(!success || !ordered) { uncertain=true;return false }
+        when(t.kind) {
+            Kind.OPTION->optionBusy=t.enable
+            Kind.ADD->if(t.target!=null && (outputs.containsKey(t.target) || outputs.size<128))outputs[t.target]=true else uncertain=true
+            Kind.REMOVE->if(t.target!=null)outputs.remove(t.target) else uncertain=true
+            Kind.CLEAR_ALL->{
+                outputs.clear()
+                if(t.isolated && pending.isEmpty() && t.serial==serial)uncertain=false
+            }
+            Kind.UNKNOWN->uncertain=true
+        }
+        return true
     }
-    fun busy()=claims.isNotEmpty()
-    companion object {
-        const val OPTION=Long.MIN_VALUE
-        fun output(index:Int)=index.toLong()
-    }
+    fun inFlight()=pending.isNotEmpty()
+    fun busy()=optionBusy || outputs.isNotEmpty() || uncertain || pending.isNotEmpty()
 }

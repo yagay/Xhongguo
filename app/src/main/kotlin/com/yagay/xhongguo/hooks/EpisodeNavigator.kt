@@ -217,7 +217,15 @@ internal object EpisodeNavigator {
     fun controls(activity:Activity?,engine:Any?):Controls {
         if(pending!=null || AudioFocusCoordinator.blocksEpisodeNavigation())return Controls()
         if(engine==null || PlaybackTransport.current()!==engine)return Controls()
-        if(NativeSeriesMiniBridge.audioOwned(engine))return NativeSeriesMiniBridge.audioEpisodeControls(engine)
+        val identity=NativePlaybackSession.identity(engine)
+        if(PlaybackTransport.authoritative() && identity==null)return Controls()
+        fun stillCurrent()=PlaybackTransport.current()===engine && pending==null &&
+            !AudioFocusCoordinator.blocksEpisodeNavigation() &&
+            (identity==null || PlaybackDisplaySnapshot.valid(identity))
+        if(NativeSeriesMiniBridge.audioOwned(engine)) {
+            val result=NativeSeriesMiniBridge.audioEpisodeControls(engine)
+            return if(stillCurrent())result else Controls()
+        }
         val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
         val generation=NativePlaybackSession.generation()
         val vid=NativePlaybackSession.videoId(engine)
@@ -230,6 +238,7 @@ internal object EpisodeNavigator {
             it.generation==generation && it.vid==vid && it.revision==revision && now-it.at in 0L..180L }?.let { return it.value }
         val target=resolve(owner,engine) ?: return Controls()
         val result=Controls(previous=target.model.previousVideoId!=null,next=target.model.nextVideoId!=null)
+        if(!stillCurrent())return Controls()
         if(cacheable && vid!=null)controlSample=ControlSample(WeakReference(engine),WeakReference(owner),generation,vid,revision,now,result)
         return result
     }

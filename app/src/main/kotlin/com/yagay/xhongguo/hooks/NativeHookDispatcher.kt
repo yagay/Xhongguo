@@ -14,6 +14,7 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
         @Volatile var observers:List<Pair<String,(XposedInterface.Chain)->((Any?)->Unit)?>> = emptyList()
     }
     private val routes=HashMap<Executable,Route>()
+    private val installing=HashSet<Executable>()
     fun observe(module:MainHook,method:Method,id:String,
                 capture:(XposedInterface.Chain)->(() -> Unit)?):Boolean =
         register(module,method,id,"xh_observe_"+id) { chain->
@@ -35,13 +36,14 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
         val counted:(XposedInterface.Chain)->((Any?)->Unit)? = { chain->counter.incrementAndGet();capture(chain) }
         routes[member]?.let { route->
             if(route.observers.any { it.first==id })return true
+            if(!audit.shared(id,signature,route.ownerRouteId))return false
             route.observers=route.observers+(id to counted)
-            audit.shared(id,signature,route.ownerRouteId)
             return true
         }
+        if(!installing.add(member))return false
         val route=Route(id)
         route.observers=listOf(id to counted)
-        val installed=audit.attempt(id,signature) {
+        val installed=try { audit.attempt(id,signature) {
             NativeHookRegistrar.install(module,member,physicalId,Hooker { chain->
                     NativeObserverPipeline.invokeResult(route.observers,chain,
                         captureGuard={ key,work->FeatureFaultGuard.prepare(key+":capture",work) },
@@ -49,6 +51,7 @@ internal class NativeHookDispatcher(private val audit:HookBindingAudit) {
                         native={ chain.proceed() })
                 })
         }
+        } finally { installing.remove(member) }
         if(installed)routes[member]=route
         return installed
     }

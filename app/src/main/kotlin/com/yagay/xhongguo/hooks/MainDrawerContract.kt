@@ -27,9 +27,8 @@ internal object MainDrawerContract {
         }
         val opened=NativeMethodRole.concrete(type,"onDrawerOpened",Void.TYPE,View::class.java)
         val closed=NativeMethodRole.concrete(type,"onDrawerClosed",Void.TYPE,View::class.java)
-        NativeContractRegistry.put(loader,key,Binding(field(match.activity,Activity::class.java),
+        NativeContractRegistry.accept(loader,key,Binding(field(match.activity,Activity::class.java),
             field(match.resume,java.lang.Boolean.TYPE), opened,closed))
-        true
     }.getOrDefault(false)
 
     fun resolve(loader:ClassLoader)=NativeContractRegistry.get(loader,key)

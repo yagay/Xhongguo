@@ -25,13 +25,13 @@ internal object RightControlPacking {
     private data class Fields(val style: Field, val bias: Field, val topToTop: Field,
         val topToBottom: Field, val bottomToTop: Field, val bottomToBottom: Field,
         val goneTop: Field, val goneBottom: Field)
-    private val saved=WeakHashMap<View,LayoutLease<Values>>()
+    private val saved=WeakIdentityStore<View,LayoutLease<Values>>()
     private val fields = WeakHashMap<Class<*>, Fields>()
-    private val logged = WeakHashMap<ViewGroup, Boolean>()
-    private val unmatched = WeakHashMap<View, Boolean>()
+    private val logged = WeakIdentityStore<ViewGroup, Boolean>()
+    private val unmatched = WeakIdentityStore<View, Boolean>()
     private data class LinearValues(val height:Int,val weight:Float,val top:Int,val bottom:Int)
-    private val linearSaved=WeakHashMap<View,LayoutLease<LinearValues>>()
-    private val gravitySaved=WeakHashMap<LinearLayout,Pair<Int,Int>>()
+    private val linearSaved=WeakIdentityStore<View,LayoutLease<LinearValues>>()
+    private val gravitySaved=WeakIdentityStore<LinearLayout,Pair<Int,Int>>()
     fun active(): Boolean = saved.isNotEmpty() || linearSaved.isNotEmpty() || gravitySaved.isNotEmpty()
     private fun reflect(p: ViewGroup.LayoutParams): Fields? = runCatching {
         if (!NativeMetadataAccess.extendsType(p.javaClass, PARAMS)) return@runCatching null
@@ -100,9 +100,9 @@ internal object RightControlPacking {
         if(group.gravity==change.second)group.gravity=change.first
     }
     fun restoreAll() {
-        saved.keys.toList().forEach(::restore)
-        linearSaved.keys.toList().forEach(::restoreLinear)
-        gravitySaved.keys.toList().forEach(::restoreGravity)
+        saved.keys().toList().forEach(::restore)
+        linearSaved.keys().toList().forEach(::restoreLinear)
+        gravitySaved.keys().toList().forEach(::restoreGravity)
     }
     private fun belongs(v: View, root: View): Boolean {
         var p: View? = v
@@ -268,8 +268,8 @@ internal object RightControlPacking {
                 LogUtil.info("右侧控件紧凑排列未命中: route="+route+" native="+layout)
             }
         }
-        saved.keys.filter { affected(it) && it !in keep }.toList().forEach(::restore)
-        linearSaved.keys.filter { affected(it) && it !in keepLinear }.toList().forEach(::restoreLinear)
-        gravitySaved.keys.filter { affected(it) && it !in keepGravity }.toList().forEach(::restoreGravity)
+        saved.keys().filter { affected(it) && it !in keep }.toList().forEach(::restore)
+        linearSaved.keys().filter { affected(it) && it !in keepLinear }.toList().forEach(::restoreLinear)
+        gravitySaved.keys().filter { affected(it) && it !in keepGravity }.toList().forEach(::restoreGravity)
     }
 }

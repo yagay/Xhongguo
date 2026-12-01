@@ -3,14 +3,11 @@ package com.yagay.xhongguo.hooks
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
-import android.app.Notification
 import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.content.Context
 import android.content.Intent
-import android.media.MediaMetadata
 import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -35,11 +32,6 @@ internal object SystemMediaBridge {
     @Volatile var enabled: Boolean = false
         private set
 
-    private const val CHANNEL=MediaSessionPlatform.CHANNEL
-    private const val NOTIFICATION_ID=MediaSessionPlatform.NOTIFICATION_ID
-    private const val TOGGLE_ACTION=MediaSessionPlatform.TOGGLE_ACTION
-    private const val PREVIOUS_ACTION=MediaSessionPlatform.PREVIOUS_ACTION
-    private const val NEXT_ACTION=MediaSessionPlatform.NEXT_ACTION
     private const val BACKGROUND_PAUSE_GUARD_MS = 6500L
 
     private val handler = Handler(Looper.getMainLooper())
@@ -48,25 +40,14 @@ internal object SystemMediaBridge {
     @Volatile private var session: MediaSession? = null
     // Single serial publisher. Only immutable media data crosses this boundary.
     // No Activity/View/engine reflection or native transport runs on it.
-    private val publication=MediaPublicationController<CardContent>()
+    private val publication=MediaPlatformPublisher(handler,{ enabled && session===it },{ presentationEpoch })
     private val dtoMetadataTasks=EpochTaskGroup(handler)
-    private val transportVerificationTasks=EpochTaskGroup(handler)
     private val lateMetadataTasks=EpochTaskGroup(handler)
     private val resumeMetadataTasks=EpochTaskGroup(handler)
-    private val legacyStartTasks=EpochTaskGroup(handler)
-    private var legacyStartCandidate=WeakReference<Any>(null)
-    private data class CardContent(val life:Long,val epoch:Long,val title:String,val subtitle:String,
-        val artwork:Bitmap?,val playing:Boolean,val previous:Boolean,val next:Boolean)
-    private var notificationRequested=false
-    private val metadataRevision=PublicationRevision<MediaCardSnapshot> { a,b->
-        a.title==b.title && a.subtitle==b.subtitle && a.durationMs==b.durationMs && a.artwork===b.artwork
-    }
-    private fun validPublication(media:MediaSession,life:Long)=
-        enabled && session===media && publication.current(life)
+    private val notificationRequested get()=publication.requested
+    private val reportedCard get()=publication.reported
     private var lastEpisodeControls = EpisodeNavigator.Controls()
-    private var controller = WeakReference<Any>(null)
-    private var layer = WeakReference<Any>(null)
-    private var videoContext = WeakReference<Any>(null)
+    private val mediaOwners=VideoShopMediaOwners.shared
     private val videoEngine = MediaEngineProjection()
     private var foregroundActivity = WeakReference<Activity>(null)
     private var lastDiscoveryAt = 0L
@@ -130,7 +111,6 @@ internal object SystemMediaBridge {
 
     @Volatile private var knownPlaying = false
     @Volatile private var userCommandInProgress=false
-    private var reportedCard=false
 
     // Native TTVideoEngine values are milliseconds. Unknown duration must NOT
     // be invented: the Android system only shows a usable seek bar when
@@ -276,8 +256,6 @@ internal object SystemMediaBridge {
         else handler.postDelayed(timelineTicker,delay)
     }
 
-    private fun reflectNumber(target:Any,name:String):Number?=ContractResolver.legacyValue(target,name) as? Number
-
     private fun resetTimeline(resetSpeed:Boolean=false) {
         timelineProjection.reset(resetSpeed)
     }
@@ -286,22 +264,9 @@ internal object SystemMediaBridge {
         val engine = videoEngine.get() ?: return
         if (engine.javaClass.name != "com.ss.ttvideoengine.TTVideoEngine") return
         try {
-            val released=ContractResolver.legacyValue(engine,"isReleased") as? Boolean
-            if (released == true) return
-
-            val mediaSample=PlaybackTimelineProvider.readMedia(engine,fresh)
-            val confirmed=mediaSample?.timeline
-            // Legacy fallback is allowed only when no other confirmed engine
-            // exists. Never mix its buffer/speed with another engine's timeline.
-            val legacy=!PlaybackTransport.authoritative() && NativePlaybackSession.engine()==null
-            if(confirmed==null && !legacy)return
-            val nativeDuration=confirmed?.duration ?: if(legacy)reflectNumber(engine,"getDuration")?.toLong() else null
-            val nativePosition=confirmed?.position ?: if(legacy)
-                (reflectNumber(engine,"getCurrentPlaybackTimeAsync") ?: reflectNumber(engine,"getCurrentPlaybackTime"))?.toLong() else null
-            val loaded=mediaSample?.loadedPercent ?: if(legacy)PlaybackSdkContract.loadedPercent(engine) else null
-            val speed=mediaSample?.speed ?: if(legacy)PlaybackSdkContract.speed(engine) else null
-
-            timelineProjection.accept(nativeDuration,nativePosition,loaded,speed)
+            val sample=PlaybackTimelineProvider.readProjection(engine,fresh) ?: return
+            if(videoEngine.get()!==engine || !PlaybackTimelineProvider.projectionCurrent(engine,sample))return
+            timelineProjection.accept(sample.duration,sample.position,sample.loadedPercent,sample.speed)
 
             val now = SystemClock.uptimeMillis()
             if (now - lastProgressDiagnosticAt > 15000L) {
@@ -320,37 +285,10 @@ internal object SystemMediaBridge {
     private fun updateSessionMetadata(force: Boolean = false) {
         if(deferPresentation())return
         val media=session ?: return
-        val artwork=coverArt
-        val snapshot=MediaCardSnapshot(seriesTitle ?: "红果短剧",episodeTitle ?: "正在播放的视频",durationMs,artwork)
-        val epoch=presentationEpoch
-        val ticket=metadataRevision.offer(snapshot,epoch,force) ?: return
-        val life=publication.life()
-        val context=appContext
-        publication.offer(LatestMediaPublication.Slot.METADATA) {
-            var success=false
-            val started=SystemClock.uptimeMillis()
-            try {
-                if(validPublication(media,life) && presentationEpoch==epoch) {
-                    media.setMetadata(snapshot.toPlatformMetadata())
-                    success=true
-                    LogUtil.info("系统媒体: 媒体信息已更新 worker=true durationMs="+snapshot.durationMs)
-                    LogUtil.incr("systemMediaMetadataUpdate")
-                    com.yagay.xhongguo.RuntimeStatus.report(context,"media_metadata")
-                }
-            }catch(e:Throwable) { LogUtil.warn("系统媒体: 更新媒体信息失败: "+e.message) }
-            finally {
-                UiWorkBudget.record("media-worker-metadata",started)
-                handler.post {
-                    if(session===media && metadataRevision.complete(ticket,success)) {
-                        if(success && validPublication(media,life)) {
-                            if(!force) {
-                                handler.removeCallbacks(delayedMetadataSync)
-                                handler.postDelayed(delayedMetadataSync,850L)
-                            }
-                        }
-                    }
-                }
-            }
+        val snapshot=MediaCardSnapshot(seriesTitle ?: "红果短剧",episodeTitle ?: "正在播放的视频",durationMs,coverArt)
+        publication.metadata(media,appContext,snapshot,force) {
+            handler.removeCallbacks(delayedMetadataSync)
+            handler.postDelayed(delayedMetadataSync,850L)
         }
     }
 
@@ -370,13 +308,10 @@ internal object SystemMediaBridge {
         activity: Activity?, engine: Any, reason: String, includeUi: Boolean,
         expected:NativePlaybackSession.Identity?=NativePlaybackSession.identity(engine)
     ) {
-        if(expected==null && PlaybackTransport.authoritative())return
-        fun collect()=MediaMetadataRepository.read(activity,engine,includeUi,
-            videoContext.get(),controller.get(),layer.get())
-        val resolved=if(expected!=null) {
-            PlaybackDisplaySnapshot.readConfirmed(expected,::collect)
-                ?.takeIf { it.engineVideoId==expected.videoId } ?: return
-        } else collect()
+        val identity=expected ?: return
+        fun collect()=MediaMetadataRepository.read(activity,engine,includeUi)
+        val resolved=PlaybackDisplaySnapshot.readConfirmed(identity,::collect)
+            ?.takeIf { it.engineVideoId==identity.videoId } ?: return
         if(videoEngine.get()!==engine)return
         val isFullSeries = resolved.series
         val home = resolved.home
@@ -401,7 +336,7 @@ internal object SystemMediaBridge {
             episodeTitle = null
             currentSeriesIdentity=null
             artwork.transition(false)
-            metadataRevision.invalidate()
+            publication.invalidateMetadata()
         }
         if (resolvedSeriesId != null) currentSeriesIdentity = resolvedSeriesId
         if (activity != null) currentMetadataPage =
@@ -449,16 +384,16 @@ internal object SystemMediaBridge {
     /** Reset the publication projection before any new-video metadata/state is queued.
      * Both replaced and reused decoders use the same transition policy. */
     private fun reconcilePublicationIdentity(engine:Any,expected:NativePlaybackSession.Identity?,activity:Activity?):Boolean {
-        if(expected==null && PlaybackTransport.authoritative())return false
-        val videoId=if(expected!=null)expected.videoId
-            else ContractResolver.legacyValue(engine,"getVideoID")?.toString()?.takeIf { it.isNotBlank() }
-        val generation=expected?.generation ?: -1L
+        val identity=expected ?: return false
+        if(!PlaybackDisplaySnapshot.valid(identity))return false
+        val videoId=identity.videoId
+        val generation=identity.generation
         val replaced=videoEngine.get()!==engine
         val changed=videoEngine.changed(engine,videoId,generation)
         if(changed) {
             val incomingSeries=if(canDeferForeground())MediaMetadataRepository.boundSeriesId(engine)
-                else MediaMetadataRepository.seriesId(expected?.owner ?: activity,engine)
-            if(expected!=null && !PlaybackDisplaySnapshot.valid(expected))return false
+                else MediaMetadataRepository.seriesId(identity.owner ?: activity,engine)
+            if(!PlaybackDisplaySnapshot.valid(identity))return false
             val sameSeries=incomingSeries!=null && incomingSeries==currentSeriesIdentity
             resetTimeline(resetSpeed=replaced)
             episodeTitle=null
@@ -468,13 +403,14 @@ internal object SystemMediaBridge {
             }
             artwork.transition(sameSeries)
             handler.removeCallbacks(delayedMetadataSync)
-            metadataRevision.invalidate()
+            publication.invalidateMetadata()
             lastProgressDiagnosticAt=0L
             lastVisibleInfoAt=0L;lastVisibleInfoIdentity="";lastVisibleInfoSource=""
             lastNativeMetaProbeAt=0L;lastSharedMediaRevision=-1L;lastSharedBusinessId=null
             presentation.invalidate()
             LogUtil.info("系统媒体: 播放身份切换 replaced=$replaced sameSeries=$sameSeries posterRetained="+(coverArt!=null))
         }
+        if(!PlaybackDisplaySnapshot.valid(identity))return false
         videoEngine.commit(engine,videoId,generation)
         return true
     }
@@ -524,8 +460,7 @@ internal object SystemMediaBridge {
             val app=ctx.applicationContext
             handler.post { configure(app,requested) };return
         }
-        val validTarget = ctx.packageName == TargetNames.CN_PACKAGE ||
-            ctx.packageName == TargetNames.OVERSEA_PACKAGE
+        val validTarget = ctx.packageName == TargetNames.CN_PACKAGE
         val mainProcess = try { Application.getProcessName() == ctx.packageName }
             catch (_: Throwable) { true }
         val next = requested && validTarget && mainProcess
@@ -551,38 +486,36 @@ internal object SystemMediaBridge {
             (try { Application.getProcessName() } catch (_: Throwable) { "unknown" }))
     }
 
-    fun rememberController(candidate: Any?) {
-        if (candidate?.javaClass?.name ==
-            "com.ss.android.videoshop.controller.VideoController") {
-            controller = WeakReference(candidate)
+    /** Capture before native dispatch; publish only after the original returns. */
+    private fun needsMediaOwners()=enabled || PlaybackRuntimeConfig.current().continuity || SeriesEpisodeLabel.active()
+    fun captureVideoShopOwner(candidate:Any?):VideoShopMediaOwners.Ticket? =
+        if(needsMediaOwners())mediaOwners.capture(candidate) else null
+
+    fun publishVideoShopOwner(ticket:VideoShopMediaOwners.Ticket?) {
+        if(ticket==null || !needsMediaOwners())return
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            handler.post { publishVideoShopOwner(ticket) };return
+        }
+        if(!mediaOwners.publish(ticket))return
+        // A newly observed context can supply its exact existing layer even
+        // when no independent LayerHostMediaLayout callback was delivered.
+        if(ticket.role==VideoShopMediaOwners.Role.CONTEXT) {
+            val engine=NativePlaybackSession.engine() ?: return
+            val context=ticket.receiverFor() ?: return
+            val layer=VideoShopEngineRead.layer(context,engine) ?: return
+            mediaOwners.captureRelated(ticket,layer)?.let(mediaOwners::publish)
         }
     }
 
-    fun rememberLayer(candidate: Any?) {
-        if (candidate?.javaClass?.name ==
-            "com.ss.android.videoshop.mediaview.LayerHostMediaLayout") {
-            layer = WeakReference(candidate)
-        }
-    }
+    fun observeVideoShopOwner(candidate:Any?)=publishVideoShopOwner(captureVideoShopOwner(candidate))
 
-    fun rememberVideoContext(candidate: Any?) {
-        if (candidate?.javaClass?.name ==
-            "com.ss.android.videoshop.context.VideoContext") {
-            videoContext = WeakReference(candidate)
-        }
-    }
-
-    /**
-     * 7.3.5.32 can use TTVideoEngine without triggering VideoContext's
-     * onVideoPlay. Capture the real lower-level play/pause invocation, but
-     * never confuse a hook *installation* with a runtime playback event.
-     */
+    /** Lower-level engine event hub is the sole playback-state authority. */
     fun onNativeEngineCommand(candidate: Any?, action: String) {
         if (!enabled || candidate == null || !NativePlaybackSession.isEngine(candidate))return
         if(PlaybackTransport.authoritative() && action=="play" && NativePlaybackSession.engine()!==candidate)return
         if(action!="play" && videoEngine.get()!==candidate)return
         if(action=="play" || action=="stop" || action.startsWith("release")) {
-            lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
+            lateMetadataTasks.cancel()
         }
         presentation.invalidate()
         nativeEventDepth++
@@ -645,61 +578,28 @@ internal object SystemMediaBridge {
         }
     }
 
-    /**
-     * A VideoContext's lifecycle hooks fire in this app but its onVideoPlay
-     * callbacks do not. Query the *existing* context from the active Activity,
-     * without creating an independent decoder or invoking play().
-     */
-    fun discoverPlayingVideo(activity: Activity?, reason: String) {
-        if (!enabled || activity == null) return
-        if (activity.packageName != appContext?.packageName) return
-        val now = SystemClock.uptimeMillis()
-        if (reason == "periodic" && now - lastDiscoveryAt < 900L) return
-        lastDiscoveryAt = now
-        val candidate = try {
-            val c = Class.forName("com.ss.android.videoshop.context.VideoContext",
-                false, activity.classLoader)
-            val resumed = try {
-                c.getMethod("getResumedVideoContext").invoke(null)
-            } catch (_: Throwable) { null }
-            resumed ?: c.getMethod("getVideoContext", Context::class.java)
-                .invoke(null, activity)
-        } catch (e: Throwable) {
-            LogUtil.warn("系统媒体: 取得原生 VideoContext 失败: " +
-                e.javaClass.simpleName + ": " + e.message)
-            null
-        }
-        if (candidate != null) {
-            rememberVideoContext(candidate)
-            val playEntity = try {
-                ContractResolver.legacyValue(candidate,"getPlayEntity")
-            } catch (_: Throwable) { null }
-            NativePlayEntityInfo.remember(playEntity)
-            val playing = nativeIsPlaying(candidate)
-            val boundLayer = try {
-                ContractResolver.legacyValue(candidate,"getLayerHostMediaLayout")
-            } catch (_: Throwable) { null }
-            if (boundLayer != null) {
-                rememberLayer(boundLayer)
-                val boundEntity = try {
-                    ContractResolver.legacyValue(boundLayer,"getBindPlayEntity")
-                } catch (_: Throwable) { null }
-                NativePlayEntityInfo.remember(boundEntity)
-            }
-            captureNativePlayEntity("context-discovery")
-            LogUtil.info("系统媒体: 播放器快照 $reason context=" +
-                candidate.javaClass.simpleName + " isPlaying=" +
-                (playing?.toString() ?: "unknown") + " layer=" +
-                (boundLayer?.javaClass?.simpleName ?: "null") +
-                " nativeEngineRecent=" + (now - lastNativeEngineAt < 30_000L))
-            LogUtil.incr("systemMediaContextProbe")
-            if (playing == true) onNativePlayback(true, "VideoContext#probe:$reason",
-                candidate)
-        } else {
-            LogUtil.info("系统媒体: 播放器快照 $reason VideoContext=null" +
-                " engine=" + (videoEngine.get()?.javaClass?.simpleName ?: "null"))
-            LogUtil.incr("systemMediaContextMissing")
-        }
+    /** Read only the already-resumed context. getVideoContext(Context) may
+     * allocate a new context; it is not used as a discovery fallback. */
+    fun discoverPlayingVideo(activity:Activity?,reason:String) {
+        if(!enabled || activity==null || activity.packageName!=appContext?.packageName)return
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val engine=NativePlaybackSession.engine() ?: return
+        val expected=NativePlaybackSession.identity(engine) ?: return
+        if(expected.owner!==activity)return
+        val now=SystemClock.uptimeMillis()
+        if(reason=="periodic" && now-lastDiscoveryAt<900L)return
+        lastDiscoveryAt=now
+        val candidate=runCatching {
+            val type=Class.forName(NativeHookContract.CONTEXT,false,activity.classLoader)
+            val getter=NativeHookContract.methods(type,listOf(NativeHookContract.sig(
+                "getResumedVideoContext",NativeHookContract.CONTEXT,static=true))).singleOrNull()
+            getter?.invoke(null)
+        }.getOrNull() ?: return
+        if(!PlaybackDisplaySnapshot.valid(expected))return
+        val ticket=mediaOwners.capture(candidate) ?: return
+        if(ticket.receiverFor(expected)!==candidate)return
+        publishVideoShopOwner(ticket)
+        if(PlaybackDisplaySnapshot.valid(expected))captureNativePlayEntity("context-discovery")
     }
 
     private data class BackgroundEvidence(val owner:WeakReference<Activity>,val playerPage:Boolean,
@@ -793,116 +693,33 @@ internal object SystemMediaBridge {
         LogUtil.incr("systemMediaEnterBackground")
     }
 
-    /** Called by the exact public VideoShop callbacks, not by obfuscated holder IDs. */
-    fun onNativeVideoEvent(candidate: Any?, event: String, expectedPlaying: Boolean?) {
-        if (!enabled || candidate == null) return
-        val active = NativePlaybackSession.engine()
-        if (active != null && !NativePlaybackSession.matches(candidate, active)) return
-        rememberVideoContext(candidate)
-        rememberLayer(candidate)
-        rememberController(candidate)
-        val playing = nativeIsPlaying(candidate)
-        val effective = playing ?: expectedPlaying
-        LogUtil.info("系统媒体: VideoShop事件 $event class=" +
-            candidate.javaClass.simpleName + " isPlaying=" + (playing?.toString() ?: "?"))
-        LogUtil.incr("systemMediaNativeEvent")
-        if (effective != null) onNativePlayback(effective, event, candidate)
-    }
-
-    fun onNativeVideoStart(candidate: Any?, reason: String) {
-        if (!enabled || candidate == null) return
-        if(Looper.myLooper()!=Looper.getMainLooper()) {
-            val weak=WeakReference(candidate)
-            handler.post { weak.get()?.let { onNativeVideoStart(it,reason) } }
-            return
-        }
-        rememberVideoContext(candidate)
-        rememberController(candidate)
-        rememberLayer(candidate)
-        val active=NativePlaybackSession.engine()
-        if(active!=null && NativePlaybackSession.matches(candidate,active) &&
-            NativePlaybackSession.confirmedPlaying(active) && videoEngine.get()===active && knownPlaying)return
-        if(PlaybackTransport.authoritative())return
-        if(legacyStartCandidate.get()===candidate)return
-        legacyStartTasks.cancel()
-        legacyStartCandidate=WeakReference(candidate)
-        // Keep the legacy verification path for an unconfirmed engine.
-        for(delay in longArrayOf(160L,650L)) {
-            legacyStartTasks.postDelayed({
-                if(delay==650L)legacyStartCandidate.clear()
-                if (!enabled) return@postDelayed
-                val active = NativePlaybackSession.engine()
-                if (active != null && !NativePlaybackSession.matches(candidate, active)) return@postDelayed
-                val actual = nativeIsPlaying(candidate)
-                LogUtil.info("系统媒体: 原生播放探测 $reason delay=$delay" +
-                    " isPlaying=" + (actual?.toString() ?: "unknown"))
-                if (actual == true) onNativePlayback(true, reason, candidate)
-            }, delay)
+    private fun nativeIsPlaying(candidate:Any?):Boolean? {
+        if(!NativePlaybackSession.isEngine(candidate))return null
+        return when(NativePlaybackSession.state(candidate)) {
+            1->true
+            0,2,3->false
+            else->null
         }
     }
 
-    private fun nativeIsPlaying(candidate: Any?): Boolean? {
-        if (candidate == null) return null
-        if (NativePlaybackSession.isEngine(candidate))
-            return when (NativePlaybackSession.state(candidate)) {
-                1 -> true
-                0, 2, 3 -> false
-                else -> null
-            }
-        val obj = if (candidate.javaClass.name ==
-            "com.ss.android.videoshop.mediaview.LayerHostMediaLayout") {
-            try {
-                val ctx = appContext ?: return null
-                candidate.javaClass.getMethod("getVideoContext", Context::class.java)
-                    .invoke(candidate, ctx) ?: candidate
-            } catch (_: Throwable) { candidate }
-        } else candidate
-        return ContractResolver.legacyValue(obj,"isPlaying") as? Boolean
-    }
-
-    private fun activeNativePlayer(): Any? {
-        NativePlaybackSession.engine()?.let { return it }
-        if(PlaybackTransport.authoritative())return null
-        for (c in listOf(videoContext.get(), controller.get(), layer.get())) {
-            if (nativeIsPlaying(c) == true) return c
-        }
-        return videoContext.get() ?: controller.get() ?: layer.get() ?: videoEngine.get()
-    }
+    private fun activeNativePlayer():Any?=NativePlaybackSession.engine()
 
     private fun setNativeBackgroundAllowance(allow:Boolean) {
         if(!allow) { nativeAllowance.restore();return }
-        val host=layer.get() ?: videoContext.get()?.let {
-            ContractResolver.legacyValue(it,"getLayerHostMediaLayout")
-        } ?: return
-        val engine=videoEngine.get()
-        if(PlaybackTransport.authoritative() &&
-            (engine==null || NativePlaybackSession.boundEngine(host)!==engine))return
+        val engine=videoEngine.get() ?: return
+        val identity=NativePlaybackSession.identity(engine) ?: return
+        val host=mediaOwners.read(VideoShopMediaOwners.Role.LAYER,identity)
+            ?: mediaOwners.read(VideoShopMediaOwners.Role.CONTEXT,identity)?.let {
+                VideoShopEngineRead.layer(it,engine)
+            } ?: return
+        if(NativePlaybackSession.boundEngine(host)!==engine || !PlaybackDisplaySnapshot.valid(identity))return
         nativeAllowance.apply(host)
     }
 
-    fun onNativePlayback(playing: Boolean, source: String, candidate: Any? = null) {
-        if(!enabled)return
-        if(PlaybackTransport.authoritative()) {
-            // These callbacks supply host/metadata evidence only. The confirmed
-            // engine event hub owns playing/paused publication.
-            if(candidate!=null) {
-                rememberVideoContext(candidate);rememberController(candidate);rememberLayer(candidate)
-            }
-            return
-        }
-        nativeEventDepth++
-        try { handleNativePlayback(playing,source,candidate) }
-        finally { nativeEventDepth-- }
-    }
     private fun handleNativePlayback(playing:Boolean,source:String,candidate:Any?) {
         val confirmed = NativePlaybackSession.engine()
         if (confirmed != null && candidate != null &&
             !NativePlaybackSession.matches(candidate, confirmed)) return
-        if (candidate != null) {
-            rememberVideoContext(candidate)
-            rememberController(candidate)
-            rememberLayer(candidate)
-        }
         // Full-series versions sometimes signal pause through VideoShop
         // instead of TTVideoEngine.pause. Record the same verified candidate
         // only around a real Activity leave/pause, never for user media actions.
@@ -918,10 +735,6 @@ internal object SystemMediaBridge {
         val stateChanged = knownPlaying != playing
         if(stateChanged)presentation.invalidate()
         knownPlaying = playing
-        // Confirmed episode events are handled by PlaybackEventHub even when
-        // system-media publication is disabled. Legacy probes retain fallback.
-        if(playing && !PlaybackTransport.authoritative())EpisodeNavigator.onNativePlayback(
-            foregroundActivity.get(),videoEngine.get(),true)
         if (playing) {
             scheduleTimelinePoll(900L)
             // Do not expire background mode after 30 seconds of successful
@@ -1017,10 +830,12 @@ internal object SystemMediaBridge {
             !requestedBackgroundPlayback || !knownPlaying) return false
         val now = SystemClock.uptimeMillis()
         if(!background.withinLifecycleWindow(videoEngine.get(),now,BACKGROUND_PAUSE_GUARD_MS))return false
-        val active = controller.get()
-        val context = videoContext.get()
+        val engine=videoEngine.get() ?: return false
+        val identity=NativePlaybackSession.identity(engine) ?: return false
+        val active=mediaOwners.read(VideoShopMediaOwners.Role.CONTROLLER,identity)
+        val context=mediaOwners.read(VideoShopMediaOwners.Role.CONTEXT,identity)
         if(candidate!==active && candidate!==context)return false
-        if(PlaybackTransport.authoritative() && !NativePlaybackSession.matches(candidate,videoEngine.get() ?: return false))return false
+        if(!NativePlaybackSession.matches(candidate,engine) || !PlaybackDisplaySnapshot.valid(identity))return false
         LogUtil.info("系统媒体: 忽略后台切换引发的 " +
             candidate.javaClass.simpleName + ".pause")
         LogUtil.incr("systemMediaLifecyclePauseGuard")
@@ -1087,19 +902,12 @@ internal object SystemMediaBridge {
     internal fun currentMiniEngine(activity: Activity): Any? {
         if (!enabled || foregroundActivity.get() !== activity ||
             activity.isFinishing || activity.isDestroyed) return null
-        val confirmed = NativePlaybackSession.engine()
-        if (confirmed != null) return NativePlaybackSession.currentFor(activity)
-        return if(PlaybackTransport.authoritative())null else videoEngine.get()
+        return NativePlaybackSession.currentFor(activity)
     }
 
     internal fun userTransportActive(): Boolean = userCommandInProgress
 
     internal fun audioFocusEngine(): Any? = PlaybackTransport.current()
-    // Compatibility discovery fallback, only consulted if neither the
-    // verified manager nor confirmed session supplies an engine.
-    internal fun legacyTransportCandidate(): Any? =
-        videoEngine.get()
-
     internal fun onAudioInterruption(reason: String) {
         if (!enabled) return
         background.end()
@@ -1107,10 +915,7 @@ internal object SystemMediaBridge {
         background.clearPause()
         background.clearLeave()
         EpisodeNavigator.reset()
-        val target = audioFocusEngine()
         // The independent coordinator owns native pause and confirmation.
-        if (target != null && !NativePlaybackSession.playing(target) && knownPlaying)
-            onNativePlayback(false, "audio-interruption:$reason", target)
         LogUtil.info("系统媒体: 音频中断已取消后台保活和自动恢复 reason=$reason")
     }
 
@@ -1137,13 +942,6 @@ internal object SystemMediaBridge {
                 else PlaybackTransport.send(target,play,PlaybackTransport.Reason.RECOVERY)
             if (!sent) { LogUtil.incr("systemMediaControlUnavailable"); return }
             if(!play)background.end()
-            if(!PlaybackTransport.authoritative())nativeIsPlaying(target)?.let { knownPlaying=it;updateMediaNotification(it) }
-            val verification=PlaybackTransport.ticket(target)
-            transportVerificationTasks.cancel()
-            if(!PlaybackTransport.authoritative())transportVerificationTasks.postDelayed({
-                if(PlaybackTransport.valid(verification))
-                    nativeIsPlaying(target)?.let { onNativePlayback(it,"transport-confirm:$reason",target) }
-            },280L)
             LogUtil.incr("systemMediaControl")
         } finally { userCommandInProgress = false }
     }
@@ -1157,15 +955,7 @@ internal object SystemMediaBridge {
             val episode = controls ?: PlaybackDisplaySnapshot.controls(foregroundActivity.get(),PlaybackTransport.current())
             val state=MediaPlaybackStateFactory.build(playing,canSeek,positionMs,bufferedMs,actualPlaybackSpeed,episode,
                 SystemClock.elapsedRealtime())
-            val life=publication.life()
-            val epoch=presentationEpoch
-            publication.offer(LatestMediaPublication.Slot.STATE) {
-                if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
-                val started=SystemClock.uptimeMillis()
-                try { media.setPlaybackState(state) }
-                catch(e:Throwable) { LogUtil.warn("系统媒体: PlaybackState 更新失败: "+e.message) }
-                finally { UiWorkBudget.record("media-worker-state",started) }
-            }
+            publication.state(media,state)
         } catch (e: Throwable) {
             LogUtil.warn("系统媒体: PlaybackState 更新失败: " + e.message)
         }
@@ -1183,46 +973,19 @@ internal object SystemMediaBridge {
         updateSessionMetadata()
         updateSessionState(playing,episode)
         val manager=notificationManager ?: return
-        val title=seriesTitle ?: "红果短剧"
-        val subtitle=episodeTitle ?: if(playing)"正在播放 · 点击返回红果" else "已暂停 · 点击返回红果"
-        val artwork=coverArt
-        val token=media.sessionToken
-        val life=publication.life()
-        val epoch=presentationEpoch
-        notificationRequested=true
-        val content=CardContent(life,epoch,title,subtitle,artwork,playing,episode.previous,episode.next)
-        publication.offer(LatestMediaPublication.Slot.NOTIFICATION) {
-            if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
-            val started=SystemClock.uptimeMillis()
-            if(publication.matches(content,started))return@offer
-            try {
-            val notification=MediaNotificationFactory.build(ctx,CHANNEL,token,title,subtitle,artwork,
-                playing,episode,MediaSessionPlatform.launchIntent(ctx),TOGGLE_ACTION,PREVIOUS_ACTION,NEXT_ACTION)
-            if(!validPublication(media,life) || presentationEpoch!=epoch)return@offer
-            manager.notify(NOTIFICATION_ID, notification)
-            publication.published(content,SystemClock.uptimeMillis())
-            handler.post {
-                if(validPublication(media,life) && presentationEpoch==epoch && !reportedCard) {
-                    reportedCard=true
-                    LogUtil.info("系统媒体: MediaStyle 通知已发布 | pkg="+ctx.packageName+" worker=true")
-                    LogUtil.incr("systemMediaNotificationPosted")
-                }
-            }
-            } catch (e: Throwable) {
-                LogUtil.warn("系统媒体: 通知发布失败（检查红果通知权限）: " +
-                    e.javaClass.simpleName + ": " + e.message)
-                LogUtil.incr("systemMediaNotificationFailed")
-            } finally { UiWorkBudget.record("media-worker-notification",started) }
-        }
+        val card=MediaCardSnapshot(seriesTitle ?: "红果短剧",
+            episodeTitle ?: if(playing)"正在播放 · 点击返回红果" else "已暂停 · 点击返回红果",
+            durationMs,coverArt)
+        publication.notification(media,manager,ctx,card,playing,episode)
     }
 
     fun stop() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { handler.post { stop() };return }
         pendingBackground=null
-        dtoMetadataTasks.cancel();transportVerificationTasks.cancel()
+        dtoMetadataTasks.cancel()
         seekVerification.cancel()
         resumeMetadataTasks.cancel()
-        lateMetadataTasks.cancel();legacyStartTasks.cancel();legacyStartCandidate.clear()
+        lateMetadataTasks.cancel()
         pendingPresentation?.let(handler::removeCallbacks)
         pendingPresentation=null
         if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
@@ -1231,18 +994,12 @@ internal object SystemMediaBridge {
         nativeAllowance.restore()
         background.end()
         knownPlaying = false
-        reportedCard = false
-        notificationRequested=false
-        metadataRevision.invalidate()
         lastEpisodeControls = EpisodeNavigator.Controls()
         val retired=session
         val manager=notificationManager
         session=null
         notificationManager=null
-        publication.retire(if(retired==null && manager==null)null else ({
-            runCatching { manager?.cancel(NOTIFICATION_ID) }
-            runCatching { retired?.isActive=false;retired?.release() }
-        }))
+        publication.retire(retired,manager)
         platform.detachReceiver()
         handler.removeCallbacks(timelineTicker)
         if(Looper.myLooper()==Looper.getMainLooper())RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MEDIA_TICK)
@@ -1263,9 +1020,7 @@ internal object SystemMediaBridge {
         lastVisibleInfoIdentity = ""
         lastVisibleInfoSource = ""
         lastNativeMetaProbeAt = 0L
-        controller.clear()
-        layer.clear()
-        videoContext.clear()
+        if(!needsMediaOwners())mediaOwners.clear()
         videoEngine.clear()
         foregroundActivity.clear()
         HomeFeedMediaInfo.clearSnapshot()

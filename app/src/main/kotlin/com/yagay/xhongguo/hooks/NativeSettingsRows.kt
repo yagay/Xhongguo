@@ -49,7 +49,8 @@ internal object NativeSettingsRows {
             require(builders.isNotEmpty())
             Binding(builders,constructor,action,click)
         }.getOrNull() ?: return false
-        NativeContractRegistry.put(loader,key,binding)
-        return true
+        return NativeContractRegistry.accept(loader,key,binding) { old,new->
+            old.row==new.row && old.action==new.action && old.click==new.click && old.builders.toSet()==new.builders.toSet()
+        }
     }
 }

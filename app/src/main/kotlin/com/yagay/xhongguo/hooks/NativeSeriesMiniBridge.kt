@@ -73,11 +73,12 @@ internal object NativeSeriesMiniBridge {
         val advancing get()=advanceDepth>0
     }
     @Volatile private var contract: Contract? = null
+    fun bindingReady()=contract!=null && (previousEpisodeReady || contract?.previous==null)
     private var installing:Contract?=null
     private var previousEpisodeReady=false
     private var exit: Exit? = null
     private var phScope: Any? = null
-    private var active: Active? = null
+    @Volatile private var active: Active? = null
     private var foreground = WeakReference<Activity>(null)
     private var publisher: ((Any,String,Activity?) -> Unit)? = null
     private fun enabledFor(a: Active) = InAppPlaybackContinuity.enabled
@@ -101,15 +102,12 @@ internal object NativeSeriesMiniBridge {
     private fun reconcileHosts(c:Contract,a:Active,w:Any,actual:Any):Boolean {
         if(active!==a || wrapper(c)!==w || engine(c,w)!==actual ||
             !matchesModel(c,a,currentModel(c)))return false
-        val host=c.host.invoke(w) as? FrameLayout
+        val observation=c.host.observe(w) as? NativeHostRead.Observation.Known ?: return false
+        val host=observation.value as? FrameLayout
+        if(observation.value!=null && host==null)return false
         val visible=a.hosts.visible
         val previousStillBound=visible?.let {
-            // An unreadable native owner is not evidence that its host is free.
-            runCatching {
-                val oldEngine=engine(c,it.owner.wrapper)
-                c.host.invoke(it.owner.wrapper)===it.host && oldEngine!=null &&
-                    NativeMetadataAccess.call(oldEngine,"isReleased")!=true
-            }.getOrDefault(true)
+            !NativeHostOwnership.mayDetach(c.host,c.engine,it.owner.wrapper,it.host)
         } ?: false
         val change=a.hosts.observe(w,actual,host,previousStillBound,host?.let(InAppMiniPlayer::isMiniHost)==true)
         if(change.ownerChanged || change.detached!=null) {
@@ -147,23 +145,15 @@ internal object NativeSeriesMiniBridge {
                 !matchesModel(c,a,currentModel(c)) ||
                 baseline==null || !a.hosts.owns(baseline.owner) || baseline.snapshot==null ||
                 c.host.invoke(w)!==lease.host) {
-                val detached=runCatching {
-                    if(c.host.invoke(lease.owner.wrapper)!==lease.host)return@runCatching true
-                    val oldEngine=engine(c,lease.owner.wrapper)
-                    oldEngine==null || NativeMetadataAccess.call(oldEngine,"isReleased")==true
-                }.getOrDefault(false)
-                if(detached && (w==null || c.host.invoke(w)!==lease.host)) {
+                val detached=NativeHostOwnership.mayDetach(c.host,c.engine,lease.owner.wrapper,lease.host)
+                if(detached && (w==null || NativeHostOwnership.mayDetach(c.host,c.engine,w,lease.host))) {
                     restored=a.hosts.clearVisible(lease)
                 }
                 return@guarded
             }
             fun stillOwnsHost()=active===a && a.hosts.visible===lease && wrapper(c)===w &&
                 engine(c,w)===actual && c.host.invoke(w)===lease.host && matchesModel(c,a,currentModel(c))
-            c.withoutSurface.invoke(w,true)
-            if(!stillOwnsHost())return@guarded
-            c.audioMode.invoke(w,true)
-            if(!stillOwnsHost())return@guarded
-            if(VideoRenderController.restore(w,actual,lease.host,baseline.snapshot))
+            if(restoreManagerHost(c,w,actual,lease.host,baseline.snapshot,::stillOwnsHost))
                 restored=a.hosts.clearVisible(lease)
         }
         if(restored) {
@@ -176,6 +166,20 @@ internal object NativeSeriesMiniBridge {
         } else log("小窗宿主恢复未确认 reason=$reason")
         return restored
     }
+    /** Both terminal retirement and mount rollback use one serialized native
+     * manager transaction. A successful bind alone is not detach evidence. */
+    private fun restoreManagerHost(c:Contract,w:Any,actual:Any,host:FrameLayout,
+                                   snapshot:NativeVideoHostBridge.Snapshot,current:()->Boolean):Boolean =
+        VideoRenderController.restore(w,actual,host,snapshot,current=current,prepare={
+            c.withoutSurface.invoke(w,true)
+            if(!current())false else {
+                c.audioMode.invoke(w,true)
+                current()
+            }
+        },detached={
+            NativeHostOwnership.mayDetach(c.host,c.engine,w,host) &&
+                (wrapper(c)?.let { NativeHostOwnership.mayDetach(c.host,c.engine,it,host) } ?: true)
+        })
     fun managerEngine(): Any? {
         val a = active ?: return null
         if(a.retirement.requested)return null
@@ -259,12 +263,15 @@ internal object NativeSeriesMiniBridge {
         }
         return automatic
     }
-    fun managerTransport(play: Boolean): Boolean {
-        val a = active ?: return false
-        val c = contract ?: return false
-        if (!a.audioOnly || managerEngine() == null) return false
+    fun managerTransport(expected:Any,play:Boolean):Boolean {
+        val a=active ?: return false
+        val c=contract ?: return false
+        if(!a.audioOnly || managerEngine()!==expected)return false
         return runCatching {
-            (if (play) c.resume else c.pause).invoke(c.manager)
+            val receiver=c.manager
+            if(active!==a || a.retirement.requested || managerEngine()!==expected || c.manager!==receiver)
+                return@runCatching false
+            (if(play)c.resume else c.pause).invoke(receiver)
             true
         }.getOrDefault(false)
     }
@@ -273,18 +280,29 @@ internal object NativeSeriesMiniBridge {
         -1->c.previous
         else->null
     }
-    private data class AudioQueue(val seriesId:String?,val index:Int,val ids:List<String?>)
+    private class AudioQueue(val seriesId:String?,val index:Int,val ids:List<String?>,
+        private val queue:List<*>,private val model:Any,private val wrapper:Any) {
+        fun same(other:AudioQueue?)=other!=null && queue===other.queue && model===other.model &&
+            wrapper===other.wrapper && seriesId==other.seriesId && index==other.index && ids==other.ids
+    }
     private class AudioEpisodeRequest(val destination:EpisodeNavigationTransaction.Destination) {
         val progress=EpisodeNavigationTransaction.Progress()
     }
     private fun audioQueue(c:Contract,a:Active):AudioQueue? {
-        val model=currentModel(c)
+        val w=wrapper(c) ?: return null
+        if(w!==a.wrapper || engine(c,w)!==a.engine)return null
+        val model=currentModel(c) ?: return null
         if(!matchesModel(c,a,model))return null
         val vid=id(c.vid,model) ?: return null
-        val queue=(c.queue.get(null) as? List<*>)?.take(5000)?.map { id(c.vid,it) } ?: return null
-        val index=queue.indexOf(vid)
-        if(index<0 || queue.lastIndexOf(vid)!=index)return null
-        return AudioQueue(seriesId(c,model) ?: a.seriesId,index,queue)
+        val raw=c.queue.get(null) as? List<*> ?: return null
+        val index=c.position.getInt(null)
+        if(raw.size>5000 || index !in raw.indices)return null
+        val queue=raw.map { id(c.vid,it) }
+        if(queue[index]!=vid || queue.indexOf(vid)!=index || queue.lastIndexOf(vid)!=index)return null
+        if(active!==a || wrapper(c)!==w || engine(c,w)!==a.engine || c.queue.get(null)!==raw ||
+            currentModel(c)!==model || c.position.getInt(null)!=index || raw.size!=queue.size ||
+            id(c.vid,raw.getOrNull(index))!=vid)return null
+        return AudioQueue(seriesId(c,model) ?: a.seriesId,index,queue,raw,model,w)
     }
     private fun destination(c:Contract,a:Active,queue:AudioQueue,direction:Int):EpisodeNavigationTransaction.Destination? {
         if(episodeMethod(c,direction)==null || direction==-1 && !previousEpisodeReady)return null
@@ -314,11 +332,18 @@ internal object NativeSeriesMiniBridge {
         val m=episodeMethod(c,direction) ?: return false
         val queue=runCatching { audioQueue(c,a) }.getOrNull() ?: return false
         val target=destination(c,a,queue,direction) ?: return false
-        if(active!==a || !audioNavigationAvailable(a,expected))return false
+        if(active!==a || !audioNavigationAvailable(a,expected) ||
+            !queue.same(runCatching { audioQueue(c,a) }.getOrNull()))return false
         val request=AudioEpisodeRequest(target)
         if(!a.episodeNavigation.begin(request))return false
         return runCatching {
-            m.invoke(c.manager)
+            val receiver=c.manager
+            // Recheck the exact native cursor/queue at the command boundary.
+            if(active!==a || managerEngine()!==expected || !queue.same(audioQueue(c,a)) || c.manager!==receiver) {
+                a.episodeNavigation.finish(request)
+                return@runCatching false
+            }
+            m.invoke(receiver)
             if(active===a && a.episodeNavigation.current()===request) {
                 episodeVerification.cancel()
                 for(delay in longArrayOf(0L,650L,1700L,3600L,8000L))
@@ -377,13 +402,17 @@ internal object NativeSeriesMiniBridge {
         val c=contract ?: return active==null
         return runCatching {
             val w=wrapper(c) ?: return@runCatching true
-            if(!c.host.canRead(w))return@runCatching false
-            c.host.invoke(w)!==host
+            NativeHostOwnership.mayDetach(c.host,c.engine,w,host)
         }.getOrDefault(false)
     }
     private fun nativeStillOwns(a:Active):Boolean? {
         val c=contract ?: return null
-        return runCatching { engine(c,wrapper(c))===a.engine && owns(c,a) }.getOrNull()
+        return runCatching {
+            val w=wrapper(c) ?: return@runCatching false
+            if(w!==a.wrapper)return@runCatching false
+            val observation=c.engine.observe(w) as? NativeHostRead.Observation.Known ?: return@runCatching null
+            observation.value===a.engine
+        }.getOrNull()
     }
     private fun alive(activity: Activity) = !activity.isDestroyed && !activity.isFinishing
     private fun wrapper(c: Contract): Any? = c.wrapper.get(null)
@@ -412,8 +441,10 @@ internal object NativeSeriesMiniBridge {
                 publish: (Any,String,Activity?) -> Unit) {
         publisher = publish
         if (pkg != TargetNames.CN_PACKAGE) return
-        if(contract!=null)return
-        val resolved=NativeSeriesExitContract.resolve(loader) ?: run {
+        if(contract!=null && (previousEpisodeReady || contract?.previous==null))return
+        // A partially registered candidate is immutable across retries; use
+        // its exact physical members rather than a later alternative binding.
+        val resolved=contract ?: installing ?: NativeSeriesExitContract.resolve(loader) ?: run {
             log("全集音频交接合同未识别 version=$version；保留通用页面播放保护")
             return
         }
@@ -534,8 +565,9 @@ internal object NativeSeriesMiniBridge {
                         if (e != null) log("ph 交接前置条件未通过")
                         chain.proceed()
                     } else {
+                        val previousScope=phScope
                         phScope = f
-                        val result = try { chain.proceed() } finally { phScope = null }
+                        val result = try { chain.proceed() } finally { phScope = previousScope }
                         guarded("verify-native-transfer") {
                             val w = wrapper(c)
                             val model = currentModel(c)
@@ -587,10 +619,11 @@ internal object NativeSeriesMiniBridge {
                     if (!can || owner == null || current == null) chain.proceed()
                     else {
                         val candidate = Exit(owner,current,true)
+                        val previousExit=exit
                         exit = candidate
                         log("全集 finish: 尝试官方共享交接")
                         LogUtil.incr("seriesMiniExitRequested")
-                        try { chain.proceed() } finally { if (exit === candidate) exit = null }
+                        try { chain.proceed() } finally { if (exit === candidate) exit = previousExit }
                     }
                 },
                 hookEpisode(next,"series-mini-native-next"),
@@ -693,9 +726,14 @@ internal object NativeSeriesMiniBridge {
                     else if (a.audioOnly) hideDisplay("no-live-engine") else close("no-live-engine")
                     return@guarded
                 }
-                if(PlaybackTransport.authoritative() && NativePlaybackSession.identity(actual)==null) {
+                if(PlaybackTransport.authoritative() && !VideoPresentationCoordinator.authorizeVideo(actual,true)) {
                     if(attempt<4)scheduleMount(a,attempt+1)
                     else InAppAudioBar.fallback(null,actual,"manager-session-unconfirmed")
+                    return@guarded
+                }
+                if(!ExtraSurfaceMiniBackend.permitsHostTransfer(actual)) {
+                    if(attempt<4)scheduleMount(a,attempt+1)
+                    else InAppAudioBar.fallback(null,actual,"extra-output-retiring")
                     return@guarded
                 }
                 if(!InAppMiniPlayer.mayMount(a)) {
@@ -742,35 +780,46 @@ internal object NativeSeriesMiniBridge {
                 val nativeOwner=a.hosts.owner
                 fun hostStillHeld(host:FrameLayout):Boolean=runCatching {
                     val currentWrapper=wrapper(c)
-                    (currentWrapper!=null && c.host.invoke(currentWrapper)===host) ||
-                        (c.host.invoke(nativeOwner.wrapper)===host &&
-                            engine(c,nativeOwner.wrapper)?.let { NativeMetadataAccess.call(it,"isReleased")!=true }==true)
+                    (currentWrapper!=null && !NativeHostOwnership.mayDetach(c.host,c.engine,currentWrapper,host)) ||
+                        !NativeHostOwnership.mayDetach(c.host,c.engine,nativeOwner.wrapper,host)
                 }.getOrDefault(true)
-                val mounted=InAppMiniPlayer.mountTransferred(activity,actual,a,fixedSize=plan.fixedSize,
+                fun liveDisplay()=active===a && !a.retirement.requested && a.hosts.owns(nativeOwner) &&
+                    a.engine===actual && a.display.get()===activity && owns(c,a)
+                val actions=InAppMiniPlayer.DisplayActions(
+                    { liveDisplay() && NativePlaybackSession.playing(actual) },
+                    { if(liveDisplay())togglePlayback() },
+                    { if(liveDisplay())expand(activity) },
+                    { if(liveDisplay())dismissDisplay() },
+                    { if(liveDisplay())minimizeDisplay() })
+                val mounted=InAppMiniPlayer.mountTransferred(activity,actual,a,actions,fixedSize=plan.fixedSize,
                     rollback={ host ->
                         if(!hostStillHeld(host)) {
                             a.hosts.visible?.takeIf { it.host===host }?.let(a.hosts::clearVisible)
                             true
                         } else if(!a.hosts.owns(nativeOwner) || !NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))false
                         else runCatching {
-                            c.withoutSurface.invoke(nativeOwner.wrapper,true)
-                            c.audioMode.invoke(nativeOwner.wrapper,true)
-                            VideoRenderController.restore(nativeOwner.wrapper,actual,host,snapshot).also { restored->
+                            fun stillOwns()=active===a && a.hosts.owns(nativeOwner) &&
+                                wrapper(c)===nativeOwner.wrapper && engine(c,nativeOwner.wrapper)===actual &&
+                                NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host)
+                            restoreManagerHost(c,nativeOwner.wrapper,actual,host,snapshot,::stillOwns).also { restored->
                                 if(restored)a.hosts.visible?.takeIf { it.host===host }?.let(a.hosts::clearVisible)
                             }
                         }.getOrDefault(false)
                     }) { host ->
                     val reservation=a.hosts.reserve(nativeOwner,host) ?: return@mountTransferred false
                     try {
-                        require(active===a && !a.retirement.requested && a.hosts.owns(nativeOwner) &&
-                            wrapper(c)===nativeOwner.wrapper && engine(c,nativeOwner.wrapper)===actual)
-                        c.withoutSurface.invoke(nativeOwner.wrapper,true)
-                        val bound=VideoRenderController.mount(a,nativeOwner.wrapper,actual,hidden,host,snapshot,plan)
-                        require(bound && !a.retirement.requested && a.hosts.owns(nativeOwner) && wrapper(c)===nativeOwner.wrapper &&
-                            NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))
-                        c.audioMode.invoke(nativeOwner.wrapper,false)
-                        require(!a.retirement.requested && a.hosts.owns(nativeOwner) && wrapper(c)===nativeOwner.wrapper &&
-                            NativeVideoHostBridge.bound(nativeOwner.wrapper,actual,host))
+                        fun current()=active===a && !a.retirement.requested && a.hosts.owns(nativeOwner) &&
+                            wrapper(c)===nativeOwner.wrapper && engine(c,nativeOwner.wrapper)===actual &&
+                            matchesModel(c,a,currentModel(c)) && a.mountEpoch.valid(ticket)
+                        val bound=VideoRenderController.mount(a,nativeOwner.wrapper,actual,hidden,host,snapshot,plan,
+                            current=::current,prepare={
+                                c.withoutSurface.invoke(nativeOwner.wrapper,true)
+                                current()
+                            },commit={
+                                c.audioMode.invoke(nativeOwner.wrapper,false)
+                                current()
+                            })
+                        require(bound)
                         log("应用内视频宿主已绑定 page="+activity.javaClass.simpleName)
                         true
                     } catch(error:Throwable) {
@@ -806,7 +855,7 @@ internal object NativeSeriesMiniBridge {
         val a = active ?: return
         if (a.display.get() === activity) {
             hideDisplay("display-destroyed")
-            a.display.clear()
+            if(active===a && a.display.get()===activity)a.display.clear()
         }
     }
 
@@ -941,8 +990,11 @@ internal object NativeSeriesMiniBridge {
         } finally { a.retirement.end() }
     }
     fun close(reason: String) {
-        if (!onMain()) { main.post { close(reason) }; return }
         val a=active ?: return
+        if (!onMain()) {
+            main.post { if(active===a)requestRetirement(a,reason,true) }
+            return
+        }
         requestRetirement(a,reason,true)
     }
 }

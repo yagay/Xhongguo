@@ -11,7 +11,7 @@ internal object NativeSwipeGeometryContract {
     fun get(loader:ClassLoader)=NativeContractRegistry.get(loader,key)
     fun accept(loader:ClassLoader,m:SwipeGeometryRoles.Match):Boolean {
         val b=resolve(loader,m) ?: return false
-        NativeContractRegistry.put(loader,key,b);return true
+        return NativeContractRegistry.accept(loader,key,b)
     }
     private fun resolve(loader:ClassLoader,m:SwipeGeometryRoles.Match):Binding?=runCatching {
         fun load(n:String)=Class.forName(n,false,loader)

@@ -66,18 +66,19 @@ internal object NativeHostContractResolver {
                 holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE).returnType==Void.TYPE)
             Contract(impl,ef,hf,sf,bind,view,iface,signature.apply { isAccessible=true })
         }.getOrNull()
-        if(contract!=null)NativeContractRegistry.put(loader,key,contract)
-        return contract
+        return contract?.let { NativeContractRegistry.put(loader,key,it) }
     }
     fun engineRead(loader:ClassLoader,fallback:Method?=null)=
         resolve(loader)?.engineRead(fallback) ?: NativeHostRead(null,fallback)
     fun hostRead(loader:ClassLoader,fallback:Method?=null)=
         resolve(loader)?.hostRead(fallback) ?: NativeHostRead(null,fallback)
     private data class Observed(val wrapper:WeakReference<Any>,val identity:RenderBaselineIdentity,
-        val host:WeakReference<FrameLayout>,val renderer:WeakReference<View>)
+        val host:WeakReference<FrameLayout>,val renderer:WeakReference<View>,
+        val revision:NativeHostBindRevision.Ticket?)
     // Preloading can bind several wrappers before the actual video renders.
     // Keep weak records per decoder instead of a global last-bound wrapper.
     private val observed=WeakIdentityStore<Any,Observed>()
+    private val revisions=NativeHostBindRevision()
     private val main=android.os.Handler(Looper.getMainLooper())
     private fun rendererWithin(c:Contract,wrapper:Any,host:FrameLayout):View? {
         val holder=c.holder.get(wrapper) ?: return null
@@ -92,22 +93,23 @@ internal object NativeHostContractResolver {
     private fun renderIdentity(wrapper:Any,engine:Any)=RenderBaselineIdentity(wrapper,engine,
         NativePlaybackSession.videoId(engine),NativePlaybackSession.identity(engine)?.generation)
 
-    private fun remember(c:Contract,wrapper:Any,expected:Any?=null,expectedHost:FrameLayout?=null):Boolean {
-        if(Looper.myLooper()!=Looper.getMainLooper())return false
+    private fun remember(c:Contract,wrapper:Any,expected:Any?=null,expectedHost:FrameLayout?=null,
+                         revision:NativeHostBindRevision.Ticket?=revisions.stamp(wrapper)):Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper() || !revisions.settled(wrapper,revision))return false
         val engine=c.engine.get(wrapper) ?: return false
         if(expected!=null && expected!==engine)return false
         if(!NativePlaybackSession.isEngine(engine))return false
         val host=c.host.get(wrapper) as? FrameLayout ?: return false
         if(expectedHost!=null && expectedHost!==host)return false
         val renderer=rendererWithin(c,wrapper,host) ?: return false
-        if(c.engine.get(wrapper)!==engine || c.host.get(wrapper)!==host)return false
+        if(c.engine.get(wrapper)!==engine || c.host.get(wrapper)!==host || !revisions.settled(wrapper,revision))return false
         val video=NativePlaybackSession.videoId(engine)
         val generation=NativePlaybackSession.identity(engine)?.generation
         val old=observed[engine]
-        if(old==null || old.host.get()!==host || old.renderer.get()!==renderer ||
+        if(old==null || old.revision!==revision || old.host.get()!==host || old.renderer.get()!==renderer ||
             !old.identity.matchesDeferred(wrapper,engine,video,generation)) {
             observed[engine]=Observed(WeakReference(wrapper),RenderBaselineIdentity(wrapper,engine,video,generation),
-                WeakReference(host),WeakReference(renderer))
+                WeakReference(host),WeakReference(renderer),revision)
             LogUtil.incr("dynamicNativeHostObserved")
             LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
         }
@@ -119,6 +121,7 @@ internal object NativeHostContractResolver {
         if(Looper.myLooper()!=Looper.getMainLooper())return null
         val record=observed[engine] ?: return null
         val wrapper=record.wrapper.get() ?: return null
+        if(!revisions.settled(wrapper,record.revision))return null
         if(!record.identity.matches(wrapper,engine,NativePlaybackSession.videoId(engine),
             NativePlaybackSession.identity(engine)?.generation))return null
         val host=record.host.get() ?: return null
@@ -126,7 +129,8 @@ internal object NativeHostContractResolver {
         val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
         return runCatching {
             wrapper.takeIf { c.engine.get(it)===engine && c.host.get(it)===host &&
-                rendererWithin(c,it,host)===renderer && c.engine.get(it)===engine && c.host.get(it)===host }
+                rendererWithin(c,it,host)===renderer && c.engine.get(it)===engine && c.host.get(it)===host &&
+                revisions.settled(it,record.revision) }
         }.getOrNull()
     }
     fun existingHost(value:Any?,engine:Any):FrameLayout? {
@@ -153,19 +157,24 @@ internal object NativeHostContractResolver {
             return
         }
         val identity=renderIdentity(wrapper,engine)
+        val host=runCatching { c.host.get(wrapper) as? FrameLayout }.getOrNull() ?: return
+        val revision=revisions.stamp(wrapper)
+        val hostRef=WeakReference(host)
         val wrapperRef=WeakReference(wrapper)
         val engineRef=WeakReference(engine)
         main.post {
             FeatureFaultGuard.run("dynamic-native-host-render") {
                 val w=wrapperRef.get() ?: return@run
                 val e=engineRef.get() ?: return@run
-                if(identity.matchesDeferred(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation))
-                    remember(c,w,e)
+                val h=hostRef.get() ?: return@run
+                if(revisions.settled(w,revision) && identity.matchesDeferred(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation))
+                    remember(c,w,e,h,revision)
             }
         }
     }
     fun installDiscoveredNormalObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        if(NativeRuntimeProfile.reference(loader) || audit.count("unified-native-host-normal-attach")>0)return
+        // Read-only wrapper evidence and mutable display parameters are distinct
+        // observers in the same physical observer pipeline. Both must publish.
         val c=resolve(loader) ?: return
         val roles=NativeRenderAttachContract.verified(loader) ?: return
         if(roles.attach.declaringClass!=c.wrapper)return
@@ -173,11 +182,14 @@ internal object NativeHostContractResolver {
             val wrapper=chain.thisObject
             val host=chain.getArg(0) as? FrameLayout
             val mode=chain.getArg(1) as? Int
-            if(wrapper==null || host==null || mode==null)null else ({
-                if(Looper.myLooper()==Looper.getMainLooper() && roles.mode.getInt(wrapper)==mode &&
-                    remember(c,wrapper,expectedHost=host))
-                    FeatureTrace.route("dynamic-normal-host-observe",FeatureTrace.Stage.OBSERVED,"native renderer attached to verified host")
-            })
+            if(wrapper==null || host==null || mode==null)null else {
+                val revision=revisions.begin(wrapper)
+                ({
+                    if(revisions.commit(wrapper,revision) && Looper.myLooper()==Looper.getMainLooper() && roles.mode.getInt(wrapper)==mode &&
+                        remember(c,wrapper,expectedHost=host,revision=revision))
+                        FeatureTrace.route("dynamic-normal-host-observe",FeatureTrace.Stage.OBSERVED,"native renderer attached to verified host")
+                })
+            }
         }
     }
     fun installObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
@@ -185,10 +197,13 @@ internal object NativeHostContractResolver {
         audit.observers.observe(module,c.bind,"dynamic-native-host-observe") { chain->
             val wrapper=chain.thisObject
             val host=chain.getArg(0) as? FrameLayout
-            if(wrapper==null || host==null)null else ({
-                if(Looper.myLooper()==Looper.getMainLooper())remember(c,wrapper,expectedHost=host)
-                Unit
-            })
+            if(wrapper==null || host==null)null else {
+                val revision=revisions.begin(wrapper)
+                ({
+                    if(revisions.commit(wrapper,revision) && Looper.myLooper()==Looper.getMainLooper())remember(c,wrapper,expectedHost=host,revision=revision)
+                    Unit
+                })
+            }
         }
         runCatching {
             val render=c.wrapper.getDeclaredMethod("onRenderStart",c.engine.type)

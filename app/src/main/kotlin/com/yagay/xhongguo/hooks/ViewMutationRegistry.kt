@@ -10,21 +10,18 @@ import com.yagay.xhongguo.LogUtil
 internal object ViewMutationRegistry {
     private val ledger=VisibilityLedger<View>(View.VISIBLE,VisibilityConstraints::resolve)
     private val mutating=ThreadLocal<Boolean>()
-    private val pending=WeakIdentityStore<View,Map<String,Int>>()
+    private val pending=VisibilityRestoreQueue<View>()
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var retryScheduled=false
-    private fun cancelRetry(v:View,owner:String) {
-        val next=pending[v].orEmpty()-owner
-        if(next.isEmpty())pending.remove(v) else pending[v]=next
-    }
+    private fun cancelRetry(v:View,owner:String) { pending.cancel(v,owner) }
     private fun scheduleRetry() {
-        if(retryScheduled || pending.snapshot().none { (_,owners)->owners.values.any { it<3 } })return
+        if(retryScheduled || !pending.hasEligible())return
         retryScheduled=true
         handler.postDelayed({
             retryScheduled=false
-            for((view,owners) in pending.snapshot())for((owner,attempts) in owners) {
-                if(attempts<3 && pending[view]?.get(owner)==attempts)
-                    releaseAttempt(view,owner,attempts+1) { view.visibility=it }
+            for((view,owners) in pending.snapshot())for((owner,ticket) in owners) {
+                if(ticket.attempt<3 && pending.current(view,owner,ticket))
+                    releaseAttempt(view,owner,ticket.attempt+1) { view.visibility=it }
             }
             scheduleRetry()
         },100L)
@@ -61,7 +58,7 @@ internal object ViewMutationRegistry {
     }
     private fun releaseAttempt(v:View,owner:String,attempt:Int,apply:(Int)->Unit):Boolean {
         if(!ledger.owns(v,owner)) { cancelRetry(v,owner);return false }
-        pending[v]=pending[v].orEmpty()+(owner to attempt)
+        val ticket=pending.begin(v,owner,attempt)
         val released=try {
             ledger.release(v,owner,v.visibility) {
                 write(v,it,apply)
@@ -74,8 +71,11 @@ internal object ViewMutationRegistry {
             LogUtil.warn("visibility restore linkage failed owner=$owner type=${e.javaClass.simpleName}")
             null
         }
-        if(released!=null)cancelRetry(v,owner)
-        else scheduleRetry()
+        // A nested host callback may have cancelled this retirement or
+        // requested a new one with the same retry number. Never retire it
+        // based on the old completion.
+        if(released!=null)pending.cancel(v,owner,ticket)
+        if(pending.hasEligible())scheduleRetry()
         return released!=null
     }
     fun hostVisibility(v:View,desired:Int):Int? =

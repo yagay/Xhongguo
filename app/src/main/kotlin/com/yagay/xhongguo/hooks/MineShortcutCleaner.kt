@@ -50,8 +50,9 @@ internal object MineShortcutCleaner {
             val presentationCopy = MineShortcutPresentationCopy(presentation, prompt, match.presentationFields)
             field(lambda, match.captureField, presentation)
             val ctor = lambda.getDeclaredConstructor(*match.parameters.map(::load).toTypedArray()).apply { isAccessible = true }
-            NativeContractRegistry.put(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy))
-            true
+            NativeContractRegistry.accept(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy)) { old,new->
+                old.copy(presentationCopy=new.presentationCopy)==new && old.presentationCopy.samePhysical(new.presentationCopy)
+            }
         }.getOrDefault(false)
 
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
@@ -186,6 +187,8 @@ internal class MineShortcutPresentationCopy(presentation: Class<*>, prompt: Clas
     private val constructor = presentation.getDeclaredConstructor(
         *(listOf(entries.type) + metadata.map { it.type }).toTypedArray()
     ).apply { isAccessible = true }
+
+    fun samePhysical(other:MineShortcutPresentationCopy)=entries==other.entries && metadata==other.metadata && constructor==other.constructor
 
     fun items(model: Any): List<*> = entries.get(model) as? List<*> ?: error("presentation list missing")
 

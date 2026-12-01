@@ -121,17 +121,48 @@ internal object NativePlaybackSession {
         emit(candidate,"play",null)
     }
 
+    /** Snapshot a terminal call before native dispatch. A nested native call
+     * may commit a different video on the same physical decoder. A stale
+     * pause/release must not retire that replacement or cancel its request. */
+    data class TerminalObservation internal constructor(
+        val engine:WeakReference<Any>,
+        val record:PlaybackStateCore.Record<Activity,Ownership>?,
+        val request:PlaybackStateCore.Request<Activity>?)
+    fun captureTerminal(candidate:Any?,action:String):TerminalObservation? {
+        if(candidate==null || action !in setOf("pause","stop","releaseAsync","release"))return null
+        return TerminalObservation(WeakReference(candidate),
+            current?.takeIf { it.engine.get()===candidate },pending?.takeIf { it.engine.get()===candidate })
+    }
+    private fun terminalCurrent(stamp:TerminalObservation,candidate:Any):Boolean =
+        stamp.engine.get()===candidate && NativeCallbackRevision.same(stamp.record,
+            current?.takeIf { it.engine.get()===candidate },stamp.request,pending?.takeIf { it.engine.get()===candidate })
+
     private fun player(a: Activity?, engine: Any? = null) =
         NativeBusinessResolver.page(a, engine) != NativeBusinessResolver.Page.UNKNOWN
 
     fun observe(candidate: Any?, action: String, activity: Activity?,
                 foreground: () -> Activity?,
-                emit: (Any, String, Activity?) -> Unit) {
+                emit: (Any, String, Activity?) -> Unit,terminal:TerminalObservation?=null) {
         if (!isEngine(candidate) || candidate == null) return
+        val stamp=terminal ?: captureTerminal(candidate,action)
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            val ref = WeakReference(candidate)
-            val page = WeakReference(activity)
-            main.post { ref.get()?.let { observe(it, action, page.get(), foreground, emit) } }
+            val ref=WeakReference(candidate)
+            val page=WeakReference(activity)
+            val before=current
+            val request=pending
+            val vid=if(stamp==null)videoId(candidate) else null
+            main.post {
+                val actual=ref.get() ?: return@post
+                if(stamp!=null) {
+                    if(!terminalCurrent(stamp,actual))return@post
+                } else if(!NativeCallbackRevision.same(before,current,request,pending) || videoId(actual)!=vid)return@post
+                observe(actual,action,page.get(),foreground,emit,stamp)
+            }
+            return
+        }
+        if(stamp!=null && !terminalCurrent(stamp,candidate)) {
+            com.yagay.xhongguo.FeatureTrace.featureBatched("system_media_playback",
+                com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"retired native terminal callback","native-transport-stale")
             return
         }
         if (action == "play" || action == "start") {
@@ -197,12 +228,27 @@ internal object NativePlaybackSession {
             emit(candidate, action, active.owner.get())
     }
 
+    /** Captured before the native callback, not after nested native events. */
+    data class CallbackStamp internal constructor(
+        val record:PlaybackStateCore.Record<Activity,Ownership>?,
+        val request:PlaybackStateCore.Request<Activity>?,val video:String?)
+    fun captureCallback(candidate:Any)=CallbackStamp(current,pending,videoId(candidate))
+    fun callbackCurrent(candidate:Any,stamp:CallbackStamp)=
+        NativeCallbackRevision.same(stamp.record,current,stamp.request,pending) && videoId(candidate)==stamp.video
+
     fun observeVerifiedCallback(candidate: Any?, event: String, foreground: () -> Activity?,
                                 emit: (Any, String, Activity?) -> Unit,controllerPlaying:Boolean=false) {
         if (candidate == null || !isEngine(candidate)) return
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            val ref = WeakReference(candidate)
-            main.post { ref.get()?.let { observeVerifiedCallback(it,event,foreground,emit,controllerPlaying) } }
+            val ref=WeakReference(candidate)
+            val before=current
+            val request=pending
+            val vid=videoId(candidate)
+            main.post {
+                val actual=ref.get() ?: return@post
+                if(!NativeCallbackRevision.same(before,current,request,pending) || videoId(actual)!=vid)return@post
+                observeVerifiedCallback(actual,event,foreground,emit,controllerPlaying)
+            }
             return
         }
         if (NativeSeriesMiniBridge.audioOwned(candidate) && playing(candidate)) {

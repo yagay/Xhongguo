@@ -15,6 +15,15 @@ internal class NativeHostRead(private val field:Field?,private val auditedFallba
     }
     fun canRead(receiver:Any):Boolean = field?.declaringClass?.isInstance(receiver)==true ||
         auditedFallback?.declaringClass?.isInstance(receiver)==true
+    sealed interface Observation {
+        data class Known(val value:Any?):Observation
+        data object Unknown:Observation
+    }
+    fun observe(receiver:Any):Observation {
+        if(!canRead(receiver))return Observation.Unknown
+        return runCatching<Observation> { Observation.Known(invoke(receiver)) }.getOrElse { Observation.Unknown }
+    }
+    fun samePhysical(other:NativeHostRead)=field==other.field && auditedFallback==other.auditedFallback
     operator fun invoke(receiver:Any):Any? {
         if(field!=null && field.declaringClass.isInstance(receiver))return field.get(receiver)
         val method=auditedFallback ?: return null

@@ -52,11 +52,12 @@ internal object NativeSwipePerformanceController {
     }
     private var releaseInstalled=false
     private var geometryInstalled=false
+    @Synchronized fun bindingReady()=releaseInstalled && geometryInstalled
     @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,foreground:()->Activity?) {
         installGeometry(module,loader,audit)
         if(releaseInstalled)return
         val binding=NativeSwipeReleaseContract.get(loader) ?: return
-        val allowNativeDelay=!NativeRuntimeProfile.reference(loader)
+        val allowNativeDelay=true
         fun hook(id:String,m:Method,body:Hooker):Boolean {
             require(!Modifier.isAbstract(m.modifiers) && !Modifier.isStatic(m.modifiers))
             m.isAccessible=true
@@ -243,9 +244,7 @@ internal object NativeSwipePerformanceController {
             })
             var renderBound=0
             val rendererTypes=NativeRendererModes.resolve(loader)?.let { listOf(it.oldMode.declaringClass,it.newModeConfig.declaringClass) }
-                ?: if(NativeRuntimeProfile.reference(loader))NativeFamilyContract.referenceRender.let {
-                    listOf(load(it.oldMode),load(it.newMode))
-                } else emptyList()
+                ?: emptyList()
             for((i,type) in rendererTypes.withIndex()) {
                 val method=type.getDeclaredMethod("setVideoSize",Int::class.javaPrimitiveType,Int::class.javaPrimitiveType)
                     .apply { require(returnType==Boolean::class.javaPrimitiveType) }
@@ -260,7 +259,7 @@ internal object NativeSwipePerformanceController {
                     result
                 }))renderBound++
             }
-            geometryInstalled=bindBound && sizeBound && (NativeRuntimeProfile.reference(loader) || renderBound==2)
+            geometryInstalled=bindBound && sizeBound && renderBound==2
             LogUtil.info("原生滑动尺寸合同: bind=$bindBound cache=$sizeBound render=$renderBound")
         } catch(e:Throwable) { LogUtil.warn("原生滑动尺寸合同不可用 "+e.javaClass.simpleName+": "+e.message) }
     }

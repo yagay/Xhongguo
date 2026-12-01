@@ -2,9 +2,7 @@ name: Signed Release APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [rewrite]
-  # test3 retains its own workflow on that branch; validate rewrite on every push.
+  # Signed releases remain manually dispatched; rewrite pushes build Debug only.
 
 permissions:
   contents: read

@@ -9,7 +9,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import java.lang.ref.WeakReference
-import java.util.WeakHashMap
 import com.yagay.xhongguo.LogUtil
 
 /** Scoped, reversible cleanup for Mine shortcut cells and the right drawer.
@@ -27,7 +26,7 @@ internal object MineUiCleaner {
     private data class Saved(val visibility: Int, val label: String, val drawer: Boolean,
         val height: Int?, val margins: IntArray?, val params: ViewGroup.LayoutParams?,
         val parentRef: WeakReference<View>)
-    private val rows = WeakHashMap<View, Saved>()
+    private val rows = WeakIdentityStore<View, Saved>()
     private val adOwner=UiVisibilityOwner("mine-ad")
     private var minePage = WeakReference<ViewGroup>(null)
     private var lastDiagnosticAt = 0L
@@ -99,7 +98,7 @@ internal object MineUiCleaner {
         return false
     }
     private fun restoreRows(predicate: (View, Saved) -> Boolean) {
-        val snapshot = rows.entries.filter { predicate(it.key, it.value) }.map { it.key to it.value }
+        val snapshot = rows.snapshot().filter { predicate(it.first, it.second) }
         for ((view, saved) in snapshot) {
             rows.remove(view)
             runCatching {
@@ -358,7 +357,7 @@ internal object MineUiCleaner {
             }
             // The host can set a previously verified row visible again. Keep
             // it hidden only while it still has the same label and parent.
-            for ((view, saved) in rows.entries.map { it.key to it.value }) {
+            for ((view, saved) in rows.snapshot()) {
                 if (!view.isAttachedToWindow || view.parent !== saved.parentRef.get() || view.visibility != View.VISIBLE) continue
                 if (saved.label !in (if (saved.drawer) drawerSelection else shortcutSelection)) continue
                 val lp = view.layoutParams
