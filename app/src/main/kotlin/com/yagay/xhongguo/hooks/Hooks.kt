@@ -583,6 +583,7 @@ object Hooks {
                 }
                 fun port(id:String,work:()->Unit)=publication.port(id,work)
                 fun port(id:String,ready:()->Boolean,work:()->Unit)=publication.port(id,ready,work)
+                EpisodeNavigator.invalidateControls()
                 port("dex-publish:native-tab-switch",{ bindingAudit.count(NativeTabSwitchContract.ROUTE)>0 }) {
                     NativeTabSwitchContract.install(classLoader,registrar,{ gMasterOn && InAppPlaybackContinuity.enabled },
                         legacyUi::beforeDiscoveredNativeTabSwitch)

@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -543,6 +544,24 @@ internal object InAppMiniPlayer {
     }
 
     var openHomeTab: ((Activity) -> Unit)? = null
+    fun returnToPlayer(owner:Activity,display:Activity,engine:Any,drawer:Boolean=false) {
+        if(owner.isFinishing || owner.isDestroyed || display.isFinishing || display.isDestroyed)return
+        if(owner!==display) {
+            if(owner.taskId==display.taskId)
+                display.startActivity(Intent(display,owner.javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            return
+        }
+        if(drawer) {
+            owner.onBackPressed()
+            return
+        }
+        when(NativeBusinessResolver.page(owner,engine)) {
+            NativeBusinessResolver.Page.FEED->openHomeTab?.invoke(owner)
+            NativeBusinessResolver.Page.SERIES->if(PageMiniPresentation.selectedPage(owner)=="page_series_detail")
+                owner.onBackPressed()
+            NativeBusinessResolver.Page.UNKNOWN->Unit
+        }
+    }
     fun returnToVideo() {
         val s = session ?: return
         command(s) { it.expand() }

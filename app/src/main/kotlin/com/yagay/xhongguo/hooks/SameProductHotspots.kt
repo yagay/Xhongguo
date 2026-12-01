@@ -50,11 +50,10 @@ internal object SameProductHotspots {
         var c=context
         repeat(12) {
             when(val value=c) {
-                is Activity -> return when(NativeBusinessResolver.knownPage(value.javaClass)) {
+                is Activity -> return when(NativeBusinessResolver.page(value,NativePlaybackSession.currentFor(value))) {
                     NativeBusinessResolver.Page.FEED->Scope.HOME
                     NativeBusinessResolver.Page.SERIES->Scope.SERIES
-                    else->if(NativeMetadataAccess.extendsType(value.javaClass,
-                        "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"))Scope.SERIES else null
+                    else->null
                 }
                 is ContextWrapper -> { val base=value.baseContext;if(base===value)return null;c=base }
                 else->return null

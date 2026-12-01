@@ -56,3 +56,10 @@ Remaining boundaries: registration retries do not synthesize missing native role
 - Expanding the page mini window retains its request through native host return retries. The original request can navigate once, after host transfer or extra-Surface retirement, while the same playback generation is current. The equivalent close-to-audio action waits for release and respects later page changes.
 
 Device checks remain open for programmatic Tab entry, same-tab reselect, quick expand/close during host transfer, extra-Surface retirement, progress-control rendering and restoration, and OLED actions mixed with other appearance updates.
+
+## Shared album and series playback
+
+- On 7.4.7.67, the series pager builds a filtered video projection from its adapter but switches by the adapter position of a business video ID. DEX discovery joins the projection source field, native ID lookup, video row interface and physical ViewPager2. Before publication, the app checks the live owner, adapter, page, video and playback generation. A media command and its eventual playback confirmation use the same original queue positions.
+- Official series and albums share item extraction and navigation. They retain separate grouping identities from the native episode or album models. Non-video positions can be skipped, while an unreadable video or a different collection stops the search. The album title, episode and poster come from the confirmed current item, with native metadata fallback.
+- Progress rendering, cleanup, pause reveal, window state and mini expansion share native player evidence. The detail page needs an owned player host or matching native fragment. Existing collection controls keep their separate settings and the existing text handling for composite labels.
+- The regression fixtures cover album/series ID collisions, sparse adapter positions, unreadable rows and request boundaries. Device verification must still exercise both sources in foreground and background, including the first/last item, entry from the album detail page, and mini expand/close.

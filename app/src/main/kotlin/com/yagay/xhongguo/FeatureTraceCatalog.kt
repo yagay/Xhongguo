@@ -70,6 +70,7 @@ internal object FeatureTraceCatalog {
         route=="dex-contract:radio-mode"->setOf("in_app_continuous_playback","in_app_mini_player")
         route in setOf("dex-contract:main-drawer","dex-contract:feed-continuity")->setOf("in_app_continuous_playback","in_app_mini_player")
         route in setOf("native-tab-switch","dex-contract:native-tab-switch","dex-publish:native-tab-switch")->setOf("in_app_continuous_playback","in_app_mini_player")
+        route in setOf("native-episode-queue","dex-contract:native-episode-queue")->setOf("system_media_playback","series_current_episode_label","in_app_audio_bar")
         route=="dex-contract:renderer-modes"->setOf("in_app_mini_player","mini_window_ratio")
         route in setOf("native-series-page-listener","dynamic-normal-host-observe")->setOf("in_app_continuous_playback","in_app_mini_player")
         route.startsWith("continuity") || route.startsWith("inAppContinuity")->setOf("in_app_continuous_playback")
@@ -147,7 +148,8 @@ internal object FeatureTraceCatalog {
             "Compose bitmap interface and native row signature")
         "menu.danmaku.popup.v2"->listOf("DanmakuActionId","ActionPanelBiz","show skipped, pause slot held by others","showHover, id=","shared state constructor")
         "player.timeline.native.v4"->listOf("SSSeekBarFixed","SSSeekBar","SeriesProhibitVerticalScrollSeekBar","ExpandSeekBarDragFrameLayout","TTVideoEngine duration/position","getProgressLength","onMeasure(int,int)","onDraw(Canvas)","native touch/padding contract","local track reservation","native ViewOverlay drawable","bounded lifecycle discovery")
-        "player.episode.identity.v2"->listOf("SaasVideoData","SaaSUgcPostData","AlbumDetailModel","vid","vidIndex","active engine identity","native selector label")
+        "player.episode.identity.v2"->listOf("SaasVideoData","SaaSUgcPostData","AlbumDetailModel","vid","vidIndex","active engine identity","native selector label",
+            "native adapter positions and video lookup on the attached ViewPager2")
         "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction",
             "BottomTabBarItemType selection, BottomTabBarLayout button, FragmentTransaction hide/show/commit")
         "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","VideoGestureDetectLayout","CenterAnimationResConfigsWrap")

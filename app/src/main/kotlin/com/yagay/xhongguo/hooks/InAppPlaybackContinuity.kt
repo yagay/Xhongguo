@@ -382,11 +382,7 @@ internal object InAppPlaybackContinuity {
             !valid(a) || userLeaving ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback()) return
         val e = currentEngine(a) ?: return
-        // Album activities may lose the visible fragment during navigation;
-        // the exact confirmed owner still identifies that native playback page.
-        if(!playerPage(a) && !(NativePlaybackSession.currentFor(a)===e &&
-            NativeMetadataAccess.extendsType(a.javaClass,
-                "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"))) return
+        if(NativeBusinessResolver.page(a,e)==NativeBusinessResolver.Page.UNKNOWN)return
         if (!NativePlaybackSession.confirmedPlaying(e) || NativeSeriesMiniBridge.ownsEngine(e)) return
         val explicit=reason.startsWith("tab:") || reason.startsWith("activity:") ||
             reason.contains("drawer") || reason.startsWith("continuity-series")

@@ -644,6 +644,44 @@ internal object DexSignatureIndex {
             }
             return output.toList()
         }
+        fun nativeEpisodeQueue():List<NativeEpisodeQueue.Match> {
+            val owner="L"+NativeEpisodeQueue.OWNER.replace('.','/')+";"
+            val video="L"+NativeMetadataAccess.VIDEO.replace('.','/')+";"
+            val pager="Landroidx/viewpager2/widget/ViewPager2;"
+            val list="Ljava/util/List;"
+            val string="Ljava/lang/String;"
+            val methods=declaredAt(owner)?.let(::declaredMembers)?.declarations.orEmpty()
+            val projection=methods.singleOrNull { it.code>0 && call(it.index)==Call(owner,"getDataList",list,emptyList()) }
+                ?: return emptyList()
+            val data=swipeCode(projection.code) ?: return emptyList()
+            val raw=data.fields.filter { it.op==0x54 && it.type==list && it.owner!=owner }.distinct().singleOrNull()
+                ?: return emptyList()
+            val adapter=data.calls.filter { it.owner==owner && it.args.isEmpty() && it.result.startsWith("L") }
+                .distinct().singleOrNull() ?: return emptyList()
+            val switch=Call(pager,"setCurrentItem","V",listOf("I","Z"))
+            return methods.mapNotNull { method->
+                val signature=call(method.index)
+                if(method.code<=0 || signature.result!="V" || signature.args!=listOf(string))return@mapNotNull null
+                val body=swipeCode(method.code) ?: return@mapNotNull null
+                val start=body.calls.indexOf(adapter)
+                val end=body.calls.indexOf(switch)
+                if(start<0 || end<=start || body.calls.count { it==switch }!=1)return@mapNotNull null
+                val index=body.calls.subList(start+1,end).singleOrNull { it.result=="I" && it.args==listOf(string) }
+                    ?: return@mapNotNull null
+                val pagerField=body.fields.filter { it.owner==owner && it.type==pager && it.op==0x54 }
+                    .distinct().singleOrNull() ?: return@mapNotNull null
+                val declared=declaredAt(index.owner)?.let(::declaredMembers)?.declarations.orEmpty()
+                    .singleOrNull { it.code>0 && call(it.index)==index } ?: return@mapNotNull null
+                val lookup=swipeCode(declared.code) ?: return@mapNotNull null
+                val row=lookup.calls.filter { it.name=="getVideoData" && it.result==video && it.args.isEmpty() }
+                    .distinct().singleOrNull() ?: return@mapNotNull null
+                if(raw !in lookup.fields || lookup.fields.none { it.owner==video && it.name=="vid" && it.type==string && it.op==0x54 } ||
+                    lookup.calls.none { it.name=="get" && it.args==listOf("I") && it.result=="Ljava/lang/Object;" })return@mapNotNull null
+                NativeEpisodeQueue.Match(pagerField.name,javaName(adapter.result),javaName(raw.owner),raw.name,
+                    javaName(index.owner),index.name,javaName(row.owner))
+            }
+        }
+
         /** Locate the accepted selection between the native hide and commit operations. */
         fun nativeTabSwitch():List<NativeTabSwitchContract.Match> {
             val owner="L"+NativeTabSwitchContract.OWNER.replace('.','/')+";"
@@ -2663,7 +2701,8 @@ internal object DexSignatureIndex {
         val downloadConfigs:List<NativeDownloadConfig.Match> = emptyList(),
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
-        val nativeOledActions:List<NativeOledActions.Match> = emptyList())
+        val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2711,7 +2750,8 @@ internal object DexSignatureIndex {
             query(NativeDownloadConfig.ROUTE) { reader.downloadConfigs() },
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
-            query(NativeOledActions.ROUTE) { reader.nativeOledActions() })
+            query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

@@ -15,6 +15,9 @@ import com.yagay.xhongguo.LogUtil
 internal object NativeBusinessResolver {
     const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
+    const val SERIES_DETAIL = "com.dragon.read.component.shortvideo.impl.seriesdetail.ShortSeriesDetailActivity"
+    const val ALBUM_DETAIL = "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"
+    val seriesWindowActivities=listOf(SERIES,SERIES_DETAIL,ALBUM_DETAIL)
     private const val DETAIL = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
     private const val ENGINE = "com.ss.ttvideoengine.TTVideoEngine"
     enum class Page { FEED, SERIES, UNKNOWN }
@@ -146,11 +149,19 @@ internal object NativeBusinessResolver {
         NativeMetadataAccess.extendsType(type, MAIN) -> Page.FEED
         else -> Page.UNKNOWN
     }
+    fun isAlbumDetail(type:Class<*>?)=NativeMetadataAccess.extendsType(type,ALBUM_DETAIL)
+    fun playerHost(activity:Activity,engine:Any):android.widget.FrameLayout? {
+        if(NativePlaybackSession.currentFor(activity)!==engine)return null
+        val host=PageMiniPresentation.originalHost(activity,engine)
+            ?: NativeHostContractResolver.existingHost(NativeHostContractResolver.observedWrapper(engine),engine)
+        return host?.takeIf { it.rootView===activity.window.decorView }
+    }
     fun page(activity: Activity?, engine: Any? = null): Page {
         if (activity == null || activity.isDestroyed || activity.isFinishing) return Page.UNKNOWN
         val known = knownPage(activity.javaClass)
         if (known != Page.UNKNOWN) return known
         if (Looper.myLooper() != Looper.getMainLooper() || engine == null) return Page.UNKNOWN
+        if(isAlbumDetail(activity.javaClass) && playerHost(activity,engine)!=null)return Page.SERIES
         val id = NativePlaybackSession.videoId(engine) ?: return Page.UNKNOWN
         val matching = NativeMetadataAccess.episodeFragments(activity).filter { f ->
             if (NativeMetadataAccess.call(f, "isHidden") == true ||

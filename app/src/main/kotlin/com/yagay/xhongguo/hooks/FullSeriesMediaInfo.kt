@@ -526,7 +526,10 @@ internal object FullSeriesMediaInfo {
         val previousVideoId: String?,
         val nextVideoId: String?,
         val seriesId: String?,
-        val evidence: String
+        val evidence: String,
+        val previousIndex:Int?=previousVideoId?.let { currentIndex-1 },
+        val nextIndex:Int?=nextVideoId?.let { currentIndex+1 },
+        val pager:android.view.View?=null
     )
 
     private var lastNavRejectReason = ""
@@ -545,6 +548,10 @@ internal object FullSeriesMediaInfo {
     }
 
     fun navigationCandidate(activity: Activity?, engine: Any?): NavigationCandidate? {
+        NativeEpisodeQueue.read(activity,engine)?.let { queue->
+            return NavigationCandidate(queue.fragment,queue.index,queue.count,queue.item.id,queue.previous?.id,
+                queue.next?.id,queue.item.group.key,"native-adapter-positions",queue.previous?.index,queue.next?.index,queue.pager)
+        }
         if (activity == null || engine == null ||
             NativeBusinessResolver.page(activity, engine) != NativeBusinessResolver.Page.SERIES ||
             activity.isFinishing || activity.isDestroyed)
@@ -685,6 +692,7 @@ internal object FullSeriesMediaInfo {
     }
 
     fun read(activity: Activity?, engine: Any?): Info {
+        NativeEpisodeQueue.read(activity,engine)?.let { if(it.item.group.kind==NativeEpisodeQueue.Kind.ALBUM)return it.info }
         if (activity == null ||
             NativeBusinessResolver.page(activity, engine) != NativeBusinessResolver.Page.SERIES) return Info()
         val identity=engine?.let(NativePlaybackSession::identity) ?: return Info()

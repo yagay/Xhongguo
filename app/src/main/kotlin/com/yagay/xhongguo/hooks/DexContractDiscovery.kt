@@ -181,6 +181,9 @@ internal object DexContractDiscovery {
         val oledCached=encoded("native_oled_actions",NativeOledActions.ROUTE)
         var oled=oledCached?.let(NativeOledActions.Match::decode)?.takeIf { NativeOledActions.accept(loader,it) }
         if(oledCached!=null && oled==null)invalid.add(NativeOledActions.ROUTE)
+        val episodeQueueCached=encoded("native_episode_queue",NativeEpisodeQueue.ROUTE)
+        var episodeQueue=episodeQueueCached?.let(NativeEpisodeQueue.Match::decode)?.takeIf { NativeEpisodeQueue.accept(loader,it) }
+        if(episodeQueueCached!=null && episodeQueue==null)invalid.add(NativeEpisodeQueue.ROUTE)
         val swipeCached=encoded("swipe_release","swipe-release")
         var swipe=swipeCached?.let(SwipeReleaseRoles.Match::decode)?.takeIf { NativeSwipeReleaseContract.accept(loader,it) }
         if(swipeCached!=null && swipe==null)invalid.add("swipe-release")
@@ -264,6 +267,7 @@ internal object DexContractDiscovery {
         val nativeTabSwitches=DexCandidatePool(NativeTabSwitchContract.ROUTE,8) { it.nativeTabSwitches }
         val nativeTimelines=DexCandidatePool(NativeTimelineContract.ROUTE,8) { it.nativeTimelines }
         val nativeOled=DexCandidatePool(NativeOledActions.ROUTE,8) { it.nativeOledActions }
+        val episodeQueues=DexCandidatePool(NativeEpisodeQueue.ROUTE,8) { it.nativeEpisodeQueues }
         val videoShopReads=DexCandidatePool(VideoShopEngineRead.ROUTE,8) { it.videoShopEngineReads }
         val downloads=DexCandidatePool(NativeDownloadConfig.ROUTE,8) { it.downloadConfigs }
         val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
@@ -286,7 +290,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            settingsLists,settingsRows,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled)
+            settingsLists,settingsRows,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -486,6 +490,10 @@ internal object DexContractDiscovery {
             oled=nativeOled.unique(failed) { NativeOledActions.accept(loader,it) }
             complete(NativeOledActions.ROUTE,nativeOled.size()!=1 || oled!=null,nativeOled.size(),oled!=null)
         }
+        if(NativeEpisodeQueue.ROUTE in requested) {
+            episodeQueue=episodeQueues.unique(failed) { NativeEpisodeQueue.accept(loader,it) }
+            complete(NativeEpisodeQueue.ROUTE,episodeQueues.size()!=1 || episodeQueue!=null,episodeQueues.size(),episodeQueue!=null)
+        }
         if(VideoShopEngineRead.ROUTE in requested) {
             videoShopRead=videoShopReads.unique(failed) { VideoShopEngineRead.accept(loader,it) }
             complete(VideoShopEngineRead.ROUTE,videoShopReads.size()!=1 || videoShopRead!=null,
@@ -516,6 +524,7 @@ internal object DexContractDiscovery {
             .putString("native_tab_switch",nativeTab?.encode())
             .putString("native_timeline_track",timeline?.encode())
             .putString("native_oled_actions",oled?.encode())
+            .putString("native_episode_queue",episodeQueue?.encode())
             .putString("videoshop_engine_read",videoShopRead?.encode()).putString("download_config",downloadConfig?.encode())
             .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
             .putString("swipe_release",swipe?.encode())

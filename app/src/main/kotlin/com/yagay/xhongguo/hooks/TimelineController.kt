@@ -337,14 +337,7 @@ internal object TimelineController {
         }
         return visible.filter { a->visible.none { b->a!==b && within(b.view,a.view) } }
     }
-    private fun page(a:Activity,engine:Any):NativeBusinessResolver.Page {
-        val p=NativeBusinessResolver.page(a,engine)
-        if(p!=NativeBusinessResolver.Page.UNKNOWN)return p
-        // The session owner must already have been confirmed by currentFor.
-        if(NativeMetadataAccess.extendsType(a.javaClass,
-            "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"))return NativeBusinessResolver.Page.SERIES
-        return p
-    }
+    private fun page(a:Activity,engine:Any)=NativeBusinessResolver.page(a,engine)
     private fun eligible(p:NativeBusinessResolver.Page,s:PlaybackTimelineProvider.Sample):Boolean {
         if(p==NativeBusinessResolver.Page.UNKNOWN || NativePlaybackSession.ownership()==NativePlaybackSession.Ownership.AUDIO_MANAGER)return false
         val home=p==NativeBusinessResolver.Page.FEED

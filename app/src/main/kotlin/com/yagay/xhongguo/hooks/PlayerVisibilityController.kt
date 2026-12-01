@@ -47,10 +47,9 @@ internal object PlayerVisibilityController {
             owner.taskId!=target.taskId || owner.packageName!=target.packageName ||
             NativePlaybackSession.currentFor(owner)!==engine ||
             PlaybackCoordinator.isAppBackground())return PlayerVisibilityPolicy.State.UNKNOWN
-        val page=NativeBusinessResolver.knownPage(owner.javaClass)
-        val other=NativeBusinessResolver.knownPage(target.javaClass)!=NativeBusinessResolver.Page.UNKNOWN
-        val host=PageMiniPresentation.originalHost(owner,engine) ?:
-            NativeHostContractResolver.existingHost(NativeHostContractResolver.observedWrapper(engine),engine)
+        val page=NativeBusinessResolver.page(owner,engine)
+        val other=NativeBusinessResolver.page(target,NativePlaybackSession.currentFor(target))!=NativeBusinessResolver.Page.UNKNOWN
+        val host=NativeBusinessResolver.playerHost(owner,engine)
         val attached=host?.isAttachedToWindow==true
         val fraction=host?.takeIf { it.width>0 && it.height>0 }?.let {
             val rect=Rect()

@@ -382,11 +382,7 @@ internal class SystemBarsController(
             LogUtil.info("  ✓ window mode callbacks")
         } catch (e: Throwable) { LogUtil.warn("  window mode callbacks missing: $e") }
 
-        val seriesActivityClasses = listOf(
-            "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity",
-            "com.dragon.read.component.shortvideo.impl.seriesdetail.ShortSeriesDetailActivity",
-            "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity",
-        )
+        val seriesActivityClasses=NativeBusinessResolver.seriesWindowActivities
         for ((classIndex, className) in seriesActivityClasses.withIndex()) {
             try {
                 val c = Class.forName(className, false, classLoader)

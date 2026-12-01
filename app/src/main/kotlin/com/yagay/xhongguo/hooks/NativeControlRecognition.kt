@@ -55,19 +55,18 @@ internal class NativeControlRecognition(
             topDp in 4f..8f && bottomDp in 4f..8f
     }
 
-    private val progressPages=setOf("com.dragon.read.pages.main.MainFragmentActivity",
-        "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity")
     fun isProgressBar(v: View?): Boolean {
         if (v == null) return false
         val activity = current() ?: return false
-        if(activity.javaClass.name !in progressPages)return false
         // Only plausible progress candidates require a parent walk or live engine
         // check. Timeline anchoring continues to require the exact native class.
         val exact=NativeUiContract.isVideoSeekBar(v)
         if(!exact && v !is android.widget.SeekBar)return false
         if(!isInsideCurrentActivityDecor(v))return false
+        val engine=NativePlaybackSession.currentFor(activity)
+        if(NativeBusinessResolver.page(activity,engine)==NativeBusinessResolver.Page.UNKNOWN)return false
         if(exact)return true
-        if(NativePlaybackSession.currentFor(activity)==null)return false
+        if(engine==null)return false
         val dm = activity.resources.displayMetrics
         val w = if (v.width > 0) v.width else v.measuredWidth
         val h = if (v.height > 0) v.height else v.measuredHeight

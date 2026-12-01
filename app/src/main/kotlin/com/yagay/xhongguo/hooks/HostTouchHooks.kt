@@ -88,12 +88,7 @@ internal object HostTouchHooks {
         // Some override dispatchTouchEvent without calling Activity.super, so the
         // generic Activity observer never sees their long-press gestures.
         try {
-            val candidates = listOf(
-                "com.dragon.read.pages.main.MainFragmentActivity",
-                "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity",
-                "com.dragon.read.component.shortvideo.impl.seriesdetail.ShortSeriesDetailActivity",
-                "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity",
-            )
+            val candidates=listOf(NativeBusinessResolver.MAIN)+NativeBusinessResolver.seriesWindowActivities
             val hooked = HashSet<Class<*>>()
             for (className in candidates) {
                 val clazz = try { Class.forName(className, false, classLoader) }

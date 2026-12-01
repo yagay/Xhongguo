@@ -20,7 +20,6 @@ import java.util.WeakHashMap
  * Resource names in 7.4.2.32 are mostly obfuscated, so unproven candidates fail open.
  */
 internal object PlayerControlCleaner {
-    private const val ALBUM_ACTIVITY = "com.dragon.read.component.shortvideo.impl.albumdetail.VideoAlbumDetailActivity"
     private const val PUGC_INFO = "com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcMainInfoView"
     private const val POST = "com.dragon.read.component.shortvideo.data.ugc.SaaSUgcPostData"
     private const val USER = "com.dragon.read.component.shortvideo.data.ugc.SaaSPostUserInfo"
@@ -198,7 +197,7 @@ internal object PlayerControlCleaner {
     fun scanRight(activity:Activity?,dirty:List<View>,stillCurrent:()->Boolean={true},legacyOwns:(View)->Boolean):Boolean {
         if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper() ||
             !activity.hasWindowFocus() || NativePlaybackSession.currentFor(activity)==null)return false
-        val scope=when(NativeBusinessResolver.knownPage(activity.javaClass)) {
+        val scope=when(NativeBusinessResolver.page(activity,NativePlaybackSession.currentFor(activity))) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->return false
@@ -228,10 +227,10 @@ internal object PlayerControlCleaner {
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
              bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true}) {
         if (Looper.myLooper() != Looper.getMainLooper() || !stillCurrent()) return
-        val scope=when(NativeBusinessResolver.knownPage(activity?.javaClass)) {
+        val scope=when(NativeBusinessResolver.page(activity,NativePlaybackSession.currentFor(activity))) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
-            else->if(NativeMetadataAccess.extendsType(activity?.javaClass,ALBUM_ACTIVITY))Scope.SERIES else null
+            else->if(NativeBusinessResolver.isAlbumDetail(activity?.javaClass))Scope.SERIES else null
         }
         val selected=selection
         val chosen = selected.filter { it.scope == scope }.map { it.item }.toSet()
@@ -257,7 +256,7 @@ internal object PlayerControlCleaner {
         }
         // AlbumDetailActivity also has non-player detail content; require a
         // native playback surface before using series settings there.
-        if(NativeMetadataAccess.extendsType(activity.javaClass,ALBUM_ACTIVITY) &&
+        if(NativeBusinessResolver.isAlbumDetail(activity.javaClass) &&
             (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { restore();return }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
@@ -387,34 +386,7 @@ internal object PlayerControlCleaner {
         // Album entry: identify the compact clickable row containing the
         // native album-format text. A shared progress bar may live in its
         // parent, so use only a dedicated subtree, never the whole bottom panel.
-        val albumRows=linkedMapOf<View,TextView>()
-        val sharedAlbumRows=linkedMapOf<View,TextView>()
-        val density=decor.resources.displayMetrics.density
-        for(label in nodes.filterIsInstance<TextView>()) {
-            if(!AlbumControlText.albumPrefix(ownText(label)))continue
-            var current:View?=label
-            repeat(6) {
-                val v=current ?: return@repeat
-                current=v.parent as? View
-                val sub=children(v)
-                if(sub.any { type(it,RIGHT) || type(it,HEADER) || type(it,HOT_COMMENT) })return@repeat
-                val semantic=AlbumControlText.hasCombined(ownText(label)) ||
-                    sub.any { AlbumControlText.isCount(ownText(it)) }
-                val known=saved[v]?.item==Item.ALBUM_ENTRY
-                if(semantic && (known || v.width>=decor.width*.5f && v.height in (24*density).toInt()..(96*density).toInt() &&
-                        (v.isClickable || v.hasOnClickListeners()))) {
-                    if(sub.any(progress))sharedAlbumRows[v]=label else albumRows[v]=label
-                    current=null
-                }
-            }
-        }
-        // Multiple pages may be attached during feed transitions. Only act on
-        // an unambiguous active row, or on an already-owned hidden row.
-        val visibleRows=albumRows.filter { (v,_)->v.isShown || saved[v]?.item==Item.ALBUM_ENTRY }
-        val shared=sharedAlbumRows.filter { (v,_)->v.isShown }
-        val rowEntry=visibleRows.entries.singleOrNull() ?: if(visibleRows.isEmpty())shared.entries.singleOrNull() else null
-        rowEntry?.let { (row,label)->
-            val sharedProgress=row in sharedAlbumRows
+        albumEntry(decor,nodes,progress,::children)?.let { (row,label,sharedProgress)->
             if(!sharedProgress)add(row,Item.ALBUM_ENTRY) else add(label,Item.ALBUM_ENTRY)
             val sub=children(row)
             val labelSource=PlaybackTextCleanup.original(label).toString()
@@ -494,16 +466,46 @@ internal object PlayerControlCleaner {
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         if(valid())reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
     }
+    private data class AlbumEntry(val row:View,val label:TextView,val sharesProgress:Boolean)
+    private fun albumEntry(decor:View,nodes:List<View>,progress:(View)->Boolean,subtree:(View)->List<View>):AlbumEntry? {
+        val dedicated=linkedMapOf<View,AlbumEntry>()
+        val shared=linkedMapOf<View,AlbumEntry>()
+        val density=decor.resources.displayMetrics.density
+        for(label in nodes.filterIsInstance<TextView>()) {
+            val labelText=SeriesEpisodeLabel.nativeText(label)
+            if(!AlbumControlText.albumPrefix(labelText))continue
+            var current:View?=label
+            repeat(6) {
+                val v=current ?: return@repeat
+                current=v.parent as? View
+                val children=subtree(v)
+                if(children.any { type(it,RIGHT) || type(it,HEADER) || type(it,HOT_COMMENT) })return@repeat
+                val semantic=AlbumControlText.hasCombined(labelText) || children.any { AlbumControlText.isCount(ownText(it)) }
+                val owned=saved[v]?.item==Item.ALBUM_ENTRY
+                if(!semantic || !(owned || v.width>=decor.width*.5f &&
+                        v.height in (24*density).toInt()..(96*density).toInt() &&
+                        (v.isClickable || v.hasOnClickListeners())))return@repeat
+                val entry=AlbumEntry(v,label,children.any(progress))
+                if(entry.sharesProgress && v.isShown)shared[v]=entry
+                else if(!entry.sharesProgress && (v.isShown || owned))dedicated[v]=entry
+                current=null
+            }
+        }
+        return if(dedicated.isNotEmpty())dedicated.values.singleOrNull() else shared.values.singleOrNull()
+    }
+
     /** The same selector boundary drives explicit cleanup and the pause reveal. */
     private fun episodeSelector(decor:View,nodes:List<View>,progress:(View)->Boolean,
-        subtree:(View)->List<View>):Pair<View,TextView?>? {
+        subtree:(View)->List<View>,album:Boolean?=null):Pair<View,TextView?>? {
         val candidates=linkedMapOf<View,TextView>()
         val loc=IntArray(2)
         decor.getLocationOnScreen(loc)
         val rootTop=loc[1]
         val density=decor.resources.displayMetrics.density
         for(label in nodes.filterIsInstance<TextView>()) {
-            if(SeriesEpisodeLabelPolicy.prefixRange(SeriesEpisodeLabel.nativeText(label))==null)continue
+            val raw=SeriesEpisodeLabel.nativeText(label)
+            if(SeriesEpisodeLabelPolicy.prefixRange(raw)==null ||
+                (album!=null && SeriesEpisodeLabelPolicy.album(raw)!=album))continue
             var node:View?=label
             repeat(6) {
                 val candidate=node ?: return@repeat
@@ -525,15 +527,20 @@ internal object PlayerControlCleaner {
             }
         }
         if(candidates.isNotEmpty())return candidates.entries.singleOrNull()?.let { it.key to it.value }
-        return nodes.singleOrNull { type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") }
+        return nodes.singleOrNull { album!=true && type(it,CATALOG) && desc(it) in setOf("选集","展开选集","选集入口") }
             ?.let { it to null }
     }
 
     fun pauseEpisodeSelector(owner:Activity):View? {
-        if(NativeBusinessResolver.knownPage(owner.javaClass)!=NativeBusinessResolver.Page.SERIES)return null
+        val engine=NativePlaybackSession.currentFor(owner)
+        if(NativeBusinessResolver.page(owner,engine)!=NativeBusinessResolver.Page.SERIES)return null
         val decor=owner.window.decorView
         val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
-        return episodeSelector(decor,traversal.children(decor),NativeUiContract::isVideoSeekBar,traversal::children)?.first
+        val nodes=traversal.children(decor)
+        val album=NativeEpisodeQueue.read(owner,engine)?.let { it.item.group.kind==NativeEpisodeQueue.Kind.ALBUM }
+        return episodeSelector(decor,nodes,NativeUiContract::isVideoSeekBar,traversal::children,album)?.first
+            ?: if(album!=false)albumEntry(decor,nodes,NativeUiContract::isVideoSeekBar,traversal::children)
+                ?.let { if(it.sharesProgress)it.label else it.row } else null
     }
     private fun excludeSpecialOwners(targets:MutableMap<View,Item>,legacyOwns:(View)->Boolean) {
         targets.keys.removeAll { legacyOwns(it) && !ViewMutationRegistry.owns(it) }

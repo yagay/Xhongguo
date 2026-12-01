@@ -157,15 +157,14 @@ internal object SeriesEpisodeLabel {
         if(page==NativeBusinessResolver.Page.FEED && !album) { restore();return }
         if(editedView.get()!==view)restore()
         if(changed || lastRead==0L || now-lastRead>=1200L) {
-            val shared=MediaMetadataRepository.sharedNative(a,engine)
-            val info=if(shared!=null)shared.observed else if(page==NativeBusinessResolver.Page.FEED)
-                HomeFeedMediaInfo.read(a,engine) else FullSeriesMediaInfo.read(a,engine)
+            val info=MediaMetadataRepository.read(a,engine,false)
             if(NativePlaybackSession.currentFor(a)!==engine || NativePlaybackSession.generation()!=generation ||
                 NativePlaybackSession.videoId(engine)!=vid) { restore();resetCache();return }
             // UGC header owns the exact video model; use only when the model
             // VID equals the confirmed active engine. Do not infer from the
             // total, feed position, or an adjacent preloaded video.
-            cachedEpisode=if(album)AlbumEpisodeIdentity.read(a.window.decorView,vid,detail) ?: info.episode else info.episode
+            cachedEpisode=if(album && (info.source!="native-episode-queue" || info.episode==null))
+                AlbumEpisodeIdentity.read(a.window.decorView,vid,detail) ?: info.episode else info.episode
             if(cachedEpisode==null)cachedEpisode=FullSeriesMediaInfo.observedForEngine(engine).episode
             lastRead=now
         }

@@ -1,7 +1,6 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
-import android.content.Intent
 import android.content.res.Configuration
 import android.util.TypedValue
 import android.graphics.Canvas
@@ -302,16 +301,11 @@ internal object InAppAudioBar {
         }
         val p=page ?: return
         val owner=p.owner.get() ?: return
+        val engine=p.engine.get() ?: return
         if(!alive(owner)) return
         clearPage("bar-expand")
         runCatching {
-            if(owner===b.activity) {
-                if(p.reason.contains("drawer") || NativeBusinessResolver.knownPage(owner.javaClass)==NativeBusinessResolver.Page.SERIES)
-                    owner.onBackPressed()
-                else InAppMiniPlayer.openHomeTab?.invoke(owner)
-            } else if(owner.taskId==b.activity.taskId) {
-                b.activity.startActivity(Intent(b.activity,owner.javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-            }
+            InAppMiniPlayer.returnToPlayer(owner,b.activity,engine,drawer=p.reason.contains("drawer"))
         }.onFailure { LogUtil.error("迷你播放条返回失败",it) }
     }
     /** Target activity configuration may override the application/system mode.

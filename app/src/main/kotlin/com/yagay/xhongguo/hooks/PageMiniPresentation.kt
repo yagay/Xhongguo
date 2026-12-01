@@ -1,7 +1,6 @@
 package com.yagay.xhongguo.hooks
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.widget.FrameLayout
@@ -535,17 +534,7 @@ internal object PageMiniPresentation {
     }
 
     private fun openExpandedPage(l:Lease,target:Activity) {
-        if (target === l.owner) {
-            when (NativeBusinessResolver.knownPage(l.owner.javaClass)) {
-                NativeBusinessResolver.Page.FEED -> runCatching { InAppMiniPlayer.openHomeTab?.invoke(l.owner) }
-                    .onFailure { LogUtil.error("V3 小窗返回首页播放失败",it) }
-                NativeBusinessResolver.Page.SERIES -> runCatching {
-                    if (selectedPage(l.owner) == "page_series_detail") l.owner.onBackPressed()
-                }.onFailure { LogUtil.error("V3 小窗返回详情播放页失败",it) }
-                else -> Unit
-            }
-        } else if (target.taskId == l.owner.taskId) runCatching {
-            target.startActivity(Intent(target,l.owner.javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-        }.onFailure { LogUtil.error("V3 小窗返回播放页失败",it) }
+        runCatching { InAppMiniPlayer.returnToPlayer(l.owner,target,l.engine) }
+            .onFailure { LogUtil.error("V3 小窗返回播放页失败",it) }
     }
 }

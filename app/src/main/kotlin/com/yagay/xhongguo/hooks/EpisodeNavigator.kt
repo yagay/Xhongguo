@@ -126,6 +126,7 @@ internal object EpisodeNavigator {
     }
 
     private fun locate(activity: Activity, model: FullSeriesMediaInfo.NavigationCandidate): Target? {
+        model.pager?.let { return Target(activity,model,it,"pager") }
         val fragmentView = call(model.fragment, "getView") as? View
             ?: return null
         val candidates = ArrayList<Target>()
@@ -187,9 +188,7 @@ internal object EpisodeNavigator {
             reportCapability("not-main-thread", activity, engine)
             return null
         }
-        if (activity == null ||
-            NativeBusinessResolver.page(activity, engine) != NativeBusinessResolver.Page.SERIES ||
-            activity.isFinishing || activity.isDestroyed) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
             reportCapability("not-active-series-activity", activity, engine)
             return null
         }
@@ -273,7 +272,7 @@ internal object EpisodeNavigator {
             }
             return false
         }
-        val destination = target.model.currentIndex + direction
+        val destination = (if(direction>0)target.model.nextIndex else target.model.previousIndex) ?: return false
         val destinationId = if (direction > 0) target.model.nextVideoId
             else target.model.previousVideoId
         if (destination !in 0 until target.model.listCount || destinationId == null) {

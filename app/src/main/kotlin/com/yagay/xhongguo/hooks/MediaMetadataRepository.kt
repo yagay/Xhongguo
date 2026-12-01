@@ -406,12 +406,21 @@ internal object MediaMetadataRepository {
         val modelInFlight=bindings.firstOrNull { it.engine.get()===engine }?.wrapper?.get()?.let {
             !modelRevisions.settled(it,modelRevisions.stamp(it))
         }==true
-        if(native==null && (awaitingRender.get()===engine || modelInFlight)) {
+        val album=NativeEpisodeQueue.read(owner,engine)?.takeIf { it.item.group.kind==NativeEpisodeQueue.Kind.ALBUM }?.info
+        if(native==null && album==null && (awaitingRender.get()===engine || modelInFlight)) {
             val empty=FullSeriesMediaInfo.Info()
             return Snapshot(NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.SERIES,
                 NativePlaybackSession.videoId(engine),null,null,null,null,"native-model-transition",empty,empty,empty)
         }
         val isFullSeries = NativeBusinessResolver.page(owner,engine) == NativeBusinessResolver.Page.SERIES
+        if(album!=null) {
+            val original=native?.second
+            val info=album.copy(title=album.title ?: original?.title,episode=album.episode ?: original?.episode,
+                artworkUrl=album.artworkUrl ?: original?.artworkUrl)
+            return Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),info.title,info.episode,info.artworkUrl,
+                info.seriesId,info.source,if(isFullSeries)info else FullSeriesMediaInfo.Info(),
+                if(!isFullSeries)info else FullSeriesMediaInfo.Info(),info)
+        }
         if(native!=null) {
             val info=native.second
             // Do not merge unverified pager information from a different video.
