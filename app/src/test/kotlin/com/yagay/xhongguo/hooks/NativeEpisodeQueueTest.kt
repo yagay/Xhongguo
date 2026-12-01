@@ -31,6 +31,20 @@ class NativeEpisodeQueueTest {
         assertNull(neighbors(0,-1,current,rows))
     }
 
+    @Test fun openedAlbumTakesPriorityOverThePostsRelatedAlbum() {
+        assertEquals(album,NativeEpisodeQueue.group("42","71","19"))
+        assertEquals(album,NativeEpisodeQueue.group(null,"42","19"))
+        assertEquals(series,NativeEpisodeQueue.group(null,null,"42"))
+        assertNull(NativeEpisodeQueue.group(null,null,null))
+    }
+
+    @Test fun exactPagerLookupAndActiveVideoAreAllRequired() {
+        assertTrue(NativeEpisodeQueue.ownsPage(7,11,7,"current","current"))
+        assertFalse(NativeEpisodeQueue.ownsPage(7,11,6,"current","current"))
+        assertFalse(NativeEpisodeQueue.ownsPage(7,11,7,"current","other"))
+        assertFalse(NativeEpisodeQueue.ownsPage(7,7,7,"current","current"))
+    }
+
     @Test fun unreadableVideoAndDuplicateCurrentIdDoNotEnableSkip() {
         val current=Item("now",album)
         assertNull(neighbors(0,1,current,listOf(current,null,Item("next",album)),unknown=1))
