@@ -143,7 +143,8 @@ internal object SettingsGroups {
         (countable(item) || item.key in setOf("disable_shopping_mall","pull_refresh")) && !isGroupMaster(item,items) &&
             item.key !in setOf(PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)
     }
-    fun countable(item:SettingsSchema.Item)=compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY
+    fun countable(item:SettingsSchema.Item)=compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY ||
+        item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE
     fun isGroupMaster(item:SettingsSchema.Item,items:List<SettingsSchema.Item>)=items.any { item.key in it.parents } ||
         item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE
     fun favorite(item:SettingsSchema.Item):Boolean =
@@ -167,7 +168,8 @@ internal object SettingsGroups {
     fun compact(item: SettingsSchema.Item): Boolean =
         item.kind == SettingsSchema.Kind.SWITCH && item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || item.key in AdCleanupPolicy.keys ||
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
-        item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer)
+        item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer ||
+        item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)
     fun copyScope(source: PlayerControlPolicy.Scope, selected: (String) -> Boolean): Map<String, Boolean> {
         val values = PlayerControlPolicy.options.filter { it.scope == source && it.key !in PlayerControlPolicy.navigationKeys && it.key !in SettingsCatalog.progressKeys }.associate { it.item to selected(it.key) }
         return PlayerControlPolicy.options.filter { it.scope != source && it.item in values }

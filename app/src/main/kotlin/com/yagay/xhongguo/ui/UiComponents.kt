@@ -75,6 +75,23 @@ internal class UiComponents(private val t:UiTheme) {
         setPaddingRelative(t.dp(startInset),t.dp(verticalInset),t.dp(endInset),t.dp(verticalInset))
         parent.addView(this,LinearLayout.LayoutParams(-1,-2))
     }
+    /** Compact, trailing-aligned inline actions; no separate card or outline.
+     * Large text uses equal flexible widths so all three remain reachable. */
+    fun bulkActions(onClick:(SettingsBulkSelection.Action)->Unit):Pair<LinearLayout,Map<SettingsBulkSelection.Action,TextView>> {
+        val row=t.row().apply {
+            gravity=Gravity.END or Gravity.CENTER_VERTICAL
+            setPaddingRelative(t.dp(t.metrics.bulkPadding),0,t.dp(t.metrics.bulkPadding),0)
+        }
+        val buttons=linkedMapOf<SettingsBulkSelection.Action,TextView>()
+        for(action in SettingsBulkSelection.Action.entries) {
+            val button=t.textAction(action.label,t.expandedTitleColor) { onClick(action) }
+            buttons[action]=button
+            row.addView(button,LinearLayout.LayoutParams(if(t.metricsStacked)0 else -2,-2,if(t.metricsStacked)1f else 0f).apply {
+                if(action!=SettingsBulkSelection.Action.ALL)marginStart=t.dp(t.metrics.bulkGap)
+            })
+        }
+        return row to buttons
+    }
     fun groupRow(title:String,icon:String,expanded:Boolean,count:TextView?,summary:String="",click:()->Unit)=
         categoryRow(title,summary,icon,count,expanded,click)
     fun navigationRow(title:String,summary:String,icon:String,count:TextView?=null,click:()->Unit)=

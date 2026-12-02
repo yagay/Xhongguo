@@ -42,10 +42,12 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
     fun note(value:String) { hostContainer.addView(t.pageSummary(value)) }
     fun quiet(value:String,icon:String,action:()->Unit) { hostContainer.addView(t.quietAction(value,icon,action)) }
     fun quickActions(actions:List<Triple<String,String,()->Unit>>) {
-        for(pair in actions.chunked(if(t.metricsStacked)1 else 2)) {
-            val row=t.row()
-            pair.forEachIndexed { i,(title,icon,action)-> row.addView(t.outlinedAction(title,icon,false,action),LinearLayout.LayoutParams(0,-2,1f).apply { if(i==0 && pair.size>1)marginEnd=t.dp(t.cardGap) }) }
-            hostContainer.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=t.dp(t.cardGap) })
+        val main=actions.firstOrNull() ?: return
+        hostContainer.addView(t.button(main.first,true,main.third),LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=t.dp(t.cardGap) })
+        val secondary=actions.drop(1)
+        if(secondary.isNotEmpty()) {
+            val group=card()
+            secondary.forEach { (title,icon,action)->line(group,title,"",icon,action=action) }
         }
     }
     fun counts(group: LinearLayout, counts: Map<State, Int>) {

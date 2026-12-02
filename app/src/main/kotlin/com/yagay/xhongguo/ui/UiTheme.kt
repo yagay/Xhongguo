@@ -139,6 +139,14 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
         },LinearLayout.LayoutParams(if(stacked)-1 else -2,-2))
         return button
     }
+    /** Borderless secondary action, never a full-width filled button. */
+    fun textAction(value:String,tint:Int=accent,onClick:()->Unit):TextView=label(value,metrics.bulkText,tint,true).apply {
+        gravity=Gravity.CENTER;minimumHeight=dp(metrics.touchTarget);minimumWidth=dp(metrics.touchTarget)
+        setPaddingRelative(dp(metrics.bulkPadding),0,dp(metrics.bulkPadding),0)
+        background=rowBackground()
+        isFocusable=true
+        setOnClickListener { onClick() }
+    }
     /** Low-emphasis management action; still a full accessible touch target. */
     fun quietAction(value:String,icon:String,onClick:()->Unit):LinearLayout = row().apply {
         gravity=Gravity.CENTER

@@ -12,3 +12,5 @@
 - Device rendering and full CI are still required for acceptance; no host hook contracts or stored keys changed.
 
 - Accordion rows remain part of their original card: edge-to-edge header (24% accent blend) and continuous body (10% accent blend), no inner outline, radius, or exterior spacing. Presets, settings and runtime evidence use the same expanded-body primitive. Header foreground adapts to its actual blended background.
+
+- Batch selection uses borderless trailing text actions (13sp, 48dp minimum targets) only for groups with at least three batchable cleanup items. Count badges and selection eligibility are distinct; unavailable or dependency-blocked items retain their preferences. All = full hide, none = normal, invert = selected to normal / normal to full hide; saving and no-op actions are disabled. Danmaku menu items participate, but their global disable switch does not.

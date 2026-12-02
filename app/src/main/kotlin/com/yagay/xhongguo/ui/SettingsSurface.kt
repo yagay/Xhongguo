@@ -355,7 +355,7 @@ internal class SettingsSurface(
             presetCard.addView(components.groupRow("快捷预设与配置复制","tune",presetsExpanded,null) { accordion.toggleGroup(presetId);renderTree(true) })
             if(presetsExpanded) {
             val presetBody=components.expandedBody(presetCard,startInset=theme.metrics.horizontalInset,endInset=theme.metrics.horizontalInset,verticalInset=theme.metrics.compactVertical)
-            presetBody.addView(theme.outlinedAction("复制当前配置到" + destination.title,"copy") {
+            presetBody.addView(components.actionRow("复制当前配置到" + destination.title,"","copy") {
                 val values = SettingsGroups.copyScope(accordion.scope,::enabled).filterKeys(::allowed)
                 AlertDialog.Builder(theme.dialogContext()).setTitle("复制控件配置")
                     .setMessage("覆盖" + destination.title + "中共有控件的选择；其他控件和总开关不变。")
@@ -366,7 +366,8 @@ internal class SettingsSurface(
             val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("恢复自定义控件" to "reset"))
             for (presetRow in presetRows) {
                 val actions=theme.row()
-                for ((label,id) in presetRow) actions.addView(theme.outlinedAction(label,when(id) { "clear"->"scan";"playback"->"play";"progress"->"eye-off";else->"refresh" }) {
+                for ((label,id) in presetRow) {
+                    val applyPreset:()->Unit = {
                     AlertDialog.Builder(theme.dialogContext()).setTitle(label)
                         .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的播放器控件配置，不修改页面导航" else "将修改当前播放页面的独立控件，不修改页面导航；旧版规则仍独立生效")
                         .setNegativeButton("取消",null).setPositiveButton("应用") { _,_ ->
@@ -374,7 +375,11 @@ internal class SettingsSurface(
                                 .filter { (key,value) -> value!=true || allowed(key) }
                             set(changes)
                         }.showStyled(theme)
-                },LinearLayout.LayoutParams(0,-2,1f).apply { if(presetRow.size>1 && id==presetRow.first().second)marginEnd=theme.dp(6) })
+                    Unit
+                    }
+                    val action=if(id=="reset")theme.textAction(label,theme.expandedTitleColor,applyPreset) else theme.outlinedAction(label,if(id=="clear")"scan" else "play",onClick=applyPreset)
+                    actions.addView(action,LinearLayout.LayoutParams(0,-2,1f).apply { if(presetRow.size>1 && id==presetRow.first().second)marginEnd=theme.dp(6) })
+                }
                 presetBody.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(6) })
             }
             }
@@ -419,23 +424,29 @@ internal class SettingsSurface(
                 val masters=g.items.filter { SettingsGroups.isGroupMaster(it,g.items) && (!hasSubsections || SettingsGroups.subsection(g,it).isBlank()) }
                 masters.forEach { master -> addItem(body,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
                 val childrenItems=g.items.filterNot { it in masters }
-                val selectable = if(category==SettingsCatalog.Page.DISPLAY || category==SettingsCatalog.Page.PLAYER) emptyList() else SettingsGroups.counted(childrenItems)
-                if (selectable.size > 1) {
-                    val actions = theme.row()
-                    fun bulk(label: String, value: (SettingsSchema.Item) -> Boolean) {
-                        val action = theme.outlinedAction(label) {
-                            val changes = selectable.filter { allowed(it.key) && dependencyReady(it) }.flatMap { item ->
-                                (if(item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)
-                                    com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,if(value(item))2 else 0)
-                                else switchValues(item.key,value(item))).entries
-                            }.associate { it.key to it.value }
-                            if (changes.isNotEmpty()) set(changes)
-                        }
-                        actions.addView(action,LinearLayout.LayoutParams(0,-2,1f).apply { if(label!="反选")marginEnd=theme.dp(4) })
-                        bindings.add { action.isEnabled=selectable.any { allowed(it.key) && dependencyReady(it) }; action.alpha=if (action.isEnabled) 1f else .5f }
+                val selectable=SettingsBulkSelection.candidates(category,g.items)
+                if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
+                    fun eligible()=selectable.filter { allowed(it.key) && dependencyReady(it) }.map { item ->
+                        SettingsBulkSelection.Selection(item.key,if(item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(item.key) else if(enabled(item.key))2 else 0)
                     }
-                    bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(it.key)==0 else !enabled(it.key) }
-                    body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(5) })
+                    val byKey=selectable.associateBy { it.key }
+                    val (actions,buttons)=components.bulkActions { action ->
+                        val changes=SettingsBulkSelection.plan(action,eligible(),saving).flatMap { (key,next) ->
+                            (if(byKey.getValue(key).kind==SettingsSchema.Kind.ACTION_VISIBILITY)
+                                com.yagay.xhongguo.SettingsConsolidation.modeValues(key,next)
+                            else switchValues(key,next!=0)).entries
+                        }.associate { it.key to it.value }
+                        if(changes.isNotEmpty())set(changes)
+                    }
+                    separator(body,true)
+                    body.addView(actions,LinearLayout.LayoutParams(-1,-2))
+                    bindings.add {
+                        val current=eligible()
+                        buttons.forEach { (action,button)->
+                            button.isEnabled=SettingsBulkSelection.enabled(action,current,saving)
+                            button.alpha=if(button.isEnabled)1f else .45f
+                        }
+                    }
                 }
                 childrenItems.groupBy { SettingsGroups.subsection(g,it) }.forEach { (label,items)->
                     if(label.isNotBlank())body.addView(theme.cardSectionHint(label))
