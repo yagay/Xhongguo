@@ -354,8 +354,7 @@ internal class SettingsSurface(
             val presetsExpanded=accordion.group==presetId
             presetCard.addView(components.groupRow("快捷预设与配置复制","tune",presetsExpanded,null) { accordion.toggleGroup(presetId);renderTree(true) })
             if(presetsExpanded) {
-            val presetBody=theme.column().apply { setPadding(theme.dp(12),theme.dp(4),theme.dp(12),theme.dp(8)) }
-            presetCard.addView(presetBody,LinearLayout.LayoutParams(-1,-2))
+            val presetBody=components.expandedBody(presetCard,startInset=theme.metrics.horizontalInset,endInset=theme.metrics.horizontalInset,verticalInset=theme.metrics.compactVertical)
             presetBody.addView(theme.outlinedAction("复制当前配置到" + destination.title,"copy") {
                 val values = SettingsGroups.copyScope(accordion.scope,::enabled).filterKeys(::allowed)
                 AlertDialog.Builder(theme.dialogContext()).setTitle("复制控件配置")
@@ -410,12 +409,7 @@ internal class SettingsSurface(
             if(count!=null)bindings.add { bindCount(count,g.items) }
             groupsCard.addView(row,LinearLayout.LayoutParams(-1,-2)); groupRows[g.id]=row
             if (expanded) {
-                val body = theme.column().apply {
-                    // The outer card provides the fill, clipping and foreground border.
-                    setPadding(theme.dp(4),theme.dp(4),theme.dp(4),theme.dp(4))
-                    background=theme.shape(theme.inset,theme.controlRadius)
-                }
-                groupsCard.addView(body,LinearLayout.LayoutParams(-1,-2))
+                val body = components.expandedBody(groupsCard)
                 expandedBody=body
                 if(category==SettingsCatalog.Page.DISPLAY && g.items.any { it.key in SettingsCatalog.progressKeys }) {
                     entry(body,"播放器控件隐藏总开关","单独隐藏某页进度条需启用；跳转到播放器控件设置","›") { open(SettingsCatalog.Page.CONTROLS,PlayerControlPolicy.MASTER) }

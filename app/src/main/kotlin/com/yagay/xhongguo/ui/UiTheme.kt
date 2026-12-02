@@ -53,6 +53,11 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     val groupHeight get()=metrics.groupHeight
     val separatorColor get()=blend(surface,outline,.7f)
     val accentSoft = blend(surface, accent, if (dark) .16f else .10f)
+    private val accordionColors=UiPalette.expandedColors(surface,accent,secondary)
+    val expandedHeaderColor=0xFF000000.toInt() or accordionColors.header
+    val expandedBodyColor=0xFF000000.toInt() or accordionColors.body
+    val expandedTitleColor=0xFF000000.toInt() or accordionColors.title
+    val expandedSummaryColor=0xFF000000.toInt() or accordionColors.summary
     val controlOutline = blend(surface, secondary, if (dark) .35f else .26f)
     val accentOutline = blend(surface, accent, if (dark) .58f else .42f)
     private fun brand() = if (dark) 0xffe9bc74.toInt() else 0xff946018.toInt()
@@ -101,9 +106,9 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
             shape(color,radius).apply { setStroke(dp(1),stroke) },shape(Color.WHITE,radius))
     fun categoryBackground(expanded:Boolean)=outlinedClick(
         if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,12)
-    fun groupBackground(expanded:Boolean)=if(expanded)clickBackground(accentSoft,controlRadius) else rowBackground()
-    fun counter(expanded:Boolean=false)=label("",12,if(expanded)accent else secondary,true).apply {
-        background=shape(if(expanded)blend(surface,accent,.20f) else muted,7)
+    fun groupBackground(expanded:Boolean)=if(expanded)clickBackground(expandedHeaderColor,0) else rowBackground(0)
+    fun counter(expanded:Boolean=false)=label("",12,if(expanded)expandedTitleColor else secondary,true).apply {
+        background=shape(if(expanded)expandedHeaderColor else muted,7)
         gravity=Gravity.CENTER;setPadding(dp(7),dp(4),dp(7),dp(4))
         minWidth=dp(38)
     }

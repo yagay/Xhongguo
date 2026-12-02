@@ -364,7 +364,10 @@ open class MainActivity : Activity() {
                     statusExpansion.toggle(id)
                     showTab(STATUS)
                 })
-                if(expanded)entries.forEach { (label,key)->c.evidence(recent,label,RuntimeStatus.describe(this,pkg,key)) }
+                if(expanded) {
+                    val details=UiComponents(t).expandedBody(recent)
+                    entries.forEach { (label,key)->c.evidence(details,label,RuntimeStatus.describe(this,pkg,key)) }
+                }
             }
         }
         c.heading("诊断")

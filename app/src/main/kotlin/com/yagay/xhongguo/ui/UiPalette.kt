@@ -49,5 +49,25 @@ internal object UiPalette {
         }
         return 0xFF000000.toInt() or c
     }
+    /** Full-width accordion surfaces; colors stay independent of the selected palette. */
+    data class ExpandedColors(val header:Int,val body:Int,val title:Int,val summary:Int)
+    fun expandedColors(surface:Int,accent:Int,secondary:Int):ExpandedColors {
+        fun mix(a:Int,b:Int,f:Float):Int {
+            fun channel(shift:Int)=(((a shr shift and 255)*(1-f)+(b shr shift and 255)*f).toInt() shl shift)
+            return channel(16) or channel(8) or channel(0)
+        }
+        fun readableOn(color:Int,background:Int):Int {
+            val target=foreground(background)
+            var c=color and 0xFFFFFF
+            for(step in 0..32) {
+                if(contrast(c,background)>=4.5)return c
+                c=mix(color,target,(step+1).coerceAtMost(32)/32f)
+            }
+            return target
+        }
+        val header=mix(surface,accent,.24f)
+        val body=mix(surface,accent,.10f)
+        return ExpandedColors(header,body,readableOn(accent,header),readableOn(secondary,header))
+    }
     fun foreground(rgb:Int):Int=if(contrast(rgb,0xFFFFFF)>=contrast(rgb,0))0xFFFFFF else 0
 }

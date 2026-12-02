@@ -28,7 +28,7 @@ internal class UiComponents(private val t:UiTheme) {
         if(parent.childCount>0)parent.addView(View(t.context).apply { setBackgroundColor(if(subtle)t.separatorColor else t.outline) },
             LinearLayout.LayoutParams(-1,t.dp(1)).apply { marginStart=t.dp(12);marginEnd=t.dp(12) })
     }
-    fun arrow(kind:String="chevron-right",selected:Boolean=false)=UiIcon(t.context,kind,if(selected)t.accent else t.secondary).apply {
+    fun arrow(kind:String="chevron-right",selected:Boolean=false)=UiIcon(t.context,kind,if(selected)t.expandedTitleColor else t.secondary).apply {
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     fun listRow(compact:Boolean=false,nested:Boolean=false,interactive:Boolean=true,stacked:Boolean=false):LinearLayout=t.row().apply {
@@ -37,9 +37,9 @@ internal class UiComponents(private val t:UiTheme) {
         setPaddingRelative(t.dp(t.metrics.horizontalInset+(if(nested)t.metrics.nestedInset else 0)),t.dp(if(compact)t.metrics.compactVertical else t.metrics.rowVertical),t.dp(t.metrics.horizontalInset),t.dp(if(compact)t.metrics.compactVertical else t.metrics.rowVertical))
         if(interactive) { background=t.rowBackground();isFocusable=true }
     }
-    fun labels(title:String,summary:String="",bold:Boolean=false,tint:Int=t.text):LinearLayout=t.column().apply {
+    fun labels(title:String,summary:String="",bold:Boolean=false,tint:Int=t.text,summaryTint:Int=t.secondary):LinearLayout=t.column().apply {
         addView(t.label(title,t.metrics.rowText,tint,bold))
-        if(summary.isNotBlank())addView(t.label(summary,t.metrics.bodyText,t.secondary).apply { setPadding(0,t.dp(2),0,0) })
+        if(summary.isNotBlank())addView(t.label(summary,t.metrics.bodyText,summaryTint).apply { setPadding(0,t.dp(2),0,0) })
     }
     fun symbol(icon:String,tint:Int=t.secondary)=UiIcon(t.context,icon,tint).apply {
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -60,13 +60,20 @@ internal class UiComponents(private val t:UiTheme) {
         val selected=expanded==true
         if(expanded!=null)background=t.groupBackground(selected)
         if(summary.isBlank())minimumHeight=t.dp(t.metrics.groupHeight)
-        addSymbol(this,icon,if(selected)t.accent else t.secondary)
-        addView(labels(title,summary,true,if(selected)t.accent else t.text),LinearLayout.LayoutParams(0,-2,1f))
+        addSymbol(this,icon,if(selected)t.expandedTitleColor else t.secondary)
+        addView(labels(title,summary,true,if(selected)t.expandedTitleColor else t.text,if(selected)t.expandedSummaryColor else t.secondary),LinearLayout.LayoutParams(0,-2,1f))
         count?.let { addView(it) }
         addView(arrow(when(expanded){true->"chevron-up";false->"chevron-down";null->"chevron-right"},selected),
             LinearLayout.LayoutParams(t.dp(t.metrics.arrowSize),t.dp(t.metrics.arrowSize)).apply { marginStart=t.dp(6) })
         if(expanded!=null)stateDescription=if(selected)"已展开" else "已收起"
         setOnClickListener { click() }
+    }
+    /** A continuous region inside its existing card, not an independent surface.
+     * Only the parent card has a border and rounded clipping. */
+    fun expandedBody(parent:LinearLayout,startInset:Int=t.metrics.expandedInset,endInset:Int=4,verticalInset:Int=0):LinearLayout=t.column().apply {
+        setBackgroundColor(t.expandedBodyColor)
+        setPaddingRelative(t.dp(startInset),t.dp(verticalInset),t.dp(endInset),t.dp(verticalInset))
+        parent.addView(this,LinearLayout.LayoutParams(-1,-2))
     }
     fun groupRow(title:String,icon:String,expanded:Boolean,count:TextView?,summary:String="",click:()->Unit)=
         categoryRow(title,summary,icon,count,expanded,click)
