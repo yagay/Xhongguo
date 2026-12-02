@@ -8,8 +8,12 @@ permissions:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/rewrite'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: xhongguo-public-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +58,8 @@ jobs:
           fi
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
       - name: Verify source and build signed APK
+        env:
+          XHONGGUO_PUBLIC_RELEASE: '1'
         run: |
           python3 tools/verify_universal_mapping.py
           python3 tools/verify_module_identity.py
@@ -80,19 +86,48 @@ jobs:
             found=1
           done
           test "$found" = 1
+      - name: Generate verified public release manifest
+        run: |
+          set -eu
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$AAPT" && test -n "$APKSIGNER"
+          "$AAPT" dump badging release-artifacts/Xhongguo-release.apk > "$RUNNER_TEMP/update-badging.txt"
+          "$APKSIGNER" verify --print-certs release-artifacts/Xhongguo-release.apk > "$RUNNER_TEMP/update-signer.txt"
+          python3 tools/create_update_manifest.py "$RUNNER_TEMP/update-badging.txt" "$RUNNER_TEMP/update-signer.txt" release-artifacts/Xhongguo-release.apk "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-release-apk
-          path: release-artifacts/*.apk
+          path: release-artifacts/
           if-no-files-found: error
-      - name: Publish verified APK to GitHub Releases
-        if: github.ref == 'refs/heads/rewrite'
+      - name: Publish verified APK to private Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          TAG="v1.1.0-test.${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" release-artifacts/Xhongguo-release.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK from rewrite. Source commit: $GITHUB_SHA. Release unit tests and APK signature verification passed." --latest
+          TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
+          fi
+      - name: Publish signed APK and manifest to public distribution repo
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+        run: |
+          set -eu
+          test -n "$GH_TOKEN" || { echo "::error::Configure RELEASE_PUBLISH_TOKEN with Contents write access to yagay/Xhongguo-release only."; exit 1; }
+          REPO="yagay/Xhongguo-release"
+          TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
+          test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
+          if gh release view "$TAG" --repo "$REPO" --json isDraft > "$RUNNER_TEMP/public-release-state.json" 2>/dev/null; then
+            if [ "$(jq -r .isDraft "$RUNNER_TEMP/public-release-state.json")" != true ]; then
+              echo "Published release already exists; refusing to replace immutable assets."
+              exit 0
+            fi
+            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
+          fi
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"

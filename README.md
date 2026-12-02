@@ -21,6 +21,10 @@
 
 ---
 
+## APK 下载与更新
+
+[公开正式发布仓库](https://github.com/yagay/Xhongguo-release/releases/latest)（仅签名 APK 和版本信息）。源码保持私人；应用内检查更新匿名读取公开发布清单。维护者参见 [发布配置](docs/PUBLIC_UPDATES.md)。
+
 ## 开发原则（强制）
 
 本项目所有新增功能、修复和重构一律遵循 **通用 Hook 优先 + 动态 Hook 匹配**。优先稳定公开 API，内部接口必须基于当前 APK 的语义与结构验证；不依赖旧版混淆映射或固定资源 ID。无法确认时单项安全降级，不影响原生功能。详见 [AGENTS.md](AGENTS.md) 与 [强制 Hook 合同规范](docs/FEATURE_HOOK_CONTRACT_RULES.md)。

@@ -129,6 +129,12 @@ open class MainActivity : Activity() {
         }
         showTab(tab)
         routeIntent(intent)
+        UpdateChecker.checkUpdate(BuildConfig.VERSION_NAME) {
+            if(!isFinishing && !isDestroyed && tab==HOME) {
+                showTab(HOME)
+                if(hasWindowFocus())UpdateChecker.showUpdateDialogIfNeeded(this)
+            }
+        }
     }
     private fun routeIntent(source: Intent?) {
         if (source?.getBooleanExtra("xhongguo_open_settings", false) == true) {
@@ -291,7 +297,11 @@ open class MainActivity : Activity() {
         c.heading("快捷操作")
         c.quickActions(listOf(Triple("打开红果","play",{chooseTarget { launch(it) }}),
             Triple("重新启动红果","refresh",{stopTarget(true)}),Triple("导出日志","file",{ModuleDiagnostics.chooseDestination(this)})))
-        c.line(c.card(),"检查更新","Test 通道 · GitHub Actions","refresh"){UpdateChecker.openUrl(this,UpdateChecker.TEST_BUILDS_URL)}
+        c.line(c.card(),"检查更新",UpdateChecker.statusText(),"refresh"){
+            UpdateChecker.checkInteractive(this) {
+                if(!isFinishing && !isDestroyed && tab==HOME)showTab(HOME)
+            }
+        }
     }
     private fun clientSummary(c: DashboardCards, parent: LinearLayout, name: String, pkg: String) {
         val t = c.theme
