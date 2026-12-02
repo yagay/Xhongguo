@@ -184,7 +184,7 @@ internal object SettingsSchema {
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         return visibleItems.filter { item ->
-            val all = "${item.title} ${item.summary} ${SettingsGroups.path(item)} ${SettingsCatalog.parent(item.page).title} ${item.group} ${item.aliases} ${item.key}"
+            val all = "${item.title} ${item.summary} ${SettingsGroups.path(item)} ${SettingsCatalog.parent(item.page).title} ${item.group} ${item.aliases} ${SettingsFeaturePolicy.previousTitle(item.key)} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }
     }

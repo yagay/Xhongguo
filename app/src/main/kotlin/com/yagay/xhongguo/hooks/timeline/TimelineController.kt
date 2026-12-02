@@ -85,7 +85,6 @@ internal object TimelineController {
     }
     fun active()=config.enabled
     fun configure(prefs:RuntimeSettingsValues) {
-        val selected=PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
         fun hidden(scope:PlayerControlPolicy.Scope)=com.yagay.xhongguo.SettingsFeaturePolicy.progressHidden(scope) { prefs.getBoolean(it,false) }
         val next=Config(prefs.getBoolean("master_on",false) && prefs.getBoolean("timeline_enabled",true),
             prefs.getBoolean("timeline_home",true),prefs.getBoolean("timeline_series",true),

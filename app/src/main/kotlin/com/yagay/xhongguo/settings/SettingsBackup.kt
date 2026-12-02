@@ -90,10 +90,22 @@ internal object SettingsBackup {
                 else -> v.getInt(key).toString()
             }
         }
-        return items.mapNotNull { item ->
+        val changes=items.mapNotNull { item ->
             val a=display(item,before);val z=display(item,after)
             if(a==z)null else Change(item.page,item.title,a,z)
         }
+        // Do not hide a stored change just because the effective composite value
+        // is identical (for example, the remembered speed while disabled).
+        val changedNames=changes.map { it.name }.toSet()
+        val byKey=items.associateBy { it.key }
+        val raw=(current.keys+values.keys).filter(SettingsTransaction::known).distinct().mapNotNull { key->
+            if(current[key]==values[key])return@mapNotNull null
+            val item=byKey[SettingsConsolidation.primary(key)]
+            if(item?.title in changedNames)return@mapNotNull null
+            fun stored(value:Any?):String=when(value) { null->"默认";true->"开启";false->"关闭";else->value.toString() }
+            Change(SettingsCatalog.page(key),(item?.title ?: key)+"（保存值）",stored(current[key]),stored(values[key]))
+        }
+        return changes+raw
     }
     fun diff(activity:Activity,values:Map<String,Any>):List<String> = changes(activity,values).map { "${it.name}: ${it.before} → ${it.after}" }
     fun apply(activity: Activity, values: Map<String, Any>) {

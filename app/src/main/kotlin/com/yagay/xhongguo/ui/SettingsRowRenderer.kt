@@ -56,7 +56,7 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
             controls.addView(button,LinearLayout.LayoutParams(-2,-2))
             button.setOnCheckedChangeListener { _, checked ->
-                if (!updating() && !saving() && state.allowed(item.key) && state.dependencyReady(item)) {
+                if (!updating() && !saving() && (!checked || state.allowed(item.key) && state.dependencyReady(item))) {
                     write(state.switchValues(item.key,checked))
                 }
             }
@@ -116,10 +116,10 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             if(status.visibility!=visibility)status.visibility=visibility
             val alpha=if(ready)1f else .85f
             if(labels.alpha!=alpha)labels.alpha=alpha
-            row.isClickable=ready && !saving()
+            row.isClickable=(ready || checkedCanDisable(item)) && !saving()
             row.stateDescription=statusInfo.message.ifBlank { if(!ready)"需满足上级条件；原设置保留" else null }
             control?.let { 
-                val active=ready && !saving()
+                val active=(ready || checkedCanDisable(item)) && !saving()
                 if(it.isEnabled!=active)it.isEnabled=active
                 val checked=state.enabled(item.key)
                 if(it.isChecked!=checked)it.isChecked=checked
@@ -131,11 +131,13 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
         return BoundRow(row,wrapper,divider,update)
     }
 
+    private fun checkedCanDisable(item:SettingsSchema.Item)=item.kind==SettingsSchema.Kind.SWITCH && state.enabled(item.key)
     private fun modeRow(parent:LinearLayout,wrapper:LinearLayout,divider:View,item:SettingsSchema.Item):BoundRow {
         val panel=theme.column().apply { setPadding(theme.dp(12),theme.dp(8),theme.dp(12),theme.dp(8)) }
         panel.addView(theme.label("播放模式",theme.metrics.rowText,theme.text,true))
         val buttons=mutableListOf<TextView>()
         val labels=com.yagay.xhongguo.AppPlaybackModePolicy.labels
+        fun modeAllowed(index:Int)=com.yagay.xhongguo.AppPlaybackModePolicy.values(index).all { (key,value)->!value || state.allowed(key) }
         for(pair in labels.indices.toList().chunked(2)) {
             val line=theme.row()
             for(index in pair) {
@@ -144,7 +146,7 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
                     setPadding(theme.dp(6),theme.dp(6),theme.dp(6),theme.dp(6))
                     isFocusable=true
                     setOnClickListener {
-                        if(!saving() && state.allowed(item.key) && state.dependencyReady(item)) {
+                        if(!saving() && modeAllowed(index)) {
                             write(com.yagay.xhongguo.AppPlaybackModePolicy.values(index))
                         }
                     }
@@ -154,15 +156,19 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             }
             panel.addView(line)
         }
+        val note=theme.label("",theme.metrics.bodyText,theme.secondary)
+        panel.addView(note)
         wrapper.addView(panel);parent.addView(wrapper)
         return BoundRow(panel,wrapper,divider) {
-            val ready=!saving() && state.allowed(item.key) && state.dependencyReady(item)
+            val status=state.featureStatus(item).message
+            note.text=status;note.visibility=if(status.isBlank())View.GONE else View.VISIBLE
             buttons.forEachIndexed { index,tile->
+                val ready=!saving() && modeAllowed(index)
                 val selected=state.mode()==index
                 tile.background=theme.clickBackground(if(selected)theme.accentSoft else theme.muted,theme.controlRadius)
                 tile.setTextColor(if(selected)theme.accent else theme.text)
                 tile.isSelected=selected;tile.isEnabled=ready;tile.alpha=if(ready)1f else .65f
-                tile.stateDescription=if(selected)"已选择" else "未选择"
+                tile.stateDescription=(if(selected)"已配置" else "未选择") + if(!modeAllowed(index))" · 当前环境不支持" else ""
             }
         }
     }
