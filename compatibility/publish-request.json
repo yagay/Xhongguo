@@ -1,6 +1,0 @@
-{
-  "approved": false,
-  "source_url": "",
-  "note": "Set approved=true only after confirming permission to redistribute the exact reference APK. Leave source_url empty to use a draft release asset.",
-  "prepare_draft": true
-}

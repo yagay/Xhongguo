@@ -400,8 +400,8 @@ open class MainActivity : Activity() {
         val compatible=c.card()
         val installed=packageInfo(TargetNames.CN_PACKAGE)?.versionName
         c.line(compatible,"当前安装版本",installed?.let { it+" · "+VerifiedVersionDisplay.state(it) } ?: "尚未安装红果国版","file")
-        c.line(compatible,"下载兼容版本",VerifiedVersionDisplay.summary+" · 原版 APK","file") {
-            CompatibleHongguoDownload.show(this)
+        c.line(compatible,"下载正式版",OfficialHongguoDownloadPolicy.VERSION+" · 官方发布渠道","file") {
+            OfficialHongguoDownload.show(this)
         }
 
         c.heading("配置管理")
