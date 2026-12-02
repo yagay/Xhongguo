@@ -62,6 +62,10 @@ internal object PlaybackTextCleanup {
     fun retain(keep:Set<TextView>) {
         for(v in edits.keys().toList())if(v !in keep)release(v,CLEANUP)
     }
+    fun retainWithin(keep:Set<TextView>,roots:List<android.view.View>) {
+        for(v in edits.keys().toList())if(v !in keep && roots.any { UiTraversalEngine.contains(it,v) })release(v,CLEANUP)
+    }
+    fun restoreWithin(root:android.view.View)=retainWithin(emptySet(),listOf(root))
     fun restoreAll()=retain(emptySet())
 }
 internal data class TextReplacement(val range:IntRange,val text:String) {

@@ -64,10 +64,32 @@ internal object PlayerControlCleaner {
         return text in earlyLabels || view.contentDescription?.toString()?.trim() in earlyLabels ||
             NativeUiContract.isVideoSeekBar(view)
     }
-    private fun exactEarlyRegion(view:View):View?=UiTraversalEngine.ancestor(view,14) { candidate->
-        earlyClasses.any { type(candidate,it) }
+    private val regionTypes=object:LinkedHashMap<Class<*>,Boolean>(64,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Boolean>)=size>128
     }
-    fun firstDrawRegion(view:View):View=exactEarlyRegion(view) ?: view
+    private fun nativeRegion(view:View):Boolean=NativeRightControls.isRoot(view) ||
+        regionTypes.getOrPut(view.javaClass) { earlyClasses.any { it!=RIGHT && type(view,it) } }
+    private fun exactEarlyRegion(view:View):View?=UiTraversalEngine.ancestor(view,14,::nativeRegion)
+    fun rebindCandidate(root:View):Boolean=firstDrawCandidate(root) ||
+        UiTraversalEngine.collect(root,64).any(::nativeRegion)
+    fun hasOwnedViews()=saved.isNotEmpty() || PlaybackTextCleanup.active() || RightControlPacking.active()
+    /** A rebind retires only this holder's old claims, not all visible rows. */
+    fun beforeBind(root:View?) {
+        if(root==null || !hasOwnedViews())return
+        val prior=saved.snapshot().filter { (v,_)->inside(v,root) }
+        if(prior.isNotEmpty()) {
+            ++scanRevision
+            for((v,old) in prior)if(saved[v]===old) {
+                saved.remove(v);release(v,old)
+            }
+        }
+        PlaybackTextCleanup.restoreWithin(root)
+        if(RightControlPacking.active()) {
+            val rights=NativeRightControls.managedRoots().filter { inside(it,root) }
+            if(rights.isNotEmpty())RightControlPacking.update(rights,emptySet(),scoped=true)
+        }
+    }
+    fun firstDrawRegion(view:View):View=rightRegion(view) ?: exactEarlyRegion(view) ?: view
     fun rightRegion(view:View):View?=exactAncestor(view,RIGHT)
     /** The setter fast path is deliberately restricted to dedicated native
      * classes. Compound controls still use the same region recognizer as scan. */
@@ -264,7 +286,7 @@ internal object PlayerControlCleaner {
     }
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
              bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true},
-              early:Boolean=false) {
+              early:Boolean=false,earlyRoots:List<View> = emptyList()) {
         if (Looper.myLooper() != Looper.getMainLooper() || !stillCurrent()) return
         val scope=when(PageEnvironment.capture(activity).page) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
@@ -282,8 +304,13 @@ internal object PlayerControlCleaner {
             !activity.isDestroyed && !activity.isFinishing
         val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
         fun children(root:View)=traversal.children(root)
-        val nodes=if(early)traversal.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1) else children(decor)
-        if(early && !FirstDrawPolicy.withinLimit(nodes.size,FirstDrawPolicy.MAX_PAGE_NODES))return
+        val pageNodes=if(early)traversal.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1) else children(decor)
+        val partial=early && !FirstDrawPolicy.withinLimit(pageNodes.size,FirstDrawPolicy.MAX_PAGE_NODES)
+        val regions=if(partial)earlyRoots.mapNotNull(::exactEarlyRegion).distinct().filter {
+            it.isAttachedToWindow && inside(it,decor) && UiTraversalEngine.collect(it,FirstDrawPolicy.MAX_REGION_NODES+1).size<=FirstDrawPolicy.MAX_REGION_NODES
+        }.take(4) else emptyList()
+        if(partial && regions.isEmpty())return
+        val nodes=if(partial)regions.flatMap { traversal.children(it) }.distinct() else pageNodes
         val rights=ArrayList<View>();val headers=ArrayList<View>();val pugc=ArrayList<View>()
         val infoPanels=ArrayList<View>();val seriesTitleBars=ArrayList<View>();val speedEntries=ArrayList<View>()
         for(node in nodes) {
@@ -415,7 +442,7 @@ internal object PlayerControlCleaner {
             add(hot,Item.HOT_COMMENT)
             uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }
         }
-        if(scope==Scope.SERIES && (Item.SERIES_SELECTOR in chosen || Item.SERIES_SELECTOR_ARROW in chosen)) {
+        if(!partial && scope==Scope.SERIES && (Item.SERIES_SELECTOR in chosen || Item.SERIES_SELECTOR_ARROW in chosen)) {
             episodeSelector(decor,nodes,progress,::children)?.let { (entry,label)->
                 add(entry,Item.SERIES_SELECTOR)
                 if(label!=null)uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow->
@@ -426,7 +453,7 @@ internal object PlayerControlCleaner {
         // Album entry: identify the compact clickable row containing the
         // native album-format text. A shared progress bar may live in its
         // parent, so use only a dedicated subtree, never the whole bottom panel.
-        if(chosen.any { it in setOf(Item.ALBUM_ENTRY,Item.ALBUM_NAME,Item.ALBUM_COUNT,Item.ALBUM_ICON,Item.ALBUM_ARROW) })albumEntry(decor,nodes,progress,::children)?.let { (row,label,sharedProgress)->
+        if(!partial && chosen.any { it in setOf(Item.ALBUM_ENTRY,Item.ALBUM_NAME,Item.ALBUM_COUNT,Item.ALBUM_ICON,Item.ALBUM_ARROW) })albumEntry(decor,nodes,progress,::children)?.let { (row,label,sharedProgress)->
             if(!sharedProgress)add(row,Item.ALBUM_ENTRY) else add(label,Item.ALBUM_ENTRY)
             val sub=children(row)
             val labelSource=PlaybackTextCleanup.original(label).toString()
@@ -468,7 +495,7 @@ internal object PlayerControlCleaner {
             if (desc(v) == "顶部渐变遮罩") add(v,Item.TOP_MASK)
             if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
         }
-        if (scope == Scope.HOME) {
+        if (!partial && scope == Scope.HOME) {
             val topLabels = linkedMapOf("合集" to Item.ALBUM_TAB,"关注" to Item.FOLLOW_TAB,"漫剧" to Item.COMIC_TAB,"真人剧" to Item.REAL_TAB,"推荐" to Item.RECOMMEND_TAB)
             if(chosen.any { it in topLabels.values || it==Item.MENU || it==Item.SEARCH })scopedTabs(nodes,topLabels.keys)?.let { top ->
                 for ((label,item) in topLabels) add(uniqueLabel(top,setOf(label))?.let { clickableSlot(it,top) },item)
@@ -492,7 +519,8 @@ internal object PlayerControlCleaner {
         excludeSpecialOwners(targets,legacyOwns)
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
         if(!valid())return
-        PlaybackTextCleanup.retain(textTargets.keys)
+        if(partial)PlaybackTextCleanup.retainWithin(textTargets.keys,regions)
+        else PlaybackTextCleanup.retain(textTargets.keys)
         for((view,ranges) in textTargets) {
             if(!valid())return
             val before=PlaybackTextCleanup.original(view).toString()
@@ -504,7 +532,12 @@ internal object PlayerControlCleaner {
         }
         if(!early)for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
-        if(valid())reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
+        if(valid()) {
+            if(partial) {
+                reconcileVisibility(scope,targets,::valid) { v->regions.any { inside(v,it) } }
+                if(valid() && rights.isNotEmpty())RightControlPacking.update(rights,targets.filterValues { it in packedItems }.keys,scoped=true)
+            } else reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
+        }
     }
     private data class AlbumEntry(val row:View,val label:TextView,val sharesProgress:Boolean)
     private fun albumEntry(decor:View,nodes:List<View>,progress:(View)->Boolean,subtree:(View)->List<View>):AlbumEntry? {

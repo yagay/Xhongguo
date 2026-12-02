@@ -372,7 +372,8 @@ internal class LegacyUiController(
                 if(!handled && valid())PlayerControlCleaner.scan(owner,true,
                     NativeUiContract::isVideoSeekBar,{ bottom.isKnownFullSeriesEntry(it) },
                     { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
-                    { legacyViews.owns(it) || isKnownShoppingTabView(it) },valid,early=true)
+                    { legacyViews.owns(it) || isKnownShoppingTabView(it) },valid,early=true,
+                    earlyRoots=dirty+NativeRightControls.managedRoots().filter { it.rootView===decor })
             }
             if(!valid())return@scoped
             // Model filters remain primary for menus. Only run the existing
@@ -609,7 +610,10 @@ internal class LegacyUiController(
     ) {
         NativeViewHooks(
             navigation,
-            ::onViewInflated,::onVisibilityChanged,::onViewAdded,bottom::hasRebindEvidence,bottom::beforeBind,::onRecyclerBound,::onContentChanged,
+            ::onViewInflated,::onVisibilityChanged,::onViewAdded,
+            { bottom.hasRebindEvidence() || PlayerControlCleaner.hasOwnedViews() },
+            { item->if(bottom.hasRebindEvidence())bottom.beforeBind(item);PlayerControlCleaner.beforeBind(item) },
+            ::onRecyclerBound,::onContentChanged,
         ).install(module,classLoader,bindingAudit,registrar)
         NativeRightControls.onRootChanged={ view->requestFirstDraw(view,true) }
     }
@@ -668,7 +672,9 @@ internal class LegacyUiController(
             }
             if(effective!=null && effective!=targetVisibility) {
                 val args=chain.args.toTypedArray();args[0]=effective
-                return chain.proceed(args)
+                val result=chain.proceed(args)
+                com.yagay.xhongguo.FeatureTrace.route("first-visible-native-control",com.yagay.xhongguo.FeatureTrace.Stage.APPLIED,"native visibility constrained")
+                return result
             }
         }
         if(UiWorkBudget.fastInteractive()) {
@@ -723,7 +729,10 @@ internal class LegacyUiController(
 
     private fun onRecyclerBound(item:View?) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(item);return }
-        requestFirstDraw(item,true)
+        if(item!=null && gMasterOn) {
+            if(PlayerControlCleaner.active() && PlayerControlCleaner.rebindCandidate(item))requestFirstDraw(item,true)
+            else requestFirstDraw(item)
+        }
         if(gMasterOn && UiWorkBudget.fastInteractive()) {
             UiWorkBudget.deferHotPath(3);requestDirtyRoot(item);return
         }

@@ -67,13 +67,13 @@ internal class NativeViewHooks(
             val text=android.widget.TextView::class.java.getMethod("setText",CharSequence::class.java,android.widget.TextView.BufferType::class.java)
             registrar.exact(text,"first-draw-text","xh_first_draw_text") { chain->
                 val result=chain.proceed()
-                if(!ViewMutationRegistry.isMutating())onContentChanged(chain.thisObject as? View)
+                if(!ViewMutationRegistry.isMutating())FeatureFaultGuard.run("first-draw-content") { onContentChanged(chain.thisObject as? View) }
                 result
             }
             val desc=View::class.java.getMethod("setContentDescription",CharSequence::class.java)
             registrar.exact(desc,"first-draw-description","xh_first_draw_desc") { chain->
                 val result=chain.proceed()
-                if(!ViewMutationRegistry.isMutating())onContentChanged(chain.thisObject as? View)
+                if(!ViewMutationRegistry.isMutating())FeatureFaultGuard.run("first-draw-content") { onContentChanged(chain.thisObject as? View) }
                 result
             }
         } catch(e:Exception) { LogUtil.warn("first-draw content observation unavailable "+e.javaClass.simpleName) }
@@ -123,7 +123,7 @@ internal class NativeViewHooks(
                             val item=runCatching {
                                 chain.thisObject?.let { ClassMemberIndex.publicField(it.javaClass,"itemView")?.get(it) as? View }
                             }.getOrNull()
-                            onRecyclerBound(item)
+                            FeatureFaultGuard.run("native-recycler-bound") { onRecyclerBound(item) }
                             result
                         })
                 }

@@ -45,8 +45,9 @@ internal class FirstDrawCleanup(
             entry
         }
         p.full=p.full || full
-        if(view!=null && !p.full && !p.dirty.offer(view) { a,v->UiTraversalEngine.contains(a,v,80) }) {
-            p.full=true;p.dirty.clear()
+        if(view!=null && !p.dirty.offer(view) { a,v->UiTraversalEngine.contains(a,v,80) }) {
+            p.full=true
+            // Retain a bounded sample of native regions for oversized pages.
         }
     }
     private fun remove(p:Pending) {
@@ -73,7 +74,8 @@ internal class FirstDrawCleanup(
         } finally { running=false }
         val elapsed=SystemClock.uptimeMillis()-start
         UiWorkBudget.record("first-draw-cleanup",start)
-        FeatureTrace.route("first-draw-cleanup",FeatureTrace.Stage.OBSERVED,"roots="+dirty.size+" full="+p.full+" ms="+elapsed)
+        FeatureTrace.featureBatched("first-draw-cleanup",FeatureTrace.Stage.OBSERVED,"pre-draw pass","first-draw-cleanup")
+        if(elapsed>12L)com.yagay.xhongguo.LogUtil.warn("首次绘制清理耗时 ${elapsed}ms roots=${dirty.size} full=${p.full}")
         // GONE already prevents drawing. If a layout mutation requires a new
         // measure pass, allow one bounded cancellation, never an endless loop.
         val now=SystemClock.uptimeMillis()
