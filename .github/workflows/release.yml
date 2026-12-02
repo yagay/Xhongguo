@@ -1,0 +1,149 @@
+name: Signed Release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/rewrite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: xhongguo-public-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce universal and dynamic Hook policy
+        env:
+          HOOK_POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tools/verify_hook_policy.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 36
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" --install "platforms;android-36"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify public distribution access
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+        run: |
+          set -eu
+          test -n "$GH_TOKEN" || { echo "::error::Missing RELEASE_PUBLISH_TOKEN"; exit 1; }
+          REPO="yagay/Xhongguo-release"
+          test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
+          gh api "repos/$REPO/releases?per_page=1" --jq 'length' >/dev/null
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eu
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing signing secret $name"; exit 1; fi
+          done
+          if [ "$KEYSTORE_PASSWORD" = 'storePassword' ] || [ "$KEY_PASSWORD" = 'keyPassword' ] || [ "$KEYSTORE_PASSWORD" = 'FILL_ME' ] || [ "$KEY_PASSWORD" = 'FILL_ME' ]; then
+            echo "::error::Signing secrets must contain actual password values, not property names or placeholders."
+            exit 1
+          fi
+          umask 077
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/xhongguo-release.jks"; then
+            echo "::error::KEYSTORE_BASE64 is not valid Base64."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/xhongguo-release.jks" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > "$RUNNER_TEMP/xhongguo-keytool.log" 2>&1; then
+            echo "::error::Cannot open signing key: check KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS against the original signing package."
+            exit 1
+          fi
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+      - name: Verify source and build signed APK
+        env:
+          XHONGGUO_PUBLIC_RELEASE: '1'
+        run: |
+          python3 tools/verify_universal_mapping.py
+          python3 tools/verify_module_identity.py
+          bash ./gradlew :app:testReleaseUnitTest :app:assembleRelease --stacktrace
+      - name: Verify signed APK and module resources
+        run: |
+          set -eu
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          mkdir -p release-artifacts
+          found=0
+          for apk in app/build/outputs/apk/release/*.apk; do
+            test -f "$apk"
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+            python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.read("META-INF/xposed/java_init.list").decode().strip() == "com.yagay.xhongguo.MainHook"
+              assert "com.yagay.xhongguo" in z.read("META-INF/xposed/scope.list").decode().splitlines()
+              assert "AndroidManifest.xml" in z.namelist()
+              assert "classes.dex" in z.namelist()
+          PY
+            cp "$apk" release-artifacts/Xhongguo-release.apk
+            found=1
+          done
+          test "$found" = 1
+      - name: Generate verified public release manifest
+        run: |
+          set -eu
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$AAPT" && test -n "$APKSIGNER"
+          "$AAPT" dump badging release-artifacts/Xhongguo-release.apk > "$RUNNER_TEMP/update-badging.txt"
+          "$APKSIGNER" verify --print-certs release-artifacts/Xhongguo-release.apk > "$RUNNER_TEMP/update-signer.txt"
+          python3 tools/create_update_manifest.py "$RUNNER_TEMP/update-badging.txt" "$RUNNER_TEMP/update-signer.txt" release-artifacts/Xhongguo-release.apk "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xhongguo-release-apk
+          path: release-artifacts/
+          if-no-files-found: error
+      - name: Publish signed APK and manifest to public distribution repo
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+        run: |
+          set -eu
+          test -n "$GH_TOKEN" || { echo "::error::Configure RELEASE_PUBLISH_TOKEN with Contents write access to yagay/Xhongguo-release only."; exit 1; }
+          REPO="yagay/Xhongguo-release"
+          TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
+          test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
+          # Do not move latest backwards on a rerun of an older workflow.
+          LATEST=$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | python3 -c 'import re,sys; print(max((int(m.group(1)) for l in sys.stdin if (m:=re.fullmatch(r"v1\.1\.0-release\.([0-9]+)",l.strip()))),default=0))')
+          if [ "$LATEST" -gt "$GITHUB_RUN_NUMBER" ]; then
+            echo "A newer release already exists; skipping stale publication."
+            exit 0
+          fi
+          if gh release view "$TAG" --repo "$REPO" --json isDraft > "$RUNNER_TEMP/public-release-state.json" 2>/dev/null; then
+            if [ "$(jq -r .isDraft "$RUNNER_TEMP/public-release-state.json")" != true ]; then
+              echo "Published release already exists; refusing to replace immutable assets."
+              exit 0
+            fi
+            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
+          fi
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+      - name: Optional mirror to private Releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
+          fi
+      - name: Remove signing materials
+        if: always()
+        run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"
