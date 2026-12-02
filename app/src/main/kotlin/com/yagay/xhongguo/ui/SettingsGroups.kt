@@ -103,9 +103,9 @@ internal object SettingsGroups {
     // Short sections are always visible; large cleanup lists use one accordion.
     fun collapsible(page:SettingsCatalog.Page,group:Group):Boolean = when(page) {
         SettingsCatalog.Page.TOOLS -> false
-        SettingsCatalog.Page.BACKGROUND -> !group.id.endsWith(":system_media")
+        SettingsCatalog.Page.BACKGROUND -> false
         SettingsCatalog.Page.MODULE -> !group.id.endsWith(":host_features") && group.items.size>1
-        SettingsCatalog.Page.DISPLAY -> !group.id.endsWith(":episode") && !group.id.endsWith(":time_style")
+        SettingsCatalog.Page.DISPLAY -> !group.id.endsWith(":episode") && !group.id.endsWith(":time_style") && !group.id.endsWith(":immersive")
         SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.ADS,SettingsCatalog.Page.CONTENT -> true
         else -> true
     }

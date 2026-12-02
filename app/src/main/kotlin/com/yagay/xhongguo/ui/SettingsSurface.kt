@@ -54,17 +54,30 @@ internal class SettingsSurface(
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
     private var expandedBody:View?=null
+    private val expansionRenderer=SettingsExpansionRenderer()
     private val rows = linkedMapOf<String, View>()
     private val pageRows = linkedMapOf<SettingsCatalog.Page, View>()
     private val groupRows = linkedMapOf<String, View>()
     private val bindings = mutableListOf<() -> Unit>()
     private var boundKeys = emptySet<String>()
     private var updating = false
-    private var saving = false
+    private val actions=SettingsActions(activity,write,::allowed,::refresh,::refreshBindings)
+    private val saving get()=actions.saving
+    private fun set(values:Map<String,Any>,onSaved:()->Unit={})=actions.set(values,onSaved)
     private var boundSaving=false
-    private var revision=RuntimeSettingsValues(prefs.all)
-    private val pendingWrites=linkedMapOf<String,Any>()
-    private val pendingSaved=ArrayList<()->Unit>()
+    private val stateModel=SettingsState(activity,prefs)
+    private val revision get()=stateModel.revision
+    private val availability get()=stateModel.availability
+    private fun rawEnabled(key:String)=stateModel.rawEnabled(key)
+    private fun enabled(key:String)=stateModel.enabled(key)
+    private fun allowed(key:String)=stateModel.allowed(key)
+    private fun state(key:String)=stateModel.state(key)
+    private fun dependencyReady(item:SettingsSchema.Item)=stateModel.dependencyReady(item)
+    private fun switchValues(key:String,value:Boolean)=stateModel.switchValues(key,value)
+    private fun actionMode(key:String)=stateModel.actionMode(key)
+    private fun int(key:String,fallback:Int=0)=stateModel.int(key,fallback)
+    private fun mode()=stateModel.mode()
+    private fun qualityMode()=stateModel.qualityMode()
     private val history = activity.getSharedPreferences("ui_search_history", Context.MODE_PRIVATE)
     private val favorites = activity.getSharedPreferences("ui_favorites", Context.MODE_PRIVATE)
     private val pinned = linkedSetOf("system_media_playback").apply {
@@ -73,79 +86,16 @@ internal class SettingsSurface(
             addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(com.yagay.xhongguo.SettingsConsolidation::primary))
         }
     }
-    private fun rawEnabled(key:String)=if(key==PlayerControlPolicy.NAVIGATION_MASTER)revision.navigationEnabled() else revision.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
-    private fun enabled(key: String): Boolean = when(key) {
-        in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::rawEnabled)
-        com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(revision.navigationEnabled(),::rawEnabled)
-        com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
-        com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),
-        com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES) -> rawEnabled(key) || rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS)
-        else -> rawEnabled(key)
-    }
-    private fun switchValues(key:String,value:Boolean):Map<String,Any> =
-        if(key in PlayerControlPolicy.Scope.entries.map(com.yagay.xhongguo.SettingsConsolidation::progressKey))
-            com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
-        else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
-    private fun actionMode(key:String)=com.yagay.xhongguo.SettingsConsolidation.mode(rawEnabled(key),
-        rawEnabled(com.yagay.xhongguo.SettingsConsolidation.pairs.getValue(key)))
-    private fun int(key: String, fallback: Int = 0) = revision.getInt(key, fallback)
-    private var availability = FeatureAvailabilityRegistry.forUi(activity)
-    private fun state(key: String) = (availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)])?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
-    private fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
-    // Availability and dependencies affect interaction, never visibility.
-    private fun dependencyReady(item: SettingsSchema.Item): Boolean =
-        item.parents.all { enabled(it) && allowed(it) } &&
-            (item.key !in setOf("continuity_protect_unknown_pause","continuity_protect_unknown_stop") || mode()!=0) &&
-            SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) &&
-            (item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE || item.key !in com.yagay.xhongguo.DanmakuMenuPolicy.keys || !rawEnabled(com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)) &&
-            (item.key != "restore_controls_pause" || listOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { SettingsCatalog.contains(target,it.page) }
     private var forcedVisibleKey:String?=null
-    private fun relevant(item:SettingsSchema.Item)=item.key==forcedVisibleKey || (SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) && (item.key!="ui_custom_rgb" || int("ui_color",UiPalette.DEFAULT)==UiPalette.CUSTOM) && (!SettingsRowPolicy.hideWhenParentOff(item) || item.parents.all { enabled(it) && allowed(it) }))
-    private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
-        if (values.any { (key, value) -> value == true && !allowed(key) }) {
-            Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
-            refresh()
-            return
-        }
-        pendingWrites.putAll(values)
-        pendingSaved.add(onSaved)
-        flushWrites()
-    }
-    private fun flushWrites() {
-        if(saving || pendingWrites.isEmpty())return
-        val transaction=pendingWrites.toMap()
-        val callbacks=pendingSaved.toList()
-        pendingWrites.clear();pendingSaved.clear()
-        saving=true
-        if(!activity.isDestroyed && !activity.isFinishing)refreshBindings()
-        com.yagay.xhongguo.SettingsWriteDispatcher.submit({ write(transaction) }) { ok ->
-            saving=false
-            try {
-                if(!activity.isDestroyed && !activity.isFinishing) {
-                    refresh()
-                    if(ok)callbacks.forEach { callback->runCatching(callback) }
-                    else Toast.makeText(activity,"保存或同步失败，请检查当前设置",Toast.LENGTH_LONG).show()
-                }
-            } finally {
-                // Persist queued edits even if the settings Activity was closed.
-                flushWrites()
-            }
-        }
-    }
+    private fun relevant(item:SettingsSchema.Item)=stateModel.relevant(item,forcedVisibleKey)
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
     private fun refreshBindings() {
         updating = true
         try { bindings.toList().forEach { it() };boundSaving=saving } finally { updating = false }
     }
     fun refresh() {
-        val oldRelevant=SettingsSchema.visibleItems.filter { it.page==page && relevant(it) }.map { it.key }
-        val nextRevision=RuntimeSettingsValues(prefs.all)
-        com.yagay.xhongguo.MineMenuPolicy.remember(nextRevision.keys)
-        val nextAvailability=FeatureAvailabilityRegistry.forUi(activity)
-        val stateChanged=revision!=nextRevision || availability!=nextAvailability || boundSaving!=saving
-        revision=nextRevision
-        availability=nextAvailability
+        val stateChanged=stateModel.reload() || boundSaving!=saving
         val nextTheme = UiTheme(activity,prefs)
         val keys = SettingsSchema.visibleItems.map { it.key }.toSet()
         val styleChanged = nextTheme.mode != theme.mode || nextTheme.compact != theme.compact ||
@@ -157,8 +107,6 @@ internal class SettingsSurface(
         } else if (styleChanged || keys != boundKeys) {
             render()
             scroll.post { scroll.scrollTo(0,pos) }
-        } else if(oldRelevant!=SettingsSchema.visibleItems.filter { it.page==page && relevant(it) }.map { it.key }) {
-            renderTree(true)
         } else if(stateChanged)refreshBindings()
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
@@ -168,7 +116,7 @@ internal class SettingsSurface(
         rememberPosition()
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
         val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
-            .firstOrNull { g -> SettingsGroups.collapsible(value.page,g) && g.items.any { it.key == value.key } }?.id }
+            .firstOrNull { g -> SettingsGroups.collapsible(value.page,g) && (g.items.any { it.key == value.key } || value.key in TimelinePreferences.keys && g.id.endsWith(":time")) }?.id }
         val destination=item?.page ?: SettingsCatalog.canonical(target)
         forcedVisibleKey=primary
         accordion.open(destination,if(key!=null)group else openGroups[destination])
@@ -212,7 +160,7 @@ internal class SettingsSurface(
             searching = false; render();val pos=scrollPositions[page] ?: 0;scroll.post { scroll.scrollTo(0,pos) }; UiMotion.enter(content,UiMotion.Route.BACK);return true
         }
         if(page==SettingsCatalog.Page.HOME)return false
-        if(accordion.group!=null) { accordion.toggleGroup(accordion.group!!);renderTree(true);return true }
+        if(accordion.group!=null) { toggleExpansion(accordion.group!!);return true }
         open(SettingsCatalog.parent(page))
         return true
     }
@@ -226,9 +174,8 @@ internal class SettingsSurface(
         onNavigationChanged(isRoot)
     }
     private fun render() {
-        revision=RuntimeSettingsValues(prefs.all)
+        stateModel.reload()
         searchRefresh = null
-        availability = FeatureAvailabilityRegistry.forUi(activity)
         if (page != SettingsCatalog.Page.HOME && !availablePage(page)) accordion.open(SettingsCatalog.Page.HOME)
         theme = UiTheme(activity,prefs)
         if(::content.isInitialized)UiMotion.reset(content)
@@ -253,7 +200,7 @@ internal class SettingsSurface(
             val rect=android.graphics.Rect();row.getDrawingRect(rect)
             oldContent.offsetDescendantRectToMyCoords(row,rect);rect.top-previousY
         }
-        rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear()
+        rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear();expansionRenderer.clear()
         boundKeys = SettingsSchema.visibleItems.map { it.key }.toSet()
         content = theme.column().apply {
             setBackgroundColor(theme.page)
@@ -274,6 +221,37 @@ internal class SettingsSurface(
                     nextContent.offsetDescendantRectToMyCoords(anchor,rect);rect.top-anchorOffset
                 } else previousY
                 scroll.scrollTo(0,target.coerceAtLeast(0))
+            }
+        }
+    }
+    private fun registerExpansion(id:String,slot:LinearLayout,body:LinearLayout,title:String,icon:String,summary:String,items:List<SettingsSchema.Item>) {
+        val count=if(SettingsGroups.counted(items).isNotEmpty())theme.counter() else null
+        fun header(open:Boolean):View {
+            val badge=if(count!=null)theme.counter(open).also { bindCount(it,items) } else null
+            val row=components.groupRow(title,icon,open,badge,summary) { toggleExpansion(id) }
+            groupRows[id]=row
+            return row
+        }
+        expansionRenderer.register(id,slot,body,accordion.group==id,::header)
+        if(count!=null)bindings.add {
+            val row=groupRows[id] as? LinearLayout
+            val badge=row?.getChildAt((row.childCount-2).coerceAtLeast(0)) as? TextView
+            if(badge!=null)bindCount(badge,items)
+        }
+    }
+    private fun toggleExpansion(id:String) {
+        val row=groupRows[id]
+        val before=scroll.scrollY
+        val offset=row?.let { val rect=android.graphics.Rect();it.getDrawingRect(rect);content.offsetDescendantRectToMyCoords(it,rect);rect.top-before }
+        accordion.toggleGroup(id)
+        expansionRenderer.show(accordion.group)
+        val current=content
+        scroll.post {
+            if(content!==current)return@post
+            val anchor=groupRows[id]
+            if(anchor!=null && offset!=null && anchor.isAttachedToWindow) {
+                val rect=android.graphics.Rect();anchor.getDrawingRect(rect);content.offsetDescendantRectToMyCoords(anchor,rect)
+                scroll.scrollTo(0,(rect.top-offset).coerceAtLeast(0))
             }
         }
     }
@@ -328,7 +306,8 @@ internal class SettingsSurface(
         view.contentDescription="已选择 "+value.replace("/", " 项，共 ")+" 项"
     }
     private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
-        val list = SettingsSchema.visibleItems.filter { it.page == category && relevant(it) }
+        val model=SettingsModel.page(category,accordion.scope)
+        val list=model.items
         parent.addView(theme.pageSummary(category.summary + if(category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.MENUS,SettingsCatalog.Page.ADS))" · 数字为已选择/可选项" else ""))
         val direct=list.filter { SettingsGroups.direct(it) && !SettingsGroups.trailingDirect(it) }
         if(direct.isNotEmpty()) {
@@ -366,10 +345,9 @@ internal class SettingsSurface(
             val destination = SettingsGroups.scopes.first { it != accordion.scope }
             val presetCard=group(parent)
             val presetId="CONTROLS:presets"
-            val presetsExpanded=accordion.group==presetId
-            presetCard.addView(components.groupRow("快捷预设与配置复制","tune",presetsExpanded,null) { accordion.toggleGroup(presetId);renderTree(true) })
-            if(presetsExpanded) {
             val presetBody=components.expandedBody(presetCard,startInset=theme.metrics.horizontalInset,endInset=theme.metrics.horizontalInset,verticalInset=theme.metrics.compactVertical)
+            registerExpansion(presetId,presetCard,presetBody,"快捷预设与配置复制","tune","",emptyList())
+            run {
             presetBody.addView(components.actionRow("复制当前配置到" + destination.title,"","copy") {
                 val values = SettingsGroups.copyScope(accordion.scope,::enabled).filterKeys(::allowed)
                 AlertDialog.Builder(theme.dialogContext()).setTitle("复制控件配置")
@@ -400,7 +378,7 @@ internal class SettingsSurface(
             }
         }
         if(category==SettingsCatalog.Page.CONTROLS)parent.addView(theme.sectionHint("按显示位置清理控件"))
-        val groupList=SettingsGroups.groups(category,accordion.scope,list)
+        val groupList=model.groups
         var accordionCard:LinearLayout?=null
         var previousSection=""
         for (g in groupList) {
@@ -410,40 +388,22 @@ internal class SettingsSurface(
                 if(section.isNotBlank())title(parent,section)
                 previousSection=section
             }
-            if(SettingsGroups.timelineStyle(g)) {
-                accordionCard=null
-                val card=group(parent)
-                val styleRow=entry(card,"时间样式","位置、字体、颜色、透明度、显示时机","") {
-                    if(!saving && g.items.all { allowed(it.key) && dependencyReady(it) })edit(g.items.first())
-                }
-                g.items.forEach { rows[it.key]=styleRow }
-                bindings.add {
-                    val ready=!saving && g.items.all { allowed(it.key) && dependencyReady(it) }
-                    styleRow.isClickable=ready;styleRow.alpha=if(ready)1f else .65f
-                    styleRow.stateDescription=if(ready)"可编辑" else "需开启播放时间显示或当前版本不支持"
-                }
-                continue
-            }
+            if(SettingsGroups.timelineStyle(g))continue
             if(!SettingsGroups.collapsible(category,g)) {
                 accordionCard=null
                 if(g.items.size>1 || g.id.endsWith(":host_features"))title(parent,g.title)
                 val staticBody=group(parent)
                 g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it),nested=it.parents.any { key->g.items.any { candidate->candidate.key==key } }) }
+                bindings.add { staticBody.visibility=if(g.items.any(::relevant))View.VISIBLE else View.GONE }
                 continue
             }
             val groupsCard=accordionCard ?: group(parent).also { accordionCard=it }
             separator(groupsCard)
-            val expanded = accordion.group == g.id
-            val count=if(SettingsGroups.counted(g.items).isNotEmpty())theme.counter(expanded) else null
-            val row=components.groupRow(g.title,g.icon,expanded,count,SettingsGroups.summary(g)) {
-                accordion.toggleGroup(g.id);renderTree(true,g.id)
-                expandedBody?.let { UiMotion.enter(it,UiMotion.Route.GROUP) }
-            }
-            if(count!=null)bindings.add { bindCount(count,g.items) }
-            groupsCard.addView(row,LinearLayout.LayoutParams(-1,-2)); groupRows[g.id]=row
-            if (expanded) {
-                val body = components.expandedBody(groupsCard)
-                expandedBody=body
+            val slot=theme.column()
+            groupsCard.addView(slot,LinearLayout.LayoutParams(-1,-2))
+            val body=components.expandedBody(slot)
+            registerExpansion(g.id,slot,body,g.title,g.icon,SettingsGroups.summary(g),g.items)
+            run {
                 if(category==SettingsCatalog.Page.DISPLAY && g.items.any { it.key in SettingsCatalog.progressKeys }) {
                     entry(body,"播放器控件隐藏总开关","单独隐藏某页进度条需启用；跳转到播放器控件设置","›") { open(SettingsCatalog.Page.CONTROLS,PlayerControlPolicy.MASTER) }
                 }
@@ -492,6 +452,20 @@ internal class SettingsSurface(
                     }
                 }
                 g.items.filter(SettingsGroups::independentTail).forEach { addItem(body,it) }
+                if(g.id.endsWith(":time")) {
+                    val styles=list.filter { it.key in TimelinePreferences.keys }
+                    if(styles.isNotEmpty()) {
+                        val styleRow=entry(body,"时间样式","位置、字体、颜色与显示时机","") {
+                            if(!saving && styles.all { allowed(it.key) && dependencyReady(it) })edit(styles.first())
+                        }
+                        styles.forEach { rows[it.key]=styleRow }
+                        bindings.add {
+                            val ready=styles.all { allowed(it.key) && dependencyReady(it) }
+                            styleRow.visibility=if(ready || styles.any { it.key==forcedVisibleKey })View.VISIBLE else View.GONE
+                            styleRow.isClickable=ready && !saving
+                        }
+                    }
+                }
             }
         }
         val trailing=list.filter(SettingsGroups::trailingDirect)
@@ -532,140 +506,22 @@ internal class SettingsSurface(
                 favorites.edit().putStringSet("keys", pinned.toSet()).apply(); renderTree(false)
             }.showStyled(theme)
     }
-    private fun description(item: SettingsSchema.Item): String {
-        val status = availability[item.key] ?: availability[FeatureAvailabilityPolicy.key(item.key)]
-        return listOf(item.summary,item.note,
-            if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
-            if (!dependencyReady(item)) when {
-                item.key in SettingsCatalog.progressKeys -> "需开启播放器控件隐藏总开关；原设置保留"
-                item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE -> "弹幕点击菜单已禁用；原设置保留"
-                item.key in setOf("mini_window_ratio","mini_fallback_bar","mini_audio_bar_theme","continuity_protect_unknown_pause","continuity_protect_unknown_stop") -> "当前持续播放模式不适用；原设置保留"
-                else -> "需开启上级功能；原设置保留"
-            } else "",
-
-            when (status?.state) {
-                FeatureAvailabilityPolicy.State.UNSUPPORTED -> status.reason
-                FeatureAvailabilityPolicy.State.PARTIAL -> "部分适配 · 实际效果待验证"
-                FeatureAvailabilityPolicy.State.UNKNOWN -> "尚未检测"
-                else -> ""
-            }).filter { it.isNotBlank() }.distinct().joinToString("\n")
-    }
-    private fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
-        SettingsSchema.Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.labels[mode()]
-        SettingsSchema.Kind.SPEED -> "${revision.getFloat(item.key,1f)}×"
-        SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","仅隐藏数字","全部隐藏")[actionMode(item.key)]
-        SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray()[qualityMode()]
-        SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${revision.getFloat("default_speed_value",1f)}×" else "关闭"
-        SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
-        SettingsSchema.Kind.TIMELINE_PARAMETER -> TimelinePreferences.spec(item.key).let { it.label(int(it.key,it.default)) }
-        SettingsSchema.Kind.MINI_AUDIO_THEME -> arrayOf("自动跟随","始终浅色","始终深色")[int(item.key).coerceIn(0,2)]
-        SettingsSchema.Kind.MINI_RATIO -> arrayOf("自动适配","固定 9:16","裁剪填充")[int(item.key).coerceIn(0,2)]
-        SettingsSchema.Kind.DELAY -> "${ModuleSettingsStore.externalResumeDelay(prefs)/1000.0} 秒"
-        SettingsSchema.Kind.THEME -> arrayOf("跟随系统","浅色","深色","纯黑")[int(item.key).coerceIn(0,3)]
-        SettingsSchema.Kind.DENSITY -> arrayOf("标准","紧凑")[int(item.key).coerceIn(0,1)]
-        SettingsSchema.Kind.COLOR -> UiPalette.choice(int(item.key,UiPalette.DEFAULT)).name
-        SettingsSchema.Kind.CUSTOM_COLOR -> "#%06X".format(int(item.key,UiPalette.DEFAULT_RGB) and 0xFFFFFF)
-        else -> "设置"
-    }
-    private fun addItem(parent: LinearLayout,item: SettingsSchema.Item,remember: Boolean = true,
-                        locate: (() -> Unit)? = null,compact: Boolean = false,nested:Boolean=false) {
-        separator(parent,compact)
-        val stack=theme.metricsStacked
-        val role=SettingsRowPolicy.role(item,SettingsSchema.visibleItems)
-        val row=components.settingRow(role,nested,stack)
-        val controls=if(stack)theme.row().apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL } else row
-        val labels=components.labels(item.title,bold=role==SettingsRowPolicy.Role.MASTER)
-        val detail=theme.label("",theme.metrics.bodyText,theme.secondary)
-        labels.addView(detail)
-        row.addView(labels,if(stack)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
-        if(stack)row.addView(controls,LinearLayout.LayoutParams(-1,-2))
-        val status=components.settingValue().apply { if(!stack)maxWidth=theme.dp(140) }
-        controls.addView(status,LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(5) })
-        val control: CompoundButton? = if (item.kind == SettingsSchema.Kind.SWITCH) {
-            val button = if (role==SettingsRowPolicy.Role.CLEANUP || compact) theme.checkBox() else theme.toggle()
-            button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
-            controls.addView(button,LinearLayout.LayoutParams(-2,-2))
-            button.setOnCheckedChangeListener { _, checked ->
-                if (!updating && !saving && allowed(item.key) && dependencyReady(item)) {
-                    if (searching) recordQuery(query)
-                    set(switchValues(item.key,checked))
-                }
-            }
-            row.setOnClickListener { if (button.isEnabled) button.isChecked=!button.isChecked }
-            button
-        } else {
-            row.setOnClickListener { if (!saving && allowed(item.key) && dependencyReady(item)) edit(item) }
-            null
+    private fun addItem(parent:LinearLayout,item:SettingsSchema.Item,remember:Boolean=true,
+                        compact:Boolean=false,nested:Boolean=false) {
+        val line=if(parent.childCount>0)View(activity).apply {
+            setBackgroundColor(if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==theme.expandedBodyColor)theme.expandedDividerColor else theme.outline)
+            parent.addView(this,LinearLayout.LayoutParams(-1,theme.dp(1)).apply { marginStart=theme.dp(12);marginEnd=theme.dp(12) })
+        } else null
+        val renderer=SettingsRowRenderer(theme,stateModel,{saving},{updating},{values->set(values)},::edit)
+        val bound=renderer.create(parent,SettingsModel.row(item,compact),nested)
+        bindings.add {
+            val show=relevant(item) && (item.key==forcedVisibleKey || !SettingsModel.hideInGroup(item) || dependencyReady(item))
+            bound.container.visibility=if(show)View.VISIBLE else View.GONE
+            line?.visibility=bound.container.visibility
+            bound.update()
         }
-        if (locate != null) {
-            controls.addView(components.iconButton("chevron-right","定位到设置",locate),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
-        } else {
-            fun explain() {
-                AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)
-                    .setMessage(description(item)).setPositiveButton("关闭",null).showStyled(theme)
-            }
-            row.setOnLongClickListener { explain();true }
-            if(SettingsRowPolicy.showInfo(role)) {
-                val info=components.iconButton("info",item.title+"的说明") { explain() }
-                controls.addView(info,LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
-            }
-        }
-        var previousStyle:Pair<Boolean,Boolean>?=null
-        var previousClickable:Boolean?=null
-        val update = {
-            val supported=allowed(item.key)
-            val ready=supported && dependencyReady(item)
-            val shortDetail=if(!supported)"当前版本不支持" else if(!ready)"" else listOf(if(SettingsRowPolicy.showSummary(role))item.summary else "",if(state(item.key)==FeatureAvailabilityPolicy.State.PARTIAL)"部分适配 · 待验证" else "").filter { it.isNotBlank() }.joinToString("\n")
-            if(detail.text.toString()!=shortDetail)detail.text=shortDetail
-            val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE
-            if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
-            val modified=when(item.kind) {
-                SettingsSchema.Kind.ACTION_VISIBILITY -> actionMode(item.key)!=0
-                SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
-                SettingsSchema.Kind.SPEED_MODE -> rawEnabled("default_speed")
-                SettingsSchema.Kind.DOWNLOAD_MODE -> rawEnabled("download_limit_unlimit")
-                else -> false
-            }
-            val label=if(control!=null)"" else if(!supported)"不支持" else if(!ready)"未启用上级" else displayValue(item)+"  ›"
-            if(status.text.toString()!=label)status.text=label
-            val style=modified to ready
-            if(previousStyle!=style) {
-                previousStyle=style
-                status.background=null
-                status.setTextColor(if(modified && ready)theme.accent else theme.secondary)
-            }
-            val clickable=control==null && ready && !saving
-            if(previousClickable!=clickable) {
-                previousClickable=clickable
-                status.setOnClickListener(if(clickable)View.OnClickListener { edit(item) } else null)
-                status.isClickable=clickable
-                status.isFocusable=clickable
-            }
-            val visibility=if(label.isEmpty())View.GONE else View.VISIBLE
-            if(status.visibility!=visibility)status.visibility=visibility
-            val alpha=if(ready)1f else .85f
-            if(labels.alpha!=alpha)labels.alpha=alpha
-            row.isClickable=ready && !saving
-            row.stateDescription=if(!supported)"当前版本不支持" else if(!ready)"需满足上级条件；原设置保留" else null
-            control?.let { 
-                val active=ready && !saving
-                if(it.isEnabled!=active)it.isEnabled=active
-                val checked=enabled(item.key)
-                if(it.isChecked!=checked)it.isChecked=checked
-            }
-            Unit
-        }
-        bindings.add(update)
-        updating=true
-        try { update() } finally { updating=false }
-        parent.addView(row)
-        if (remember) rows[item.key]=row
+        if(remember)rows[item.key]=bound.view
     }
-    private fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled(SettingsKeys.MAX_QUALITY),
-        revision.getBoolean(SettingsKeys.QUALITY_SMOOTH,false),revision.getBoolean(SettingsKeys.QUALITY_BALANCED,false))
-    private fun mode()=com.yagay.xhongguo.AppPlaybackModePolicy.read(
-        enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"),
-        rawEnabled("in_app_audio_bar"),enabled("in_app_mini_player") && allowed("in_app_mini_player"))
     private fun edit(item:SettingsSchema.Item) {
         SettingsEditors(activity,prefs,theme,::rawEnabled,::int,{ key,default->revision.getFloat(key,default) },
             ::actionMode,::qualityMode,::mode,::set).edit(item)
@@ -677,7 +533,7 @@ internal class SettingsSurface(
     }
     fun showSearch() { rememberPosition();searching = true; query = ""; renderSearch("");UiMotion.enter(content,UiMotion.Route.SEARCH) }
     private fun renderSearch(value: String) {
-        revision=RuntimeSettingsValues(prefs.all)
+        stateModel.reload()
         if(::content.isInitialized)UiMotion.reset(content)
         expandedBody?.let(UiMotion::reset);expandedBody=null
         theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear()
