@@ -369,6 +369,14 @@ open class MainActivity : Activity() {
         c.line(d, "备份设置", "导出 JSON", "file") { SettingsBackup.choose(this, false) }
         c.line(d, "恢复设置", "导入前预览差异", "refresh") { SettingsBackup.choose(this, true) }
 
+        c.heading("红果版本下载")
+        val compatible=c.card()
+        val installed=packageInfo(TargetNames.CN_PACKAGE)?.versionName
+        c.line(compatible,"当前安装版本",installed?.let { it+" · "+VerifiedVersionDisplay.state(it) } ?: "尚未安装红果国版","file")
+        c.line(compatible,"下载兼容版本",VerifiedVersionDisplay.summary+" · 原版 APK","file") {
+            CompatibleHongguoDownload.show(this)
+        }
+
         c.heading("版本与关于")
         val u = c.card()
         c.line(u, "QQ群聊：106204749", "点击复制群号", "copy") {
