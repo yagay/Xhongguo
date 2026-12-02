@@ -388,7 +388,6 @@ open class MainActivity : Activity() {
                 Toast.makeText(this,"无法访问剪贴板，请手动复制群号",Toast.LENGTH_SHORT).show()
             }
         }
-        c.line(u, "开源许可证", "保留原项目许可及版权", "file") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
         c.heading("高级操作")
         val advanced=c.card()
         c.line(advanced,"强制停止红果",if(stopResult.isBlank())"停止进程，不清除账号或缓存" else stopResult,"status",danger=true){stopTarget(false)}
