@@ -2,11 +2,6 @@ name: Signed Release APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [rewrite]
-    paths:
-      - '.github/release-request.txt'
-  # Ordinary source pushes continue to build Debug only.
 
 permissions:
   contents: write

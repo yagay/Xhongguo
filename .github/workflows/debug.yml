@@ -1,10 +1,6 @@
 name: Debug APK
 
 on:
-  push:
-    branches: [main, test, test1, test2, test3, rewrite, feature/module-settings-app, experiment/in-app-continuous-playback]
-  pull_request:
-    branches: [main, rewrite]
   workflow_dispatch:
 
 permissions:
