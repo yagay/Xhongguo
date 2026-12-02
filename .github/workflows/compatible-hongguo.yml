@@ -32,6 +32,7 @@ jobs:
           import json, os, pathlib, urllib.parse
           data=json.loads(pathlib.Path("compatibility/publish-request.json").read_text())
           approved=data.get("approved") is True
+          prepare=data.get("prepare_draft") is True
           url=data.get("source_url","")
           if not isinstance(url,str) or "\n" in url or "\r" in url:
               raise SystemExit("Invalid source URL")
@@ -39,9 +40,19 @@ jobs:
               raise SystemExit("Only an HTTPS source URL is allowed")
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:
               f.write("approved="+str(approved).lower()+"\n")
+              f.write("prepare="+str(prepare).lower()+"\n")
               f.write("url="+url+"\n")
           if not approved: print("No approved publication requested.")
           PY
+      - name: Prepare unpublished release for manual APK upload
+        if: steps.request.outputs.prepare == 'true' && steps.request.outputs.approved != 'true'
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; leaving it unchanged."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "红果适配原版 $VERSION" --notes "Pending upload and verification. This is not a module update."
+          fi
       - name: Acquire authorized reference APK
         if: steps.request.outputs.approved == 'true'
         env:
@@ -78,12 +89,12 @@ jobs:
           assert m and m.groups()==("com.phoenix.read","74767",version), "Wrong package/version"
           sig=pathlib.Path(os.environ["RUNNER_TEMP"],"hongguo-signature.txt").read_text()
           certs=re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})\s*$",sig,re.M)
-          assert len(certs)==1, "Unexpected signing certificates"
+          assert len(certs)==1 and certs[0].lower()=="1fe01f1425c72dc1cd158e05cb696cb9fc17259a70f9d233fc48e8e42e6510ec", "Unexpected signing certificate"
           digest=hashlib.sha256()
           with apk.open("rb") as f:
               for chunk in iter(lambda:f.read(1024*1024),b""): digest.update(chunk)
           assert digest.hexdigest()==os.environ["REFERENCE_SHA"]
-          assert 0<apk.stat().st_size<=536870912
+          assert apk.stat().st_size==160401833
           metadata=dict(version=version,package="com.phoenix.read",versionCode=74767,size=apk.stat().st_size,
               sha256=digest.hexdigest(),signerSha256=certs[0].lower())
           (root/"manifest.json").write_text(json.dumps(metadata,indent=2)+"\n")
