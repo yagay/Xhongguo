@@ -177,16 +177,14 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
     fun toggle()=android.widget.Switch(dialogContext()).apply {
-        // Opaque explicit drawables avoid OEM/platform track alpha and black checked thumbs.
-        val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf())
-        fun drawable(colors:IntArray,w:Int,h:Int)=android.graphics.drawable.StateListDrawable().apply {
-            for(i in states.indices)addState(states[i],shape(colors[i],h/2).apply { setSize(dp(w),dp(h)) })
-        }
+        // Keep native Switch gesture/state/accessibility behavior; draw the thumb as a circle.
         thumbTintList=null;trackTintList=null
-        thumbDrawable=drawable(intArrayOf(blend(surface,secondary,.55f),Color.WHITE,secondary),16,16)
-        trackDrawable=drawable(intArrayOf(muted,UiPalette.switchTrack(accent),controlOutline),40,22)
-        switchMinWidth=dp(40);splitTrack=false
-        setShowText(false);minimumHeight=dp(metrics.touchTarget)
+        thumbDrawable=SettingsSwitchDrawable(dp(24),dp(24),true,
+            Color.WHITE,secondary,blend(surface,secondary,.55f))
+        trackDrawable=SettingsSwitchDrawable(dp(48),dp(24),false,
+            UiPalette.switchTrack(accent),controlOutline,muted)
+        switchMinWidth=dp(48);splitTrack=false
+        setShowText(false);minimumHeight=dp(metrics.touchTarget);minimumWidth=dp(metrics.touchTarget)
     }
     fun checkBox()=android.widget.CheckBox(dialogContext()).apply {
         buttonTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),
