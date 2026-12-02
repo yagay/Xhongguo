@@ -7,10 +7,10 @@ internal object SettingsCatalog {
         BACKGROUND("后台与小窗", "系统媒体、持续播放、小窗设置", "layers", "播放体验"),
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点", "audio", "播放体验"),
         PLAYER("播放设置", "画质、倍速、音频、手势", "play", "播放体验"),
-        DISPLAY("播放器显示", "进度条、时间、集数、沉浸显示", "display", "界面与内容"),
+        DISPLAY("播放器显示", "进度条、播放信息、显示与亮度", "display", "界面与内容"),
         CONTROLS("播放器控件", "首页刷剧、全集播放、清屏预设", "panel-right", "界面与内容"),
-        CONTENT("界面清理", "播放器、首页、我的页面、菜单", "grid", "界面与内容"),
-        ADS("广告与推广", "视频广告、直播、推广组件", "scan", "界面与内容"),
+        CONTENT("界面清理", "播放器、底部导航、我的页面、菜单", "grid", "界面与内容"),
+        ADS("广告与内容过滤", "视频广告、推广组件、直播过滤", "scan", "界面与内容"),
         MODULE("其他设置", "红果设置、模块外观与入口", "tune", "模块管理"),
         ADVANCED("高级兼容设置", "旧版清理规则、历史功能", "status", "模块管理"),
         TOOLS("工具与诊断", "工具与诊断", "file", "模块管理"),
@@ -63,8 +63,7 @@ internal object SettingsCatalog {
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.PLAYER
         SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value" -> Page.PLAYER
-        SettingsKeys.DISABLE_DOUBLE_TAP, "top_zone" -> Page.PLAYER
-        "pull_refresh" -> Page.CONTENT
+        SettingsKeys.DISABLE_DOUBLE_TAP, "top_zone", "pull_refresh" -> Page.PLAYER
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,
         "status_bar", SettingsKeys.HIDE_SYSTEM_NAVIGATION, "series_current_episode_label", "oled_protect" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block" -> Page.CONTENT

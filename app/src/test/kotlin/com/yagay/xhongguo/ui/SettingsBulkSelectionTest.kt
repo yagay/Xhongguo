@@ -8,11 +8,11 @@ class SettingsBulkSelectionTest {
     @Test fun candidateGroupsAreScopedAndExcludeMasters() {
         val items=SettingsSchema.visibleItems
         val home=SettingsGroups.groups(SettingsCatalog.Page.CONTENT,PlayerControlPolicy.Scope.HOME,items)
-        assertTrue(SettingsBulkSelection.candidates(SettingsCatalog.Page.CONTENT,home.single { it.title=="首页功能" }.items).size<SettingsBulkSelection.MIN_ITEMS)
+        assertFalse(home.any { it.title=="首页功能" })
         val nav=SettingsBulkSelection.candidates(SettingsCatalog.Page.CONTENT,home.single { it.title=="底部导航" }.items)
         assertTrue(nav.size>=3)
         assertTrue(nav.all { it.key in PlayerControlPolicy.navigationKeys })
-        assertFalse(nav.any { it.key==PlayerControlPolicy.NAVIGATION_MASTER })
+        assertFalse(nav.any { it.key==PlayerControlPolicy.NAVIGATION_MASTER || it.key==SettingsConsolidation.MALL })
         val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,items)
         val danmaku=SettingsBulkSelection.candidates(SettingsCatalog.Page.MENUS,menu.last().items)
         assertEquals(DanmakuMenuPolicy.keys-DanmakuMenuPolicy.DISABLE,danmaku.map { it.key }.toSet())

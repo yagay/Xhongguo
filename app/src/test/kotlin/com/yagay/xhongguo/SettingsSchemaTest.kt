@@ -156,10 +156,11 @@ class SettingsSchemaTest {
                 groups.filter { it.title in setOf("顶部区域","右侧区域","作品信息区域","底部区域") }.map { it.title })
         }
         val display=SettingsGroups.groups(SettingsCatalog.Page.DISPLAY,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        val timeline=display.single { it.title=="进度条与时间" }
+        val timeline=display.single { it.title=="进度条与播放信息" }
         assertTrue(timeline.items.map { it.key }.containsAll(SettingsCatalog.progressKeys+"progress_off"))
         assertTrue(timeline.items.map { it.key }.containsAll(TimelinePreferences.keys+setOf("timeline_enabled","timeline_home","timeline_series")))
-        assertEquals(3,display.size)
+        assertEquals(2,display.size)
+        assertTrue(timeline.items.any { it.key=="series_current_episode_label" })
         assertTrue(SettingsSchema.visibleItems.filter { it.key in SettingsCatalog.progressKeys }.all { it.title.contains("进度条") && SettingsGroups.scope(it)==null })
         assertTrue(SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
         val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)

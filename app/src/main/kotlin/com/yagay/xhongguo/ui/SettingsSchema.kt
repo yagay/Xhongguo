@@ -46,7 +46,7 @@ internal object SettingsSchema {
         Item("timeline_home", "首页刷剧显示时间", "在首页视频进度条显示时间", "播放时间"),
         Item("timeline_series", "全集及合集显示时间", "在全集或独立合集播放页显示时间", "播放时间"),
         Item(SettingsKeys.DISABLE_DOUBLE_TAP, "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
-        Item("pull_refresh", "禁用首页下拉刷新", "关闭刷新手势与提示", "首页", aliases="禁用下拉刷新"),
+        Item("pull_refresh", "禁用首页下拉刷新", "关闭刷新手势与提示", "手势", aliases="禁用下拉刷新"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),
         Item(SettingsKeys.HIDE_SYSTEM_NAVIGATION, "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
@@ -56,7 +56,7 @@ internal object SettingsSchema {
         Item("restore_controls_pause", "暂停时恢复隐藏控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
         Item(PlayerControlPolicy.MASTER, "独立控件清理", "按播放页面单独选择；不改变底部导航，旧版清屏规则单独管理", "独立清理"),
         Item(PlayerControlPolicy.NAVIGATION_MASTER,"自定义底部导航隐藏","独立控制首页、剧场、我的入口与消息红点；商城开关单独生效","底部导航"),
-        Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "首页"),
+        Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "底部导航"),
         Item("hide_mine_shortcuts", "隐藏我的快捷入口", "逐项选择隐藏内容；修改后重启红果", "我的 · 快捷入口"),
         Item("mine_hide_benefits", "隐藏福利", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_orders", "隐藏订单", "隐藏对应快捷入口", "我的 · 快捷入口"),
@@ -77,9 +77,9 @@ internal object SettingsSchema {
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),
         Item("ui_color", "主题颜色", "预设配色、系统取色或自定义颜色", "外观", Kind.COLOR),
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
-        Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
-        Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
-        Item("oled_protect", "OLED 亮度保护", "仅阻止官方 OLED 亮度动作", "实验", note = "识别到原生亮度动作时生效，默认关闭"),
+        Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "模块入口",aliases="快捷入口"),
+        Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "模块入口",aliases="快捷入口"),
+        Item("oled_protect", "OLED 亮度保护", "仅阻止官方 OLED 亮度动作", "显示与亮度", note = "识别到原生亮度动作时生效，默认关闭"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
@@ -146,7 +146,8 @@ internal object SettingsSchema {
                     kind=Kind.ACTION_VISIBILITY,aliases="隐藏 按钮 数量 数字")
                 item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
                 item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="启用状态和三个限制数值")
-                item.key=="disable_shopping_mall" -> item.copy(summary="统一隐藏商城入口并阻止商城页面跳转",aliases="底部导航 隐藏商城")
+                item.key=="disable_shopping_mall" -> item.copy(summary="隐藏商城入口并阻止商城跳转；独立于导航总开关",aliases="底部导航 隐藏商城 首页功能")
+                item.key==AdCleanupPolicy.Category.LIVE.key -> item.copy(summary="过滤刷剧直播；需开启广告清理总开关",aliases="内容过滤 直播")
                 item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口；原有任一选中即显示已选择")
                 item.key==SettingsKeys.LEGACY_CLEAR_SCREEN -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
                 item.key==SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
@@ -176,7 +177,7 @@ internal object SettingsSchema {
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         return visibleItems.filter { item ->
-            val all = "${item.title} ${item.summary} ${item.page.title} ${SettingsCatalog.parent(item.page).title} ${item.group} ${SettingsGroups.groupName(item)} ${item.aliases} ${item.key}"
+            val all = "${item.title} ${item.summary} ${SettingsGroups.path(item)} ${SettingsCatalog.parent(item.page).title} ${item.group} ${item.aliases} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }
     }

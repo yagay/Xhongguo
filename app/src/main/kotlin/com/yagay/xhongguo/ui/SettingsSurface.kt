@@ -315,7 +315,7 @@ internal class SettingsSurface(
     private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
         val list = SettingsSchema.visibleItems.filter { it.page == category && relevant(it) }
         parent.addView(theme.pageSummary(category.summary + if(category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.MENUS,SettingsCatalog.Page.ADS))" · 数字为已选择/可选项" else ""))
-        val direct=list.filter(SettingsGroups::direct)
+        val direct=list.filter { SettingsGroups.direct(it) && !SettingsGroups.trailingDirect(it) }
         if(direct.isNotEmpty()) {
             val card=group(parent)
             direct.forEach { addItem(card,it) }
@@ -423,7 +423,7 @@ internal class SettingsSurface(
                 val hasSubsections=g.items.any { SettingsGroups.subsection(g,it).isNotBlank() }
                 val masters=g.items.filter { SettingsGroups.isGroupMaster(it,g.items) && (!hasSubsections || SettingsGroups.subsection(g,it).isBlank()) }
                 masters.forEach { master -> addItem(body,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
-                val childrenItems=g.items.filterNot { it in masters }
+                val childrenItems=g.items.filterNot { it in masters || SettingsGroups.independentTail(it) }
                 val selectable=SettingsBulkSelection.candidates(category,g.items)
                 if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
                     fun eligible()=selectable.filter { allowed(it.key) && dependencyReady(it) }.map { item ->
@@ -455,7 +455,14 @@ internal class SettingsSurface(
                         addItem(body,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })
                     }
                 }
+                g.items.filter(SettingsGroups::independentTail).forEach { addItem(body,it) }
             }
+        }
+        val trailing=list.filter(SettingsGroups::trailingDirect)
+        if(trailing.isNotEmpty()) {
+            title(parent,"内容过滤")
+            val card=group(parent)
+            trailing.forEach { addItem(card,it) }
         }
         parent.addView(theme.quietAction("重置当前页面","refresh") {
             confirmReset(SettingsSchema.items.filter { SettingsCatalog.contains(category,it.page) },if(SettingsCatalog.children(category).isEmpty())"重置当前页面" else "重置当前页面及子页面")
@@ -661,7 +668,7 @@ internal class SettingsSurface(
                         ?.hideSoftInputFromWindow(input.windowToken, 0)
                     open(item.page, item.key)
                 }
-                val trail=listOf(item.page.title,SettingsGroups.groupName(item)).distinct().joinToString(" · ")
+                val trail=SettingsGroups.path(item)
                 entry(g,item.title,trail+"\n"+item.summary+when { !allowed(item.key)->" · 当前版本不支持";!dependencyReady(item)->" · 需满足上级条件";else->"" },"",go)
             }
         }

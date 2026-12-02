@@ -37,7 +37,7 @@ class SettingsCatalogTest {
     @Test fun unknownConfigurationDoesNotBecomeAToolSetting() {
         assertEquals(SettingsCatalog.Page.UNCLASSIFIED,SettingsCatalog.page("nonexistent_feature"))
         assertEquals(SettingsCatalog.Page.TOOLS,SettingsCatalog.page("official_playback_probe"))
-        assertEquals(SettingsCatalog.Page.CONTENT,SettingsCatalog.page("pull_refresh"))
+        assertEquals(SettingsCatalog.Page.PLAYER,SettingsCatalog.page("pull_refresh"))
         assertEquals(SettingsCatalog.Page.CONTROLS,SettingsCatalog.page(SettingsKeys.LEGACY_CLEAR_SCREEN))
     }
     @Test fun backgroundModesAreExclusive() {
