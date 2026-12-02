@@ -337,17 +337,37 @@ open class MainActivity : Activity() {
                     mapOf("in_app_mini_player" to "应用内小窗", "in_app_continuous_playback" to "应用内持续播放")
                 val latest = FeatureAvailabilityRegistry.snapshot(this, pkg)
                 val palette=theme()
-                val list=palette.column().apply { setPadding(palette.dp(12),0,palette.dp(12),palette.dp(8)) }
-                val details=DashboardCards(palette,list)
-                if(latest.isEmpty())details.note("尚无检测结果")
-                else for((state,entries) in latest.entries.groupBy { it.value.state }) {
-                    details.heading(state.title+" · "+entries.size)
-                    val card=details.card()
-                    for((key,value) in entries)details.evidence(card,titles[key] ?: key,value.reason.ifBlank { state.title })
+                val body=palette.column().apply { setPadding(palette.dp(12),0,palette.dp(12),palette.dp(8)) }
+                val filter=android.widget.Spinner(palette.dialogContext())
+                val states=latest.values.map { it.state }.distinct().sortedBy { it.ordinal }
+                val labels=listOf("全部状态")+states.map { state->state.title+" · "+latest.values.count { it.state==state } }
+                filter.adapter=android.widget.ArrayAdapter(palette.dialogContext(),android.R.layout.simple_spinner_item,labels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
                 }
-                val scroll=ScrollView(this).apply { addView(list) }
+                body.addView(filter,LinearLayout.LayoutParams(-1,palette.dp(48)))
+                val list=palette.column()
+                val scroll=UiDialogs.scrollable(palette,list)
+                body.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+                fun showEvidence(index:Int) {
+                    list.removeAllViews()
+                    val details=DashboardCards(palette,list)
+                    val selected=states.getOrNull(index-1)
+                    val visible=latest.entries.filter { selected==null || it.value.state==selected }
+                    if(visible.isEmpty())details.note("尚无检测结果")
+                    else for((state,entries) in visible.groupBy { it.value.state }) {
+                        details.heading(state.title+" · "+entries.size)
+                        val card=details.card()
+                        for((key,value) in entries)details.evidence(card,titles[key] ?: key,value.reason.ifBlank { state.title })
+                    }
+                    scroll.scrollTo(0,0)
+                }
+                filter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long) { showEvidence(position) }
+                    override fun onNothingSelected(parent:android.widget.AdapterView<*>?) { showEvidence(0) }
+                }
+                showEvidence(0)
                 AlertDialog.Builder(palette.dialogContext()).setTitle("$name 功能检测")
-                    .setView(scroll).setPositiveButton("关闭",null).showStyled(palette)
+                    .setView(body).setPositiveButton("关闭",null).showStyled(palette)
             }
             val evidenceGroups=listOf(
                 "模块与同步" to listOf("LSPosed Hook 初始化" to "hook_init","设置同步" to "settings_sync"),
@@ -386,7 +406,7 @@ open class MainActivity : Activity() {
 
         c.heading("配置管理")
         val config=c.card()
-        c.line(config,"备份设置","导出 JSON","file") { SettingsBackup.choose(this,false) }
+        c.line(config,"备份设置","","file") { SettingsBackup.choose(this,false) }
         c.line(config,"恢复设置","导入前预览差异","refresh") { SettingsBackup.choose(this,true) }
         c.line(config,"恢复默认设置","重置模块功能配置","refresh",danger=true){settings.confirmReset()}
         c.heading("诊断工具")

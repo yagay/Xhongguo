@@ -242,13 +242,17 @@ internal class SettingsSurface(
         view.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         renderTree(false)
     }
-    private fun renderTree(animate: Boolean) {
+    private fun renderTree(animate: Boolean,anchorGroup:String?=null) {
         // Whole-tree Fade/AutoTransition made the settings surface briefly transparent.
         // Build the next content off-tree, then swap it synchronously; keep header and scroll.
         val oldContent = content
         UiMotion.reset(oldContent)
         expandedBody?.let(UiMotion::reset);expandedBody=null
         val previousY = scroll.scrollY
+        val anchorOffset=anchorGroup?.let(groupRows::get)?.let { row ->
+            val rect=android.graphics.Rect();row.getDrawingRect(rect)
+            oldContent.offsetDescendantRectToMyCoords(row,rect);rect.top-previousY
+        }
         rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear()
         boundKeys = SettingsSchema.visibleItems.map { it.key }.toSet()
         content = theme.column().apply {
@@ -260,7 +264,18 @@ internal class SettingsSurface(
         refreshBindings()
         scroll.removeView(oldContent)
         scroll.addView(content,ViewGroup.LayoutParams(-1,-2))
-        if (animate) scroll.post { scroll.scrollTo(0,previousY) }
+        if (animate) {
+            val nextContent=content
+            scroll.post {
+                if(content!==nextContent)return@post
+                val anchor=anchorGroup?.let(groupRows::get)
+                val target=if(anchor!=null && anchorOffset!=null && anchor.isAttachedToWindow) {
+                    val rect=android.graphics.Rect();anchor.getDrawingRect(rect)
+                    nextContent.offsetDescendantRectToMyCoords(anchor,rect);rect.top-anchorOffset
+                } else previousY
+                scroll.scrollTo(0,target.coerceAtLeast(0))
+            }
+        }
     }
     private fun title(parent: LinearLayout, value: String) {
         parent.addView(theme.sectionTitle(value))
@@ -421,9 +436,8 @@ internal class SettingsSurface(
             val expanded = accordion.group == g.id
             val count=if(SettingsGroups.counted(g.items).isNotEmpty())theme.counter(expanded) else null
             val row=components.groupRow(g.title,g.icon,expanded,count,SettingsGroups.summary(g)) {
-                accordion.toggleGroup(g.id);renderTree(true)
+                accordion.toggleGroup(g.id);renderTree(true,g.id)
                 expandedBody?.let { UiMotion.enter(it,UiMotion.Route.GROUP) }
-                revealRow(groupRows[g.id])
             }
             if(count!=null)bindings.add { bindCount(count,g.items) }
             groupsCard.addView(row,LinearLayout.LayoutParams(-1,-2)); groupRows[g.id]=row
@@ -440,7 +454,13 @@ internal class SettingsSurface(
                 val childrenItems=g.items.filterNot { it in masters || SettingsGroups.independentTail(it) }
                 val selectable=SettingsBulkSelection.candidates(category,g.items)
                 val dependentItems=g.items.filter { it.parents.isNotEmpty() && !SettingsGroups.independentTail(it) }
-                if(dependentItems.isNotEmpty() && dependentItems.none { dependencyReady(it) })body.addView(theme.cardSectionHint("上级功能未启用 · 保留原选择"))
+                if(dependentItems.isNotEmpty()) {
+                    val dependencyHint=theme.label("上级功能未启用 · 保留原选择",theme.metrics.bodyText,theme.secondary).apply {
+                        setPadding(theme.dp(12),theme.dp(6),theme.dp(12),theme.dp(6))
+                    }
+                    body.addView(dependencyHint)
+                    bindings.add { dependencyHint.visibility=if(dependentItems.none { dependencyReady(it) })View.VISIBLE else View.GONE }
+                }
                 if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
                     fun eligible()=selectable.filter { allowed(it.key) && dependencyReady(it) }.map { item ->
                         SettingsBulkSelection.Selection(item.key,if(item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(item.key) else if(enabled(item.key))2 else 0)
@@ -493,11 +513,22 @@ internal class SettingsSurface(
     }
     private fun chooseFavorites() {
         val options = SettingsSchema.visibleItems.filter { SettingsGroups.favorite(it) && allowed(it.key) }
-        val draft = options.map { it.key in pinned }.toBooleanArray()
+        val draft=options.filter { it.key in pinned }.map { it.key }.toMutableSet()
+        val body=UiDialogs.content(theme)
+        options.groupBy { it.page }.forEach { (destination,items)->
+            body.addView(theme.sectionTitle(destination.title))
+            items.forEach { item->
+                val check=theme.checkBox().apply {
+                    text=item.title;setTextColor(theme.text);isChecked=item.key in draft
+                    setOnCheckedChangeListener { _,checked->if(checked)draft.add(item.key) else draft.remove(item.key) }
+                }
+                body.addView(check,LinearLayout.LayoutParams(-1,-2))
+            }
+        }
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
-            .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
+            .setView(UiDialogs.scrollable(theme,body))
             .setNegativeButton("取消", null).setPositiveButton("保存") { _, _ ->
-                pinned.removeAll { com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it) || it in options.map { option -> option.key } }; pinned.addAll(options.filterIndexed { i, _ -> draft[i] }.map { it.key })
+                pinned.removeAll { com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it) || it in options.map { option -> option.key } }; pinned.addAll(draft)
                 favorites.edit().putStringSet("keys", pinned.toSet()).apply(); renderTree(false)
             }.showStyled(theme)
     }
