@@ -32,6 +32,15 @@ jobs:
           test -n "$SDKMANAGER"
           "$SDKMANAGER" --install "platforms;android-36"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Verify public distribution access
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+        run: |
+          set -eu
+          test -n "$GH_TOKEN" || { echo "::error::Missing RELEASE_PUBLISH_TOKEN"; exit 1; }
+          REPO="yagay/Xhongguo-release"
+          test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
+          gh api "repos/$REPO/releases?per_page=1" --jq 'length' >/dev/null
       - name: Configure release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -100,15 +109,6 @@ jobs:
           name: Xhongguo-release-apk
           path: release-artifacts/
           if-no-files-found: error
-      - name: Publish verified APK to private Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
-          fi
       - name: Publish signed APK and manifest to public distribution repo
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
@@ -134,6 +134,16 @@ jobs:
             gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
           fi
           gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+      - name: Optional mirror to private Releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
+          fi
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"
