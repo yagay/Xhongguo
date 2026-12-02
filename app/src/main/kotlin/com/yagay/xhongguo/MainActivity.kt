@@ -371,7 +371,15 @@ open class MainActivity : Activity() {
 
         c.heading("版本与关于")
         val u = c.card()
-        c.line(u, "Xhongguo 项目", BuildConfig.VERSION_NAME, "link") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL) }
+        c.line(u, "QQ群聊：106204749", "点击复制群号", "copy") {
+            val clipboard=getSystemService(android.content.ClipboardManager::class.java)
+            if(clipboard!=null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("QQ群号","106204749"))
+                Toast.makeText(this,"已复制QQ群号",Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this,"无法访问剪贴板，请手动复制群号",Toast.LENGTH_SHORT).show()
+            }
+        }
         c.line(u, "开源许可证", "保留原项目许可及版权", "file") { UpdateChecker.openUrl(this, UpdateChecker.REPO_URL + "/blob/test/LICENSE") }
         c.heading("高级操作")
         val advanced=c.card()
