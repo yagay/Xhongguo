@@ -17,6 +17,7 @@ internal class NativeViewHooks(
     private val hasRecyclerEvidence:()->Boolean,
     private val beforeRecyclerBind:(View?)->Unit,
     private val onRecyclerBound:(View?)->Unit,
+    private val onContentChanged:(View?)->Unit,
 ) {
     fun install(module:MainHook,classLoader:ClassLoader,bindingAudit:HookBindingAudit,registrar:NativeHookRegistrar) {
         fun ham(clazz:Class<*>,methodName:String,hookId:String,block:(XposedInterface.Chain)->Any?)=
@@ -60,6 +61,22 @@ internal class NativeViewHooks(
                 }
             }
         } catch (e: Exception) { LogUtil.error("setVis", e) }
+        // A recycled slot can change role without a new addView or visibility
+        // call. Observe only the canonical text setter and semantic description.
+        try {
+            val text=android.widget.TextView::class.java.getMethod("setText",CharSequence::class.java,android.widget.TextView.BufferType::class.java)
+            registrar.exact(text,"first-draw-text","xh_first_draw_text") { chain->
+                val result=chain.proceed()
+                if(!ViewMutationRegistry.isMutating())onContentChanged(chain.thisObject as? View)
+                result
+            }
+            val desc=View::class.java.getMethod("setContentDescription",CharSequence::class.java)
+            registrar.exact(desc,"first-draw-description","xh_first_draw_desc") { chain->
+                val result=chain.proceed()
+                if(!ViewMutationRegistry.isMutating())onContentChanged(chain.thisObject as? View)
+                result
+            }
+        } catch(e:Exception) { LogUtil.warn("first-draw content observation unavailable "+e.javaClass.simpleName) }
         try {
             val c = Class.forName("android.view.ViewGroup", false, classLoader)
             ham(c, "addView", "av") { chain ->

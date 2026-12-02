@@ -49,6 +49,50 @@ internal object PlayerControlCleaner {
     private var scanRevision=0L
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
     fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
+    private val earlyClasses=listOf(RIGHT,HEADER,BOTTOM,INFO_PANEL,PUGC_INFO,SERIES_TITLE_BAR,SPEED_ENTRY,
+        HOT_COMMENT,CATALOG,NAV,PUBLISH_DANMAKU)
+    private val earlyLabels=setOf("合集","关注","漫剧","真人剧","推荐","首页","剧场","商城","我的",
+        "搜索","搜索按钮","菜单","打开菜单","左上角菜单","消息红点","未读消息红点",
+        "选集","展开选集","选集入口","全屏观看","横屏观看","清屏","清屏按钮","顶部渐变遮罩","底部渐变遮罩")
+    /** Identify only a native region or an existing exact semantic marker;
+     * never schedule a page walk for every arbitrary View/TextView setter. */
+    fun firstDrawCandidate(view:View):Boolean {
+        if(selection.isEmpty())return false
+        if(saved.containsKey(view))return true
+        if(exactEarlyRegion(view)!=null)return true
+        val text=if(view is TextView)view.text.toString().trim() else ""
+        return text in earlyLabels || view.contentDescription?.toString()?.trim() in earlyLabels ||
+            NativeUiContract.isVideoSeekBar(view)
+    }
+    private fun exactEarlyRegion(view:View):View?=UiTraversalEngine.ancestor(view,14) { candidate->
+        earlyClasses.any { type(candidate,it) }
+    }
+    fun firstDrawRegion(view:View):View=exactEarlyRegion(view) ?: view
+    fun rightRegion(view:View):View?=exactAncestor(view,RIGHT)
+    /** The setter fast path is deliberately restricted to dedicated native
+     * classes. Compound controls still use the same region recognizer as scan. */
+    fun claimFirstVisible(activity:Activity,view:View,stillCurrent:()->Boolean):Int? {
+        if(selection.isEmpty() || !stillCurrent() || !view.isAttachedToWindow ||
+            view.rootView!==activity.window.peekDecorView())return null
+        val scope=when(NativeBusinessResolver.knownPage(activity.javaClass)) {
+            NativeBusinessResolver.Page.FEED->Scope.HOME
+            NativeBusinessResolver.Page.SERIES->Scope.SERIES
+            else->return null
+        }
+        val item=when {
+            type(view,PUBLISH_DANMAKU)->Item.DANMAKU
+            type(view,HOT_COMMENT)->Item.HOT_COMMENT
+            NativeUiContract.isVideoSeekBar(view)->Item.PROGRESS
+            else->return null
+        }
+        if(PlayerControlPolicy.Option(scope,item) !in selection || !stillCurrent())return null
+        val next=Saved(scope,item)
+        val old=saved.put(view,next)
+        ViewMutationRegistry.claim(view,next.owner,View.GONE,View.VISIBLE)
+        if(old!=null && old!=next)release(view,old)
+        FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MATCHED,"first-visible native role")
+        return ViewMutationRegistry.hostVisibility(view,View.VISIBLE)
+    }
     private fun type(v: View, name: String) = if(name==RIGHT)NativeRightControls.isRoot(v) else NativeMetadataAccess.extendsType(v.javaClass, name)
     // Exact APK-backed accessors; never target generic image or text siblings.
     private fun titleBarChild(bar: View, getter: String, resultType: String): View? = runCatching {
@@ -186,11 +230,11 @@ internal object PlayerControlCleaner {
     }
     /** A partial pass is legal only for exact native right roots inside the
      * current confirmed player page. No sweep of claims on other regions. */
-    fun scanRight(activity:Activity?,dirty:List<View>,stillCurrent:()->Boolean={true},legacyOwns:(View)->Boolean):Boolean {
+    fun scanRight(activity:Activity?,dirty:List<View>,stillCurrent:()->Boolean={true},early:Boolean=false,legacyOwns:(View)->Boolean):Boolean {
         if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper())return false
         val environment=PageEnvironment.capture(activity)
-        if(!environment.focused || environment.engine==null)return false
-        val scope=when(environment.page) {
+        if(!early && (!environment.focused || environment.engine==null))return false
+        val scope=when(if(early)NativeBusinessResolver.knownPage(activity.javaClass) else environment.page) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->return false
@@ -201,13 +245,14 @@ internal object PlayerControlCleaner {
         for(node in dirty) {
             val right=exactAncestor(node,RIGHT) ?: return false
             if(!right.isAttachedToWindow || !right.isShown || !inside(right,activity.window.decorView))return false
+            if(early && UiTraversalEngine.collect(right,FirstDrawPolicy.MAX_REGION_NODES+1).size>FirstDrawPolicy.MAX_REGION_NODES)return false
             rights.add(right)
         }
         val revision=++scanRevision
         val decor=activity.window.decorView
         val playback=NativePlaybackSession.generation()
         fun valid()=stillCurrent() && playback==NativePlaybackSession.generation() && revision==scanRevision && selected===selection && activity.window.decorView===decor &&
-            !activity.isDestroyed && !activity.isFinishing && activity.hasWindowFocus()
+            !activity.isDestroyed && !activity.isFinishing && (early || activity.hasWindowFocus())
         return UiTraversalEngine.scoped { index->
             val targets=linkedMapOf<View,Item>()
             fun add(v:View?,item:Item) { if(v!=null && item in chosen && v.isAttachedToWindow)targets.putIfAbsent(v,item) }
@@ -218,7 +263,8 @@ internal object PlayerControlCleaner {
         }
     }
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
-             bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true}) {
+             bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true},
+              early:Boolean=false) {
         if (Looper.myLooper() != Looper.getMainLooper() || !stillCurrent()) return
         val scope=when(PageEnvironment.capture(activity).page) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
@@ -228,7 +274,7 @@ internal object PlayerControlCleaner {
         val selected=selection
         val chosen = selected.filter { it.scope == scope }.map { it.item }.toSet()
         if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
-            activity.isDestroyed || activity.isFinishing) { restore(); return }
+            activity.isDestroyed || activity.isFinishing) { if(!early)restore(); return }
         val decor = activity.window.decorView
         val revision=++scanRevision
         val playback=NativePlaybackSession.generation()
@@ -236,7 +282,8 @@ internal object PlayerControlCleaner {
             !activity.isDestroyed && !activity.isFinishing
         val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
         fun children(root:View)=traversal.children(root)
-        val nodes=children(decor)
+        val nodes=if(early)traversal.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1) else children(decor)
+        if(early && !FirstDrawPolicy.withinLimit(nodes.size,FirstDrawPolicy.MAX_PAGE_NODES))return
         val rights=ArrayList<View>();val headers=ArrayList<View>();val pugc=ArrayList<View>()
         val infoPanels=ArrayList<View>();val seriesTitleBars=ArrayList<View>();val speedEntries=ArrayList<View>()
         for(node in nodes) {
@@ -250,14 +297,14 @@ internal object PlayerControlCleaner {
         // AlbumDetailActivity also has non-player detail content; require a
         // native playback surface before using series settings there.
         if(NativeBusinessResolver.isAlbumDetail(activity.javaClass) &&
-            (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { restore();return }
+            (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { if(!early)restore();return }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
         if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
-            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { restore(); return }
+            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { if(!early)restore(); return }
         val targets = LinkedHashMap<View, Item>()
-        for(item in chosen)FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
+        if(!early)for(item in chosen)FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
         val textTargets=linkedMapOf<TextView,List<IntRange>>()
         fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow) targets.putIfAbsent(v, item) }
         for (bar in seriesTitleBars) {
@@ -284,7 +331,7 @@ internal object PlayerControlCleaner {
         }
         // The right-side author group is independent of the bottom author
         // name and PUGC info panel. Do not hide their follow entry globally.
-        for(author in pugc) {
+        if(Item.AUTHOR_NAME in chosen)for(author in pugc) {
             val username=runCatching {
                 val user=Class.forName(USER,false,author.javaClass.classLoader)
                 val value=ContractResolver.typedField(author.javaClass,user)?.get(author) ?: return@runCatching null
@@ -297,7 +344,7 @@ internal object PlayerControlCleaner {
         for(right in rights)collectRight(right,chosen,traversal,::add)
         val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
         val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
-        for (header in headers) {
+        if(chosen.any { it in setOf(Item.AUTHOR_NAME,Item.TITLE,Item.DESCRIPTION,Item.EPISODE,Item.PREMIERE,Item.EXPAND,Item.ACTORS,Item.TAGS) })for (header in headers) {
             val sub = children(header)
             val post=runCatching {
                 val t=Class.forName(POST,false,header.javaClass.classLoader)
@@ -379,7 +426,7 @@ internal object PlayerControlCleaner {
         // Album entry: identify the compact clickable row containing the
         // native album-format text. A shared progress bar may live in its
         // parent, so use only a dedicated subtree, never the whole bottom panel.
-        albumEntry(decor,nodes,progress,::children)?.let { (row,label,sharedProgress)->
+        if(chosen.any { it in setOf(Item.ALBUM_ENTRY,Item.ALBUM_NAME,Item.ALBUM_COUNT,Item.ALBUM_ICON,Item.ALBUM_ARROW) })albumEntry(decor,nodes,progress,::children)?.let { (row,label,sharedProgress)->
             if(!sharedProgress)add(row,Item.ALBUM_ENTRY) else add(label,Item.ALBUM_ENTRY)
             val sub=children(row)
             val labelSource=PlaybackTextCleanup.original(label).toString()
@@ -407,12 +454,12 @@ internal object PlayerControlCleaner {
             }
         }
         for (v in nodes) {
-            if (type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
-            if (fullSeries(v)) add(v, Item.FULL_SERIES)
-            if (progress(v)) add(v, Item.PROGRESS)
+            if (Item.FULL_SERIES in chosen && type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
+            if (Item.FULL_SERIES in chosen && fullSeries(v)) add(v, Item.FULL_SERIES)
+            if (Item.PROGRESS in chosen && progress(v)) add(v, Item.PROGRESS)
             if(matches(v,"全屏观看","横屏观看") && (v is TextView || v.isClickable)) add(v,Item.WATCH_FULLSCREEN)
             if(desc(v) in setOf("清屏","进入清屏","退出清屏","清屏按钮") && v.isClickable) add(v,Item.CLEAR_SCREEN_ENTRY)
-            if (bottomMask(v)) add(v, Item.BOTTOM_MASK)
+            if (Item.BOTTOM_MASK in chosen && bottomMask(v)) add(v, Item.BOTTOM_MASK)
             // Strict semantic markers only. No generic ImageView/gradient matching.
             // Native publish entry is an image-based custom View; it has no reliable label.
             // Hide the entire entry, not its icon or the separate danmaku renderer/switch.
@@ -423,7 +470,7 @@ internal object PlayerControlCleaner {
         }
         if (scope == Scope.HOME) {
             val topLabels = linkedMapOf("合集" to Item.ALBUM_TAB,"关注" to Item.FOLLOW_TAB,"漫剧" to Item.COMIC_TAB,"真人剧" to Item.REAL_TAB,"推荐" to Item.RECOMMEND_TAB)
-            scopedTabs(nodes,topLabels.keys)?.let { top ->
+            if(chosen.any { it in topLabels.values || it==Item.MENU || it==Item.SEARCH })scopedTabs(nodes,topLabels.keys)?.let { top ->
                 for ((label,item) in topLabels) add(uniqueLabel(top,setOf(label))?.let { clickableSlot(it,top) },item)
                 val container = top.parent as? ViewGroup
                 if (container != null && children(container).none { type(it,RIGHT) || type(it,HEADER) }) {
@@ -432,7 +479,7 @@ internal object PlayerControlCleaner {
                 }
             }
             val bottomLabels = linkedMapOf("首页" to Item.HOME_NAV,"剧场" to Item.THEATER_NAV,"商城" to Item.MALL_NAV,"我的" to Item.MINE_NAV)
-            val nav = nodes.firstOrNull { type(it,NAV) && children(it).map(::ownText).toSet().intersect(bottomLabels.keys).size >= 3 }
+            val nav = if(chosen.none { it in bottomLabels.values || it==Item.RED_DOT })null else nodes.firstOrNull { type(it,NAV) && children(it).map(::ownText).toSet().intersect(bottomLabels.keys).size >= 3 }
                 ?: scopedTabs(nodes,bottomLabels.keys)
             if (nav != null) {
                 for ((label,item) in bottomLabels) add(uniqueLabel(nav,setOf(label))?.let { clickableSlot(it,nav) },item)
@@ -455,7 +502,7 @@ internal object PlayerControlCleaner {
                 for(item in roles.intersect(chosen))FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.APPLIED,view.javaClass.name+" compound text")
             }
         }
-        for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
+        if(!early)for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         if(valid())reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
     }

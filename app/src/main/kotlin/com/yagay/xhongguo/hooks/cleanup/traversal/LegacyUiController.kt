@@ -327,6 +327,70 @@ internal class LegacyUiController(
             dirty={owner,roots->scanDirtyRoots(owner,roots)}
         )
     }
+    private val firstDraw by lazy {
+        FirstDrawCleanup(current,{gMasterOn && (activeLegacyMask()!=0 || seriesToolbar.guardMask()!=0 ||
+            PlayerControlCleaner.active() || MineUiCleaner.active() || isShoppingMallDisabled())},::performFirstDraw)
+    }
+    private fun firstDrawCandidate(view:View):Boolean {
+        if(!gMasterOn || ViewMutationRegistry.isMutating())return false
+        if(PlayerControlCleaner.firstDrawCandidate(view))return true
+        if(activeLegacyMask()!=0 && (view is ViewGroup || NativeUiContract.isVideoSeekBar(view)))return true
+        if(view is TextView && (MineUiCleaner.active() || isShoppingMallDisabled())) {
+            val label=view.text.toString()
+            if(label=="商城" && isShoppingMallDisabled())return true
+            val mine=MineUiCleaner.selection
+            if(com.yagay.xhongguo.MineMenuPolicy.normalize(label) in mine.shortcuts ||
+                com.yagay.xhongguo.MineMenuPolicy.drawerLabel(label) in mine.drawer)return true
+        }
+        return false
+    }
+    private fun requestFirstDraw(view:View?,force:Boolean=false) {
+        if(view==null || !gMasterOn || ViewMutationRegistry.isMutating())return
+        if(force || firstDrawCandidate(view)) {
+            firstDraw.request(PlayerControlCleaner.firstDrawRegion(view))
+        }
+    }
+    private fun performFirstDraw(owner:Activity,root:View,dirty:List<View>,full:Boolean) {
+        if(gCurrentActivity!==owner || !gMasterOn)return
+        val valid=captureUiRevision()
+        val decor=owner.window.peekDecorView() ?: return
+        UiTraversalEngine.scoped { index->
+            val roots=if(full)listOf(root) else dirty
+            val mask=activeLegacyMask() or seriesToolbar.guardMask()
+            if(mask!=0)for(v in roots.take(8)) {
+                if(!valid())return@scoped
+                if(!scanLegacyRules(v,mask,FirstDrawPolicy.MAX_REGION_NODES,valid))requestFullScan()
+            }
+            if(!valid())return@scoped
+            index.nextPhase()
+            val allowed=!(gRestoreControlsOnPause && gVideoPaused) && !pauseUiPending
+            if(root===decor && allowed && PlayerControlCleaner.active()) {
+                val rightOnly=!full && dirty.isNotEmpty() && dirty.all { PlayerControlCleaner.rightRegion(it)!=null }
+                val handled=rightOnly && PlayerControlCleaner.scanRight(owner,dirty,valid,early=true) {
+                    legacyViews.owns(it) || isKnownShoppingTabView(it)
+                }
+                if(!handled && valid())PlayerControlCleaner.scan(owner,true,
+                    NativeUiContract::isVideoSeekBar,{ bottom.isKnownFullSeriesEntry(it) },
+                    { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
+                    { legacyViews.owns(it) || isKnownShoppingTabView(it) },valid,early=true)
+            }
+            if(!valid())return@scoped
+            // Model filters remain primary for menus. Only run the existing
+            // view fallback on a small verified window, not every text bind.
+            if(MineUiCleaner.active() && MineUiCleaner.isMain(owner) &&
+                (full || root!==decor || dirty.any { it is TextView && firstDrawCandidate(it) }) &&
+                index.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1).size<=FirstDrawPolicy.MAX_PAGE_NODES &&
+                (root===decor || index.walk(root,FirstDrawPolicy.MAX_REGION_NODES+1).size<=FirstDrawPolicy.MAX_REGION_NODES)) {
+                index.nextPhase()
+                scanMineUiIfNeeded(force=true,roots=listOf(root))
+            }
+            if(root===decor && isShoppingMallDisabled() && (full || dirty.any { it is TextView && it.text.toString()=="商城" }))
+                scanShoppingTabIfNeeded(owner,true)
+        }
+        // Unknown or late contracts still converge through the original
+        // optional scan. Never hold an entire page waiting for discovery.
+        requestFullScan()
+    }
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
@@ -458,9 +522,13 @@ internal class LegacyUiController(
                 { v -> legacyViews.owns(v) || isKnownShoppingTabView(v) },stillCurrent)
         }
     }
-    fun startPeriodicScan() { uiScanScheduler.start(gCurrentActivity) }
+    fun startPeriodicScan() {
+        firstDraw.request(full=true)
+        uiScanScheduler.start(gCurrentActivity)
+    }
     fun stopPeriodicScan() {
         uiScanScheduler.stop()
+        firstDraw.cancel()
         pendingPauseProbe=null
         mainHandler.removeCallbacks(pauseProbeTask)
         pauseRestoreTasks.cancel()
@@ -475,6 +543,7 @@ internal class LegacyUiController(
     }
     fun applyToCurrent() {
         mainHandler.post {
+            firstDraw.request(full=true)
             scanAllWindows()
             uiScanScheduler.request()
         }
@@ -540,8 +609,17 @@ internal class LegacyUiController(
     ) {
         NativeViewHooks(
             navigation,
-            ::onViewInflated,::onVisibilityChanged,::onViewAdded,bottom::hasRebindEvidence,bottom::beforeBind,::onRecyclerBound,
+            ::onViewInflated,::onVisibilityChanged,::onViewAdded,bottom::hasRebindEvidence,bottom::beforeBind,::onRecyclerBound,::onContentChanged,
         ).install(module,classLoader,bindingAudit,registrar)
+        NativeRightControls.onRootChanged={ view->requestFirstDraw(view,true) }
+    }
+
+    private fun onContentChanged(view:View?) {
+        if(Looper.myLooper()!=Looper.getMainLooper() || !gMasterOn || ViewMutationRegistry.isMutating())return
+        if(view!=null) {
+            UiTraversalEngine.current()?.labelsChanged(view)
+            requestFirstDraw(view)
+        }
     }
 
     private fun onViewInflated(result:Any?) {
@@ -549,6 +627,7 @@ internal class LegacyUiController(
             if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return }
             val stillCurrent=captureHotViewRevision(result)
             if(!stillCurrent()) { requestFullScan();return }
+            requestFirstDraw(result)
             if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return
             if(UiWorkBudget.fastInteractive()) {
                 UiWorkBudget.deferHotPath(2);requestDirtyRoot(result);return
@@ -582,6 +661,16 @@ internal class LegacyUiController(
             !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
             !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
             !gDisableShoppingMall)return chain.proceed()
+        requestFirstDraw(view)
+        if(!(gRestoreControlsOnPause && gVideoPaused) && !pauseUiPending) {
+            val effective=FeatureFaultGuard.prepare("first-visible-native-control") {
+                PlayerControlCleaner.claimFirstVisible(gCurrentActivity ?: return@prepare null,view,captureHotViewRevision(view))
+            }
+            if(effective!=null && effective!=targetVisibility) {
+                val args=chain.args.toTypedArray();args[0]=effective
+                return chain.proceed(args)
+            }
+        }
         if(UiWorkBudget.fastInteractive()) {
             // Existing registry/shopping ownership was honored above.
             // Only preserve a previously managed hidden legacy view;
@@ -615,6 +704,7 @@ internal class LegacyUiController(
                     (parent!=null && !NativeWindowRoots.acceptsHotView(gCurrentActivity,parent))) {
                     requestFullScan();return
                 }
+                requestFirstDraw(v)
                 if(gMasterOn && UiWorkBudget.fastInteractive()) {
                     UiWorkBudget.deferHotPath(1);requestDirtyRoot(v);return
                 }
@@ -633,6 +723,7 @@ internal class LegacyUiController(
 
     private fun onRecyclerBound(item:View?) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(item);return }
+        requestFirstDraw(item,true)
         if(gMasterOn && UiWorkBudget.fastInteractive()) {
             UiWorkBudget.deferHotPath(3);requestDirtyRoot(item);return
         }

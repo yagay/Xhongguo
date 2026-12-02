@@ -17,6 +17,7 @@ import java.lang.reflect.Modifier
  * Track its actual initialized FrameLayout; do not discover a root by dimensions. */
 internal object NativeRightControls {
     const val TYPE="com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
+    var onRootChanged:((View)->Unit)?=null
     private val managers=WeakIdentityStore<View,WeakReference<Any>>()
     private const val AVATAR="com.dragon.read.compose.AvatarComposeComponent"
     private data class AvatarContract(val path:List<Field>)
@@ -113,6 +114,7 @@ internal object NativeRightControls {
                     for((old,ref) in managers.snapshot())if(old!==view && ref.get()===value)managers.removeIfSame(old,ref)
                     if(managers.put(view,WeakReference(value))==null)
                         LogUtil.info("播放器右侧: 原生管理器容器已注册 "+view.javaClass.name)
+                    onRootChanged?.invoke(view)
                 }
             }
             audit.observers.observeAfter(module,ctor,"right-control-manager","xh_right_control_manager") { chain,_->observe(chain.thisObject) }
