@@ -5,18 +5,19 @@ package com.yagay.xhongguo.hooks
 internal class PublicationRevision<T:Any>(private val equivalent:(T,T)->Boolean) {
     private data class Request<T>(val ticket:Long,val epoch:Long,val value:T)
     private var serial=0L
-    private var request:Request<T>?=null
+    private val requests=RequestSlot<Request<T>>()
+    private val request get()=requests.current()
     fun offer(value:T,epoch:Long,force:Boolean=false):Long? {
         val prior=request
         if(!force && prior!=null && prior.epoch==epoch && equivalent(prior.value,value))return null
         val id=++serial
-        request=Request(id,epoch,value)
+        requests.replace(Request(id,epoch,value))
         return id
     }
     fun complete(ticket:Long,success:Boolean):Boolean {
-        if(request?.ticket!=ticket)return false
-        if(!success)request=null
-        return true
+        val active=request ?: return false
+        if(active.ticket!=ticket)return false
+        return if(success)requests.current()===active else requests.finish(active)
     }
-    fun invalidate() { ++serial;request=null }
+    fun invalidate() { ++serial;requests.reset() }
 }

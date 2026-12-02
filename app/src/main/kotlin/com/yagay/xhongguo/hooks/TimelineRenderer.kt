@@ -55,7 +55,7 @@ internal class TimelineRenderer(density:Float,scaled:Float,appearance:TimelinePr
         }
         return null
     }
-    fun text(s:PlaybackTimelineProvider.Sample)=PlaybackTimelineProvider.format(s.position)+" / "+PlaybackTimelineProvider.format(s.duration)
+    fun text(s:PlaybackTimelineProvider.Sample)=PlaybackTimelineProvider.formatRange(s)
     fun draw(canvas:Canvas,box:TimelineLayoutEngine.Box,text:String):Boolean {
         if(text.isEmpty() || box.width<=2*pad || box.height<=0)return false
         val advance=paint.measureText(text)

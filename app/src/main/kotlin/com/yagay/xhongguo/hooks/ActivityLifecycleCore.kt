@@ -8,8 +8,9 @@ internal class ActivityLifecycleCore<O:Any> {
         private val owner=WeakReference(owner)
         fun owns(value:O?)=value!=null && owner.get()===value
     }
-    private var active:Ticket<O>?=null
-    fun resume(owner:O)=Ticket(owner).also { active=it }
+    private val revisions=RequestSlot<Ticket<O>>()
+    private val active get()=revisions.current()
+    fun resume(owner:O)=Ticket(owner).also { revisions.replace(it) }
     fun pause(owner:O,current:O?):Ticket<O>? {
         if(owner!==current)return null
         // Startup may create a page before its first resume. Only the
@@ -21,15 +22,11 @@ internal class ActivityLifecycleCore<O:Any> {
         return active?.takeIf { it.owns(owner) } ?: resume(owner)
     }
     fun valid(ticket:Ticket<O>,current:O?)=active===ticket && ticket.owns(current)
-    fun destroy(owner:O) { if(active?.owns(owner)==true)active=null }
+    fun destroy(owner:O) { active?.takeIf { it.owns(owner) }?.let(revisions::finish) }
 }
 internal object LifecyclePortRouter {
     data class Port<E>(val id:String,val scoped:Boolean,val run:(E)->Unit)
     fun <E> dispatch(event:E,ports:List<Port<E>>,current:()->Boolean,isolate:(String,()->Unit)->Unit) {
-        for(port in ports) {
-            // Scoped cleanup must validate its own owner and remains valid for
-            // an old page. Global playback/presentation effects do not.
-            if(port.scoped || current())isolate(port.id) { port.run(event) }
-        }
+        OrderedPortExecution.dispatch(ports,{it.id},{it.scoped || current()},false,isolate) { it.run(event) }
     }
 }

@@ -31,6 +31,7 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
     }
     companion object {
         private val physical=linkedMapOf<Executable,MutableSet<String>>()
+        private val physicalIds=linkedSetOf<String>()
         private class Registrations {
             val installed=linkedMapOf<Executable,MutableSet<String>>()
             val pending=linkedSetOf<Pair<Executable,String>>()
@@ -38,8 +39,8 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
         private val byModule=WeakIdentityStore<MainHook,Registrations>()
         private val failureSequence=java.util.concurrent.atomic.AtomicLong()
         fun failureRevision():Long=failureSequence.get()
-        @Synchronized fun registered(id:String):Boolean = physical.values.any { id in it }
-        @Synchronized fun registeredPrefix(prefix:String):Boolean = physical.values.any { ids->ids.any { it.startsWith(prefix) } }
+        @Synchronized fun registered(id:String):Boolean = id in physicalIds
+        @Synchronized fun registeredPrefix(prefix:String):Boolean = physicalIds.any { it.startsWith(prefix) }
         @Synchronized fun physicalSummary():String {
             val overlaps=physical.filterValues { it.size>1 }
             return "members="+physical.size+" hooks="+physical.values.sumOf { it.size }+" overlaps="+overlaps.size
@@ -60,6 +61,7 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
                 throw error
             } finally { state.pending.remove(key) }
             val ids=physical.getOrPut(member) { linkedSetOf() }
+            physicalIds.add(physicalId)
             if(ids.add(physicalId) && ids.size>1)
                 runCatching { com.yagay.xhongguo.LogUtil.info("Hook physical overlap: "+member.toGenericString()+" ids="+ids.joinToString()) }
         }

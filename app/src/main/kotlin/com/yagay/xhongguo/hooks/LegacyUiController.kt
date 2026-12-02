@@ -336,7 +336,9 @@ internal class LegacyUiController(
         }
         cleanupCoordinator.requestDirty(view)
     }
-    private fun scanDirtyRoots(owner:Activity,roots:List<View>):Boolean {
+    private fun scanDirtyRoots(owner:Activity,roots:List<View>):Boolean =
+        UiTraversalEngine.scoped { index->scanDirtyRootsIndexed(owner,roots,index) }
+    private fun scanDirtyRootsIndexed(owner:Activity,roots:List<View>,index:UiTraversalEngine):Boolean {
         if(!gMasterOn || gCurrentActivity!==owner)return false
         val started=android.os.SystemClock.uptimeMillis()
         var fallback=false
@@ -350,6 +352,7 @@ internal class LegacyUiController(
             PlayerTimelineOverlay.onViewAdded(view)
         }
         if(!stillCurrent())return gCurrentActivity===owner
+        index.nextPhase()
         if(!fallback && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
             PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
             val scoped=runCatching {

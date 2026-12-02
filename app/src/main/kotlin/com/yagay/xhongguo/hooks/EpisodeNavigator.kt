@@ -43,9 +43,9 @@ internal object EpisodeNavigator {
         var observedEngine: WeakReference<Any> = WeakReference(null),
         var observedGeneration:Long=-1L,
         var observedVideoId:String?=null,
-        var initialProgressMs: Long = -1L
+        val progress:EpisodeNavigationTransaction.Progress=EpisodeNavigationTransaction.Progress()
     )
-    private val transactions=EpisodeNavigationTransaction<Pending>()
+    private val transactions=EpisodeNavigationTransaction<Pending>(EpisodeNavigationTransaction.sharedGate)
     private val pending get()=transactions.current()
     private var lastUnsupportedAt = 0L
     private var lastCapabilityDiagnosticAt = 0L
@@ -214,10 +214,10 @@ internal object EpisodeNavigator {
     private var controlSample:ControlSample?=null
     fun invalidateControls() { controlSample=null }
     fun controls(activity:Activity?,engine:Any?):Controls {
-        if(pending!=null || AudioFocusCoordinator.blocksEpisodeNavigation())return Controls()
+        if(EpisodeNavigationTransaction.busy() || AudioFocusCoordinator.blocksEpisodeNavigation())return Controls()
         if(engine==null || PlaybackTransport.current()!==engine)return Controls()
         val identity=NativePlaybackSession.identity(engine)
-        if(PlaybackTransport.authoritative() && identity==null)return Controls()
+        if(identity==null)return Controls()
         fun stillCurrent()=PlaybackTransport.current()===engine && pending==null &&
             !AudioFocusCoordinator.blocksEpisodeNavigation() &&
             (identity==null || PlaybackDisplaySnapshot.valid(identity))
@@ -254,7 +254,7 @@ internal object EpisodeNavigator {
             return false
         }
         if (direction != 1 && direction != -1) return false
-        if (pending != null) {
+        if (EpisodeNavigationTransaction.busy()) {
             LogUtil.info("系统媒体切集: 已有待确认指令，忽略重复按钮")
             return false
         }
@@ -330,11 +330,7 @@ internal object EpisodeNavigator {
         LogUtil.incr("systemMediaEpisodeDispatched")
         // No auto-retry. Verify the target video is really playing before
         // announcing success or modifying the media card's episode metadata.
-        if(pending===p) {
-            verification.cancel()
-            for(delay in longArrayOf(650L,1700L,3600L,TIMEOUT_MS))
-                verification.postDelayed({ checkPending(p) },delay)
-        }
+        transactions.verify(verification,p) { checkPending(p) }
         return true
     }
 
@@ -366,27 +362,32 @@ internal object EpisodeNavigator {
         val engine = task.observedEngine.get() ?: return false
         val confirmed=NativePlaybackSession.engine()
         if(confirmed!=null && confirmed!==engine)return false
-        if(task.observedGeneration>=0) {
-            if(!NativePlaybackSession.matches(engine,engine,task.observedVideoId,task.observedGeneration))return false
-        } else if(PlaybackTransport.authoritative() || PlaybackSdkContract.videoId(engine)!=task.observedVideoId)return false
+        if(!NativePlaybackSession.matches(engine,engine,task.observedVideoId,task.observedGeneration))return false
         if (!NativePlaybackSession.playing(engine)) return false
         val candidate = FullSeriesMediaInfo.navigationCandidate(activity, engine) ?: return false
         if(!task.destination.matches(candidate.seriesId,candidate.currentIndex,candidate.currentVideoId))return false
         val progress = PlaybackSdkContract.freshNavigationPosition(engine) ?: return false
-        if (task.initialProgressMs < 0L) {
-            task.initialProgressMs = progress
-            return false
-        }
-        if (progress - task.initialProgressMs < 250L) return false
+        if(!task.progress.observed(activity,engine,task.observedVideoId,task.observedGeneration,progress))return false
         if(!settle(task))return false
         LogUtil.info("系统媒体切集: 目标集播放进度确认 " +
             "direction=" + (if (task.direction > 0) "next" else "previous") +
             " targetIndex=" + task.destination.index +
-            " progressDeltaMs=" + (progress - task.initialProgressMs))
+            " progressDeltaMs=" + task.progress.delta)
         LogUtil.incr("systemMediaEpisodeConfirmed")
         return true
     }
 
+    /** Retire the page request on a confirmed manager handoff, not on source
+     * decoder release (a normal episode switch can release its source). */
+    fun onPlaybackEvent(event:PlaybackEvent) {
+        val task=pending ?: return
+        fun deliver() {
+            if(pending!==task || !event.current())return
+            if(event.identity?.ownership==NativePlaybackSession.Ownership.AUDIO_MANAGER)settle(task)
+            else onNativePlayback(event.owner,event.engine,true)
+        }
+        if(Looper.myLooper()==Looper.getMainLooper())deliver() else main.post { deliver() }
+    }
     /** Called by the existing native playback observer, not a new global Hook. */
     fun onNativePlayback(activity: Activity?, engine: Any?, playing: Boolean): Boolean {
         val task=pending ?: return false
@@ -409,9 +410,9 @@ internal object EpisodeNavigator {
     private fun observeNativePlayback(task:Pending,engine:Any):Boolean {
         if(pending!==task || task.activity.get()==null)return false
         val identity=NativePlaybackSession.identity(engine)
-        if(PlaybackTransport.authoritative() && identity==null)return false
-        val engineId=identity?.videoId ?: PlaybackSdkContract.videoId(engine)
-        val generation=identity?.generation ?: -1L
+        if(identity==null)return false
+        val engineId=identity.videoId
+        val generation=identity.generation
         val newEngine = engine !== task.sourceEngine.get()
         val changedNativeId = engineId != null && task.sourceEngineId != null &&
             engineId != task.sourceEngineId
@@ -427,7 +428,11 @@ internal object EpisodeNavigator {
         task.observedEngine = WeakReference(engine)
         task.observedGeneration=generation
         task.observedVideoId=engineId
-        task.initialProgressMs = PlaybackSdkContract.freshNavigationPosition(engine) ?: -1L
+        task.progress.reset()
+        val owner=task.activity.get() ?: return false
+        PlaybackSdkContract.freshNavigationPosition(engine)?.let {
+            task.progress.observed(owner,engine,engineId,generation,it)
+        }
         LogUtil.info("系统媒体切集: 已捕获新原生播放" +
             " newEngine=" + newEngine +
             " changedNativeId=" + changedNativeId +

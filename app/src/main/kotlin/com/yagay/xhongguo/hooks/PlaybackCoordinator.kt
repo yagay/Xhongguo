@@ -137,11 +137,12 @@ internal object PlaybackCoordinator {
         backgroundTasks.postDelayed({
             val activity=owner.get() ?: return@postDelayed
             if(!continuityRequested())return@postDelayed
-            val importance=LifecycleEvidence.importance()
+            val evidence=LifecycleEvidence.snapshot(activity)
+            val importance=evidence.importance
             if(LifecycleEvidence.processHidden(importance)) {
                 onBackgroundConfirmed()
                 FeatureFaultGuard.run("lifecycle-series-evidence") {
-                    BackgroundSeriesTransitionGuard.onProcessEvidence(activity,importance)
+                    BackgroundSeriesTransitionGuard.onProcessEvidence(activity,evidence)
                 }
                 FeatureFaultGuard.run("lifecycle-media-background") {
                     SystemMediaBridge.onConfirmedBackground(activity,importance)

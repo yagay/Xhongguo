@@ -35,12 +35,13 @@ internal object PlaybackEventHub {
     private val ports=listOf(
         port("playback-invalidate") { e->
             PlaybackDisplaySnapshot.invalidate()
+            PlaybackTransport.onRecoveryPlaybackEvent(e.engine)
             if(e.kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
         },
         port("quality-release",{it.kind==PlaybackEventKind.RELEASE}) { NativePlaybackQuality.onReleased(it.engine) },
         port("render-release",{it.kind==PlaybackEventKind.RELEASE}) { NativeVideoHostBridge.cancelVerification(it.engine) },
         port("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(it) },
-        port("episode-confirmation",{it.kind==PlaybackEventKind.PLAY}) { EpisodeNavigator.onNativePlayback(it.owner,it.engine,true) },
+        port("episode-confirmation",{it.kind==PlaybackEventKind.PLAY}) { EpisodeNavigator.onPlaybackEvent(it) },
         port("continuity-observer") { InAppPlaybackContinuity.observeEngine(it.engine,it.action,it.owner) },
         port("mini-manager-observer") { NativeSeriesMiniBridge.onConfirmedEngine(it.engine,it.action) },
         port("mini-view-observer") { InAppMiniPlayer.onPlaybackEvent(it) },
@@ -59,6 +60,7 @@ internal object PlaybackEventHub {
     fun metadataChanged() {
         timed("metadata-media-refresh") { SystemMediaBridge.onNativeSeriesMetadataAvailable() }
         timed("metadata-audio-bar-refresh") { InAppAudioBar.refresh() }
+        timed("metadata-mini-refresh") { InAppMiniPlayer.refreshVisibleMedia() }
     }
     fun publish(event:PlaybackEvent) {
         LogUtil.info("播放事件 generation="+event.generation+
@@ -93,6 +95,7 @@ internal object PlaybackEventHub {
         lifecyclePort("audio-bar-stop",scoped=true) { InAppAudioBar.onStopped(it.owner) }
     )
     private val lifecycleStopped=listOf(
+        lifecyclePort("visibility-stop") { PlayerVisibilityController.wake() },
         lifecyclePort("lifecycle-background-stop") { BackgroundSeriesTransitionGuard.onActivityStopped(it.owner) }
     )
     private val lifecycleLeave=listOf(
@@ -110,9 +113,7 @@ internal object PlaybackEventHub {
         },
         lifecyclePort("timeline-destroy",true) { PlayerTimelineOverlay.leave(it.owner) },
         lifecyclePort("series-episode-label-destroy",true) { SeriesEpisodeLabel.leave(it.owner) },
-        lifecyclePort("lifecycle-manager-destroy",true) { NativeSeriesMiniBridge.onDestroyed(requireNotNull(it.owner)) },
-        lifecyclePort("lifecycle-continuity-destroy",true) { InAppPlaybackContinuity.onDestroyed(it.owner) },
-        lifecyclePort("lifecycle-overlay-destroy",true) { InAppMiniPlayer.onActivityClosed(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-display-destroy",true) { VideoPresentationCoordinator.activityDestroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-media-destroy",true) { SystemMediaBridge.onActivityDestroyed(it.owner) },
         lifecyclePort("lifecycle-background-destroy",true) { BackgroundSeriesTransitionGuard.onDestroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-session-destroy",true) { NativePlaybackSession.onDestroyed(it.owner) }

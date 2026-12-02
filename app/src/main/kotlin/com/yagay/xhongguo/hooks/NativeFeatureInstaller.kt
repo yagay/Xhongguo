@@ -17,11 +17,9 @@ internal object NativeFeatureInstaller {
             else->error("Unknown presentation role: "+id)
         }
     }
-    fun refreshDiscoveredPresentation(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit) {
+    fun refreshDiscoveredPresentation(module:MainHook,loader:ClassLoader,pkg:String,version:String?,audit:HookBindingAudit,
+                                      batch:DiscoveredFeaturePublication) {
         if(pkg!=TargetNames.CN_PACKAGE)return
-        val batch=DiscoveredFeaturePublication(audit) { id,error ->
-            com.yagay.xhongguo.FeatureTrace.route(id,com.yagay.xhongguo.FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
-        }
         presentationPort("right-controls",module,loader,pkg,version,audit,batch::port)
         presentationPort("host-observe",module,loader,pkg,version,audit,batch::port)
         presentationPort("render-host",module,loader,pkg,version,audit,batch::port)
@@ -34,29 +32,54 @@ internal object NativeFeatureInstaller {
             batch.port("native-install:continuity-visibility",{ audit.count("visibility-outer-series-selected")>0 }) { InAppPlaybackContinuity.installDiscoveredVisibility(module,loader,audit) }
         }
         batch.port("native-install:surface-contract",{ audit.count("continuity-dynamic-wrapper-pause")>0 }) { InAppPlaybackContinuity.refreshDiscoveredSurfaceContract(module,loader,audit,version) }
-        batch.finish()
     }
+    /** Shared startup and DEX role definitions; dynamic-only roles remain separate. */
+    internal class SharedPorts(private val module:MainHook,private val loader:ClassLoader,
+        private val pkg:String,private val version:String?,private val audit:HookBindingAudit,
+        private val publish:(Any,String,Activity?)->Unit,private val settingsEnabled:()->Boolean,
+        private val openSettings:()->Unit,private val menuBound:()->Unit) {
+        fun register(id:String,port:(String,()->Boolean,()->Unit)->Unit) {
+            val key="native-install:"+id
+            when(id) {
+                "timeline"->port(key,{ audit.allRegistered("timeline.contract","timeline.measure") }) {
+                    NativeTimelineContract.install(module,loader,audit)
+                }
+                "metadata"->port(key,{ audit.allRegistered("media-native-render-model","media-native-model-change") }) {
+                    MediaMetadataRepository.install(module,loader,version,audit)
+                }
+                "feed-entry"->port(key,{ InAppPlaybackContinuity.entryBindingReady() }) {
+                    InAppPlaybackContinuity.installNativeEntry(module,loader,pkg,version,audit,publish)
+                }
+                "series-mini"->port(key,{ NativeSeriesMiniBridge.bindingReady() }) {
+                    NativeSeriesMiniBridge.install(module,loader,pkg,version,audit,publish)
+                }
+                "mine"->port(key,{ NativeMineMenu.drawerReady(loader) }) {
+                    NativeMineMenu.install(module,loader,pkg,audit)
+                }
+                "video-menu"->port(key,{ VideoMenuCleaner.nativeCaptureInstalled() }) {
+                    if(VideoMenuCleaner.nativeCaptureInstalled() ||
+                        VideoMenuCleaner.install(module,loader,pkg,version,audit,settingsEnabled,openSettings))menuBound()
+                }
+                else->error("Unknown shared native role: "+id)
+            }
+        }
+    }
+
     fun install(module:MainHook,loader:ClassLoader,pkg:String,version:String?,
-                audit:HookBindingAudit,front:()->Activity?,publish:(Any,String,Activity?)->Unit,
-                startup:StartupHookPorts,settingsEnabled:()->Boolean,openSettings:()->Unit,menuBound:()->Unit) {
-        if(pkg==TargetNames.CN_PACKAGE)startup.port("native-install:timeline",{ audit.count("timeline.contract")>0 && audit.count("timeline.measure")>0 }) { NativeTimelineContract.install(module,loader,audit) }
+                audit:HookBindingAudit,front:()->Activity?,startup:StartupHookPorts,shared:SharedPorts) {
         if(pkg==TargetNames.CN_PACKAGE) {
+            shared.register("timeline",startup::port)
             presentationPort("right-controls",module,loader,pkg,version,audit,startup::port)
-            startup.port("native-install:metadata",{ audit.count("media-native-render-model")>0 && audit.count("media-native-model-change")>0 }) { MediaMetadataRepository.install(module,loader,version,audit) }
-            // Read-only identity observation shares the physical dispatcher
-            // with the presentation observer on both audited families.
+            shared.register("metadata",startup::port)
             presentationPort("host-observe",module,loader,pkg,version,audit,startup::port)
         }
-        startup.port("native-install:feed-entry",{ InAppPlaybackContinuity.entryBindingReady() }) { InAppPlaybackContinuity.installNativeEntry(module, loader, pkg, version, audit, publish) }
+        shared.register("feed-entry",startup::port)
         startup.port("native-install:continuity",{ audit.count("continuity-dynamic-wrapper-pause")>0 }) { InAppPlaybackContinuity.install(module, loader, pkg, version, audit, front) }
         presentationPort("render-host",module,loader,pkg,version,audit,startup::port)
         presentationPort("page-mini",module,loader,pkg,version,audit,startup::port)
-        startup.port("native-install:series-mini",{ NativeSeriesMiniBridge.bindingReady() }) { NativeSeriesMiniBridge.install(module, loader, pkg, version, audit, publish) }
-        startup.port("native-install:mine",{ NativeMineMenu.drawerReady(loader) }) { NativeMineMenu.install(module, loader, pkg, audit) }
+        shared.register("series-mini",startup::port)
+        shared.register("mine",startup::port)
         startup.port("native-install:danmaku",{ DanmakuMenuCleaner.installed() }) { DanmakuMenuCleaner.install(module,loader,pkg,version,audit) }
-        startup.port("native-install:video-menu",{ VideoMenuCleaner.nativeCaptureInstalled() }) {
-            if(VideoMenuCleaner.nativeCaptureInstalled() ||
-                VideoMenuCleaner.install(module,loader,pkg,version,audit,settingsEnabled,openSettings))menuBound()
-        }
+        shared.register("video-menu",startup::port)
     }
 }

@@ -105,11 +105,10 @@ internal object SystemMediaBridge {
     }
     // The native VideoShop API (confirmed in 7.3.5.32) exposes
     // VideoContext.play/pause/isPlaying and LayerHostMediaLayout.setCanPlayBackground.
-    private var lastNativeEventAt = 0L
     private val nativeAllowance=NativeBackgroundAllowance()
     fun rememberOriginalBackgroundSetting(candidate:Any?,value:Boolean?)=nativeAllowance.observe(candidate,value)
 
-    @Volatile private var knownPlaying = false
+    private val knownPlaying get()=videoEngine.playing()
     @Volatile private var userCommandInProgress=false
 
     // Native TTVideoEngine values are milliseconds. Unknown duration must NOT
@@ -510,7 +509,7 @@ internal object SystemMediaBridge {
     /** Lower-level engine event hub is the sole playback-state authority. */
     fun onNativeEngineCommand(candidate: Any?, action: String) {
         if (!enabled || candidate == null || !NativePlaybackSession.isEngine(candidate))return
-        if(PlaybackTransport.authoritative() && action=="play" && NativePlaybackSession.engine()!==candidate)return
+        if(action=="play" && NativePlaybackSession.engine()!==candidate)return
         if(action!="play" && videoEngine.get()!==candidate)return
         if(action=="play" || action=="stop" || action.startsWith("release")) {
             lateMetadataTasks.cancel()
@@ -571,8 +570,8 @@ internal object SystemMediaBridge {
         } else if (action == "pause" || action == "stop") {
             handleNativePlayback(false,"TTVideoEngine#$action",candidate)
         } else if (action.startsWith("release") && videoEngine.get() === candidate) {
-            videoEngine.clear()
-            handleNativePlayback(false,"TTVideoEngine#$action",null)
+            val wasPlaying=videoEngine.clear()
+            handleNativePlayback(false,"TTVideoEngine#$action",null,wasPlaying)
         }
     }
 
@@ -634,7 +633,7 @@ internal object SystemMediaBridge {
         if(evidence.owner.get()!==activity)return
         pendingBackground=null
         if(!enabled || foregroundActivity.get()!==activity || AudioFocusCoordinator.interrupted() ||
-            (PlaybackTransport.authoritative() && !PlaybackTransport.valid(evidence.ticket)))return
+            !PlaybackTransport.valid(evidence.ticket))return
         val isPlayerPage=evidence.playerPage
         val wasPlayingBeforePause=evidence.wasPlaying
         val name=activity.javaClass.simpleName
@@ -714,7 +713,7 @@ internal object SystemMediaBridge {
         nativeAllowance.apply(host)
     }
 
-    private fun handleNativePlayback(playing:Boolean,source:String,candidate:Any?) {
+    private fun handleNativePlayback(playing:Boolean,source:String,candidate:Any?,wasPlaying:Boolean=knownPlaying) {
         val confirmed = NativePlaybackSession.engine()
         if (confirmed != null && candidate != null &&
             !NativePlaybackSession.matches(candidate, confirmed)) return
@@ -730,9 +729,9 @@ internal object SystemMediaBridge {
             LogUtil.info("系统媒体: 已记录原生播放器暂停事件 source=$source" +
                 " page=" + (currentMetadataPage ?: "?"))
         }
-        val stateChanged = knownPlaying != playing
+        val stateChanged = wasPlaying != playing
         if(stateChanged)presentation.invalidate()
-        knownPlaying = playing
+        videoEngine.setPlaying(playing)
         if (playing) {
             scheduleTimelinePoll(900L)
             // Do not expire background mode after 30 seconds of successful
@@ -1003,7 +1002,7 @@ internal object SystemMediaBridge {
         presentation.reset()
         nativeAllowance.restore()
         background.end()
-        knownPlaying = false
+        videoEngine.setPlaying(false)
         lastEpisodeControls = EpisodeNavigator.Controls()
         val retired=session
         val manager=notificationManager

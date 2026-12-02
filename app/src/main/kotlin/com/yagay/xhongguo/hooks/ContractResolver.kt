@@ -94,6 +94,14 @@ internal object ContractResolver {
             }
             result
         } as? Method
+    fun verifiedDeclared(owner:Class<*>,name:String,result:Class<*>,args:Array<out Class<*>>,dispatch:Boolean):Method? =
+        resolve(Key(owner,if(dispatch)"interface-dispatch:"+name else "concrete-hook:"+name,listOf(result)+args)) {
+            val m=owner.getDeclaredMethod(name,*args)
+            require(m.returnType==result && !Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic)
+            if(dispatch)require(owner.isInterface && Modifier.isPublic(m.modifiers))
+            else require(!Modifier.isAbstract(m.modifiers))
+            m.apply { isAccessible=true }
+        } as? Method
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =
         resolve(Key(owner,"enum-getter",listOf(enum))) {
             ClassMemberIndex.declaredMethods(owner).filter { m->m.returnType==enum && m.parameterCount==0 &&

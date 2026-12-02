@@ -106,90 +106,75 @@ internal object DexContractDiscovery {
         val completed=if(same)prefs.getStringSet("complete_roles",emptySet()).orEmpty() else emptySet()
         val invalid=linkedSetOf<String>()
         fun validate(names:Collection<String>)=names.sorted().mapNotNull { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
-        fun values(key:String,role:String):Set<String> = if(role in completed)prefs.getStringSet(key,emptySet()).orEmpty() else emptySet()
-        fun encoded(key:String,role:String):String?=if(role in completed)prefs.getString(key,null) else null
-        val ownersCached=values("owners","gesture")
+        fun values(role:String):Set<String> = if(role in completed)prefs.getStringSet(DexRoleCache.storageKey(role),emptySet()).orEmpty() else emptySet()
+        fun encoded(role:String):String?=if(role in completed)prefs.getString(DexRoleCache.storageKey(role),null) else null
+        fun <T:Any> cached(raw:String?,role:String,decode:(String)->T?,validate:(T)->Boolean):T? {
+            val result=raw?.let(decode)?.takeIf(validate)
+            if(raw!=null && result==null)invalid.add(role)
+            return result
+        }
+        val ownersCached=values("gesture")
         var verified=validate(ownersCached)
         if(verified.size!=ownersCached.size)invalid.add("gesture")
-        val popupCached=encoded("popup","popup")
-        var popup=popupCached?.let(DexSignatureIndex.Popup::decode)?.takeIf { DanmakuMenuCleaner.validate(loader,it) }
-        if(popupCached!=null && popup==null)invalid.add("popup")
-        val qualityCached=encoded("quality","selector")
-        var quality=qualityCached?.let(DexSignatureIndex.QualitySelector::decode)?.takeIf { NativePlaybackQuality.validate(loader,it) }
-        if(qualityCached!=null && quality==null)invalid.add("selector")
-        val controllerCached=encoded("quality_controller","controller")
+        val popupCached=encoded("popup")
+        var popup=cached(popupCached,"popup",DexSignatureIndex.Popup::decode) { DanmakuMenuCleaner.validate(loader,it) }
+        val qualityCached=encoded("selector")
+        var quality=cached(qualityCached,"selector",DexSignatureIndex.QualitySelector::decode) { NativePlaybackQuality.validate(loader,it) }
+        val controllerCached=encoded("controller")
         var controller=controllerCached?.let(DexSignatureIndex.QualityController::decode)?.takeIf { c->
             quality?.let { NativePlaybackQuality.validateController(loader,c,it) }==true
         }
         if(controllerCached!=null && controller==null)invalid.add("controller")
-        val preparedCached=values("quality_prepared","prepared")
+        val preparedCached=values("prepared")
         var prepared=preparedCached.sorted().filter { NativePlaybackQuality.validatePrepared(loader,it) }
         if(prepared.size!=preparedCached.size)invalid.add("prepared")
-        var menu=encoded("menu_fields","menu-layout")?.split("|")
+        var menu=encoded("menu-layout")?.split("|")
         if("menu-layout" in completed && (menuOwner==null || prefs.getString("menu_owner",null)!=menuOwner ||
             (menu!=null && !MoreMenuContract.acceptOrder(loader,menu))))invalid.add("menu-layout")
-        val menuEntryCached=encoded("menu_entry","menu-entry")
+        val menuEntryCached=encoded("menu-entry")
         var menuEntry=menuEntryCached?.let(MoreMenuEntryRoles.Match::decode)?.takeIf {
             menuOwner!=null && prefs.getString("menu_owner",null)==menuOwner && NativeVideoMenuEntry.accept(loader,it)
         }
         if("menu-entry" in completed && (menuOwner==null || prefs.getString("menu_owner",null)!=menuOwner ||
             (menuEntryCached!=null && menuEntry==null)))invalid.add("menu-entry")
-        val liveCached=values("live_routes","live-feed")
+        val liveCached=values("live-feed")
         var live=liveCached.mapNotNull(LiveFeedRoutes.Match::decode).filter { LiveFeedCleaner.resolve(loader,it)!=null }
         if(live.size!=liveCached.size || LiveFeedRoutes.unique(live).size!=live.size)invalid.add("live-feed")
-        val liveRawCached=encoded("live_raw","live-raw")
-        var liveRaw=liveRawCached?.let(LiveFeedRoutes.Match::decode)?.takeIf { LiveFeedCleaner.resolveRaw(loader,it)!=null }
-        if(liveRawCached!=null && liveRaw==null)invalid.add("live-raw")
-        val sidebarCached=encoded("sidebar_model","sidebar")
-        var sidebar=sidebarCached?.let(SidebarModelContract.Match::decode)
-            ?.takeIf { SidebarModelContract.accept(loader,it) }
-        if(sidebarCached!=null && sidebar==null)invalid.add("sidebar")
-        val shortcutsCached=encoded("mine_shortcuts","mine-shortcuts")
-        var shortcuts=shortcutsCached?.let(MineShortcutRoles.Match::decode)?.takeIf { MineShortcutCleaner.accept(loader,it) }
-        if(shortcutsCached!=null && shortcuts==null)invalid.add("mine-shortcuts")
-        val mainDrawerCached=encoded("main_drawer","main-drawer")
-        var mainDrawer=mainDrawerCached?.let(MainDrawerContract.Match::decode)?.takeIf { MainDrawerContract.accept(loader,it) }
-        if(mainDrawerCached!=null && mainDrawer==null)invalid.add("main-drawer")
-        val feedContinuityCached=encoded("feed_continuity","feed-continuity")
-        var feedContinuity=feedContinuityCached?.let(FeedContinuityContract.Match::decode)?.takeIf { FeedContinuityContract.accept(loader,it) }
-        if(feedContinuityCached!=null && feedContinuity==null)invalid.add("feed-continuity")
-        val hotspotsCached=encoded("same_product_hotspots","same-product-hotspots")
-        var hotspots=hotspotsCached?.let(SameProductHotspots.Match::decode)?.takeIf { SameProductHotspots.accept(loader,it) }
-        if(hotspotsCached!=null && hotspots==null)invalid.add("same-product-hotspots")
-        val extraOutputCached=encoded("extra_surface_output","extra-surface-output")
-        var extraOutput=extraOutputCached?.let(ExtraSurfaceMiniBackend.OutputRole::decode)
-            ?.takeIf { ExtraSurfaceMiniBackend.accept(loader,it) }
-        if(extraOutputCached!=null && extraOutput==null)invalid.add("extra-surface-output")
-        val feedAdCached=encoded("feed_ad","feed-ad")
-        var feedAd=feedAdCached?.let(FeedAdCleaner.Match::decode)?.takeIf { FeedAdCleaner.accept(loader,it) }
-        if(feedAdCached!=null && feedAd==null)invalid.add("feed-ad")
-        val pauseAdCached=encoded("pause_ad_request","pause-ad-request")
-        var pauseAd=pauseAdCached?.let(PauseAdRequestContract.Match::decode)?.takeIf { PauseAdRequestContract.accept(loader,it) }
-        if(pauseAdCached!=null && pauseAd==null)invalid.add("pause-ad-request")
-        val feedRefreshCached=encoded("native_feed_manual_refresh",NativeFeedRefresh.ROUTE)
-        var feedRefresh=feedRefreshCached?.let(NativeFeedRefresh.Match::decode)?.takeIf { NativeFeedRefresh.accept(loader,it) }
-        if(feedRefreshCached!=null && feedRefresh==null)invalid.add(NativeFeedRefresh.ROUTE)
-        val nativeTabCached=encoded("native_tab_switch",NativeTabSwitchContract.ROUTE)
-        var nativeTab=nativeTabCached?.let(NativeTabSwitchContract.Match::decode)?.takeIf { NativeTabSwitchContract.accept(loader,it) }
-        if(nativeTabCached!=null && nativeTab==null)invalid.add(NativeTabSwitchContract.ROUTE)
-        val timelineCached=encoded("native_timeline_track",NativeTimelineContract.ROUTE)
-        var timeline=timelineCached?.let(NativeTimelineContract.Match::decode)?.takeIf { NativeTimelineContract.accept(loader,it) }
-        if(timelineCached!=null && timeline==null)invalid.add(NativeTimelineContract.ROUTE)
-        val oledCached=encoded("native_oled_actions",NativeOledActions.ROUTE)
-        var oled=oledCached?.let(NativeOledActions.Match::decode)?.takeIf { NativeOledActions.accept(loader,it) }
-        if(oledCached!=null && oled==null)invalid.add(NativeOledActions.ROUTE)
-        val episodeQueueCached=encoded("native_episode_queue",NativeEpisodeQueue.ROUTE)
-        var episodeQueue=episodeQueueCached?.let(NativeEpisodeQueue.Match::decode)?.takeIf { NativeEpisodeQueue.accept(loader,it) }
-        if(episodeQueueCached!=null && episodeQueue==null)invalid.add(NativeEpisodeQueue.ROUTE)
-        val swipeCached=encoded("swipe_release","swipe-release")
-        var swipe=swipeCached?.let(SwipeReleaseRoles.Match::decode)?.takeIf { NativeSwipeReleaseContract.accept(loader,it) }
-        if(swipeCached!=null && swipe==null)invalid.add("swipe-release")
+        val liveRawCached=encoded("live-raw")
+        var liveRaw=cached(liveRawCached,"live-raw",LiveFeedRoutes.Match::decode) { LiveFeedCleaner.resolveRaw(loader,it)!=null }
+        val sidebarCached=encoded("sidebar")
+        var sidebar=cached(sidebarCached,"sidebar",SidebarModelContract.Match::decode) { SidebarModelContract.accept(loader,it) }
+        val shortcutsCached=encoded("mine-shortcuts")
+        var shortcuts=cached(shortcutsCached,"mine-shortcuts",MineShortcutRoles.Match::decode) { MineShortcutCleaner.accept(loader,it) }
+        val mainDrawerCached=encoded("main-drawer")
+        var mainDrawer=cached(mainDrawerCached,"main-drawer",MainDrawerContract.Match::decode) { MainDrawerContract.accept(loader,it) }
+        val feedContinuityCached=encoded("feed-continuity")
+        var feedContinuity=cached(feedContinuityCached,"feed-continuity",FeedContinuityContract.Match::decode) { FeedContinuityContract.accept(loader,it) }
+        val hotspotsCached=encoded("same-product-hotspots")
+        var hotspots=cached(hotspotsCached,"same-product-hotspots",SameProductHotspots.Match::decode) { SameProductHotspots.accept(loader,it) }
+        val extraOutputCached=encoded("extra-surface-output")
+        var extraOutput=cached(extraOutputCached,"extra-surface-output",ExtraSurfaceMiniBackend.OutputRole::decode) { ExtraSurfaceMiniBackend.accept(loader,it) }
+        val feedAdCached=encoded("feed-ad")
+        var feedAd=cached(feedAdCached,"feed-ad",FeedAdCleaner.Match::decode) { FeedAdCleaner.accept(loader,it) }
+        val pauseAdCached=encoded("pause-ad-request")
+        var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
+        val feedRefreshCached=encoded(NativeFeedRefresh.ROUTE)
+        var feedRefresh=cached(feedRefreshCached,NativeFeedRefresh.ROUTE,NativeFeedRefresh.Match::decode) { NativeFeedRefresh.accept(loader,it) }
+        val nativeTabCached=encoded(NativeTabSwitchContract.ROUTE)
+        var nativeTab=cached(nativeTabCached,NativeTabSwitchContract.ROUTE,NativeTabSwitchContract.Match::decode) { NativeTabSwitchContract.accept(loader,it) }
+        val timelineCached=encoded(NativeTimelineContract.ROUTE)
+        var timeline=cached(timelineCached,NativeTimelineContract.ROUTE,NativeTimelineContract.Match::decode) { NativeTimelineContract.accept(loader,it) }
+        val oledCached=encoded(NativeOledActions.ROUTE)
+        var oled=cached(oledCached,NativeOledActions.ROUTE,NativeOledActions.Match::decode) { NativeOledActions.accept(loader,it) }
+        val episodeQueueCached=encoded(NativeEpisodeQueue.ROUTE)
+        var episodeQueue=cached(episodeQueueCached,NativeEpisodeQueue.ROUTE,NativeEpisodeQueue.Match::decode) { NativeEpisodeQueue.accept(loader,it) }
+        val swipeCached=encoded("swipe-release")
+        var swipe=cached(swipeCached,"swipe-release",SwipeReleaseRoles.Match::decode) { NativeSwipeReleaseContract.accept(loader,it) }
         val oldGeometryRole=prefs.getInt("swipe_geometry_role_revision",0)!=1
         if(oldGeometryRole && "swipe-geometry" in completed)invalid.add("swipe-geometry")
-        val geometryCached=encoded("swipe_geometry","swipe-geometry").takeUnless { oldGeometryRole }
-        var geometry=geometryCached?.let(SwipeGeometryRoles.Match::decode)?.takeIf { NativeSwipeGeometryContract.accept(loader,it) }
-        if(geometryCached!=null && geometry==null)invalid.add("swipe-geometry")
-        val bindingCached=encoded("model_binding","model-binding")
+        val geometryCached=encoded("swipe-geometry").takeUnless { oldGeometryRole }
+        var geometry=cached(geometryCached,"swipe-geometry",SwipeGeometryRoles.Match::decode) { NativeSwipeGeometryContract.accept(loader,it) }
+        val bindingCached=encoded("model-binding")
         var binding=bindingCached?.let(NativeModelBinding.Match::decode)
             ?.takeIf { NativeModelBinding.accept(loader,it) }
         if("model-binding" in completed && (hostOwner==null ||
@@ -197,90 +182,86 @@ internal object DexContractDiscovery {
             invalid.add("model-binding")
         val oldPageRole=prefs.getInt("series_page_role_revision",0)!=1
         if(oldPageRole && "series-page" in completed)invalid.add("series-page")
-        val pageCached=encoded("series_page","series-page").takeUnless { oldPageRole }
-        var seriesPage=pageCached?.let(SeriesPageRoles.Match::decode)
-            ?.takeIf { NativeSeriesPageContract.accept(loader,it) }
-        if(pageCached!=null && seriesPage==null)invalid.add("series-page")
-        val entryCached=encoded("native_entry","native-entry")
-        var nativeEntry=entryCached?.let(NativeEntryRoles.Match::decode)?.takeIf { NativeEntryContract.accept(loader,it) }
-        if(entryCached!=null && nativeEntry==null)invalid.add("native-entry")
-        val exitCached=encoded("series_exit","series-exit")
-        var seriesExit=exitCached?.let(SeriesExitRoles.Match::decode)?.takeIf { NativeSeriesExitContract.accept(loader,it) }
-        if(exitCached!=null && seriesExit==null)invalid.add("series-exit")
-        val renderCached=encoded("render_attach","render-attach")
+        val pageCached=encoded("series-page").takeUnless { oldPageRole }
+        var seriesPage=cached(pageCached,"series-page",SeriesPageRoles.Match::decode) { NativeSeriesPageContract.accept(loader,it) }
+        val entryCached=encoded("native-entry")
+        var nativeEntry=cached(entryCached,"native-entry",NativeEntryRoles.Match::decode) { NativeEntryContract.accept(loader,it) }
+        val exitCached=encoded("series-exit")
+        var seriesExit=cached(exitCached,"series-exit",SeriesExitRoles.Match::decode) { NativeSeriesExitContract.accept(loader,it) }
+        val renderCached=encoded("render-attach")
         var renderAttach=renderCached?.let(NativeRenderAttachContract.Match::decode)?.takeIf { NativeRenderAttachContract.accept(loader,it) }
         if("render-attach" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner || (renderCached!=null && renderAttach==null)))invalid.add("render-attach")
-        val modesCached=encoded("renderer_modes","renderer-modes")
+        val modesCached=encoded("renderer-modes")
         var rendererModes=modesCached?.let(NativeRendererModes.Match::decode)?.takeIf {
             hostOwner!=null && prefs.getString("binding_owner",null)==hostOwner && NativeRendererModes.accept(loader,it)
         }
         if("renderer-modes" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner ||
             (modesCached!=null && rendererModes==null)))invalid.add("renderer-modes")
-        val surfaceCached=encoded("surface_flag","surface-flag")
+        val surfaceCached=encoded("surface-flag")
         var surfaceFlag=surfaceCached?.let(SurfaceFlagRoles.Match::decode)?.takeIf { NativeSurfaceFlagContract.accept(loader,it) }
         if("surface-flag" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner || (surfaceCached!=null && surfaceFlag==null)))invalid.add("surface-flag")
-        val radioCached=encoded("radio_mode","radio-mode")
+        val radioCached=encoded("radio-mode")
         var radio=radioCached?.let(NativeRadioModeContract.Match::decode)?.takeIf {
             hostOwner!=null && prefs.getString("binding_owner",null)==hostOwner && NativeRadioModeContract.accept(loader,it)
         }
         if("radio-mode" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner ||
             (radioCached!=null && radio==null)))invalid.add("radio-mode")
-        val videoShopReadCached=encoded("videoshop_engine_read",VideoShopEngineRead.ROUTE)
-        var videoShopRead=videoShopReadCached?.let(VideoShopEngineRead.Match::decode)?.takeIf { VideoShopEngineRead.accept(loader,it) }
-        if(videoShopReadCached!=null && videoShopRead==null)invalid.add(VideoShopEngineRead.ROUTE)
-        val downloadCached=encoded("download_config",NativeDownloadConfig.ROUTE)
-        var downloadConfig=downloadCached?.let(NativeDownloadConfig.Match::decode)?.takeIf { NativeDownloadConfig.accept(loader,it) }
-        if(downloadCached!=null && downloadConfig==null)invalid.add(NativeDownloadConfig.ROUTE)
+        val videoShopReadCached=encoded(VideoShopEngineRead.ROUTE)
+        var videoShopRead=cached(videoShopReadCached,VideoShopEngineRead.ROUTE,VideoShopEngineRead.Match::decode) { VideoShopEngineRead.accept(loader,it) }
+        val downloadCached=encoded(NativeDownloadConfig.ROUTE)
+        var downloadConfig=cached(downloadCached,NativeDownloadConfig.ROUTE,NativeDownloadConfig.Match::decode) { NativeDownloadConfig.accept(loader,it) }
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),
             "DEX role cache hit; revalidated="+reused.size,menuOwner==null || hostOwner==null)
         val done=reused.toMutableSet()
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
-        val owners=DexCandidatePool("gesture",24) { inventory->
+        fun <T:Any> rolePool(role:String,name:String,extract:(DexSignatureIndex.Inventory)->Iterable<T>)=
+            DexCandidatePool(role,DexRoleCache.candidateLimit(role,name),extract)
+        val owners=rolePool("gesture","owners") { inventory->
             inventory.gestures.filter { NativeDoubleTapContract.matchesShape(it,base) }.map { it.name }
         }
-        val popups=DexCandidatePool("popup",8) { it.popups }
-        val qualities=DexCandidatePool("selector",8) { it.selectors }
-        val controllers=DexCandidatePool("controller",8) { it.controllers }
-        val preparedOwners=DexCandidatePool("prepared",24) { it.prepared }
-        val menuLayouts=DexCandidatePool("menu-layout",8) { listOf(it.menuFields).filter { fields->fields.isNotEmpty() } }
-        val menuEntries=DexCandidatePool("menu-entry",8) { it.moreMenuEntries }
-        val menuImages=DexCandidatePool("menu-entry",16) { it.moreMenuImages }
-        val liveRoutes=DexCandidatePool("live-feed",24) { it.liveRoutes }
-        val rawConverters=DexCandidatePool("live-raw",8) { it.liveRawConverters }
-        val sidebarModels=DexCandidatePool("sidebar",8) { it.sidebarModels }
-        val mineShortcuts=DexCandidatePool("mine-shortcuts",8) { it.mineShortcuts }
-        val mainDrawers=DexCandidatePool("main-drawer",8) { it.mainDrawers }
-        val feedContinuityRoutes=DexCandidatePool("feed-continuity",8) { it.feedContinuity }
-        val hotspotRoutes=DexCandidatePool("same-product-hotspots",8) { it.sameProductHotspots }
-        val extraOutputs=DexCandidatePool("extra-surface-output",8) { it.extraSurfaceOutputs }
-        val extraSdk=DexCandidatePool("extra-surface-output",4) { it.extraSurfaceSdk }
-        val feedAds=DexCandidatePool("feed-ad",8) { it.feedAdQueues }
-        val pauseAds=DexCandidatePool("pause-ad-request",8) { it.pauseAdRequests }
-        val feedRefreshGates=DexCandidatePool(NativeFeedRefresh.ROUTE,8) { it.nativeFeedRefresh }
-        val nativeTabSwitches=DexCandidatePool(NativeTabSwitchContract.ROUTE,8) { it.nativeTabSwitches }
-        val nativeTimelines=DexCandidatePool(NativeTimelineContract.ROUTE,8) { it.nativeTimelines }
-        val nativeOled=DexCandidatePool(NativeOledActions.ROUTE,8) { it.nativeOledActions }
-        val episodeQueues=DexCandidatePool(NativeEpisodeQueue.ROUTE,8) { it.nativeEpisodeQueues }
-        val videoShopReads=DexCandidatePool(VideoShopEngineRead.ROUTE,8) { it.videoShopEngineReads }
-        val downloads=DexCandidatePool(NativeDownloadConfig.ROUTE,8) { it.downloadConfigs }
-        val modelBindings=DexCandidatePool("model-binding",8) { it.modelBindings }
-        val swipeResets=DexCandidatePool("swipe-release",8) { it.swipeEvidence.resets }
-        val swipeSwitches=DexCandidatePool("swipe-release",8) { it.swipeEvidence.switches }
-        val swipeGeometry=DexCandidatePool("swipe-geometry",8) { it.swipeGeometry }
-        val pageActivities=DexCandidatePool("series-page",8) { it.seriesPageEvidence.activities }
-        val pagePresenters=DexCandidatePool("series-page",8) { it.seriesPageEvidence.presenters }
-        val pageListeners=DexCandidatePool("series-page-listener",8) { it.seriesPageEvidence.listeners }
-        val entryRoles=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.entries }
-        val entryAdapters=DexCandidatePool("native-entry",8) { it.nativeEntryEvidence.adapters }
-        val exitTransfers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.transfers }
-        val exitManagers=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.managers }
-        val exitExtras=DexCandidatePool("series-exit",8) { it.seriesExitEvidence.extras }
-        val renderAttaches=DexCandidatePool("render-attach",8) { it.renderAttach }
-        val renderModes=DexCandidatePool("renderer-modes",8) { it.rendererModes }
-        val surfaceFlags=DexCandidatePool("surface-flag",8) { it.surfaceFlags }
-        val radioModes=DexCandidatePool("radio-mode",8) { it.radioModes }
+        val popups=rolePool("popup","popups") { it.popups }
+        val qualities=rolePool("selector","qualities") { it.selectors }
+        val controllers=rolePool("controller","controllers") { it.controllers }
+        val preparedOwners=rolePool("prepared","preparedOwners") { it.prepared }
+        val menuLayouts=rolePool("menu-layout","menuLayouts") { listOf(it.menuFields).filter { fields->fields.isNotEmpty() } }
+        val menuEntries=rolePool("menu-entry","menuEntries") { it.moreMenuEntries }
+        val menuImages=rolePool("menu-entry","menuImages") { it.moreMenuImages }
+        val liveRoutes=rolePool("live-feed","liveRoutes") { it.liveRoutes }
+        val rawConverters=rolePool("live-raw","rawConverters") { it.liveRawConverters }
+        val sidebarModels=rolePool("sidebar","sidebarModels") { it.sidebarModels }
+        val mineShortcuts=rolePool("mine-shortcuts","mineShortcuts") { it.mineShortcuts }
+        val mainDrawers=rolePool("main-drawer","mainDrawers") { it.mainDrawers }
+        val feedContinuityRoutes=rolePool("feed-continuity","feedContinuityRoutes") { it.feedContinuity }
+        val hotspotRoutes=rolePool("same-product-hotspots","hotspotRoutes") { it.sameProductHotspots }
+        val extraOutputs=rolePool("extra-surface-output","extraOutputs") { it.extraSurfaceOutputs }
+        val extraSdk=rolePool("extra-surface-output","extraSdk") { it.extraSurfaceSdk }
+        val feedAds=rolePool("feed-ad","feedAds") { it.feedAdQueues }
+        val pauseAds=rolePool("pause-ad-request","pauseAds") { it.pauseAdRequests }
+        val feedRefreshGates=rolePool(NativeFeedRefresh.ROUTE,"feedRefreshGates") { it.nativeFeedRefresh }
+        val nativeTabSwitches=rolePool(NativeTabSwitchContract.ROUTE,"nativeTabSwitches") { it.nativeTabSwitches }
+        val nativeTimelines=rolePool(NativeTimelineContract.ROUTE,"nativeTimelines") { it.nativeTimelines }
+        val nativeOled=rolePool(NativeOledActions.ROUTE,"nativeOled") { it.nativeOledActions }
+        val episodeQueues=rolePool(NativeEpisodeQueue.ROUTE,"episodeQueues") { it.nativeEpisodeQueues }
+        val videoShopReads=rolePool(VideoShopEngineRead.ROUTE,"videoShopReads") { it.videoShopEngineReads }
+        val downloads=rolePool(NativeDownloadConfig.ROUTE,"downloads") { it.downloadConfigs }
+        val modelBindings=rolePool("model-binding","modelBindings") { it.modelBindings }
+        val swipeResets=rolePool("swipe-release","swipeResets") { it.swipeEvidence.resets }
+        val swipeSwitches=rolePool("swipe-release","swipeSwitches") { it.swipeEvidence.switches }
+        val swipeGeometry=rolePool("swipe-geometry","swipeGeometry") { it.swipeGeometry }
+        val pageActivities=rolePool("series-page","pageActivities") { it.seriesPageEvidence.activities }
+        val pagePresenters=rolePool("series-page","pagePresenters") { it.seriesPageEvidence.presenters }
+        val pageListeners=rolePool("series-page-listener","pageListeners") { it.seriesPageEvidence.listeners }
+        val entryRoles=rolePool("native-entry","entryRoles") { it.nativeEntryEvidence.entries }
+        val entryAdapters=rolePool("native-entry","entryAdapters") { it.nativeEntryEvidence.adapters }
+        val exitTransfers=rolePool("series-exit","exitTransfers") { it.seriesExitEvidence.transfers }
+        val exitManagers=rolePool("series-exit","exitManagers") { it.seriesExitEvidence.managers }
+        val exitExtras=rolePool("series-exit","exitExtras") { it.seriesExitEvidence.extras }
+        val renderAttaches=rolePool("render-attach","renderAttaches") { it.renderAttach }
+        val renderModes=rolePool("renderer-modes","renderModes") { it.rendererModes }
+        val surfaceFlags=rolePool("surface-flag","surfaceFlags") { it.surfaceFlags }
+        val radioModes=rolePool("radio-mode","radioModes") { it.radioModes }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
@@ -323,17 +304,20 @@ internal object DexContractDiscovery {
             outcomes[role]=outcome
             if(outcome.terminal)done.add(role)
         }
+        fun <T:Any> resolveUnique(role:String,pool:DexCandidatePool<T>,validate:(T)->Boolean):T? {
+            val match=pool.unique(failed,validate)
+            complete(role,pool.size()!=1 || match!=null,pool.size(),match!=null)
+            return match
+        }
         if("gesture" in requested) {
             verified=if("gesture" in failed)emptyList() else validate(owners.values())
             complete("gesture",base!=null && verified.size==owners.size(),if(owners.size()==0)0 else 1,verified.isNotEmpty())
         }
         if("popup" in requested) {
-            popup=popups.unique(failed) { DanmakuMenuCleaner.validate(loader,it) }
-            complete("popup",popups.size()!=1 || popup!=null,popups.size(),popup!=null)
+            popup=resolveUnique("popup",popups) { DanmakuMenuCleaner.validate(loader,it) }
         }
         if("selector" in requested) {
-            quality=qualities.unique(failed) { NativePlaybackQuality.validate(loader,it) }
-            complete("selector",qualities.size()!=1 || quality!=null,qualities.size(),quality!=null)
+            quality=resolveUnique("selector",qualities) { NativePlaybackQuality.validate(loader,it) }
         }
         if("controller" in requested) {
             controller=controllers.unique(failed) { c->
@@ -347,8 +331,7 @@ internal object DexContractDiscovery {
             complete("prepared",prepared.size==preparedOwners.size(),if(preparedOwners.size()==0)0 else 1,prepared.isNotEmpty())
         }
         if("menu-layout" in requested) {
-            menu=menuLayouts.unique(failed) { MoreMenuContract.acceptOrder(loader,it) }
-            complete("menu-layout",menuLayouts.size()!=1 || menu!=null,menuLayouts.size(),menu!=null)
+            menu=resolveUnique("menu-layout",menuLayouts) { MoreMenuContract.acceptOrder(loader,it) }
             FeatureTrace.route("video-menu-cleaner",if(menu!=null)Stage.MATCHED else Stage.MISSING,"constructor field order DEX")
         }
         if("menu-entry" in requested) {
@@ -364,31 +347,25 @@ internal object DexContractDiscovery {
                 if(liveRoutes.size()==0)0 else if(unique.isEmpty())2 else 1,live.isNotEmpty())
         }
         if("live-raw" in requested) {
-            liveRaw=rawConverters.unique(failed) { LiveFeedCleaner.resolveRaw(loader,it)!=null }
-            complete("live-raw",rawConverters.size()!=1 || liveRaw!=null,rawConverters.size(),liveRaw!=null)
+            liveRaw=resolveUnique("live-raw",rawConverters) { LiveFeedCleaner.resolveRaw(loader,it)!=null }
             FeatureTrace.route("liveRawData",if(liveRaw!=null)Stage.MATCHED else Stage.MISSING,"raw model conversion roles")
         }
         if("sidebar" in requested) {
-            sidebar=sidebarModels.unique(failed) { SidebarModelContract.accept(loader,it) }
-            complete("sidebar",sidebarModels.size()!=1 || sidebar!=null,sidebarModels.size(),sidebar!=null)
+            sidebar=resolveUnique("sidebar",sidebarModels) { SidebarModelContract.accept(loader,it) }
             FeatureTrace.route("mine-native-drawer",if(sidebar!=null)Stage.MATCHED else Stage.MISSING,"serializer field roles DEX")
         }
         if("mine-shortcuts" in requested) {
-            shortcuts=mineShortcuts.unique(failed) { MineShortcutCleaner.accept(loader,it) }
-            complete("mine-shortcuts",mineShortcuts.size()!=1 || shortcuts!=null,mineShortcuts.size(),shortcuts!=null)
+            shortcuts=resolveUnique("mine-shortcuts",mineShortcuts) { MineShortcutCleaner.accept(loader,it) }
             FeatureTrace.route("mine-native-shortcuts",if(shortcuts!=null)Stage.MATCHED else Stage.MISSING,"DEX presentation and dispatch roles")
         }
         if("main-drawer" in requested) {
-            mainDrawer=mainDrawers.unique(failed) { MainDrawerContract.accept(loader,it) }
-            complete("main-drawer",mainDrawers.size()!=1 || mainDrawer!=null,mainDrawers.size(),mainDrawer!=null)
+            mainDrawer=resolveUnique("main-drawer",mainDrawers) { MainDrawerContract.accept(loader,it) }
         }
         if("feed-continuity" in requested) {
-            feedContinuity=feedContinuityRoutes.unique(failed) { FeedContinuityContract.accept(loader,it) }
-            complete("feed-continuity",feedContinuityRoutes.size()!=1 || feedContinuity!=null,feedContinuityRoutes.size(),feedContinuity!=null)
+            feedContinuity=resolveUnique("feed-continuity",feedContinuityRoutes) { FeedContinuityContract.accept(loader,it) }
         }
         if("model-binding" in requested) {
-            binding=modelBindings.unique(failed) { NativeModelBinding.accept(loader,it) }
-            complete("model-binding",modelBindings.size()!=1 || binding!=null,modelBindings.size(),binding!=null)
+            binding=resolveUnique("model-binding",modelBindings) { NativeModelBinding.accept(loader,it) }
             FeatureTrace.route("media-native-model-change",if(binding!=null)Stage.MATCHED else Stage.MISSING,"bindVideoData DEX")
         }
         if("swipe-release" in requested) {
@@ -399,8 +376,7 @@ internal object DexContractDiscovery {
             complete("swipe-release",matches.size!=1 || swipe!=null,matches.size,swipe!=null)
         }
         if("swipe-geometry" in requested) {
-            geometry=swipeGeometry.unique(failed) { NativeSwipeGeometryContract.accept(loader,it) }
-            complete("swipe-geometry",swipeGeometry.size()!=1 || geometry!=null,swipeGeometry.size(),geometry!=null)
+            geometry=resolveUnique("swipe-geometry",swipeGeometry) { NativeSwipeGeometryContract.accept(loader,it) }
         }
         if("series-page" in requested) {
             val matches=if("series-page" in failed)emptyList() else
@@ -426,13 +402,11 @@ internal object DexContractDiscovery {
                 "exit/prepare/manager/transport DEX")
         }
         if("render-attach" in requested) {
-            renderAttach=renderAttaches.unique(failed) { NativeRenderAttachContract.accept(loader,it) }
-            complete("render-attach",renderAttaches.size()!=1 || renderAttach!=null,renderAttaches.size(),renderAttach!=null)
+            renderAttach=resolveUnique("render-attach",renderAttaches) { NativeRenderAttachContract.accept(loader,it) }
             FeatureTrace.route("unified-native-host-normal-attach",if(renderAttach!=null)Stage.MATCHED else Stage.MISSING,"shared factory and mode roles DEX")
         }
         if("renderer-modes" in requested) {
-            rendererModes=renderModes.unique(failed) { NativeRendererModes.accept(loader,it) }
-            complete("renderer-modes",renderModes.size()!=1 || rendererModes!=null,renderModes.size(),rendererModes!=null)
+            rendererModes=resolveUnique("renderer-modes",renderModes) { NativeRendererModes.accept(loader,it) }
         }
         if("surface-flag" in requested) {
             val candidates=surfaceFlags.values().filter { NativeSurfaceFlagContract.correspondsToExit(loader,it) }
@@ -442,87 +416,73 @@ internal object DexContractDiscovery {
             FeatureTrace.route("continuity-surface-contract",if(surfaceFlag!=null)Stage.MATCHED else Stage.MISSING,"native exit role and exact boolean propagation")
         }
         if("radio-mode" in requested) {
-            radio=radioModes.unique(failed) { NativeRadioModeContract.accept(loader,it) }
-            complete("radio-mode",radioModes.size()!=1 || radio!=null,radioModes.size(),radio!=null)
+            radio=resolveUnique("radio-mode",radioModes) { NativeRadioModeContract.accept(loader,it) }
         }
         if("same-product-hotspots" in requested) {
-            hotspots=hotspotRoutes.unique(failed) { SameProductHotspots.accept(loader,it) }
-            complete("same-product-hotspots",hotspotRoutes.size()!=1 || hotspots!=null,hotspotRoutes.size(),hotspots!=null)
+            hotspots=resolveUnique("same-product-hotspots",hotspotRoutes) { SameProductHotspots.accept(loader,it) }
         }
         if("extra-surface-output" in requested) {
             extraOutput=if(extraSdk.size()==1)extraOutputs.unique(failed) { ExtraSurfaceMiniBackend.accept(loader,it) } else null
             complete("extra-surface-output",extraOutputs.size()!=1 || extraOutput!=null,extraOutputs.size(),extraOutput!=null)
         }
         if("feed-ad" in requested) {
-            feedAd=feedAds.unique(failed) { FeedAdCleaner.accept(loader,it) }
-            complete("feed-ad",feedAds.size()!=1 || feedAd!=null,feedAds.size(),feedAd!=null)
+            feedAd=resolveUnique("feed-ad",feedAds) { FeedAdCleaner.accept(loader,it) }
         }
         if("pause-ad-request" in requested) {
-            pauseAd=pauseAds.unique(failed) { PauseAdRequestContract.accept(loader,it) }
-            complete("pause-ad-request",pauseAds.size()!=1 || pauseAd!=null,pauseAds.size(),pauseAd!=null)
+            pauseAd=resolveUnique("pause-ad-request",pauseAds) { PauseAdRequestContract.accept(loader,it) }
         }
         if(NativeFeedRefresh.ROUTE in requested) {
-            feedRefresh=feedRefreshGates.unique(failed) { NativeFeedRefresh.accept(loader,it) }
-            complete(NativeFeedRefresh.ROUTE,feedRefreshGates.size()!=1 || feedRefresh!=null,
-                feedRefreshGates.size(),feedRefresh!=null)
+            feedRefresh=resolveUnique(NativeFeedRefresh.ROUTE,feedRefreshGates) { NativeFeedRefresh.accept(loader,it) }
         }
         if(NativeTabSwitchContract.ROUTE in requested) {
-            nativeTab=nativeTabSwitches.unique(failed) { NativeTabSwitchContract.accept(loader,it) }
-            complete(NativeTabSwitchContract.ROUTE,nativeTabSwitches.size()!=1 || nativeTab!=null,
-                nativeTabSwitches.size(),nativeTab!=null)
+            nativeTab=resolveUnique(NativeTabSwitchContract.ROUTE,nativeTabSwitches) { NativeTabSwitchContract.accept(loader,it) }
         }
         if(NativeTimelineContract.ROUTE in requested) {
-            timeline=nativeTimelines.unique(failed) { NativeTimelineContract.accept(loader,it) }
-            complete(NativeTimelineContract.ROUTE,nativeTimelines.size()!=1 || timeline!=null,nativeTimelines.size(),timeline!=null)
+            timeline=resolveUnique(NativeTimelineContract.ROUTE,nativeTimelines) { NativeTimelineContract.accept(loader,it) }
         }
         if(NativeOledActions.ROUTE in requested) {
-            oled=nativeOled.unique(failed) { NativeOledActions.accept(loader,it) }
-            complete(NativeOledActions.ROUTE,nativeOled.size()!=1 || oled!=null,nativeOled.size(),oled!=null)
+            oled=resolveUnique(NativeOledActions.ROUTE,nativeOled) { NativeOledActions.accept(loader,it) }
         }
         if(NativeEpisodeQueue.ROUTE in requested) {
-            episodeQueue=episodeQueues.unique(failed) { NativeEpisodeQueue.accept(loader,it) }
-            complete(NativeEpisodeQueue.ROUTE,episodeQueues.size()!=1 || episodeQueue!=null,episodeQueues.size(),episodeQueue!=null)
+            episodeQueue=resolveUnique(NativeEpisodeQueue.ROUTE,episodeQueues) { NativeEpisodeQueue.accept(loader,it) }
         }
         if(VideoShopEngineRead.ROUTE in requested) {
-            videoShopRead=videoShopReads.unique(failed) { VideoShopEngineRead.accept(loader,it) }
-            complete(VideoShopEngineRead.ROUTE,videoShopReads.size()!=1 || videoShopRead!=null,
-                videoShopReads.size(),videoShopRead!=null)
+            videoShopRead=resolveUnique(VideoShopEngineRead.ROUTE,videoShopReads) { VideoShopEngineRead.accept(loader,it) }
         }
         if(NativeDownloadConfig.ROUTE in requested) {
-            downloadConfig=downloads.unique(failed) { NativeDownloadConfig.accept(loader,it) }
-            complete(NativeDownloadConfig.ROUTE,downloads.size()!=1 || downloadConfig!=null,downloads.size(),downloadConfig!=null)
+            downloadConfig=resolveUnique(NativeDownloadConfig.ROUTE,downloads) { NativeDownloadConfig.accept(loader,it) }
         }
         val editor=prefs.edit()
         if(!same)editor.clear()
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
-            .putStringSet("owners",verified.map { it.declaringClass.name }.toSet())
-            .putString("popup",popup?.encode()).putString("quality",quality?.encode())
-            .putString("quality_controller",controller?.encode()).putStringSet("quality_prepared",prepared.toSet())
-            .putString("menu_owner",menuOwner).putString("menu_fields",menu?.joinToString("|")).putString("menu_entry",menuEntry?.encode())
-            .putStringSet("live_routes",live.map { it.encode() }.toSet()).putString("live_raw",liveRaw?.encode())
-            .putString("sidebar_model",sidebar?.encode()).putString("mine_shortcuts",shortcuts?.encode())
-            .putString("main_drawer",mainDrawer?.encode())
-            .putString("feed_continuity",feedContinuity?.encode())
-            .putString("same_product_hotspots",hotspots?.encode())
-            .putString("extra_surface_output",extraOutput?.encode())
-            .putString("feed_ad",feedAd?.encode())
-            .putString("pause_ad_request",pauseAd?.encode())
+            .putStringSet(DexRoleCache.storageKey("gesture"),verified.map { it.declaringClass.name }.toSet())
+            .putString(DexRoleCache.storageKey("popup"),popup?.encode()).putString(DexRoleCache.storageKey("selector"),quality?.encode())
+            .putString(DexRoleCache.storageKey("controller"),controller?.encode()).putStringSet(DexRoleCache.storageKey("prepared"),prepared.toSet())
+            .putString("menu_owner",menuOwner).putString(DexRoleCache.storageKey("menu-layout"),menu?.joinToString("|")).putString(DexRoleCache.storageKey("menu-entry"),menuEntry?.encode())
+            .putStringSet(DexRoleCache.storageKey("live-feed"),live.map { it.encode() }.toSet()).putString(DexRoleCache.storageKey("live-raw"),liveRaw?.encode())
+            .putString(DexRoleCache.storageKey("sidebar"),sidebar?.encode()).putString(DexRoleCache.storageKey("mine-shortcuts"),shortcuts?.encode())
+            .putString(DexRoleCache.storageKey("main-drawer"),mainDrawer?.encode())
+            .putString(DexRoleCache.storageKey("feed-continuity"),feedContinuity?.encode())
+            .putString(DexRoleCache.storageKey("same-product-hotspots"),hotspots?.encode())
+            .putString(DexRoleCache.storageKey("extra-surface-output"),extraOutput?.encode())
+            .putString(DexRoleCache.storageKey("feed-ad"),feedAd?.encode())
+            .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .remove("native_settings_row")
-            .putString("native_feed_manual_refresh",feedRefresh?.encode())
-            .putString("native_tab_switch",nativeTab?.encode())
-            .putString("native_timeline_track",timeline?.encode())
-            .putString("native_oled_actions",oled?.encode())
-            .putString("native_episode_queue",episodeQueue?.encode())
-            .putString("videoshop_engine_read",videoShopRead?.encode()).putString("download_config",downloadConfig?.encode())
-            .putString("binding_owner",hostOwner).putString("model_binding",binding?.encode())
-            .putString("swipe_release",swipe?.encode())
-            .putInt("swipe_geometry_role_revision",1).putString("swipe_geometry",geometry?.encode())
+            .putString(DexRoleCache.storageKey(NativeFeedRefresh.ROUTE),feedRefresh?.encode())
+            .putString(DexRoleCache.storageKey(NativeTabSwitchContract.ROUTE),nativeTab?.encode())
+            .putString(DexRoleCache.storageKey(NativeTimelineContract.ROUTE),timeline?.encode())
+            .putString(DexRoleCache.storageKey(NativeOledActions.ROUTE),oled?.encode())
+            .putString(DexRoleCache.storageKey(NativeEpisodeQueue.ROUTE),episodeQueue?.encode())
+            .putString(DexRoleCache.storageKey(VideoShopEngineRead.ROUTE),videoShopRead?.encode()).putString(DexRoleCache.storageKey(NativeDownloadConfig.ROUTE),downloadConfig?.encode())
+            .putString("binding_owner",hostOwner).putString(DexRoleCache.storageKey("model-binding"),binding?.encode())
+            .putString(DexRoleCache.storageKey("swipe-release"),swipe?.encode())
+            .putInt("swipe_geometry_role_revision",1).putString(DexRoleCache.storageKey("swipe-geometry"),geometry?.encode())
             .putInt("series_page_role_revision",1)
-            .putString("series_page",seriesPage?.encode()).putString("native_entry",nativeEntry?.encode())
-            .putString("series_exit",seriesExit?.encode()).putString("render_attach",renderAttach?.encode())
-            .putString("renderer_modes",rendererModes?.encode()).putString("surface_flag",surfaceFlag?.encode())
-            .putString("radio_mode",radio?.encode()).apply()
+            .putString(DexRoleCache.storageKey("series-page"),seriesPage?.encode()).putString(DexRoleCache.storageKey("native-entry"),nativeEntry?.encode())
+            .putString(DexRoleCache.storageKey("series-exit"),seriesExit?.encode()).putString(DexRoleCache.storageKey("render-attach"),renderAttach?.encode())
+            .putString(DexRoleCache.storageKey("renderer-modes"),rendererModes?.encode()).putString(DexRoleCache.storageKey("surface-flag"),surfaceFlag?.encode())
+            .putString(DexRoleCache.storageKey("radio-mode"),radio?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
             if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
         val unresolved=requested-done

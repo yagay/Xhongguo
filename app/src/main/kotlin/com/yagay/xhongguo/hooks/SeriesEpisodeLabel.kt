@@ -57,8 +57,7 @@ internal object SeriesEpisodeLabel {
         }
     }
     private fun schedule() {
-        if(!RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.EPISODE_LABEL))
-            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.EPISODE_LABEL,350L,task)
+        RuntimeWorkScheduler.submitOnce(RuntimeWorkScheduler.Route.EPISODE_LABEL,350L,task)
     }
     fun onPlaybackEvent(a:Activity?) {
         if(!enabled || a==null)return
@@ -157,9 +156,10 @@ internal object SeriesEpisodeLabel {
         if(page==NativeBusinessResolver.Page.FEED && !album) { restore();return }
         if(editedView.get()!==view)restore()
         if(changed || lastRead==0L || now-lastRead>=1200L) {
-            val info=MediaMetadataRepository.read(a,engine,false)
-            if(NativePlaybackSession.currentFor(a)!==engine || NativePlaybackSession.generation()!=generation ||
-                NativePlaybackSession.videoId(engine)!=vid) { restore();resetCache();return }
+            val identity=NativePlaybackSession.identity(engine)
+            val info=identity?.takeIf { it.owner===a && it.generation==generation && it.videoId==vid }
+                ?.let { PlaybackDisplaySnapshot.metadata(it,a) }
+            if(info==null || NativePlaybackSession.currentFor(a)!==engine) { restore();resetCache();return }
             // UGC header owns the exact video model; use only when the model
             // VID equals the confirmed active engine. Do not infer from the
             // total, feed position, or an adjacent preloaded video.

@@ -13,7 +13,7 @@ internal class NativeBackgroundAllowance {
     private val main=Handler(Looper.getMainLooper())
     private var retryBudget=0
     private var retryPending=false
-    private var retryEpoch=0L
+    private val retryTasks=EpochTaskGroup(main)
     private var clearAfterRestore=false
     val applied get()=lease.wrapper!=null
     fun observe(candidate:Any?,value:Boolean?) {
@@ -48,7 +48,7 @@ internal class NativeBackgroundAllowance {
             lease.wrapper?.let { target-> observed[target]?.let { lease.updateBaseline(target,it) } }
             lease.restore(::write,{true})
             retryBudget=0
-            retryEpoch++;retryPending=false
+            retryTasks.cancel();retryPending=false
             if(clearAfterRestore) { clearAfterRestore=false;observed.clear() }
             true
         }.onFailure { LogUtil.warn("系统媒体: 后台标记恢复未确认 "+it.javaClass.simpleName) }.getOrDefault(false)
@@ -56,9 +56,7 @@ internal class NativeBackgroundAllowance {
     private fun scheduleRetry() {
         if(retryPending || retryBudget>=4)return
         retryPending=true;retryBudget++
-        val epoch=retryEpoch
-        main.postDelayed({
-            if(epoch!=retryEpoch)return@postDelayed
+        retryTasks.postDelayed({
             retryPending=false
             if(!restoreNow())scheduleRetry()
         },250L)

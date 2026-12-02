@@ -25,6 +25,7 @@ internal class UiTraversalEngine {
     /** Feature mutations can change hierarchy membership synchronously.
      * Keep only validated child edges across phases, not derived node lists. */
     fun nextPhase() { cached.clear();memoized.clear();labels.clear() }
+    fun labelsChanged(view:View) { labels.remove(view);memoized.clear() }
     /** An actual hierarchy mutation invalidates flattened trees immediately.
      * Child edges are still checked against the live hierarchy. */
     fun structureChanged(parent:View?) {

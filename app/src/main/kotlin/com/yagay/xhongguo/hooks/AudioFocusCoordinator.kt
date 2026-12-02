@@ -62,7 +62,7 @@ internal object AudioFocusCoordinator {
     private var interruptionGeneration = 0L
     private fun advanceRetry():Long { focusRetries.cancel();return ++retryGeneration }
     private fun cancelRecoveryRun() {
-        recoveryRun=null;recoveryTasks.cancel();recoveryCommand.cancel()
+        recoveryRun=null;recoveryTasks.cancel();PlaybackTransport.cancelRecoveryConfirmation()
     }
     private fun advanceInterruption():Long { interruptionTasks.cancel();cancelRecoveryRun();return ++interruptionGeneration }
     private var focusLost:Boolean
@@ -344,7 +344,7 @@ internal object AudioFocusCoordinator {
             interruptionTasks.cancel();++interruptionGeneration
             manualHold=false
             val command=attemptRecovery(grant.ticket)
-            if(!current()) { command?.let { recoveryCommand.completeAttempt(it.reservation) };defer();return }
+            if(!current()) { command?.let { PlaybackTransport.finishRecovery(it.reservation) };defer();return }
             verifyRecovery(recoveryTasks,command,{ if(current())true else { defer();false } }) { confirmed ->
                 if(confirmed && !interrupted())finish(true)
                 else retry()
@@ -510,19 +510,18 @@ internal object AudioFocusCoordinator {
 
     // Both delayed recovery sources enter one command boundary. A native
     // callback can reenter before send() returns; do not send a second play.
-    private val recoveryCommand=RecoveryCommandReservation<PlaybackTransport.Ticket>()
     private var recoveryDispatching=false
     private data class RecoveryAttempt(val reservation:RecoveryCommandReservation.Attempt<PlaybackTransport.Ticket>,val sent:Boolean)
     private fun attemptRecovery(ticket:PlaybackTransport.Ticket):RecoveryAttempt? {
         if(recoveryDispatching || !enabled || hardInterrupted() || !validTicket(ticket))return null
         val engine=ticket.engine.get() ?: return null
-        val reservation=recoveryCommand.reserve(ticket) ?: return null
+        val reservation=PlaybackTransport.reserveRecovery(ticket) ?: return null
         recoveryDispatching=true
         return try {
-            val sent=if(isPlaying(engine))true else if(validTicket(ticket) && !hardInterrupted())transport(engine,true,ticket) else false
+            val sent=if(isPlaying(engine))true else if(validTicket(ticket) && !hardInterrupted())transport(engine,true,ticket,reservation) else false
             RecoveryAttempt(reservation,sent)
         } catch(error:Throwable) {
-            recoveryCommand.completeAttempt(reservation)
+            PlaybackTransport.finishRecovery(reservation)
             LogUtil.warn("音频恢复指令失败: "+error.javaClass.simpleName)
             null
         } finally { recoveryDispatching=false }
@@ -535,20 +534,21 @@ internal object AudioFocusCoordinator {
                 if(allowed())complete(false)
                 return@postDelayed
             }
-            val current=recoveryCommand.ownsAttempt(attempt.reservation)
-            if(!allowed()) { recoveryCommand.completeAttempt(attempt.reservation);return@postDelayed }
+            val current=PlaybackTransport.ownsRecovery(attempt.reservation)
+            if(!allowed()) { PlaybackTransport.finishRecovery(attempt.reservation);return@postDelayed }
             val ticket=attempt.reservation.ticket
             val engine=ticket.engine.get()
             val confirmed=current && engine!=null && validTicket(ticket) && !hardInterrupted() && isPlaying(engine)
-            if(!current || !recoveryCommand.completeAttempt(attempt.reservation))return@postDelayed
+            if(!current || !PlaybackTransport.finishRecovery(attempt.reservation))return@postDelayed
             complete(confirmed)
         },if(attempt?.sent==true)1200L else 350L)
     }
-    private fun transport(engine: Any, play: Boolean,ticket:PlaybackTransport.Ticket?=null): Boolean {
+    private fun transport(engine:Any,play:Boolean,ticket:PlaybackTransport.Ticket?=null,
+                          confirmation:RecoveryCommandReservation.Attempt<PlaybackTransport.Ticket>?=null):Boolean {
         if (PlaybackTransport.current() !== engine) return false
         val prior=internalTransport.get()
         internalTransport.set(true)
-        return try { if(play) PlaybackTransport.recover(ticket) else PlaybackTransport.send(engine,false,PlaybackTransport.Reason.INTERRUPTION) }
+        return try { if(play) PlaybackTransport.recover(ticket,confirmation) else PlaybackTransport.send(engine,false,PlaybackTransport.Reason.INTERRUPTION) }
         finally { if(prior==null)internalTransport.remove() else internalTransport.set(prior) }
     }
 

@@ -25,14 +25,14 @@ internal object RightControlPacking {
     private data class Fields(val style: Field, val bias: Field, val topToTop: Field,
         val topToBottom: Field, val bottomToTop: Field, val bottomToBottom: Field,
         val goneTop: Field, val goneBottom: Field)
-    private val saved=WeakIdentityStore<View,LayoutLease<Values>>()
+    private val saved=ViewLayoutLeaseStore<Values>(ViewLayoutMutation::scheduleRestore)
     private val fields = WeakHashMap<Class<*>, Fields>()
     private val logged = WeakIdentityStore<ViewGroup, Boolean>()
     private val unmatched = WeakIdentityStore<View, Boolean>()
     private data class LinearValues(val height:Int,val weight:Float,val top:Int,val bottom:Int)
-    private val linearSaved=WeakIdentityStore<View,LayoutLease<LinearValues>>()
-    private val gravitySaved=WeakIdentityStore<LinearLayout,Pair<Int,Int>>()
-    fun active(): Boolean = saved.isNotEmpty() || linearSaved.isNotEmpty() || gravitySaved.isNotEmpty()
+    private val linearSaved=ViewLayoutLeaseStore<LinearValues>(ViewLayoutMutation::scheduleRestore)
+    private const val gravityOwner="right-control-packing"
+    fun active(): Boolean = saved.isNotEmpty() || linearSaved.isNotEmpty() || ViewMutationRegistry.gravityActive(gravityOwner)
     private fun reflect(p: ViewGroup.LayoutParams): Fields? = runCatching {
         if (!NativeMetadataAccess.extendsType(p.javaClass, PARAMS)) return@runCatching null
         fields.getOrPut(p.javaClass) {
@@ -60,18 +60,20 @@ internal object RightControlPacking {
         }
     }
     private fun merge(now:Values,original:Values,applied:Values)=Values(
-        if(now.style==applied.style)original.style else now.style,
-        if(now.bias==applied.bias)original.bias else now.bias,
-        if(now.top==applied.top)original.top else now.top,
-        if(now.bottom==applied.bottom)original.bottom else now.bottom,
-        if(now.goneTop==applied.goneTop)original.goneTop else now.goneTop,
-        if(now.goneBottom==applied.goneBottom)original.goneBottom else now.goneBottom)
+        ReversibleFieldPolicy.baseline(now.style,original.style,applied.style),
+        ReversibleFieldPolicy.baseline(now.bias,original.bias,applied.bias),
+        ReversibleFieldPolicy.baseline(now.top,original.top,applied.top),
+        ReversibleFieldPolicy.baseline(now.bottom,original.bottom,applied.bottom),
+        ReversibleFieldPolicy.baseline(now.goneTop,original.goneTop,applied.goneTop),
+        ReversibleFieldPolicy.baseline(now.goneBottom,original.goneBottom,applied.goneBottom))
     private fun restore(v:View) {
-        val old=saved.remove(v) ?: return
         runCatching {
-            val p=v.layoutParams as? ViewGroup.MarginLayoutParams ?: return@runCatching
-            val f=reflect(p) ?: return@runCatching
-            if(old.matches(p))write(v,old.baseline(p,read(p,f),::merge))
+            saved.restore(v) { old->
+                val p=v.layoutParams as? ViewGroup.MarginLayoutParams ?: return@restore
+                if(!old.matches(p))return@restore
+                val f=requireNotNull(reflect(p))
+                write(v,old.baseline(p,read(p,f),::merge))
+            }
         }
     }
     private fun readLinear(p:LinearLayout.LayoutParams)=LinearValues(p.height,p.weight,p.topMargin,p.bottomMargin)
@@ -86,28 +88,28 @@ internal object RightControlPacking {
         }
     }
     private fun mergeLinear(now:LinearValues,old:LinearValues,applied:LinearValues)=LinearValues(
-        if(now.height==applied.height)old.height else now.height,
-        if(now.weight==applied.weight)old.weight else now.weight,
-        if(now.top==applied.top)old.top else now.top,
-        if(now.bottom==applied.bottom)old.bottom else now.bottom)
+        ReversibleFieldPolicy.baseline(now.height,old.height,applied.height),
+        ReversibleFieldPolicy.baseline(now.weight,old.weight,applied.weight),
+        ReversibleFieldPolicy.baseline(now.top,old.top,applied.top),
+        ReversibleFieldPolicy.baseline(now.bottom,old.bottom,applied.bottom))
     private fun restoreLinear(v:View) {
-        val change=linearSaved.remove(v) ?: return
-        val p=v.layoutParams as? LinearLayout.LayoutParams ?: return
-        if(change.matches(p))writeLinear(v,change.baseline(p,readLinear(p),::mergeLinear))
+        runCatching {
+            linearSaved.restore(v) { change->
+                val p=v.layoutParams as? LinearLayout.LayoutParams ?: return@restore
+                if(change.matches(p))writeLinear(v,change.baseline(p,readLinear(p),::mergeLinear))
+            }
+        }
     }
     private fun restoreGravity(group:LinearLayout) {
-        val change=gravitySaved.remove(group) ?: return
-        if(group.gravity==change.second)group.gravity=change.first
+        runCatching { ViewMutationRegistry.releaseGravity(group,gravityOwner) }
     }
     fun restoreAll() {
         saved.keys().toList().forEach(::restore)
         linearSaved.keys().toList().forEach(::restoreLinear)
-        gravitySaved.keys().toList().forEach(::restoreGravity)
+        ViewMutationRegistry.gravityViews(gravityOwner).forEach(::restoreGravity)
     }
     private fun belongs(v: View, root: View): Boolean {
-        var p: View? = v
-        while (p != null) { if (p === root) return true; p = p.parent as? View }
-        return false
+        return UiTraversalEngine.contains(root,v)
     }
     private fun nativeGroups(root:View):List<ViewGroup> =
         UiTraversalEngine.current()?.memo(root,"right-native-groups") { discoverNativeGroups(root) } ?: discoverNativeGroups(root)
@@ -198,11 +200,9 @@ internal object RightControlPacking {
                     val items=(0 until group.childCount).map { group.getChildAt(it) }
                     if(items.none { it in slots && it.visibility==View.GONE } || items.none { it.visibility==View.VISIBLE })continue
                     matched=true; keepGravity.add(group)
-                    val nowGravity=group.gravity
-                    val originalGravity=gravitySaved[group]?.takeIf { it.second==nowGravity }?.first ?: nowGravity
+                    val originalGravity=ViewMutationRegistry.gravityBaseline(group)
                     val desiredGravity=(originalGravity and Gravity.VERTICAL_GRAVITY_MASK.inv()) or Gravity.BOTTOM
-                    if(nowGravity!=desiredGravity)group.gravity=desiredGravity
-                    gravitySaved[group]=originalGravity to desiredGravity
+                    ViewMutationRegistry.claimGravity(group,gravityOwner,desiredGravity)
                     var previousVisible=false
                     for(v in items) {
                         val p=v.layoutParams as? LinearLayout.LayoutParams ?: continue
@@ -270,6 +270,6 @@ internal object RightControlPacking {
         }
         saved.keys().filter { affected(it) && it !in keep }.toList().forEach(::restore)
         linearSaved.keys().filter { affected(it) && it !in keepLinear }.toList().forEach(::restoreLinear)
-        gravitySaved.keys().filter { affected(it) && it !in keepGravity }.toList().forEach(::restoreGravity)
+        ViewMutationRegistry.gravityViews(gravityOwner).filter { affected(it) && it !in keepGravity }.forEach(::restoreGravity)
     }
 }

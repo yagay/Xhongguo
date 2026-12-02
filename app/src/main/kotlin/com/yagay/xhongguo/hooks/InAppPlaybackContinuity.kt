@@ -545,11 +545,7 @@ internal object InAppPlaybackContinuity {
         else observePresentation(h)
     }
     fun onDestroyed(a: Activity?) {
-        if (a != null) {
-            PlayerVisibilityController.destroyed(a)
-            PageMiniPresentation.onDestroyed(a)
-            InAppAudioBar.onPageDestroyed(a)
-        }
+        if(a!=null)VideoPresentationCoordinator.retirePageDisplays(a)
         if (foreground.get() === a) foreground.clear()
         if (navigationEvidence.drawerOwner() === a) clearDrawer()
         if (held?.owner === a) { clearDetail(); clear("owner-destroyed") }

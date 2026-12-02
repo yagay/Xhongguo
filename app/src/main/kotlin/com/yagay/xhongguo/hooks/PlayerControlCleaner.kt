@@ -187,9 +187,10 @@ internal object PlayerControlCleaner {
     /** A partial pass is legal only for exact native right roots inside the
      * current confirmed player page. No sweep of claims on other regions. */
     fun scanRight(activity:Activity?,dirty:List<View>,stillCurrent:()->Boolean={true},legacyOwns:(View)->Boolean):Boolean {
-        if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper() ||
-            !activity.hasWindowFocus() || NativePlaybackSession.currentFor(activity)==null)return false
-        val scope=when(NativeBusinessResolver.page(activity,NativePlaybackSession.currentFor(activity))) {
+        if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper())return false
+        val environment=PageEnvironment.capture(activity)
+        if(!environment.focused || environment.engine==null)return false
+        val scope=when(environment.page) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->return false
@@ -219,7 +220,7 @@ internal object PlayerControlCleaner {
     fun scan(activity: Activity?, allowed: Boolean, progress: (View) -> Boolean, fullSeries: (View) -> Boolean,
              bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true}) {
         if (Looper.myLooper() != Looper.getMainLooper() || !stillCurrent()) return
-        val scope=when(NativeBusinessResolver.page(activity,NativePlaybackSession.currentFor(activity))) {
+        val scope=when(PageEnvironment.capture(activity).page) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->if(NativeBusinessResolver.isAlbumDetail(activity?.javaClass))Scope.SERIES else null

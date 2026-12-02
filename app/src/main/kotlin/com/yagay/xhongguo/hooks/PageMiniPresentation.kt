@@ -440,8 +440,7 @@ internal object PageMiniPresentation {
         val verifyReturn = reason in setOf("player-visible","original-owner-resumed","expand","home-tab") &&
             NativeVideoHostBridge.bound(l.wrapper,l.engine,l.original)
         if (verifyReturn) {
-            cycle.requestNormal()
-            cycle.beginRestore()
+            cycle.beginReturn()
             // Old overlay must not cover the restored native renderer while
             // the new holder lays out. Keep its bookkeeping until verified.
             InAppMiniPlayer.setTransferredVisible(l.engine,l,false)

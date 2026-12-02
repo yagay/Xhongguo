@@ -28,11 +28,12 @@ internal object FeatureTraceCatalog {
         val items=SettingsSchema.items
         val defaults=items.flatMap { SettingsSchema.defaults(it).entries }.associate { it.key to it.value }
         val byKey=items.associateBy { it.key }
-        return (byKey.keys+ModuleSettingsStore.BOOLEANS+ModuleSettingsStore.INTS+ModuleSettingsStore.FLOATS).sorted().map { key->
+        return (byKey.keys+SettingsRegistry.allKeys).sorted().map { key->
             val item=byKey[key]
-            val definition=SettingsCatalog.definition(key)
+            val descriptor=SettingsRegistry.descriptor(key,true)
+            val definition=descriptor?.catalog ?: SettingsCatalog.definition(key)
             val values=if(item!=null)SettingsSchema.defaults(item) else mapOf(key to
-                (defaults[key] ?: SettingsRegistry.defaultValue(key) ?: "unknown_default"))
+                (defaults[key] ?: descriptor?.defaultValue ?: "unknown_default"))
             Feature(key,item?.title?:key,definition.page.title,definition.parentKeys,values,contract(key))
         }
     }

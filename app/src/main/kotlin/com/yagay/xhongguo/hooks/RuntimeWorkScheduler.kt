@@ -54,6 +54,18 @@ internal object RuntimeWorkScheduler {
         val now=SystemClock.uptimeMillis()
         submit(route,DisplayCadence.delay(now,delay),task)
     }
+    fun submitOnce(route:Route,delay:Long,task:Runnable,alignDisplay:Boolean=false) {
+        check(Looper.myLooper()==Looper.getMainLooper())
+        if(pending(route))return
+        if(alignDisplay)display(route,delay,task) else submit(route,delay,task)
+    }
+    /** Foreground display consumers share a single optional work loop and
+     * cadence; paused displays need only a low-rate reconciliation watchdog. */
+    fun displayDemand(route:Route,task:Runnable,playing:Boolean?,active:Boolean=true,
+                      playingDelay:Long=750L,pausedDelay:Long=2500L) {
+        if(!active) { cancel(route);return }
+        display(route,if(playing==false)pausedDelay else playingDelay,task)
+    }
     fun pending(route:Route):Boolean=loop.pending(route)
     fun ownsOptionalCompletion():Boolean=Looper.myLooper()==Looper.getMainLooper() && loop.running
     fun cancel(route:Route) {

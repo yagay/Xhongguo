@@ -13,8 +13,9 @@ internal object SettingsSchema {
     enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
-        val page get() = SettingsCatalog.page(key)
-        val parents get() = SettingsCatalog.definition(key).parentKeys
+        private val definition get()=com.yagay.xhongguo.SettingsRegistry.descriptor(key,true)?.catalog ?: SettingsCatalog.definition(key)
+        val page get()=definition.page
+        val parents get()=definition.parentKeys
     }
     private val baseItems = listOf(
         Item("master_on", "模块总开关", "控制模块功能", "常用"),

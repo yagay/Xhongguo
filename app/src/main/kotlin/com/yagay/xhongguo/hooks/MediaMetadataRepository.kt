@@ -432,7 +432,7 @@ internal object MediaMetadataRepository {
                 info.artworkUrl,info.seriesId,info.source,info,FullSeriesMediaInfo.Info(),FullSeriesMediaInfo.Info())
         }
         val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine }
-            ?: activity?.takeIf { !PlaybackTransport.authoritative() || NativePlaybackSession.currentFor(it)===engine }
+            ?: activity?.takeIf { NativePlaybackSession.currentFor(it)===engine }
         val native=nativeInfo(engine)
         val modelInFlight=bindings.firstOrNull { it.engine.get()===engine }?.wrapper?.get()?.let {
             !modelRevisions.settled(it,modelRevisions.stamp(it))

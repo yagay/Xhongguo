@@ -10,6 +10,9 @@ internal object ClassMemberIndex {
         val publicMethods:List<Method> by lazy { type.methods.toList() }
         val declaredMethods:List<Method> by lazy { type.declaredMethods.toList() }
         val fields:List<Field> by lazy { type.declaredFields.toList() }
+        val ancestry:Set<String> by lazy {
+            generateSequence<Class<*>>(type) { it.superclass }.map { it.name }.toSet()
+        }
         private val publicFields=HashMap<String,Field?>()
         @Synchronized fun publicField(name:String):Field? {
             if(publicFields.containsKey(name))return publicFields[name]
@@ -22,6 +25,7 @@ internal object ClassMemberIndex {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Members>)=size>192
     }
     @Synchronized private fun members(type:Class<*>)=classes.getOrPut(type) { Members(type) }
+    fun extendsType(type:Class<*>?,name:String)=type!=null && name in members(type).ancestry
     fun publicMethods(type:Class<*>)=members(type).publicMethods
     fun declaredMethods(type:Class<*>)=members(type).declaredMethods
     fun fields(type:Class<*>)=members(type).fields

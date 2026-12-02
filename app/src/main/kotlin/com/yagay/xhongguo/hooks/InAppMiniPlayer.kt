@@ -72,6 +72,7 @@ internal object InAppMiniPlayer {
             if(session!==shown || !event.current())return@post
             updatePlayButton(shown)
             if(event.kind==PlaybackEventKind.PLAY)layout(shown)
+            refreshVisibleMedia()
         }
     }
     fun onActivityClosed(activity: Activity) {
@@ -385,11 +386,11 @@ internal object InAppMiniPlayer {
         s.playButton?.glyph = if (playing) MiniGlyph.PAUSE else MiniGlyph.PLAY
         s.playButton?.contentDescription = if (playing) "暂停" else "播放"
     }
-    private fun updateMedia(s:Session) {
-        if(session!==s || NativePlaybackSession.engine()!==s.engine)return
+    private fun updateMedia(s:Session):Boolean? {
+        if(session!==s || NativePlaybackSession.engine()!==s.engine)return null
         val owner=NativePlaybackSession.owner()
-        val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine) ?: return
-        if(session!==s || !PlaybackDisplaySnapshot.valid(snapshot.identity))return
+        val snapshot=PlaybackDisplaySnapshot.read(owner,s.engine) ?: return null
+        if(session!==s || !PlaybackDisplaySnapshot.valid(snapshot.identity))return null
         updatePlayButton(s,snapshot.playing)
         val controls=snapshot.controls
         s.prev?.let { it.isEnabled=controls.previous;it.alpha=if(controls.previous)1f else .32f }
@@ -397,9 +398,15 @@ internal object InAppMiniPlayer {
         val meta=snapshot.metadata
         val timeline=snapshot.timeline
         val text=listOfNotNull(meta.title,meta.episode,timeline?.let {
-            PlaybackTimelineProvider.format(it.position)+" / "+PlaybackTimelineProvider.format(it.duration)
+            PlaybackTimelineProvider.formatRange(it)
         }).joinToString("\n")
         s.info?.let { if(it.text.toString()!=text)it.text=text }
+        return snapshot.playing
+    }
+    fun refreshVisibleMedia() {
+        if(!onMain()) { main.post { refreshVisibleMedia() };return }
+        val shown=session ?: return
+        shown.controlsRefresh?.let { RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.MINI_DISPLAY,0L,it) }
     }
     private fun cancelControlsWork(s:Session) {
         ++s.controlsGeneration
@@ -417,8 +424,10 @@ internal object InAppMiniPlayer {
         val refresh=object:Runnable {
             override fun run() {
                 if(session!==s || generation!=s.controlsGeneration)return
-                FeatureFaultGuard.run("mini-shared-media") { updateMedia(s) }
-                if(session===s && generation==s.controlsGeneration)RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.MINI_DISPLAY,750L,this)
+                var playing:Boolean?=null
+                FeatureFaultGuard.run("mini-shared-media") { playing=updateMedia(s) }
+                if(session===s && generation==s.controlsGeneration)
+                    RuntimeWorkScheduler.displayDemand(RuntimeWorkScheduler.Route.MINI_DISPLAY,this,playing)
             }
         }
         val hide=Runnable { if(session===s && generation==s.controlsGeneration)showControls(s,false) }

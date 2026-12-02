@@ -33,17 +33,66 @@ internal object PlaybackTransport {
         a.engine.get()?.let { it===b.engine.get() }==true &&
             a.videoId==b.videoId && a.generation==b.generation && a.userEpoch==b.userEpoch
     private val recoveryDispatch=RecoveryCommandReservation<Ticket>()
+    private val recoveryConfirmation=RecoveryCommandReservation<Ticket>()
+    private val audioRecovery=java.util.concurrent.atomic.AtomicReference<RecoveryCommandReservation.Attempt<Ticket>?>()
+    private val backgroundRecovery=java.util.concurrent.atomic.AtomicReference<RecoveryCommandReservation.Attempt<Ticket>?>()
+    private val recoveryHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private fun retireStaleBackgroundRecovery() {
+        val attempt=backgroundRecovery.get() ?: return
+        if(!valid(attempt.ticket))finishRecovery(attempt)
+    }
+    fun onRecoveryPlaybackEvent(engine:Any) {
+        val attempt=backgroundRecovery.get() ?: return
+        if(!valid(attempt.ticket) || (attempt.ticket.engine.get()===engine && NativePlaybackSession.playing(engine)))
+            finishRecovery(attempt)
+    }
+    fun reserveRecovery(ticket:Ticket):RecoveryCommandReservation.Attempt<Ticket>? {
+        retireStaleBackgroundRecovery()
+        if(!valid(ticket))return null
+        val attempt=recoveryConfirmation.reserve(ticket) ?: return null
+        audioRecovery.set(attempt)
+        return attempt
+    }
+    fun ownsRecovery(attempt:RecoveryCommandReservation.Attempt<Ticket>)=recoveryConfirmation.ownsAttempt(attempt)
+    fun finishRecovery(attempt:RecoveryCommandReservation.Attempt<Ticket>):Boolean {
+        audioRecovery.compareAndSet(attempt,null)
+        backgroundRecovery.compareAndSet(attempt,null)
+        return recoveryConfirmation.completeAttempt(attempt)
+    }
+    fun cancelRecoveryConfirmation() {
+        audioRecovery.getAndSet(null)?.let { recoveryConfirmation.completeAttempt(it) }
+    }
     /** All automatic recovery callers must carry the original authorization. */
-    fun recover(ticket:Ticket?):Boolean {
+    fun recover(ticket:Ticket?,confirmation:RecoveryCommandReservation.Attempt<Ticket>?=null):Boolean {
         val t=ticket ?: return false
         val engine=t.engine.get() ?: return false
         if(!valid(t) || !PlaybackCoordinator.permitsAutomaticPlayback())return false
-        val attempt=recoveryDispatch.reserve(t) ?: return false
-        return try {
-            if(!valid(t))false
-            else if(NativePlaybackSession.playing(engine))valid(t) && PlaybackCoordinator.permitsAutomaticPlayback()
-            else sendChecked(engine,true,Reason.RECOVERY,t)
-        } finally { recoveryDispatch.completeAttempt(attempt) }
+        if(confirmation!=null && (confirmation.ticket!==t || !ownsRecovery(confirmation)))return false
+        retireStaleBackgroundRecovery()
+        // Both routes reserve confirmation, but the audio coordinator owns its
+        // longer verification policy. Background holds until native play or timeout.
+        val owned=confirmation ?: recoveryConfirmation.reserve(t) ?: return false
+        if(confirmation==null)backgroundRecovery.set(owned)
+        val attempt=recoveryDispatch.reserve(t)
+        if(attempt==null) {
+            if(confirmation==null)finishRecovery(owned)
+            return false
+        }
+        var sent=false
+        try {
+            sent=if(!valid(t) || !ownsRecovery(owned))false
+                else if(NativePlaybackSession.playing(engine))valid(t) && PlaybackCoordinator.permitsAutomaticPlayback()
+                else sendChecked(engine,true,Reason.RECOVERY,t)
+            return sent
+        } finally {
+            recoveryDispatch.completeAttempt(attempt)
+            if(confirmation==null) {
+                if(!sent || !valid(t) || NativePlaybackSession.playing(engine))finishRecovery(owned)
+                else if(ownsRecovery(owned)) {
+                    if(!recoveryHandler.postDelayed({ finishRecovery(owned) },1200L))finishRecovery(owned)
+                }
+            }
+        }
     }
     fun valid(ticket:Ticket?):Boolean {
         val engine=ticket?.engine?.get() ?: return false

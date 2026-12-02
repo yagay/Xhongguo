@@ -19,11 +19,8 @@ internal class UiReconciliationCore<O:Any>(private val current:()->O?,
     private val valid:(O)->Boolean,private val isolate:(String,()->Unit)->Unit) {
     data class Port<O:Any>(val id:String,val run:(O)->Unit)
     fun run(owner:O,ports:List<Port<O>>,revision:()->Boolean={true}) {
-        for(port in ports) {
-            if(current()!==owner || !valid(owner) || !revision())return
-            isolate(port.id) {
-                if(current()===owner && valid(owner) && revision())port.run(owner)
-            }
+        OrderedPortExecution.dispatch(ports,{it.id},{current()===owner && valid(owner) && revision()},true,isolate) {
+            it.run(owner)
         }
     }
 }

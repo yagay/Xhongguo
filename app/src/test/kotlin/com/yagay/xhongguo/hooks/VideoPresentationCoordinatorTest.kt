@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VideoPresentationCoordinatorTest {
+    @Test fun sharedReturnDoesNotPreserveDismissalWhenExplicitlyReset() {
+        val c=VideoPresentationCoordinator.Cycle()
+        c.dismiss();c.beginReturn();assertTrue(c.returning)
+        c.completeReturn(failed=false,resetDismissal=true)
+        assertFalse(c.userDismissed)
+        assertEquals(VideoPresentationCoordinator.State.NORMAL,c.state)
+        c.beginReturn();c.completeReturn(failed=true)
+        assertEquals(VideoPresentationCoordinator.State.FAILED,c.state)
+    }
     @Test fun repeatTwentyCycles() {
         val c=VideoPresentationCoordinator.Cycle()
         repeat(20) {

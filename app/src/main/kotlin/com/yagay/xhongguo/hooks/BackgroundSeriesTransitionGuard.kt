@@ -53,9 +53,11 @@ internal object BackgroundSeriesTransitionGuard {
             if(a!=null && !a.isDestroyed && !a.isFinishing && !taskBackgrounded)inspectBackground(a,source)
         },delay)
     }
-    fun onProcessEvidence(activity:Activity,importance:Int) {
+    fun onProcessEvidence(activity:Activity,importance:Int)=
+        onProcessEvidence(activity,LifecycleEvidence.snapshot(activity,importance=importance))
+    fun onProcessEvidence(activity:Activity,evidence:LifecycleEvidence.Snapshot) {
         if(!active() || taskBackgrounded || activity.javaClass.name!=FEED)return
-        inspectBackground(activity,"shared-process-probe",taskVisible(activity),importance)
+        inspectBackground(activity,"shared-process-probe",evidence.visible,evidence.importance,evidence.focused)
     }
 
     /**
@@ -66,9 +68,9 @@ internal object BackgroundSeriesTransitionGuard {
      * Activity's launch can make the task visible again.
      */
     private fun inspectBackground(activity:Activity,source:String,
-        visibility:Boolean?=taskVisible(activity),importance:Int=processImportance()) {
+        visibility:Boolean?=taskVisible(activity),importance:Int=processImportance(),focused:Boolean=activity.hasWindowFocus()) {
         if(!active())return
-        val confirmedHidden=LifecycleEvidence.taskHidden(visibility,importance,activity.hasWindowFocus())
+        val confirmedHidden=LifecycleEvidence.Snapshot(visibility,importance,focused).hidden
         if (confirmedHidden && activity.javaClass.name == FEED) {
             if (!taskBackgrounded) {
                 cancelRelocation()

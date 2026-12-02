@@ -16,7 +16,7 @@ internal class WeakIdentityStore<K:Any,V:Any> {
         }
     }
     private val queue=ReferenceQueue<K>()
-    private val data=HashMap<Key<K>,V>()
+    private val data=LinkedHashMap<Key<K>,V>()
     private fun prune() {
         while(true) { val dead=queue.poll() ?: break;data.remove(dead) }
     }
@@ -27,6 +27,19 @@ internal class WeakIdentityStore<K:Any,V:Any> {
         prune();return data.put(Key(key,queue),value)
     }
     operator fun set(key:K,value:V) { put(key,value) }
+    @Synchronized fun touch(key:K,update:(V?)->V):Boolean {
+        prune()
+        val previous=data[Key(key)]
+        val next=update(previous)
+        if(data[Key(key)]!==previous)return previous==null
+        // Reinsert explicitly: ordinary reads do not change observation order.
+        data.remove(Key(key));data[Key(key,queue)]=next
+        return previous==null
+    }
+    @Synchronized fun trimOldest(limit:Int) {
+        require(limit>=0);prune()
+        while(data.size>limit) { val it=data.keys.iterator();it.next();it.remove() }
+    }
     @Synchronized fun getOrPut(key:K,create:()->V):V {
         prune()
         data[Key(key)]?.let { return it }

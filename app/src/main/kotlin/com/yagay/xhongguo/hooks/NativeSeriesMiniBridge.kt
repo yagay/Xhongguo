@@ -43,13 +43,11 @@ internal object NativeSeriesMiniBridge {
         cancelReturnTasks()
         episodeVerification.cancel()
         a.episodeNavigation.reset()
-        a.presentation.requestNormal()
-        a.presentation.beginRestore()
+        a.presentation.beginReturn()
     }
     private fun finishReturn(a:Active,failed:Boolean=false,resetDismissal:Boolean=false) {
         cancelReturnTasks()
-        if(resetDismissal)a.presentation.clearDismissal()
-        if(failed)a.presentation.fail() else a.presentation.normal()
+        a.presentation.completeReturn(failed,resetDismissal)
     }
     private fun dismiss(a:Active) {
         a.presentation.dismiss()
@@ -62,7 +60,7 @@ internal object NativeSeriesMiniBridge {
         val presentation:VideoPresentationCoordinator.Cycle = VideoPresentationCoordinator.Cycle()) {
         val hosts=ManagerHostLeaseCore<FrameLayout,NativeVideoHostBridge.Snapshot>(initialWrapper,initialEngine)
         val retirement=ManagerRetirementCore()
-        val episodeNavigation=EpisodeNavigationTransaction<AudioEpisodeRequest>()
+        val episodeNavigation=EpisodeNavigationTransaction<AudioEpisodeRequest>(EpisodeNavigationTransaction.sharedGate)
         val wrapper get()=hosts.owner.wrapper
         val engine get()=hosts.owner.engine
         val hiddenHost get()=hosts.baseline?.host
@@ -313,7 +311,7 @@ internal object NativeSeriesMiniBridge {
     }
     private fun audioNavigationAvailable(a:Active,engine:Any?):Boolean =
         onMain() && engine!=null && a.audioOnly && !a.returning && !a.advancing &&
-            a.episodeNavigation.current()==null && managerEngine()===engine &&
+            !EpisodeNavigationTransaction.busy() && managerEngine()===engine &&
             !AudioFocusCoordinator.blocksEpisodeNavigation() && PlaybackCoordinator.permitsAutomaticPlayback()
 
     fun audioEpisodeControls(engine:Any?):EpisodeNavigator.Controls {
@@ -344,10 +342,8 @@ internal object NativeSeriesMiniBridge {
                 return@runCatching false
             }
             m.invoke(receiver)
-            if(active===a && a.episodeNavigation.current()===request) {
-                episodeVerification.cancel()
-                for(delay in longArrayOf(0L,650L,1700L,3600L,8000L))
-                    episodeVerification.postDelayed({checkAudioEpisode(a,c,request,delay==8000L)},delay)
+            if(active===a)a.episodeNavigation.verify(episodeVerification,request,immediate=true) { last->
+                checkAudioEpisode(a,c,request,last)
             }
             true
         }.onFailure {

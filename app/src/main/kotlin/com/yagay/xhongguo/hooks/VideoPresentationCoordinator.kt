@@ -14,6 +14,17 @@ internal object VideoPresentationCoordinator {
         val manager=FeatureFaultGuard.test("display-manager-retire") { NativeSeriesMiniBridge.hideDisplay(reason) }
         return page && manager
     }
+    /** A failure in one native retirement must not strand another display. */
+    fun activityDestroyed(a:android.app.Activity) {
+        FeatureFaultGuard.run("display-manager-destroy") { NativeSeriesMiniBridge.onDestroyed(a) }
+        FeatureFaultGuard.run("display-continuity-destroy") { InAppPlaybackContinuity.onDestroyed(a) }
+        FeatureFaultGuard.run("display-overlay-destroy") { InAppMiniPlayer.onActivityClosed(a) }
+    }
+    fun retirePageDisplays(a:android.app.Activity) {
+        FeatureFaultGuard.run("display-visibility-destroy") { PlayerVisibilityController.destroyed(a) }
+        FeatureFaultGuard.run("display-page-destroy") { PageMiniPresentation.onDestroyed(a) }
+        FeatureFaultGuard.run("display-audio-destroy") { InAppAudioBar.onPageDestroyed(a) }
+    }
     // One upper-level command gate for both native backends. Native resource
     // rollback retains its independent lease; reentrant UI commands cannot
     // start another transition before the original command returns.
@@ -105,6 +116,11 @@ internal object VideoPresentationCoordinator {
         fun mounted() { if(state==State.ENTERING_MINI && wantsMini && !suppressed) state=State.MINI }
         fun requestNormal() { wantsMini=false; suppressed=false }
         fun beginRestore() { state=State.RESTORING }
+        fun beginReturn() { requestNormal();beginRestore() }
+        fun completeReturn(failed:Boolean,resetDismissal:Boolean=false) {
+            if(resetDismissal)clearDismissal()
+            if(failed)fail() else normal()
+        }
         fun finishRestore(ready:Boolean):Boolean {
             val again=ready && wantsMini && !suppressed
             if(!ready)wantsMini=false

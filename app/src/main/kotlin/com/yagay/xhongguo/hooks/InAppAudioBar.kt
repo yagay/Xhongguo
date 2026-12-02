@@ -162,10 +162,9 @@ internal object InAppAudioBar {
         if(enabled) refresh()
     }
     private fun dp(a:Activity,n:Int)=(a.resources.displayMetrics.density*n+0.5f).toInt()
-    private fun alive(a:Activity)=!a.isDestroyed && !a.isFinishing
+    private fun alive(a:Activity)=PageEnvironment.alive(a)
     private fun eligible(a:Activity):Pair<Any,Boolean>? {
-        if(!enabled || PlaybackCoordinator.isAppBackground() || !alive(a) || !a.hasWindowFocus() ||
-            !VideoPresentationCoordinator.audioSlotAvailable())return null
+        if(!enabled || !PageEnvironment.foreground(a) || !VideoPresentationCoordinator.audioSlotAvailable())return null
         NativeSeriesMiniBridge.audioBarEngine(a)?.let {
             if(!isDismissed(it) && NativePlaybackSession.identity(it)!=null)
                 return it to true
@@ -285,8 +284,7 @@ internal object InAppAudioBar {
         if(b.progress.progress!=progress)b.progress.progress=progress
         if(b.elapsed.text.toString()!=elapsed)b.elapsed.text=elapsed
         if(b.duration.text.toString()!=duration)b.duration.text=duration
-        RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY)
-        RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,750L,tick)
+        RuntimeWorkScheduler.displayDemand(RuntimeWorkScheduler.Route.AUDIO_BAR_DISPLAY,tick,playing)
     }
     private fun valid(b:Bar)=shown===b && eligible(b.activity)?.first===b.engine
     private fun command(b:Bar,work:()->Unit) {

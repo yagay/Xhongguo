@@ -10,11 +10,8 @@ internal class PlaybackEventRouter<E>(private val isCurrent:(E)->Boolean,
     fun dispatch(event:E,ports:List<Port<E>>,terminalCurrent:(E)->Boolean={true}) {
         val isTerminal=terminal(event)
         fun allowed()=if(isTerminal)terminalCurrent(event) else isCurrent(event)
-        for(port in ports) {
-            if(!allowed())break
-            isolate(port.id) {
-                if(port.accept(event) && allowed())port.apply(event)
-            }
+        OrderedPortExecution.dispatch(ports,{it.id},{allowed()},true,isolate) { port->
+            if(port.accept(event) && allowed())port.apply(event)
         }
     }
 }

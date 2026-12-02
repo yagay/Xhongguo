@@ -15,7 +15,7 @@ internal class PlayerViewportController(
     private val enabled:()->Boolean
 ) {
     private val tasks=EpochTaskGroup(handler)
-    private val leases=WeakIdentityStore<View,LayoutLease<Int>>()
+    private val leases=ViewLayoutLeaseStore<Int>(ViewLayoutMutation::scheduleRestore)
     private val known=WeakIdentityStore<View,WeakReference<Activity>>()
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     private fun find(root:View?):View? {
@@ -61,12 +61,13 @@ internal class PlayerViewportController(
         if(!main())return
         tasks.cancel()
         val entries=leases.snapshot()
-        for((view,lease) in entries) {
-            val lp=view.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
-            if(lease.matches(lp) && lp.bottomMargin==lease.applied)
-                ViewLayoutMutation.heightMargins(view,lp,lp.height,null,lease.original)
-        }
-        leases.clear()
+        for((view,_) in entries)runCatching {
+            leases.restore(view) { lease->
+                val lp=view.layoutParams as? ViewGroup.MarginLayoutParams ?: return@restore
+                if(lease.matches(lp) && lp.bottomMargin==lease.applied)
+                    ViewLayoutMutation.heightMargins(view,lp,lp.height,null,lease.original)
+            }
+        }.onFailure { LogUtil.warn("viewport restore pending "+it.javaClass.simpleName) }
         if(clear)known.clear()
         if(entries.isNotEmpty())LogUtil.info("首页视频底部占位已恢复 | count="+entries.size)
     }

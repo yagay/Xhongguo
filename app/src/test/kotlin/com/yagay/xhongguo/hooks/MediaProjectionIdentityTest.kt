@@ -10,6 +10,15 @@ class MediaProjectionIdentityTest {
         assertFalse(MediaProjectionIdentity.changed(false,"a",null,-1,-1))
         assertFalse(MediaProjectionIdentity.changed(false,null,"a",-1,-1))
     }
+    @Test fun playbackStateDoesNotLeakAcrossGenerations() {
+        val p=MediaEngineProjection();val engine=Any()
+        p.commit(engine,"one",1)
+        assertTrue(p.setPlaying(true));assertTrue(p.playing())
+        p.commit(engine,null,1);assertTrue(p.playing())
+        p.commit(engine,"two",2);assertFalse(p.playing())
+        assertTrue(p.setPlaying(true));assertTrue(p.clear())
+        assertFalse(p.playing());assertNull(p.get())
+    }
     @org.junit.Test fun engineProjectionRetiresAndTracksGeneration() {
         val p=MediaEngineProjection(); val engine=Any(); val next=Any()
         org.junit.Assert.assertTrue(p.changed(engine,"one",1))

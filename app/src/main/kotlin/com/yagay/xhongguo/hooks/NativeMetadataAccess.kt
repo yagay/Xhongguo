@@ -2,29 +2,16 @@ package com.yagay.xhongguo.hooks
 
 import android.app.Activity
 import android.os.Looper
-import java.lang.ref.WeakReference
 import java.lang.reflect.Modifier
 import com.yagay.xhongguo.LogUtil
 
 /** Read-only bounded native metadata discovery. */
 internal object NativeMetadataAccess {
     const val VIDEO = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
-    private val tracked = ArrayList<WeakReference<Any>>()
+    private val tracked=WeakIdentityStore<Any,Unit>()
     private var lastReport = 0L
 
-    private data class TypeKey(val type:Class<*>,val name:String)
-    private val typeMatches=object:LinkedHashMap<TypeKey,Boolean>(128,.75f,true) {
-        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<TypeKey,Boolean>)=size>1024
-    }
-    @Synchronized fun extendsType(type:Class<*>?,name:String):Boolean {
-        if(type==null)return false
-        if(type.name==name)return true
-        return typeMatches.getOrPut(TypeKey(type,name)) {
-            var c=type.superclass
-            while(c!=null) { if(c.name==name)return@getOrPut true;c=c.superclass }
-            false
-        }
-    }
+    fun extendsType(type:Class<*>?,name:String)=ClassMemberIndex.extendsType(type,name)
 
     fun call(target: Any?, name: String): Any? = try {
         if (target == null) null
@@ -55,16 +42,15 @@ internal object NativeMetadataAccess {
 
     @Synchronized fun observeFragment(fragment: Any?) {
         if (fragment == null || !isEpisodeFragment(fragment)) return
-        tracked.removeAll { it.get() == null || it.get() === fragment }
-        tracked.add(WeakReference(fragment))
-        while (tracked.size > 32) tracked.removeAt(0)
+        tracked.touch(fragment) { Unit }
+        tracked.trimOldest(32)
     }
 
     @Synchronized fun forgetFragment(fragment: Any?) {
-        tracked.removeAll { it.get() == null || it.get() === fragment }
+        if(fragment!=null)tracked.remove(fragment)
     }
 
-    @Synchronized private fun registered(): List<Any> = tracked.mapNotNull { it.get() }
+    @Synchronized private fun registered():List<Any> = tracked.keys()
 
     fun episodeFragments(activity: Activity): List<Any> {
         if (Looper.myLooper() != Looper.getMainLooper()) return emptyList()

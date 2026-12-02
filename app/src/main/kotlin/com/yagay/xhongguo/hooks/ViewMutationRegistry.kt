@@ -9,6 +9,21 @@ import com.yagay.xhongguo.LogUtil
  * Layout and text restoration remain with the feature that changed them. */
 internal object ViewMutationRegistry {
     private val ledger=VisibilityLedger<View>(View.VISIBLE,VisibilityConstraints::resolve)
+    private val alpha=OwnedPropertyLedger<View,Float>({it.alpha},{v,value->mutate { v.alpha=value }},ViewLayoutMutation::scheduleRestore)
+    private val translationX=OwnedPropertyLedger<View,Float>({it.translationX},{v,value->mutate { v.translationX=value }},ViewLayoutMutation::scheduleRestore)
+    private val translationY=OwnedPropertyLedger<View,Float>({it.translationY},{v,value->mutate { v.translationY=value }},ViewLayoutMutation::scheduleRestore)
+    private val gravity=OwnedPropertyLedger<android.widget.LinearLayout,Int>({it.gravity},{v,value->mutate { v.gravity=value }},ViewLayoutMutation::scheduleRestore)
+    fun claimAlpha(v:View,owner:String,value:Float) { if(main())alpha.claim(v,owner,value) }
+    fun claimTranslationX(v:View,owner:String,value:Float) { if(main())translationX.claim(v,owner,value) }
+    fun claimTranslationY(v:View,owner:String,value:Float) { if(main())translationY.claim(v,owner,value) }
+    fun releaseAlpha(v:View,owner:String) { if(main())alpha.release(v,owner) }
+    fun releaseTranslationX(v:View,owner:String) { if(main())translationX.release(v,owner) }
+    fun releaseTranslationY(v:View,owner:String) { if(main())translationY.release(v,owner) }
+    fun gravityBaseline(v:android.widget.LinearLayout)=gravity.baseline(v)
+    fun claimGravity(v:android.widget.LinearLayout,owner:String,value:Int) { if(main())gravity.claim(v,owner,value) }
+    fun releaseGravity(v:android.widget.LinearLayout,owner:String) { if(main())gravity.release(v,owner) }
+    fun gravityViews(owner:String)=gravity.keys(owner)
+    fun gravityActive(owner:String)=gravity.active(owner)
     private val mutating=ThreadLocal<Boolean>()
     private val pending=VisibilityRestoreQueue<View>()
     private val handler by lazy { Handler(Looper.getMainLooper()) }

@@ -523,11 +523,12 @@ object Hooks {
         var popupBindings=0
         fun syncMenuBindings() { longPressBindings=nativeMenuBindings+popupBindings }
         startup.port("audio-focus",{ NativeHookRegistrar.registered("xhNativeAudioFocusRequest") && NativeHookRegistrar.registered("xhNativeAudioFocusAbandon") }) { AudioFocusCoordinator.install(module) }
-        NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,bindingAudit,{ gCurrentActivity },
-            ::publishNativeEngine,startup,{ gVideoLongPressSettingsOn },{
+        val sharedNative=NativeFeatureInstaller.SharedPorts(module,classLoader,pkg,detected.first,bindingAudit,
+            ::publishNativeEngine,{ gVideoLongPressSettingsOn },{
                 val activity=gCurrentActivity
                 if(activity!=null && !activity.isFinishing && !activity.isDestroyed)settingsEntry.openLongPressModuleSettings(activity)
             }) { nativeMenuBindings=1;syncMenuBindings() }
+        NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,bindingAudit,{ gCurrentActivity },startup,sharedNative)
         val registrar=NativeHookRegistrar(module,bindingAudit)
         // Initial registration and late DEX discovery use the same complete snapshot.
         fun currentAvailability()=RuntimeCapabilities.featureEvidence(runtimeCapabilities,TargetNames.isUniversal(gNames),
@@ -579,22 +580,12 @@ object Hooks {
                     NativeTabSwitchContract.install(classLoader,registrar,{ gMasterOn && InAppPlaybackContinuity.enabled },
                         legacyUi::beforeDiscoveredNativeTabSwitch)
                 }
-                port("dex-publish:native-timeline",{ bindingAudit.count("timeline.contract")>0 && bindingAudit.count("timeline.measure")>0 }) {
-                    NativeTimelineContract.install(module,classLoader,bindingAudit)
-                }
-                port("dex-publish:mine-drawer",{ NativeMineMenu.drawerReady(classLoader) }) {
-                    NativeMineMenu.install(module,classLoader,pkg,bindingAudit)
-                }
+                sharedNative.register("timeline",publication::port)
+                sharedNative.register("mine",publication::port)
                 port("dex-publish:mine-shortcuts",{ NativeMineMenu.shortcutsBound }) {
                     NativeMineMenu.installShortcuts(module,classLoader,bindingAudit)
                 }
-                port("dex-publish:video-menu",{ VideoMenuCleaner.nativeCaptureInstalled() }) {
-                    if(!VideoMenuCleaner.nativeCaptureInstalled() &&
-                        VideoMenuCleaner.install(module,classLoader,pkg,detected.first,bindingAudit,{ gVideoLongPressSettingsOn }) {
-                            val activity=gCurrentActivity
-                            if(activity!=null && !activity.isFinishing && !activity.isDestroyed)settingsEntry.openLongPressModuleSettings(activity)
-                        }) { nativeMenuBindings=1;syncMenuBindings() }
-                }
+                sharedNative.register("video-menu",publication::port)
                 port("dex-publish:download-ab",{ bindingAudit.count("downloadLimitAB")>0 }) {
                     NativeDownloadConfig.installAb(module,classLoader,bindingAudit,::downloadLimitsNow)
                 }
@@ -608,11 +599,10 @@ object Hooks {
                         swipeBindingReady=true
                     }
                 }
-                port("dex-publish:metadata",{ bindingAudit.count("media-native-render-model")>0 && bindingAudit.count("media-native-model-change")>0 }) { MediaMetadataRepository.install(module,classLoader,detected.first,bindingAudit) }
-                port("dex-publish:entry",{ InAppPlaybackContinuity.entryBindingReady() }) { InAppPlaybackContinuity.installNativeEntry(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine) }
-                port("dex-publish:presentation",{ NativeVideoHostBridge.available() && PageMiniPresentation.bindingReady() }) { NativeFeatureInstaller.refreshDiscoveredPresentation(module,classLoader,pkg,detected.first,bindingAudit) }
-                port("dex-publish:series-mini",{ NativeSeriesMiniBridge.bindingReady() }) { NativeSeriesMiniBridge.install(module,classLoader,pkg,detected.first,bindingAudit,::publishNativeEngine) }
-                port("dex-publish:timeline",{ bindingAudit.count("timeline.contract")>0 && bindingAudit.count("timeline.measure")>0 }) { NativeTimelineContract.install(module,classLoader,bindingAudit) }
+                sharedNative.register("metadata",publication::port)
+                sharedNative.register("feed-entry",publication::port)
+                NativeFeatureInstaller.refreshDiscoveredPresentation(module,classLoader,pkg,detected.first,bindingAudit,publication)
+                sharedNative.register("series-mini",publication::port)
                 port("dex-publish:swipe",{ NativeSwipePerformanceController.bindingReady() }) { NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
                     { if(gMasterOn)gCurrentActivity else null }) }
                 port("dex-publish:quality",{ quality!=null && bindingAudit.count("quality-native-play")>0 && (controller==null || bindingAudit.count("quality-controller-model")>0) }) {

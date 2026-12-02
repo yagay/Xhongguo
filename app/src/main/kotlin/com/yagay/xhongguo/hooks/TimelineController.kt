@@ -109,13 +109,13 @@ internal object TimelineController {
     }
     private fun request(delay:Long=40L) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { request(delay) };return }
-        if(config.enabled && activity.get()!=null && !RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE))
-            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE,
+        if(config.enabled && activity.get()!=null)
+            RuntimeWorkScheduler.submitOnce(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE,
                 maxOf(delay,(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)),reconcileTask)
     }
     private fun startData() {
-        if(config.enabled && activity.get()!=null && !RuntimeWorkScheduler.pending(RuntimeWorkScheduler.Route.TIMELINE_DATA))
-            RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.TIMELINE_DATA,0L,dataTask)
+        if(config.enabled && activity.get()!=null)
+            RuntimeWorkScheduler.submitOnce(RuntimeWorkScheduler.Route.TIMELINE_DATA,0L,dataTask)
     }
     private fun clearNativeViews() {
         for(view in nativeViews.keys().toList())view.removeOnAttachStateChangeListener(attach)

@@ -44,7 +44,8 @@ internal object PlaybackTextCleanup {
         val text=result.toString()
         e.applied=text
         if(v.text.toString()==text)return false
-        v.text=result
+        ViewMutationRegistry.mutate { v.text=result }
+        UiTraversalEngine.current()?.labelsChanged(v)
         return true
     }
     fun release(v:TextView,owner:String) {
@@ -52,7 +53,10 @@ internal object PlaybackTextCleanup {
         if(e.owners.remove(owner)==null)return
         if(e.owners.isEmpty()) {
             edits.remove(v)
-            if(v.text.toString()!=e.original.toString())v.text=e.original
+            if(v.text.toString()!=e.original.toString()) {
+                ViewMutationRegistry.mutate { v.text=e.original }
+                UiTraversalEngine.current()?.labelsChanged(v)
+            }
         } else render(v,e)
     }
     fun retain(keep:Set<TextView>) {

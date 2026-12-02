@@ -6,27 +6,42 @@ internal object RuntimeSettingsDelta {
     enum class Group { CLEANUP, PRESENTATION, QUALITY, SPEED, WINDOW, NOTIFICATION, OTHER }
     /** Configure subscriptions share this definition with reconciliation.
      * Keys remain persisted as before; no backup or preference migration. */
-    enum class Feature(val patterns:List<String>) {
-        CONTROLS(listOf("player_controls_custom","player_control_*")),
+    enum class Feature(val patterns:List<String>,val group:Group?=null) {
+        CONTROLS(listOf("player_controls_custom","player_control_*"),Group.CLEANUP),
         DANMAKU_MENU(listOf("danmaku_click_menu_*")),
         VIDEO_MENU(listOf("hide_video_menu_items","video_menu_hide_*")),
-        PRESENTATION(listOf("in_app_*","mini_*","continuity_*","system_media_playback")),
-        TIMELINE(listOf("timeline_*","player_controls_custom","player_control_*","progress_off","restore_controls_pause")),
-        EPISODE_LABEL(listOf("series_current_episode_label")),
+        PRESENTATION(listOf("in_app_*","mini_*","continuity_*","system_media_playback"),Group.PRESENTATION),
+        TIMELINE(listOf("timeline_*","player_controls_custom","player_control_*","progress_off","restore_controls_pause"),Group.CLEANUP),
+        EPISODE_LABEL(listOf("series_current_episode_label"),Group.CLEANUP),
         AUDIO(listOf("audio_*","system_media_playback")),
-        AD(listOf("hide_all_ads","ad_*")),
-        MINE(listOf("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*")),
-        QUALITY(listOf("max_quality","quality_*")),
-        SWIPE(listOf("native_swipe_delayed_release"));
+        AD(listOf("hide_all_ads","ad_*"),Group.CLEANUP),
+        MINE(listOf("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*"),Group.CLEANUP),
+        QUALITY(listOf("max_quality","quality_*"),Group.QUALITY),
+        SWIPE(listOf("native_swipe_delayed_release"),Group.QUALITY);
         fun affected(key:String)=patterns.any { pattern->
             if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern
         }
         fun affected(keys:Set<String>)=keys.any { affected(it) }
     }
+    private fun subscribers(key:String)=Feature.entries.filter { it.affected(key) }
+    private val directGroups=mapOf(
+        "status_bar" to Group.WINDOW,"top_zone" to Group.WINDOW,"nav_bar_off" to Group.WINDOW,
+        "notification_menu" to Group.NOTIFICATION,"default_speed" to Group.SPEED,"default_speed_value" to Group.SPEED,
+        "control_hide" to Group.CLEANUP,"player_bar" to Group.CLEANUP,"pull_refresh" to Group.CLEANUP,
+        "disable_shopping_mall" to Group.CLEANUP)
+    private val groupOrder=listOf(Group.QUALITY,Group.PRESENTATION,Group.CLEANUP)
+    private fun group(key:String):Group? {
+        directGroups[key]?.let { return it }
+        val matched=subscribers(key)
+        groupOrder.firstOrNull { g->matched.any { it.group==g } }?.let { return it }
+        if(matched.any { it==Feature.VIDEO_MENU || it==Feature.DANMAKU_MENU } ||
+            key.startsWith("audio_") || key.startsWith("ui_") || key.startsWith("download_limit_"))return null
+        return Group.OTHER
+    }
     fun configure(keys:Set<String>,full:Boolean):Set<Feature> =
         if(full || "master_on" in keys)Feature.entries.toSet()
         else if(keys.any { key->com.yagay.xhongguo.SettingsRegistry.typeOf(key,allowDynamic=true)==null })Feature.entries.toSet()
-        else Feature.entries.filterTo(linkedSetOf()) { it.affected(keys) }
+        else keys.flatMap(::subscribers).toSet().let { matched->Feature.entries.filterTo(linkedSetOf()) { it in matched } }
     fun changed(before:Map<String,*>,after:Map<String,*>)=
         (before.keys+after.keys).filterTo(linkedSetOf()) { before[it]!=after[it] || before.containsKey(it)!=after.containsKey(it) }
     fun presentationModeChanged(keys:Set<String>)=keys.any {
@@ -35,20 +50,7 @@ internal object RuntimeSettingsDelta {
     fun groups(keys:Set<String>):Set<Group> {
         if("master_on" in keys)return Group.entries.toSet()
         val result=linkedSetOf<Group>()
-        for(k in keys)when {
-            k in setOf("status_bar","top_zone","nav_bar_off")->result.add(Group.WINDOW)
-            k=="notification_menu"->result.add(Group.NOTIFICATION)
-            Feature.QUALITY.affected(k) || Feature.SWIPE.affected(k)->result.add(Group.QUALITY)
-            k=="default_speed" || k=="default_speed_value"->result.add(Group.SPEED)
-            Feature.PRESENTATION.affected(k)->result.add(Group.PRESENTATION)
-            k in setOf("control_hide","player_bar","progress_off","pull_refresh","restore_controls_pause",
-                "series_current_episode_label","disable_shopping_mall","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_block") ||
-                Feature.CONTROLS.affected(k) || Feature.MINE.affected(k) ||
-                Feature.TIMELINE.affected(k) || Feature.AD.affected(k)->result.add(Group.CLEANUP)
-            Feature.VIDEO_MENU.affected(k) || Feature.DANMAKU_MENU.affected(k)->Unit
-            k.startsWith("audio_") || k.startsWith("ui_") || k.startsWith("download_limit_")->Unit
-            else->result.add(Group.OTHER)
-        }
+        for(k in keys)group(k)?.let(result::add)
         return if(Group.OTHER in result)Group.entries.toSet() else result
     }
 }

@@ -12,8 +12,6 @@ internal class PauseControlRestoreCore<V:Any,S:Any> {
     fun snapshot()=active.snapshot()
     fun valid(view:V,revision:Revision<S>)=active[view]===revision
     fun complete(view:V,revision:Revision<S>):Boolean {
-        if(!valid(view,revision))return false
-        active.remove(view)
-        return true
+        return active.removeIfSame(view,revision)
     }
 }

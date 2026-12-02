@@ -28,7 +28,7 @@ internal object PlayerVisibilityController {
         main.removeCallbacks(tick);tickAt=due
         main.postAtTime(tick,due)
     }
-    private fun alive(a:Activity)=!a.isFinishing && !a.isDestroyed
+    private fun alive(a:Activity)=PageEnvironment.alive(a)
     fun feedSelected(a:Activity,selected:Boolean) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         if(feed[a]!=selected)UiWorkBudget.navigation("feed-selected")
@@ -45,10 +45,11 @@ internal object PlayerVisibilityController {
     fun resolve(owner:Activity,target:Activity,engine:Any):PlayerVisibilityPolicy.State {
         if(Looper.myLooper()!=Looper.getMainLooper() || !alive(owner) || !alive(target) ||
             owner.taskId!=target.taskId || owner.packageName!=target.packageName ||
-            NativePlaybackSession.currentFor(owner)!==engine ||
             PlaybackCoordinator.isAppBackground())return PlayerVisibilityPolicy.State.UNKNOWN
-        val page=NativeBusinessResolver.page(owner,engine)
-        val other=NativeBusinessResolver.page(target,NativePlaybackSession.currentFor(target))!=NativeBusinessResolver.Page.UNKNOWN
+        val source=PageEnvironment.capture(owner)
+        if(source.engine!==engine || source.background)return PlayerVisibilityPolicy.State.UNKNOWN
+        val page=source.page
+        val other=(if(owner===target)source else PageEnvironment.capture(target)).page!=NativeBusinessResolver.Page.UNKNOWN
         val host=NativeBusinessResolver.playerHost(owner,engine)
         val attached=host?.isAttachedToWindow==true
         val fraction=host?.takeIf { it.width>0 && it.height>0 }?.let {

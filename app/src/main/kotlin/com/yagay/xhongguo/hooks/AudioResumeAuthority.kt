@@ -5,7 +5,8 @@ package com.yagay.xhongguo.hooks
  * after a permanent focus loss, but never after an explicit user action. */
 internal class AudioResumeAuthority<T:Any>(private val same:(T,T)->Boolean) {
     enum class Source { INTERRUPT, EXTERNAL }
-    data class Grant<T:Any>(val ticket:T,val source:Source)
+    data class Grant<T:Any>(val ticket:T,val source:Source,val revision:Long=0L)
+    private var revision=0L
     private var ticket:T?=null
     private var transient=false
     private var authorized=false
@@ -19,7 +20,7 @@ internal class AudioResumeAuthority<T:Any>(private val same:(T,T)->Boolean) {
     private fun adopt(value:T):T {
         val old=ticket
         if(old!=null && same(old,value))return old
-        ticket=value;transient=false;authorized=false;external=false;externalAttempts=0
+        ++revision;ticket=value;transient=false;authorized=false;external=false;externalAttempts=0
         return value
     }
     private fun prune() { if(!transient && !external)ticket=null }
@@ -28,26 +29,26 @@ internal class AudioResumeAuthority<T:Any>(private val same:(T,T)->Boolean) {
     fun grant():Grant<T>? {
         val t=ticket ?: return null
         return when {
-            external->Grant(t,Source.EXTERNAL)
-            transient && authorized && !permanent->Grant(t,Source.INTERRUPT)
+            external->Grant(t,Source.EXTERNAL,revision)
+            transient && authorized && !permanent->Grant(t,Source.INTERRUPT,revision)
             else->null
         }
     }
-    fun owns(grant:Grant<T>):Boolean=grant().let { it?.ticket===grant.ticket && it?.source==grant.source }
+    fun owns(grant:Grant<T>):Boolean=grant().let { it?.ticket===grant.ticket && it?.source==grant.source && it?.revision==grant.revision }
     fun transient(value:T?,allow:Boolean) {
         if(permanent)return
         val retained=value ?: candidate() ?: return
-        adopt(retained);transient=true;authorized=authorized || allow
+        adopt(retained);if(!transient || (!authorized && allow))++revision;transient=true;authorized=authorized || allow
     }
     fun rememberExternal(value:T?) {
         if(value==null)return
-        adopt(value);external=true
+        adopt(value);if(!external)++revision;external=true
     }
-    fun active() { quietSince=0L }
-    fun quiet(now:Long) { quietSince=now;externalAttempts=0 }
+    fun active() { if(quietSince!=0L)++revision;quietSince=0L }
+    fun quiet(now:Long) { if(quietSince!=now)++revision;quietSince=now;externalAttempts=0 }
     fun attemptExternal() { externalAttempts++ }
-    fun clearExternal() { external=false;quietSince=0L;externalAttempts=0;prune() }
-    fun clearResume() { transient=false;authorized=false;prune() }
+    fun clearExternal() { if(external)++revision;external=false;quietSince=0L;externalAttempts=0;prune() }
+    fun clearResume() { if(transient || authorized)++revision;transient=false;authorized=false;prune() }
     fun permanent() { permanent=true;clearResume() }
     fun reset() { permanent=false;clearResume();recent=null }
     fun clearAll() { reset();clearExternal() }

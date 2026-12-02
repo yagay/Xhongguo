@@ -66,12 +66,18 @@ internal object SettingsRegistry {
         ValueType.FLOAT->value is Float && validSpeed(value,strictSpeed)
         null->false
     }
-    fun defaultValue(key:String):Any?=when(typeOf(key)) {
-        ValueType.BOOLEAN->defaultBoolean(key)
-        ValueType.INTEGER->defaultInt(key)
-        ValueType.FLOAT->defaultFloat(key)
-        null->null
+    data class Descriptor(val key:String,val type:ValueType,val defaultValue:Any?,
+        val range:IntRange?,val catalog:SettingsCatalog.Definition)
+    fun descriptor(key:String,allowDynamic:Boolean=false):Descriptor? {
+        val type=typeOf(key,allowDynamic) ?: return null
+        val value=when(type) {
+            ValueType.BOOLEAN->defaultBoolean(key)
+            ValueType.INTEGER->defaultInt(key)
+            ValueType.FLOAT->defaultFloat(key)
+        }
+        return Descriptor(key,type,value,integers[key]?.values,SettingsCatalog.definition(key))
     }
+    fun defaultValue(key:String):Any?=descriptor(key)?.defaultValue
 }
 /** One codec for the existing three display preference keys. */
 internal object AppPlaybackModePolicy {

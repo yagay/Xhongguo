@@ -14,14 +14,59 @@ internal object DexRoleCache {
         matched->Outcome.MATCHED
         else->Outcome.DEFERRED
     }
-    val roles=setOf("gesture","popup","selector","controller","prepared","menu-layout","menu-entry","live-feed","live-raw","sidebar","model-binding","swipe-release","swipe-geometry","series-page","native-entry","series-exit","render-attach","renderer-modes","surface-flag","radio-mode","mine-shortcuts","main-drawer","feed-continuity","same-product-hotspots","extra-surface-output","feed-ad","pause-ad-request","native-feed-manual-refresh",VideoShopEngineRead.ROUTE,NativeDownloadConfig.ROUTE,NativeTabSwitchContract.ROUTE,NativeTimelineContract.ROUTE,NativeOledActions.ROUTE,NativeEpisodeQueue.ROUTE)
+    enum class Owner { NONE,MENU,HOST }
+    data class Descriptor(val storageKey:String,val dependencies:Set<String>,val owner:Owner,val pools:Map<String,Int>)
+    private val descriptors=linkedMapOf(
+        "gesture" to Descriptor("owners",emptySet(),Owner.NONE,mapOf("owners" to 24)),
+        "popup" to Descriptor("popup",emptySet(),Owner.NONE,mapOf("popups" to 8)),
+        "selector" to Descriptor("quality",emptySet(),Owner.NONE,mapOf("qualities" to 8)),
+        "controller" to Descriptor("quality_controller",setOf("selector"),Owner.NONE,mapOf("controllers" to 8)),
+        "prepared" to Descriptor("quality_prepared",emptySet(),Owner.NONE,mapOf("preparedOwners" to 24)),
+        "menu-layout" to Descriptor("menu_fields",emptySet(),Owner.MENU,mapOf("menuLayouts" to 8)),
+        "menu-entry" to Descriptor("menu_entry",emptySet(),Owner.MENU,mapOf("menuEntries" to 8,"menuImages" to 16)),
+        "live-feed" to Descriptor("live_routes",emptySet(),Owner.NONE,mapOf("liveRoutes" to 24)),
+        "live-raw" to Descriptor("live_raw",emptySet(),Owner.NONE,mapOf("rawConverters" to 8)),
+        "sidebar" to Descriptor("sidebar_model",emptySet(),Owner.NONE,mapOf("sidebarModels" to 8)),
+        "model-binding" to Descriptor("model_binding",emptySet(),Owner.HOST,mapOf("modelBindings" to 8)),
+        "swipe-release" to Descriptor("swipe_release",emptySet(),Owner.NONE,mapOf("swipeResets" to 8,"swipeSwitches" to 8)),
+        "swipe-geometry" to Descriptor("swipe_geometry",emptySet(),Owner.NONE,mapOf("swipeGeometry" to 8)),
+        "series-page" to Descriptor("series_page",emptySet(),Owner.NONE,mapOf("pageActivities" to 8,"pagePresenters" to 8)),
+        "native-entry" to Descriptor("native_entry",emptySet(),Owner.NONE,mapOf("entryRoles" to 8,"entryAdapters" to 8)),
+        "series-exit" to Descriptor("series_exit",emptySet(),Owner.NONE,mapOf("exitTransfers" to 8,"exitManagers" to 8,"exitExtras" to 8)),
+        "render-attach" to Descriptor("render_attach",emptySet(),Owner.HOST,mapOf("renderAttaches" to 8)),
+        "renderer-modes" to Descriptor("renderer_modes",emptySet(),Owner.HOST,mapOf("renderModes" to 8)),
+        "surface-flag" to Descriptor("surface_flag",setOf("series-exit"),Owner.HOST,mapOf("surfaceFlags" to 8)),
+        "radio-mode" to Descriptor("radio_mode",emptySet(),Owner.HOST,mapOf("radioModes" to 8)),
+        "mine-shortcuts" to Descriptor("mine_shortcuts",emptySet(),Owner.NONE,mapOf("mineShortcuts" to 8)),
+        "main-drawer" to Descriptor("main_drawer",emptySet(),Owner.NONE,mapOf("mainDrawers" to 8)),
+        "feed-continuity" to Descriptor("feed_continuity",emptySet(),Owner.NONE,mapOf("feedContinuityRoutes" to 8)),
+        "same-product-hotspots" to Descriptor("same_product_hotspots",emptySet(),Owner.NONE,mapOf("hotspotRoutes" to 8)),
+        "extra-surface-output" to Descriptor("extra_surface_output",emptySet(),Owner.NONE,mapOf("extraOutputs" to 8,"extraSdk" to 4)),
+        "feed-ad" to Descriptor("feed_ad",emptySet(),Owner.NONE,mapOf("feedAds" to 8)),
+        "pause-ad-request" to Descriptor("pause_ad_request",emptySet(),Owner.NONE,mapOf("pauseAds" to 8)),
+        NativeFeedRefresh.ROUTE to Descriptor("native_feed_manual_refresh",emptySet(),Owner.NONE,mapOf("feedRefreshGates" to 8)),
+        VideoShopEngineRead.ROUTE to Descriptor("videoshop_engine_read",emptySet(),Owner.NONE,mapOf("videoShopReads" to 8)),
+        NativeDownloadConfig.ROUTE to Descriptor("download_config",emptySet(),Owner.NONE,mapOf("downloads" to 8)),
+        NativeTabSwitchContract.ROUTE to Descriptor("native_tab_switch",emptySet(),Owner.NONE,mapOf("nativeTabSwitches" to 8)),
+        NativeTimelineContract.ROUTE to Descriptor("native_timeline_track",emptySet(),Owner.NONE,mapOf("nativeTimelines" to 8)),
+        NativeOledActions.ROUTE to Descriptor("native_oled_actions",emptySet(),Owner.NONE,mapOf("nativeOled" to 8)),
+        NativeEpisodeQueue.ROUTE to Descriptor("native_episode_queue",emptySet(),Owner.NONE,mapOf("episodeQueues" to 8)),
+    )
+    val roles:Set<String> get()=descriptors.keys
+    fun descriptor(role:String):Descriptor=descriptors.getValue(role)
+    fun storageKey(role:String):String=descriptor(role).storageKey
+    fun candidateLimit(role:String,name:String):Int =
+        if(role=="series-page-listener" && name=="pageListeners")8 else descriptor(role).pools.getValue(name)
     fun reusable(completed:Set<String>,invalid:Set<String>):Set<String> {
         var result=(completed intersect roles)-invalid
-        if("selector" !in result)result=result-"controller"
-        if("series-exit" !in result)result=result-"surface-flag"
-        return result
+        while(true) {
+            val next=result.filterTo(linkedSetOf()) { role->descriptor(role).dependencies.all { it in result } }
+            if(next==result)return next
+            result=next
+        }
     }
     fun requested(reusable:Set<String>,hasMenuOwner:Boolean,hasHostOwner:Boolean=true):Set<String> =
-        (roles-reusable).let { if(hasMenuOwner)it else it-setOf("menu-layout","menu-entry") }
-            .let { if(hasHostOwner)it else it-setOf("model-binding","render-attach","renderer-modes","surface-flag","radio-mode") }
+        (roles-reusable).filterTo(linkedSetOf()) { role->
+            when(descriptor(role).owner) { Owner.NONE->true;Owner.MENU->hasMenuOwner;Owner.HOST->hasHostOwner }
+        }
 }

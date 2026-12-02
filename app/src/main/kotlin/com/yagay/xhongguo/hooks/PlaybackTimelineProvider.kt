@@ -6,16 +6,15 @@ internal object PlaybackTimelineProvider {
     data class Sample(val generation: Long, val videoId: String?, val position: Long, val duration: Long, val playing: Boolean)
     private data class Cached(val engine:java.lang.ref.WeakReference<Any>,val at:Long,val sample:Sample,
                               val owner:java.lang.ref.WeakReference<android.app.Activity>,val hadOwner:Boolean,
-                              val ownership:NativePlaybackSession.Ownership) {
+                              val ownership:NativePlaybackSession.Ownership,val revision:Any,
+                              val media:MediaSample?=null) {
         fun matches(identity:NativePlaybackSession.Identity):Boolean {
             val page=owner.get()
             return (!hadOwner || page!=null) && page===identity.owner && ownership==identity.ownership
         }
     }
     @Volatile private var cached:Cached?=null
-    private data class CachedMedia(val engine:java.lang.ref.WeakReference<Any>,val at:Long,val sample:MediaSample)
-    @Volatile private var cachedMedia:CachedMedia?=null
-    fun invalidate() { cached=null;cachedMedia=null }
+    fun invalidate() { cached=null }
     /** Display consumers may share one very recent native sample.
      * Transport and verification callers keep the existing 48ms contract. */
     fun readForDisplay(engine:Any):Sample?=read(engine,160L)
@@ -23,21 +22,24 @@ internal object PlaybackTimelineProvider {
     data class MediaSample(val timeline:Sample,val loadedPercent:Int?,val speed:Float?)
     fun readMedia(engine:Any,fresh:Boolean):MediaSample? {
         val before=NativePlaybackSession.identity(engine) ?: return null
-        val sample=if(fresh)read(engine) else readForDisplay(engine)
+        val revision=NativePlaybackSession.eventRevision(engine) ?: return null
+        val sample=if(fresh)read(engine,-1L) else readForDisplay(engine)
         if(sample==null)return null
         val now=android.os.SystemClock.uptimeMillis()
         val onMain=android.os.Looper.myLooper()==android.os.Looper.getMainLooper()
-        if(!fresh && onMain && !PlaybackTransport.inProgress())cachedMedia?.takeIf {
-            it.engine.get()===engine && it.sample.timeline===sample && now-it.at in 0L..160L &&
-                PlaybackDisplaySnapshot.valid(before)
-        }?.let { return it.sample }
+        val record=cached
+        if(!fresh && onMain && !PlaybackTransport.inProgress())record?.takeIf {
+            it.engine.get()===engine && it.sample===sample && it.revision===revision &&
+                now-it.at in 0L..160L && PlaybackDisplaySnapshot.valid(before)
+        }?.media?.let { return it }
         val loaded=PlaybackSdkContract.loadedPercent(engine)
         val speed=PlaybackSdkContract.speed(engine)
         val identity=NativePlaybackSession.identity(engine) ?: return null
         if(identity.generation!=sample.generation || identity.videoId!=sample.videoId ||
-            !PlaybackDisplaySnapshot.valid(before))return null
+            !PlaybackDisplaySnapshot.valid(before) || NativePlaybackSession.eventRevision(engine)!==revision)return null
         val result=MediaSample(sample,loaded,speed)
-        if(onMain && !PlaybackTransport.inProgress())cachedMedia=CachedMedia(java.lang.ref.WeakReference(engine),now,result)
+        if(onMain && !PlaybackTransport.inProgress() && record!=null && cached===record && record.sample===sample &&
+            record.revision===revision)cached=record.copy(media=result)
         return result
     }
     /** Compatibility data is never mixed with a confirmed engine's sample.
@@ -62,23 +64,25 @@ internal object PlaybackTimelineProvider {
     }
     private fun read(engine:Any,maxAge:Long):Sample? {
         val identity=NativePlaybackSession.identity(engine) ?: return null
+        val revision=NativePlaybackSession.eventRevision(engine) ?: return null
         val generation=identity.generation
         val id=identity.videoId
         val onMain=android.os.Looper.myLooper()==android.os.Looper.getMainLooper()
         val now=android.os.SystemClock.uptimeMillis()
-        if(onMain && id!=null && !PlaybackTransport.inProgress()) {
-            cached?.takeIf { it.engine.get()===engine && it.sample.generation==generation &&
+        if(maxAge>=0L && onMain && id!=null && !PlaybackTransport.inProgress()) {
+            cached?.takeIf { it.engine.get()===engine && it.revision===revision && it.sample.generation==generation &&
                 it.sample.videoId==id && now-it.at in 0L..maxAge && it.matches(identity) && PlaybackDisplaySnapshot.valid(identity) }?.let { return it.sample }
         }
         val duration=PlaybackSdkContract.duration(engine) ?: return null
         val position=PlaybackSdkContract.position(engine,duration) ?: return null
         val playing=NativePlaybackSession.playing(engine)
         val verified=NativePlaybackSession.identity(engine) ?: return null
-        if (generation!=verified.generation || id!=verified.videoId || !PlaybackDisplaySnapshot.valid(identity) || duration !in 1000L..86_400_000L ||
+        if (generation!=verified.generation || id!=verified.videoId || !PlaybackDisplaySnapshot.valid(identity) ||
+            NativePlaybackSession.eventRevision(engine)!==revision || duration !in 1000L..86_400_000L ||
             position !in 0L..(duration + 5000L)) return null
         val result=Sample(generation, id, position.coerceAtMost(duration), duration, playing)
         if(onMain && id!=null && !PlaybackTransport.inProgress())cached=Cached(java.lang.ref.WeakReference(engine),now,result,
-            java.lang.ref.WeakReference(identity.owner),identity.owner!=null,identity.ownership)
+            java.lang.ref.WeakReference(identity.owner),identity.owner!=null,identity.ownership,revision)
         return result
     }
     fun format(ms: Long): String {
@@ -87,6 +91,7 @@ internal object PlaybackTimelineProvider {
         return if(s>=3600L) (s/3600).toString()+":"+two(s/60%60)+":"+two(s%60)
             else two(s/60)+":"+two(s%60)
     }
+    fun formatRange(sample:Sample)=format(sample.position)+" / "+format(sample.duration)
     fun target(duration: Long, fraction: Float): Long =
         (duration.coerceAtLeast(0L) * fraction.coerceIn(0f, 1f).toDouble()).toLong()
 }

@@ -10,7 +10,18 @@ internal class HookBindingAudit {
     val observers=NativeHookDispatcher(this)
     private val portResults=linkedMapOf<String,HookPortResult.Result>()
     @Synchronized fun recordPort(id:String,result:HookPortResult.Result) { portResults[id]=result }
-    @Synchronized fun portResults():Map<String,HookPortResult.Result> = portResults.toMap()
+    @Synchronized fun portResults():Map<String,HookPortResult.Result> {
+        val summary=linkedMapOf<String,HookPortResult.Result>()
+        for((id,result) in portResults) {
+            val role=id.removePrefix("startup:")
+            val canonical=if(role.startsWith("native-install:") || role.startsWith("ad:"))role else id
+            // Keep the DEX publication result once it exists; legacy startup
+            // attempts must not overwrite evidence for a dynamically found role.
+            if(id!=canonical && portResults.containsKey(canonical))continue
+            summary[canonical]=result
+        }
+        return summary
+    }
     @Synchronized fun portResult(id:String)=portResults[id]
     @Synchronized fun allRegistered(vararg ids:String)=ids.isNotEmpty() && ids.all { count(it)>0 }
     private var installed = 0
