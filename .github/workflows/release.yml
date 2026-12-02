@@ -118,6 +118,12 @@ jobs:
           REPO="yagay/Xhongguo-release"
           TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
           test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
+          # Do not move latest backwards on a rerun of an older workflow.
+          LATEST=$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | python3 -c 'import re,sys; print(max((int(m.group(1)) for l in sys.stdin if (m:=re.fullmatch(r"v1\.1\.0-release\.([0-9]+)",l.strip()))),default=0))')
+          if [ "$LATEST" -gt "$GITHUB_RUN_NUMBER" ]; then
+            echo "A newer release already exists; skipping stale publication."
+            exit 0
+          fi
           if gh release view "$TAG" --repo "$REPO" --json isDraft > "$RUNNER_TEMP/public-release-state.json" 2>/dev/null; then
             if [ "$(jq -r .isDraft "$RUNNER_TEMP/public-release-state.json")" != true ]; then
               echo "Published release already exists; refusing to replace immutable assets."
