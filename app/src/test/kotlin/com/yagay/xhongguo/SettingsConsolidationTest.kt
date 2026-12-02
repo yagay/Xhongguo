@@ -34,6 +34,20 @@ class SettingsConsolidationTest {
         assertFalse(SettingsConsolidation.mallDisabled { it==SettingsConsolidation.mallAlias })
         assertEquals(mapOf(SettingsConsolidation.MALL to false,SettingsConsolidation.mallAlias to false),SettingsConsolidation.booleanValues(SettingsConsolidation.MALL,false))
     }
+    @Test fun navigationAndPlayerPresetsAreIndependent() {
+        val nav=PlayerControlPolicy.options.first { it.key in PlayerControlPolicy.navigationKeys }
+        val player=PlayerControlPolicy.options.first { it.key !in PlayerControlPolicy.navigationKeys }
+        assertEquals(setOf(nav),PlayerControlPolicy.selected(true) { it==nav.key || it==player.key })
+        assertEquals(setOf(player),PlayerControlPolicy.selected(false) { it==PlayerControlPolicy.MASTER || it==nav.key || it==player.key })
+        assertTrue(PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==nav.key }.contains(nav))
+        for(name in listOf("clear","playback","reset","progress")) {
+            val changes=SettingsConsolidation.preset(name,PlayerControlPolicy.Scope.HOME)
+            assertTrue(changes.keys.intersect(PlayerControlPolicy.navigationKeys).isEmpty())
+            assertFalse(PlayerControlPolicy.NAVIGATION_MASTER in changes)
+            assertFalse(SettingsKeys.LEGACY_CLEAR_SCREEN in changes)
+            assertFalse(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR in changes)
+        }
+    }
     @Test fun progressPresetAndSinglePageOverride() {
         val home=SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME)
         val series=SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES)

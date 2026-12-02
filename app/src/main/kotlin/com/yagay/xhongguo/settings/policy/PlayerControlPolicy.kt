@@ -3,78 +3,90 @@ package com.yagay.xhongguo
 /** Independent opt-in view cleanup, separate from legacy full-screen cleanup. */
 internal object PlayerControlPolicy {
     const val MASTER = "player_controls_custom"
+    const val NAVIGATION_MASTER = "page_navigation_custom"
     enum class Scope(val prefix: String, val title: String) { HOME("home", "首页刷剧"), SERIES("series", "全集播放") }
-    enum class Item(val label: String, val group: String, val home: Boolean, val series: Boolean) {
-        MENU("左上角菜单", "顶部控件", true, false),
-        ALBUM_TAB("合集", "顶部控件", true, false),
-        FOLLOW_TAB("关注", "顶部控件", true, false),
-        COMIC_TAB("漫剧", "顶部控件", true, false),
-        REAL_TAB("真人剧", "顶部控件", true, false),
-        RECOMMEND_TAB("推荐", "顶部控件", true, false),
-        SEARCH("搜索按钮", "顶部控件", true, false),
-        SPEED_ENTRY("顶部倍速按钮", "顶部控件", true, true),
-        SERIES_BACK("左上角返回按钮", "顶部控件", false, true),
-        SERIES_EPISODE("顶部集数", "顶部控件", false, true),
-        SERIES_MORE("右上角三点菜单", "顶部控件", false, true),
-        COLLECT("收藏按钮及其数字", "右侧控件", true, true),
-        COLLECT_COUNT("收藏数量", "右侧控件", true, true),
-        COMMENT("评论按钮及其数字", "右侧控件", true, true),
-        COMMENT_COUNT("评论数量", "右侧控件", true, true),
-        LIKE("点赞按钮及其数字", "右侧控件", true, true),
-        LIKE_COUNT("点赞数量", "右侧控件", true, true),
-        SHARE("分享按钮", "右侧控件", true, true),
-        SHARE_LABEL("分享文字", "右侧控件", true, true),
-        AUTHOR_CARD("作者头像与关注加号", "右侧控件", true, true),
-        AUTHOR_AVATAR("作者头像", "右侧控件", true, true),
-        AUTHOR_FOLLOW("作者关注按钮", "右侧控件", true, true),
-        PREMIERE("红果首发标识", "视频信息", true, true),
-        AUTHOR_NAME("作者名称", "视频信息", true, true),
-        TITLE("短剧标题", "视频信息", true, true),
-        TAGS("分类标签", "视频信息", true, true),
-        ACTORS("演员信息", "视频信息", true, true),
-        EPISODE("集数信息", "视频信息", true, true),
-        DESCRIPTION("剧情介绍", "视频信息", true, true),
-        HOT_COMMENT("热评信息", "视频信息", true, true),
-        HOT_COMMENT_EXPAND("热评展开按钮", "视频信息", true, true),
-        AI_DECLARATION("AI 生成声明", "视频信息", true, true),
-        EXPAND("展开按钮", "视频信息", true, true),
-        DANMAKU("发弹幕按钮", "播放控件", true, true),
-        PAUSE_ICON("暂停播放图标", "播放控件", true, true),
-        SAME_PRODUCT_HOTSPOTS("搜同款热点", "播放控件", true, true),
-        ALBUM_ENTRY("底部合集入口", "播放控件", true, true),
-        ALBUM_ICON("合集图标", "播放控件", true, true),
-        ALBUM_NAME("合集名称", "播放控件", true, true),
-        ALBUM_COUNT("合集更新集数", "播放控件", true, true),
-        ALBUM_ARROW("合集箭头", "播放控件", true, true),
-        FULL_SERIES("全集入口", "播放控件", true, false),
-        WATCH_FULLSCREEN("全屏观看按钮", "播放控件", true, true),
-        SERIES_SELECTOR("底部选集入口", "播放控件", false, true),
-        SERIES_SELECTOR_ARROW("选集展开箭头", "播放控件", false, true),
-        CLEAR_SCREEN_ENTRY("清屏按钮", "播放控件", true, true),
-        PROGRESS("视频进度条", "播放控件", true, true),
-        TOP_MASK("顶部渐变遮罩", "播放控件", true, true),
-        BOTTOM_MASK("底部渐变遮罩", "播放控件", true, true),
-        HOME_NAV("首页", "底部导航", true, false),
-        THEATER_NAV("剧场", "底部导航", true, false),
-        MALL_NAV("商城", "底部导航", true, false),
-        MINE_NAV("我的", "底部导航", true, false),
-        RED_DOT("消息红点", "底部导航", true, false)
+    enum class Section(val title:String) {
+        TOP("顶部控件"), RIGHT("右侧控件"), INFO("视频信息"), PLAYBACK("播放控件"), NAVIGATION("底部导航")
+    }
+    enum class Item(val label: String, val section: Section, val home: Boolean, val series: Boolean) {
+        MENU("左上角菜单", Section.TOP, true, false),
+        ALBUM_TAB("合集", Section.TOP, true, false),
+        FOLLOW_TAB("关注", Section.TOP, true, false),
+        COMIC_TAB("漫剧", Section.TOP, true, false),
+        REAL_TAB("真人剧", Section.TOP, true, false),
+        RECOMMEND_TAB("推荐", Section.TOP, true, false),
+        SEARCH("搜索按钮", Section.TOP, true, false),
+        SPEED_ENTRY("顶部倍速按钮", Section.TOP, true, true),
+        SERIES_BACK("左上角返回按钮", Section.TOP, false, true),
+        SERIES_EPISODE("顶部集数", Section.TOP, false, true),
+        SERIES_MORE("右上角三点菜单", Section.TOP, false, true),
+        COLLECT("收藏按钮及其数字", Section.RIGHT, true, true),
+        COLLECT_COUNT("收藏数量", Section.RIGHT, true, true),
+        COMMENT("评论按钮及其数字", Section.RIGHT, true, true),
+        COMMENT_COUNT("评论数量", Section.RIGHT, true, true),
+        LIKE("点赞按钮及其数字", Section.RIGHT, true, true),
+        LIKE_COUNT("点赞数量", Section.RIGHT, true, true),
+        SHARE("分享按钮", Section.RIGHT, true, true),
+        SHARE_LABEL("分享文字", Section.RIGHT, true, true),
+        AUTHOR_CARD("作者头像与关注加号", Section.RIGHT, true, true),
+        AUTHOR_AVATAR("作者头像", Section.RIGHT, true, true),
+        AUTHOR_FOLLOW("作者关注按钮", Section.RIGHT, true, true),
+        PREMIERE("红果首发标识", Section.INFO, true, true),
+        AUTHOR_NAME("作者名称", Section.INFO, true, true),
+        TITLE("短剧标题", Section.INFO, true, true),
+        TAGS("分类标签", Section.INFO, true, true),
+        ACTORS("演员信息", Section.INFO, true, true),
+        EPISODE("集数信息", Section.INFO, true, true),
+        DESCRIPTION("剧情介绍", Section.INFO, true, true),
+        HOT_COMMENT("热评信息", Section.INFO, true, true),
+        HOT_COMMENT_EXPAND("热评展开按钮", Section.INFO, true, true),
+        AI_DECLARATION("AI 生成声明", Section.INFO, true, true),
+        EXPAND("展开按钮", Section.INFO, true, true),
+        DANMAKU("发弹幕按钮", Section.PLAYBACK, true, true),
+        PAUSE_ICON("暂停播放图标", Section.PLAYBACK, true, true),
+        SAME_PRODUCT_HOTSPOTS("搜同款热点", Section.PLAYBACK, true, true),
+        ALBUM_ENTRY("底部合集入口", Section.PLAYBACK, true, true),
+        ALBUM_ICON("合集图标", Section.PLAYBACK, true, true),
+        ALBUM_NAME("合集名称", Section.PLAYBACK, true, true),
+        ALBUM_COUNT("合集更新集数", Section.PLAYBACK, true, true),
+        ALBUM_ARROW("合集箭头", Section.PLAYBACK, true, true),
+        FULL_SERIES("全集入口", Section.PLAYBACK, true, false),
+        WATCH_FULLSCREEN("全屏观看按钮", Section.PLAYBACK, true, true),
+        SERIES_SELECTOR("底部选集入口", Section.PLAYBACK, false, true),
+        SERIES_SELECTOR_ARROW("选集展开箭头", Section.PLAYBACK, false, true),
+        CLEAR_SCREEN_ENTRY("清屏按钮", Section.PLAYBACK, true, true),
+        PROGRESS("视频进度条", Section.PLAYBACK, true, true),
+        TOP_MASK("顶部渐变遮罩", Section.PLAYBACK, true, true),
+        BOTTOM_MASK("底部渐变遮罩", Section.PLAYBACK, true, true),
+        HOME_NAV("首页", Section.NAVIGATION, true, false),
+        THEATER_NAV("剧场", Section.NAVIGATION, true, false),
+        MALL_NAV("商城", Section.NAVIGATION, true, false),
+        MINE_NAV("我的", Section.NAVIGATION, true, false),
+        RED_DOT("消息红点", Section.NAVIGATION, true, false);
+        val group get()=section.title
     }
     data class Option(val scope: Scope, val item: Item) {
         val key get() = "player_control_" + scope.prefix + "_" + item.name.lowercase(java.util.Locale.ROOT)
     }
     val options = Scope.entries.flatMap { scope -> Item.entries.filter { if (scope == Scope.HOME) it.home else it.series }.map { Option(scope, it) } }
     val keys = options.map { it.key }.toSet()
-    fun isSetting(key: String) = key == MASTER || key in keys ||
+    val navigationKeys=options.filter { it.item.section==Section.NAVIGATION }.map { it.key }.toSet()
+    fun isSetting(key: String) = key == MASTER || key == NAVIGATION_MASTER || key in keys ||
         key in setOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, "restore_controls_pause")
     val authorGroups=Scope.entries.associate { scope ->
         Option(scope,Item.AUTHOR_CARD).key to setOf(Option(scope,Item.AUTHOR_AVATAR).key,Option(scope,Item.AUTHOR_FOLLOW).key)
     }
     val authorAliases=authorGroups.values.flatten().toSet()
     fun authorHidden(key:String,read:(String)->Boolean)=read(key) || authorGroups[key].orEmpty().any(read)
-    fun selected(read: (String) -> Boolean): Set<Option> =
-        if (read(MASTER)) options.filter { it.key !in authorAliases &&
-            (if(it.item==Item.AUTHOR_CARD)authorHidden(it.key,read) else read(it.key)) }.toSet() else emptySet()
+    fun selected(read:(String)->Boolean):Set<Option> = selected(read(MASTER),read)
+    fun selected(navigationEnabled:Boolean,read:(String)->Boolean):Set<Option> {
+        val controlsEnabled=read(MASTER)
+        return options.filter { option->
+            (if(option.key in navigationKeys)navigationEnabled else controlsEnabled) &&
+                option.key !in authorAliases &&
+                (if(option.item==Item.AUTHOR_CARD)authorHidden(option.key,read) else read(option.key))
+        }.toSet()
+    }
     fun description(item: Item): String = when (item) {
         Item.SERIES_BACK -> "仅隐藏返回图标，保留系统返回键和返回手势"
         Item.SERIES_EPISODE -> "仅隐藏标题栏集数，不影响实际集数和选集"

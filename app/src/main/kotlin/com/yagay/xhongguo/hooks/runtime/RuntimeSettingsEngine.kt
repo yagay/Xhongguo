@@ -65,7 +65,7 @@ internal object RuntimeSettingsEngine {
                                  feature:RuntimeSettingsDelta.Feature) {
         when(feature) {
             RuntimeSettingsDelta.Feature.CONTROLS -> {
-            val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected { prefs.getBoolean(it,false) }
+            val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected(prefs.navigationEnabled()) { prefs.getBoolean(it,false) }
                 .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet() else emptySet()
             SameProductHotspots.configure(settings.master,selection)
             PlayerControlCleaner.configure(selection.filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS }.toSet())

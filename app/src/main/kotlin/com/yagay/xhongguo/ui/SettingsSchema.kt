@@ -54,7 +54,8 @@ internal object SettingsSchema {
         Item(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
         Item(SettingsKeys.LEGACY_HIDE_PROGRESS, "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
         Item("restore_controls_pause", "暂停后恢复控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
-        Item(PlayerControlPolicy.MASTER, "独立控件清理", "按页面单独选择；旧整组清屏优先，默认关闭", "独立清理"),
+        Item(PlayerControlPolicy.MASTER, "独立控件清理", "按播放页面单独选择；不改变底部导航，旧版清屏规则单独管理", "独立清理"),
+        Item(PlayerControlPolicy.NAVIGATION_MASTER,"自定义底部导航隐藏","独立控制首页、剧场、我的入口与消息红点；商城开关单独生效","底部导航"),
         Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "首页"),
         Item("hide_mine_shortcuts", "隐藏我的快捷入口", "逐项选择隐藏内容；修改后重启红果", "我的 · 快捷入口"),
         Item("mine_hide_benefits", "隐藏福利", "隐藏对应快捷入口", "我的 · 快捷入口"),
@@ -175,7 +176,7 @@ internal object SettingsSchema {
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         return visibleItems.filter { item ->
-            val all = "${item.title} ${item.summary} ${item.page.title} ${item.group} ${SettingsGroups.groupName(item)} ${item.aliases} ${item.key}"
+            val all = "${item.title} ${item.summary} ${item.page.title} ${SettingsCatalog.parent(item.page).title} ${item.group} ${SettingsGroups.groupName(item)} ${item.aliases} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }
     }

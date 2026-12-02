@@ -9,7 +9,7 @@ internal object RuntimeSettingsDelta {
     /** Configure subscriptions share this definition with reconciliation.
      * Keys remain persisted as before; no backup or preference migration. */
     enum class Feature(val patterns:List<String>,val group:Group?=null) {
-        CONTROLS(listOf("player_controls_custom","player_control_*"),Group.CLEANUP),
+        CONTROLS(listOf("player_controls_custom","player_control_*","page_navigation_custom"),Group.CLEANUP),
         DANMAKU_MENU(listOf("danmaku_click_menu_*")),
         VIDEO_MENU(listOf("hide_video_menu_items","video_menu_hide_*")),
         PRESENTATION(listOf("in_app_*","mini_*","continuity_*","system_media_playback"),Group.PRESENTATION),

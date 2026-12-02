@@ -7,9 +7,16 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-targets = (ROOT / "app/src/main/kotlin/com/yagay/xhongguo/hooks/TargetNames.kt").read_text()
-hooks = (ROOT / "app/src/main/kotlin/com/yagay/xhongguo/hooks/Hooks.kt").read_text()
-capabilities = (ROOT / "app/src/main/kotlin/com/yagay/xhongguo/hooks/RuntimeCapabilities.kt").read_text()
+SOURCE = ROOT / "app/src/main/kotlin/com/yagay/xhongguo"
+
+def source(name):
+    matches = sorted(SOURCE.rglob(name))
+    assert len(matches) == 1, f"Expected exactly one {name}, found {matches}"
+    return matches[0].read_text(encoding="utf-8")
+
+targets = source("TargetNames.kt")
+hooks = source("Hooks.kt")
+capabilities = source("RuntimeCapabilities.kt")
 
 profile = re.search(r"data class Names\(([^)]*)\)", targets)
 assert profile is not None, "No independent target identity"

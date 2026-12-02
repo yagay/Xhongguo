@@ -54,7 +54,7 @@ internal data class RuntimeFeatureSettings(
                 defaultSpeedOn=b("default_speed"),
                 notification=b("notification_menu"),
                 downloadUnlimited=b("download_limit_unlimit"),
-                shoppingMall=com.yagay.xhongguo.SettingsConsolidation.mallDisabled { b(it) },
+                shoppingMall=com.yagay.xhongguo.SettingsConsolidation.mallDisabled(prefs.navigationEnabled()) { b(it) },
                 speed=PlayerSpeedController.normalize(prefs.getFloat("default_speed_value")),
                 doubleTap=b(SettingsKeys.DISABLE_DOUBLE_TAP),oled=b("oled_protect"),
                 dailyEpisode=i("download_limit_one_day_episode"),

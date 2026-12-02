@@ -36,7 +36,7 @@ class SettingsSchemaTest {
         assertEquals(keys.size, keys.distinct().size)
         for (key in PlayerControlPolicy.keys) {
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
-            assertEquals(listOf(PlayerControlPolicy.MASTER), SettingsCatalog.definition(key).parentKeys)
+            assertEquals(listOf(if(key in navigation)PlayerControlPolicy.NAVIGATION_MASTER else PlayerControlPolicy.MASTER), SettingsCatalog.definition(key).parentKeys)
         }
         val only = options.first()
         assertEquals(setOf(only), PlayerControlPolicy.selected { it == PlayerControlPolicy.MASTER || it == only.key })
@@ -45,7 +45,7 @@ class SettingsSchemaTest {
     @Test fun mainLegacyAccountOptionsAreVisibleAndOptIn() {
         for (key in listOf("vip_unlock", "vip_icon")) {
             assertEquals(1, SettingsSchema.items.count { it.key == key })
-            assertEquals(SettingsCatalog.Page.CONTENT, SettingsCatalog.page(key))
+            assertEquals(SettingsCatalog.Page.ADVANCED, SettingsCatalog.page(key))
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
         }
     }
@@ -81,7 +81,7 @@ class SettingsSchemaTest {
     }
     @Test fun accordionCoversAllSettingsAndDoesNotDuplicateRows() {
         val items = SettingsSchema.items
-        for (page in SettingsCatalog.categories) {
+        for (page in SettingsCatalog.allPages) {
             val expected=items.filter { it.page==page }.map { it.key }.toSet()
             val direct=items.filter { it.page==page && SettingsGroups.direct(it) }.map { it.key }
             val groups=if (page==SettingsCatalog.Page.CONTROLS)
@@ -91,7 +91,7 @@ class SettingsSchemaTest {
             assertEquals(expected,actual.toSet())
             assertEquals(actual.size,actual.distinct().size)
         }
-        assertEquals(4,SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items).size)
+        assertEquals(3,SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items).size)
     }
     @Test fun accordionOpensOnlyOneSiblingAndBackCollapses() {
         val state=AccordionState()
@@ -109,6 +109,14 @@ class SettingsSchemaTest {
         assertEquals(SettingsCatalog.Page.HOME,state.page)
         assertFalse(state.back())
     }
+    @Test fun childPagesReturnToTheirParentAndSmallPagesAreDirect() {
+        val state=AccordionState()
+        state.open(SettingsCatalog.Page.AUDIO)
+        assertTrue(state.back())
+        assertEquals(SettingsCatalog.Page.BACKGROUND,state.page)
+        assertTrue(SettingsSchema.visibleItems.filter { it.page==SettingsCatalog.Page.PLAYER }.all(SettingsGroups::direct))
+        assertTrue(SettingsSchema.visibleItems.filter { it.page==SettingsCatalog.Page.BACKGROUND }.all(SettingsGroups::direct))
+    }
     @Test fun copyScopeOnlyChangesSharedDestinationKeys() {
         val values=SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }
         assertTrue(values.isNotEmpty())
@@ -119,7 +127,7 @@ class SettingsSchemaTest {
     @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {
         val item = SettingsSchema.items.single { it.key == "double_tap_comment" }
         assertEquals("禁用视频双击",item.title)
-        assertEquals(SettingsCatalog.Page.GESTURES,item.page)
+        assertEquals(SettingsCatalog.Page.PLAYER,item.page)
         assertEquals(mapOf("double_tap_comment" to false),SettingsSchema.defaults(item))
         assertTrue(SettingsSchema.search("双击 点赞").any { it.key == item.key })
     }
@@ -127,7 +135,7 @@ class SettingsSchemaTest {
         assertTrue((VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+DanmakuMenuPolicy.keys).all { SettingsCatalog.page(it)==SettingsCatalog.Page.MENUS })
         assertTrue((TimelinePreferences.keys+setOf("timeline_enabled","timeline_home","timeline_series","series_current_episode_label")).all { SettingsCatalog.page(it)==SettingsCatalog.Page.DISPLAY })
         val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        assertEquals(6,menu.size)
+        assertEquals(2,menu.size)
         assertEquals(menu.size,menu.map { it.id }.toSet().size)
         assertTrue(menu.all { it.icon.isNotBlank() })
         assertTrue(SettingsSchema.search("原生延迟释放播放器").any { it.key=="native_swipe_delayed_release" })

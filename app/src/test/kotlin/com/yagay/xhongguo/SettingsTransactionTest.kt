@@ -16,6 +16,17 @@ class SettingsTransactionTest {
         assertEquals(false,restored.writes["in_app_mini_player"])
         assertEquals(false,SettingsTransaction.plan(empty,mapOf("in_app_mini_player" to true),SettingsTransaction.Mode.UPDATE)!!.writes["in_app_continuous_playback"])
     }
+    @Test fun sharedNavigationMasterIsFrozenOnlyDuringRealUpdate() {
+        val m=PlayerControlPolicy.MASTER
+        val n=PlayerControlPolicy.NAVIGATION_MASTER
+        val old=mapOf(m to true)
+        val plan=SettingsTransaction.plan(old,mapOf(m to false),SettingsTransaction.Mode.UPDATE)!!
+        assertEquals(true,plan.writes[n])
+        assertEquals(false,SettingsTransaction.plan(empty,mapOf(m to true),SettingsTransaction.Mode.UPDATE)!!.writes[n])
+        assertFalse(n in SettingsTransaction.plan(empty,mapOf(m to false),SettingsTransaction.Mode.UPDATE,freezeNavigation=false)!!.writes)
+        assertFalse(n in SettingsTransaction.plan(old,mapOf(m to true),SettingsTransaction.Mode.RESTORE)!!.writes)
+        assertFalse(n in SettingsTransaction.plan(mapOf(m to true,n to false),mapOf(m to false),SettingsTransaction.Mode.UPDATE)!!.writes)
+    }
     @Test fun backupAndMirrorKeepDynamicKeysAndRemoveOnlySettings() {
         val key=MineMenuPolicy.shortcutKey("测试入口")
         val old=mapOf("master_on" to true,key to true,"internal_marker" to true)

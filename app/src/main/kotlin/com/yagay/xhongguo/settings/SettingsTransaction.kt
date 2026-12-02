@@ -12,7 +12,7 @@ internal object SettingsTransaction {
         values.mapNotNull { (key,value)->
             if(value!=null && SettingsRegistry.validValue(key,value,strictSpeed,true))key to value else null
         }.toMap()
-    fun plan(current:Map<String,*>,incoming:Map<String,*>,mode:Mode,strictSpeed:Boolean=true):Plan? {
+    fun plan(current:Map<String,*>,incoming:Map<String,*>,mode:Mode,strictSpeed:Boolean=true,freezeNavigation:Boolean=true):Plan? {
         val writes=linkedMapOf<String,Any>()
         for((key,value) in incoming) {
             if(!SettingsRegistry.validValue(key,value,strictSpeed,true)) {
@@ -20,6 +20,12 @@ internal object SettingsTransaction {
                 return null
             }
             writes[key]=value!!
+        }
+        // Old installs/backup files inherit the previous shared master until
+        // it is changed. Freeze that old value atomically before separating it.
+        if(freezeNavigation && mode==Mode.UPDATE && PlayerControlPolicy.MASTER in writes &&
+            PlayerControlPolicy.NAVIGATION_MASTER !in current && PlayerControlPolicy.NAVIGATION_MASTER !in writes) {
+            writes[PlayerControlPolicy.NAVIGATION_MASTER]=current[PlayerControlPolicy.MASTER] as? Boolean ?: false
         }
         val allKeys=(current.keys.filter(::known)+writes.keys).toSet()
         if(allKeys.count(MineMenuPolicy::isShortcutKey)>100 && mode!=Mode.RESTORE)return null

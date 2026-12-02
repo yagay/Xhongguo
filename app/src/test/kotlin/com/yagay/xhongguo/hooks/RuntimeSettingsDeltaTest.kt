@@ -30,6 +30,15 @@ class RuntimeSettingsDeltaTest {
             assertEquals(setOf(RuntimeSettingsDelta.Group.CLEANUP),RuntimeSettingsDelta.groups(setOf(key)))
         }
     }
+    @Test fun pageNavigationUsesTheExistingCleanupReconciliation() {
+        val key=com.yagay.xhongguo.PlayerControlPolicy.NAVIGATION_MASTER
+        assertEquals(setOf(RuntimeSettingsDelta.Feature.CONTROLS),RuntimeSettingsDelta.configure(setOf(key),false))
+        assertEquals(setOf(RuntimeSettingsDelta.Group.CLEANUP),RuntimeSettingsDelta.groups(setOf(key)))
+        val m=com.yagay.xhongguo.PlayerControlPolicy.MASTER
+        assertTrue(RuntimeSettingsValues(mapOf(m to true)).navigationEnabled())
+        assertFalse(RuntimeSettingsValues(mapOf(m to true,key to false)).navigationEnabled())
+        assertTrue(RuntimeSettingsValues(mapOf(m to false,key to true)).navigationEnabled())
+    }
     @Test fun removedKeyCountsAsChange() {
         assertEquals(setOf("x"),RuntimeSettingsDelta.changed(mapOf("x" to false),emptyMap<String,Any>()))
     }

@@ -5,7 +5,7 @@ import com.yagay.xhongguo.ui.SettingsSchema
 internal object FeatureTraceCatalog {
     data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
     fun contract(key:String):String=when {
-        key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER->"player.control.v2"
+        key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER || key==PlayerControlPolicy.NAVIGATION_MASTER->"player.control.v2"
         key in VideoMenuPolicy.keys || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
         key=="video_longpress_settings"->"menu.more.entry.v1"
         key in DanmakuMenuPolicy.keys->"menu.danmaku.popup.v2"
@@ -43,7 +43,7 @@ internal object FeatureTraceCatalog {
             "feed-entry","continuity","main-drawer","continuity-visibility"->setOf("in_app_continuous_playback")
             "timeline"->setOf("timeline_enabled")
             "metadata"->setOf("system_media_playback")
-            "right-controls","product-hotspots"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
+            "right-controls","product-hotspots"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
             "mine"->MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys+setOf("hide_mine_drawer","hide_mine_shortcuts")
             "danmaku"->DanmakuMenuPolicy.keys
             "video-menu"->VideoMenuPolicy.keys+setOf(VideoMenuPolicy.MASTER,"video_longpress_settings")
@@ -83,7 +83,7 @@ internal object FeatureTraceCatalog {
         route=="ui-scan-pause-restore"->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS,"restore_controls_pause")
         route in setOf("legacy-holder-state-capture","legacy-holder-bind-capture")->setOf("restore_controls_pause","default_speed","default_speed_value")
         route=="ui-scan-visibility" || route=="ui-scan-release-claims"->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS,"pull_refresh","restore_controls_pause")
-        route=="ui-scan-independent-controls"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
+        route=="ui-scan-independent-controls"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
         route in setOf("ui-scan-series-masks","ui-scan-home-masks","ui-scan-bottom-navigation","ui-scan-viewport")->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN)
         route.startsWith("shopping")->setOf("disable_shopping_mall")
         route=="progressHide"->setOf(SettingsKeys.LEGACY_HIDE_PROGRESS)
@@ -125,7 +125,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")
         route=="native-series-page-contract" || route=="dex-contract:series-page"->setOf("in_app_mini_player","in_app_continuous_playback")
         route=="media-native-render-model"->setOf("system_media_playback","in_app_audio_bar")
-        route.startsWith("right-control-manager") || route=="player-control-scan"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
+        route.startsWith("right-control-manager") || route=="player-control-scan"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
         else->if(route in ModuleSettingsStore.BOOLEANS || route in ModuleSettingsStore.INTS || route in ModuleSettingsStore.FLOATS)setOf(route) else emptySet()
     }
     val appliedCounters=setOf("maxQualityVerified","videoDoubleTapConsumed","shoppingTabHide",

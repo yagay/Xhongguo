@@ -365,6 +365,7 @@ open class MainActivity : Activity() {
         c.heading("诊断与配置")
         val d = c.card()
         c.line(d, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }
+        c.line(d, "诊断设置", "官方播放接口诊断", "tune") { showTab(FEATURES);settings.open(SettingsCatalog.Page.TOOLS) }
         c.line(d, "备份设置", "导出 JSON", "file") { SettingsBackup.choose(this, false) }
         c.line(d, "恢复设置", "导入前预览差异", "refresh") { SettingsBackup.choose(this, true) }
 

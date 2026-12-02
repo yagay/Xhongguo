@@ -26,7 +26,11 @@ class SettingsCatalogTest {
     }
     @Test fun presentationPagesHaveOneCanonicalSection() {
         assertEquals(SettingsCatalog.categories,SettingsCatalog.sections.flatMap { it.second })
+        assertEquals(7,SettingsCatalog.categories.size)
         assertEquals(SettingsCatalog.categories.size,SettingsCatalog.categories.toSet().size)
+        assertEquals(SettingsCatalog.Page.DISPLAY,SettingsCatalog.parent(SettingsCatalog.Page.CONTROLS))
+        assertEquals(SettingsCatalog.Page.BACKGROUND,SettingsCatalog.parent(SettingsCatalog.Page.AUDIO))
+        assertEquals(SettingsCatalog.Page.MODULE,SettingsCatalog.parent(SettingsCatalog.Page.ADVANCED))
         assertTrue(SettingsCatalog.categories.all { it.title.isNotBlank() && it.icon.isNotBlank() })
     }
     @Test fun backgroundModesAreExclusive() {

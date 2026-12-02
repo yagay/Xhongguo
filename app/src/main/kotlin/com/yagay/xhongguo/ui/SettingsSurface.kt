@@ -73,10 +73,10 @@ internal class SettingsSurface(
             addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(com.yagay.xhongguo.SettingsConsolidation::primary))
         }
     }
-    private fun rawEnabled(key:String)=revision.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
+    private fun rawEnabled(key:String)=if(key==PlayerControlPolicy.NAVIGATION_MASTER)revision.navigationEnabled() else revision.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
     private fun enabled(key: String): Boolean = when(key) {
         in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::rawEnabled)
-        com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(::rawEnabled)
+        com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(revision.navigationEnabled(),::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
         com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),
         com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES) -> rawEnabled(key) || rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS)
@@ -96,6 +96,7 @@ internal class SettingsSurface(
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
             (item.key !in setOf("continuity_protect_unknown_pause","continuity_protect_unknown_stop") || mode()!=0) &&
+            (item.key!="mini_audio_bar_theme" || mode()==2 || (mode()==3 && rawEnabled("mini_fallback_bar"))) &&
             (item.key != "restore_controls_pause" || listOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
     private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
@@ -162,7 +163,7 @@ internal class SettingsSurface(
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
         val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
             .firstOrNull { g -> g.items.any { it.key == value.key } }?.id }
-        val destination=item?.page ?: target
+        val destination=item?.page ?: SettingsCatalog.canonical(target)
         accordion.open(destination,if(key!=null)group else openGroups[destination])
         val wasSearching = searching
         searching = false
@@ -204,7 +205,7 @@ internal class SettingsSurface(
             searching = false; render();val pos=scrollPositions[page] ?: 0;scroll.post { scroll.scrollTo(0,pos) }; UiMotion.enter(content,UiMotion.Route.BACK);return true
         }
         if(page==SettingsCatalog.Page.HOME)return false
-        open(SettingsCatalog.Page.HOME)
+        open(SettingsCatalog.parent(page))
         return true
     }
     private fun updateHeader() {
@@ -298,7 +299,7 @@ internal class SettingsSurface(
                 val count=theme.counter()
                 val row=components.navigationRow(category.title,category.summary,icon,count) { open(category) }
                 card.addView(row);pageRows[category]=row
-                bindings.add { count.text=countLabel(SettingsSchema.visibleItems.filter { it.page==category }) }
+                bindings.add { count.text=countLabel(SettingsSchema.visibleItems.filter { SettingsCatalog.contains(category,it.page) }) }
             }
         }
         if (!standalone) {
@@ -317,6 +318,15 @@ internal class SettingsSurface(
         if(direct.isNotEmpty()) {
             val card=group(parent)
             direct.forEach { addItem(card,it) }
+        }
+        val children=SettingsCatalog.children(category).filter(::availablePage)
+        if(children.isNotEmpty()) {
+            val card=group(parent)
+            for(child in children) {
+                val count=theme.counter()
+                card.addView(components.navigationRow(child.title,child.summary,child.icon,count) { open(child) })
+                bindings.add { count.text=countLabel(SettingsSchema.visibleItems.filter { it.page==child }) }
+            }
         }
         if (category == SettingsCatalog.Page.CONTROLS) {
             val tabs = theme.row().apply {
@@ -343,13 +353,13 @@ internal class SettingsSurface(
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.showStyled(theme)
             })
             parent.addView(theme.sectionHint("快捷预设"))
-            parent.addView(theme.label("预设保留原有兼容行为，也可能调整首页底部导航；高级设置可单独调整旧版规则",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
-            val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("隐藏所有进度条" to "progress","恢复默认显示" to "reset"))
+            parent.addView(theme.label("预设只调整播放器独立控件；已有旧版整组清屏规则仍可能生效，可在高级兼容设置关闭",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
+            val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("隐藏所有进度条" to "progress","恢复自定义控件" to "reset"))
             for (presetRow in presetRows) {
                 val actions=theme.row()
                 for ((label,id) in presetRow) actions.addView(theme.outlinedAction(label,when(id) { "clear"->"scan";"playback"->"play";"progress"->"eye-off";else->"refresh" }) {
                     AlertDialog.Builder(theme.dialogContext()).setTitle(label)
-                        .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的相关配置" else "将修改当前播放页面的控件预设；旧版整组规则仍可能影响两种页面")
+                        .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的播放器控件配置，不修改页面导航" else "将修改当前播放页面的独立控件，不修改页面导航；旧版规则仍独立生效")
                         .setNegativeButton("取消",null).setPositiveButton("应用") { _,_ ->
                             val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
                                 .filter { (key,value) -> value!=true || allowed(key) }
@@ -413,8 +423,8 @@ internal class SettingsSurface(
                 g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
             }
         }
-        parent.addView(theme.quietAction("重置本分类","refresh") {
-            confirmReset(SettingsSchema.items.filter { it.page == category },"重置本分类")
+        parent.addView(theme.quietAction("重置当前页面","refresh") {
+            confirmReset(SettingsSchema.items.filter { it.page == category },"重置当前页面")
         },LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(4) })
     }
     fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = "恢复默认设置") {
