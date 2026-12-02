@@ -1,5 +1,7 @@
 # Xhongguo 通用 Hook 重构与兼容性契约
 
+> **现行永久开发要求：** 所有后续修改以 [AGENTS.md](../AGENTS.md) 和 [强制合同规范](FEATURE_HOOK_CONTRACT_RULES.md) 为准。以下旧版 APK 记录仅为历史证据，不可用于推断新版兼容性。
+
 > 基线：用户提供的官方 `红果免费短剧(1).apk`，包名 `com.phoenix.read`，
 > Manifest 版本 `7.3.5.32`，SHA-256
 > `39862b53ee7512a6bbfa8d047cd84a0a28dce49879682f921c9c2ab907d40425`。

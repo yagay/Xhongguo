@@ -1,8 +1,19 @@
-# Xhongguo repository instructions
+# Xhongguo repository instructions / 永久开发要求
 
-All future changes must follow [Feature and Hook contract rules](docs/FEATURE_HOOK_CONTRACT_RULES.md).
+## 强制原则：通用 Hook 优先，动态 Hook 必须
 
-- Preserve feature IDs, existing preferences, UI and verified compatibility paths.
-- Every new or modified feature must register stable route/contract IDs, semantic APK anchors, match/registration/trigger/effect/failure/restoration evidence, and regression tests. Do not mark registration or invocation as verified effect.
-- Prefer common APIs and dynamic validated contracts. Refuse ambiguous matches, retain original host behavior and isolate failures. Never auto-install guessed hooks or mutate code based on logs alone.
-- Export diagnostic evidence by target APK version and process; no secrets or raw user content. Run CI and document remaining device validation.
+此规则适用于本仓库所有后续修改，包括新增功能、修复、重构、兼容适配、性能优化、UI 与设置变更。所有开发者和自动化编码代理均须遵守。不能以临时修复、赶工、CI 通过为理由绕过。
+
+1. 优先使用稳定 Android / VideoShop / TTVideoEngine 等公共接口；能共用的逻辑必须归入现有统一组件，不按页面或版本重复实现。
+2. 对必须使用的宿主内部接口，采用运行时能力探测、DEX 语义发现、结构及完整方法签名验证、唯一候选匹配和动态注册。固定混淆类名、字段名、方法名、资源 ID、方法索引或版本判断不能作为唯一匹配依据；禁止旧版本猜测兜底。
+3. 复用 NativeContractRegistry、ContractResolver、NativeHookRegistrar、HookBindingAudit、FeatureFaultGuard 和 FeatureTrace；不新增平行注册/缓存/清理引擎。纯模块 UI 不需要 Hook 时不得为满足规则而引入无意义 Hook。
+4. 匹配不唯一、接口缺失、结构变化或运行失败时，保留原生行为，单项安全降级并记录诊断；禁止盲目全局拦截、修改宿主共享对象、重复调用原生方法或依据日志自动执行猜测的 Hook。
+5. APK 更新时按实际包名、版本、ClassLoader 和必要指纹重验合同；不得把旧 APK 的映射当成新版合同。现有经证实的历史路径可保留，但修改到的路径须优先迁移为通用/动态实现。
+6. 新增或修改功能必须保留设置 ID 与原有有效行为，并更新合同证据、回归测试及可逆恢复策略。记录发现、匹配、注册、触发、实际效果、异常隔离和恢复；编译成功不等于功能验证成功。
+7. 完成前运行源码门禁和 CI，注明仍需真机确认的项目。不得声称所有未来 APK 永远兼容，也不得把未验证功能标记为完成。
+
+详细规则：[Feature and Hook contract rules](docs/FEATURE_HOOK_CONTRACT_RULES.md)。
+
+## Enforcement
+
+Universal/dynamic-first is a mandatory engineering constraint, not a UI preference. The static CI gate rejects newly introduced obvious fixed obfuscated class lookups, hardcoded app resource IDs, and bypasses of the shared physical hook registrar. A passing gate is necessary but not sufficient: review semantic discovery, failure isolation and real-device evidence separately.

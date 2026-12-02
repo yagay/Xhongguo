@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, test, test1, test2, test3, rewrite, feature/module-settings-app, experiment/in-app-continuous-playback]
   pull_request:
-    branches: [main]
+    branches: [main, rewrite]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce universal and dynamic Hook policy
+        env:
+          HOOK_POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tools/verify_hook_policy.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

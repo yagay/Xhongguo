@@ -21,6 +21,12 @@
 
 ---
 
+## 开发原则（强制）
+
+本项目所有新增功能、修复和重构一律遵循 **通用 Hook 优先 + 动态 Hook 匹配**。优先稳定公开 API，内部接口必须基于当前 APK 的语义与结构验证；不依赖旧版混淆映射或固定资源 ID。无法确认时单项安全降级，不影响原生功能。详见 [AGENTS.md](AGENTS.md) 与 [强制 Hook 合同规范](docs/FEATURE_HOOK_CONTRACT_RULES.md)。
+
+---
+
 ## 2. 推荐正式版与适配参考
 
 推荐国版 **7.4.7.32**（应用宝 V7.4.7 于 2026-11-26 更新）。下载：[红果官网](https://hongguoduanju.com/download) / [应用宝官方版](https://sj.qq.com/appdetail/com.phoenix.read)。渠道下载版本可能随官方更新改变。正式版的 Hook 效果仍需逐项验证；以下为源码实际适配参考，不等同于正式版全功能验证。
