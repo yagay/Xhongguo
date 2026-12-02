@@ -4,10 +4,10 @@ package com.yagay.xhongguo
  * intentionally separate, and existing stored keys remain compatible. */
 internal object SettingsRegistry {
     private val baseBooleans = setOf(
-        "master_on", "status_bar", "control_hide", "player_bar", "ad_block",
-        "pull_refresh", "top_zone", "nav_bar_off", "progress_off",
-        "restore_controls_pause", "vip_unlock", "vip_icon", "max_quality",
-        "default_speed", "double_tap_comment", "oled_protect", "quality_smooth", "quality_balanced", "native_swipe_delayed_release",
+        "master_on", "status_bar", SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "ad_block",
+        "pull_refresh", "top_zone", SettingsKeys.HIDE_SYSTEM_NAVIGATION, SettingsKeys.LEGACY_HIDE_PROGRESS,
+        "restore_controls_pause", "vip_unlock", "vip_icon", SettingsKeys.MAX_QUALITY,
+        "default_speed", SettingsKeys.DISABLE_DOUBLE_TAP, "oled_protect", SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release",
         "notification_menu", "download_limit_unlimit", "video_longpress_settings",
         "disable_shopping_mall", "in_app_mini_player", "system_media_playback",
         "in_app_continuous_playback", "in_app_audio_bar", "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
@@ -81,7 +81,7 @@ internal object SettingsRegistry {
 }
 /** One codec for the existing three display preference keys. */
 internal object AppPlaybackModePolicy {
-    val labels=listOf("关闭","持续播放（无显示）","持续播放（迷你播放条）","视频小窗播放")
+    val labels=listOf("关闭","纯音频持续播放","迷你播放条","视频小窗")
     fun read(continuous:Boolean,audioBar:Boolean,mini:Boolean):Int=
         if(continuous) { if(audioBar)2 else 1 } else if(mini)3 else 0
     fun values(mode:Int):Map<String,Boolean> = mapOf(

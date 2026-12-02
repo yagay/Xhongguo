@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.SettingsKeys
+
 import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.FeatureTrace.Stage
 import android.app.Activity
@@ -203,7 +205,7 @@ object Hooks {
             }
             RuntimeSettingsDelta.Group.NOTIFICATION -> createNotification(context)
             RuntimeSettingsDelta.Group.QUALITY -> {
-                if(before?.get("max_quality")==true && !gMaxQualityOn)NativePlaybackQuality.reset()
+                if(before?.get(SettingsKeys.MAX_QUALITY)==true && !gMaxQualityOn)NativePlaybackQuality.reset()
             }
             RuntimeSettingsDelta.Group.SPEED -> scheduleDefaultSpeedApply("module-settings")
             RuntimeSettingsDelta.Group.OTHER -> Unit

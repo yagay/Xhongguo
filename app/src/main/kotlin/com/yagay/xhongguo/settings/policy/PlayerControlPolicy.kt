@@ -66,7 +66,7 @@ internal object PlayerControlPolicy {
     val options = Scope.entries.flatMap { scope -> Item.entries.filter { if (scope == Scope.HOME) it.home else it.series }.map { Option(scope, it) } }
     val keys = options.map { it.key }.toSet()
     fun isSetting(key: String) = key == MASTER || key in keys ||
-        key in setOf("control_hide", "player_bar", "progress_off", "restore_controls_pause")
+        key in setOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, "restore_controls_pause")
     val authorGroups=Scope.entries.associate { scope ->
         Option(scope,Item.AUTHOR_CARD).key to setOf(Option(scope,Item.AUTHOR_AVATAR).key,Option(scope,Item.AUTHOR_FOLLOW).key)
     }

@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.ui
 
+import com.yagay.xhongguo.SettingsKeys
+
 import com.yagay.xhongguo.SettingsCatalog
 import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.VideoMenuPolicy
@@ -34,7 +36,7 @@ internal object SettingsSchema {
         Item("audio_focus_pause", "丢失焦点时暂停", "其他应用抢占音频焦点", "音频焦点"),
         Item("audio_focus_auto_resume", "恢复焦点后播放", "仅临时焦点中断", "音频焦点"),
         Item("audio_focus_pause_duck", "降低音量请求时暂停", "普通提示音默认不暂停", "音频焦点"),
-        Item("max_quality", "播放画质策略", "官方默认、全链路最高画质、流畅优先或复用原生预准备画质", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
+        Item(SettingsKeys.MAX_QUALITY, "播放画质策略", "官方默认、全链路最高画质、流畅优先或复用原生预准备画质", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
         Item("native_swipe_delayed_release", "原生延迟释放播放器", "仅在前台滑动中启用官方待释放机制，降低切集主线程压力；可能短时增加资源占用", "播放", aliases = "滑动 卡顿 预解码 延迟释放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
@@ -43,14 +45,14 @@ internal object SettingsSchema {
         *TimelinePreferences.specs.map { Item(it.key,it.title,it.summary,"播放时间",Kind.TIMELINE_PARAMETER) }.toTypedArray(),
         Item("timeline_home", "首页刷剧", "在首页视频进度条显示时间", "播放时间"),
         Item("timeline_series", "全集及合集播放", "在全集或独立合集播放页显示时间", "播放时间"),
-        Item("double_tap_comment", "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
+        Item(SettingsKeys.DISABLE_DOUBLE_TAP, "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
         Item("pull_refresh", "禁用下拉刷新", "关闭刷新手势与提示", "手势"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),
-        Item("nav_bar_off", "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
-        Item("control_hide", "原有整组清屏", "保留原有清屏行为；启用时独立清理暂让位", "原有清屏模式"),
-        Item("player_bar", "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
-        Item("progress_off", "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
+        Item(SettingsKeys.HIDE_SYSTEM_NAVIGATION, "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
+        Item(SettingsKeys.LEGACY_CLEAR_SCREEN, "原有整组清屏", "保留原有清屏行为；启用时独立清理暂让位", "原有清屏模式"),
+        Item(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
+        Item(SettingsKeys.LEGACY_HIDE_PROGRESS, "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
         Item("restore_controls_pause", "暂停后恢复控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
         Item(PlayerControlPolicy.MASTER, "独立控件清理", "按页面单独选择；旧整组清屏优先，默认关闭", "独立清理"),
         Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "首页"),
@@ -92,6 +94,30 @@ internal object SettingsSchema {
     }
     val items:List<Item> get()=snapshot().items
     val visibleItems:List<Item> get()=snapshot().visible
+    /** Keep the former title searchable without changing persisted keys. */
+    private val displayNames=mapOf(
+        "system_media_playback" to "后台播放与系统媒体控制",
+        "app_playback_mode" to "应用内持续播放模式",
+        "continuity_protect_unknown_pause" to "防止自动暂停",
+        "continuity_protect_unknown_stop" to "防止自动停止",
+        "mini_fallback_bar" to "小窗不可用时切换为播放条",
+        "native_swipe_delayed_release" to "滑动切集优化",
+        SettingsKeys.MAX_QUALITY to "默认画质",
+        "series_current_episode_label" to "显示当前集数",
+        "timeline_enabled" to "进度条时间显示",
+        "top_zone" to "禁用顶部下滑手势",
+        SettingsKeys.HIDE_SYSTEM_NAVIGATION to "隐藏系统导航条",
+        "hide_mine_shortcuts" to "快捷入口管理",
+        "hide_mine_drawer" to "侧边菜单管理",
+        "video_longpress_settings" to "长按菜单添加 X红果设置",
+        "notification_menu" to "通知栏快捷入口",
+        "download_limit_unlimit" to "自定义下载数量上限",
+        PlayerControlPolicy.MASTER to "自定义控件隐藏",
+        AdCleanupPolicy.MASTER to "广告与推广总开关"
+    )
+    private fun renamed(item:Item):Item = displayNames[item.key]?.let { title->
+        item.copy(title=title,aliases=listOf(item.aliases,item.title).filter { it.isNotBlank() }.joinToString(" "))
+    } ?: item
     private fun buildItems():List<Item> = baseItems.flatMap { item ->
         if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
             Item(option.key, "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
@@ -109,7 +135,7 @@ internal object SettingsSchema {
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
-    }.distinctBy { it.key }
+    }.distinctBy { it.key }.map(::renamed)
     private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" }
         .map { item ->
             when {
@@ -121,9 +147,9 @@ internal object SettingsSchema {
                 item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="启用状态和三个限制数值")
                 item.key=="disable_shopping_mall" -> item.copy(summary="统一隐藏商城入口并阻止商城页面跳转",aliases="底部导航 隐藏商城")
                 item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口；原有任一选中即显示已选择")
-                item.key=="control_hide" -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
-                item.key=="player_bar" -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
-                item.key=="progress_off" -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")
+                item.key==SettingsKeys.LEGACY_CLEAR_SCREEN -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
+                item.key==SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
+                item.key==SettingsKeys.LEGACY_HIDE_PROGRESS -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")
                 else -> item
             }
         }

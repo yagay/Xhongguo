@@ -6,7 +6,7 @@ internal object SettingsConsolidation {
     val mallAlias = PlayerControlPolicy.Option(PlayerControlPolicy.Scope.HOME,PlayerControlPolicy.Item.MALL_NAV).key
     val timer = VideoMenuPolicy.key("SCHEDULED_STOP")
     val timerAlias = VideoMenuPolicy.key("SCHEDULED_STOP_OPTION")
-    val legacy = setOf("control_hide","player_bar","progress_off")
+    val legacy = setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS)
     val retired = setOf("ad_block","auto_hide_unsupported","show_unsupported","show_experimental") + TimelinePreferences.retired
     val pairs = PlayerControlPolicy.Scope.entries.flatMap { scope ->
         listOf(PlayerControlPolicy.Item.COLLECT to PlayerControlPolicy.Item.COLLECT_COUNT,
@@ -38,19 +38,19 @@ internal object SettingsConsolidation {
         if(!global)return mapOf(key to value)
         return PlayerControlPolicy.Scope.entries.associate { scope ->
             val k=progressKey(scope); k to (if(k==key)value else true)
-        }+mapOf("progress_off" to false,PlayerControlPolicy.MASTER to true)
+        }+mapOf(SettingsKeys.LEGACY_HIDE_PROGRESS to false,PlayerControlPolicy.MASTER to true)
     }
     fun preset(name:String,scope:PlayerControlPolicy.Scope,globalProgress:Boolean=false):Map<String,Any> {
         val options=PlayerControlPolicy.options.filter { it.item!=PlayerControlPolicy.Item.MALL_NAV }
         val counts=pairs.values.toSet()
         return when(name) {
             "progress" -> PlayerControlPolicy.Scope.entries.associate { progressKey(it) to true }+
-                mapOf(PlayerControlPolicy.MASTER to true,"progress_off" to true)
+                mapOf(PlayerControlPolicy.MASTER to true,SettingsKeys.LEGACY_HIDE_PROGRESS to true)
             "reset" -> options.associate { it.key to false }+legacy.associateWith { false }
             "clear" -> options.filter { it.scope==scope }.associate { it.key to (it.key !in counts) }+
-                mapOf(PlayerControlPolicy.MASTER to true,(if(scope==PlayerControlPolicy.Scope.HOME)"control_hide" else "player_bar") to true)
+                mapOf(PlayerControlPolicy.MASTER to true,(if(scope==PlayerControlPolicy.Scope.HOME)SettingsKeys.LEGACY_CLEAR_SCREEN else SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR) to true)
             "playback" -> options.filter { it.scope==scope }.associate { it.key to (it.item.group!="播放控件" && it.item!=PlayerControlPolicy.Item.SERIES_BACK && it.key !in counts) }+
-                mapOf(PlayerControlPolicy.MASTER to true,(if(scope==PlayerControlPolicy.Scope.HOME)"control_hide" else "player_bar") to false,"progress_off" to false)+
+                mapOf(PlayerControlPolicy.MASTER to true,(if(scope==PlayerControlPolicy.Scope.HOME)SettingsKeys.LEGACY_CLEAR_SCREEN else SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR) to false,SettingsKeys.LEGACY_HIDE_PROGRESS to false)+
                 (if(globalProgress) mapOf(progressKey(PlayerControlPolicy.Scope.entries.first { it!=scope }) to true) else emptyMap())
             else -> emptyMap()
         }

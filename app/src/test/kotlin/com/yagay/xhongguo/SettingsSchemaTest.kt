@@ -27,8 +27,12 @@ class SettingsSchemaTest {
         assertEquals(PlayerControlPolicy.Scope.entries.toSet(), speed.map { it.scope }.toSet())
         assertTrue(speed.all { !SettingsCatalog.definition(it.key).defaultEnabled })
         val keys = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.CONTROLS }.map { it.key }
-        assertTrue(keys.containsAll(PlayerControlPolicy.keys))
-        assertTrue(keys.containsAll(listOf("control_hide","player_bar","progress_off","restore_controls_pause")))
+        val navigation=PlayerControlPolicy.keys.filter(SettingsCatalog::isNavigationKey).toSet()
+        assertTrue(keys.containsAll(PlayerControlPolicy.keys-navigation))
+        assertTrue(keys.none { it in navigation })
+        assertTrue(navigation.all { SettingsCatalog.page(it)==SettingsCatalog.Page.CONTENT })
+        assertTrue(keys.contains("restore_controls_pause"))
+        assertTrue(listOf("control_hide","player_bar","progress_off").all { SettingsCatalog.page(it)==SettingsCatalog.Page.ADVANCED })
         assertEquals(keys.size, keys.distinct().size)
         for (key in PlayerControlPolicy.keys) {
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
@@ -115,9 +119,18 @@ class SettingsSchemaTest {
     @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {
         val item = SettingsSchema.items.single { it.key == "double_tap_comment" }
         assertEquals("禁用视频双击",item.title)
-        assertEquals(SettingsCatalog.Page.PLAYER,item.page)
+        assertEquals(SettingsCatalog.Page.GESTURES,item.page)
         assertEquals(mapOf("double_tap_comment" to false),SettingsSchema.defaults(item))
         assertTrue(SettingsSchema.search("双击 点赞").any { it.key == item.key })
+    }
+    @Test fun menuAndDisplaySettingsHaveDedicatedCategories() {
+        assertTrue((VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+DanmakuMenuPolicy.keys).all { SettingsCatalog.page(it)==SettingsCatalog.Page.MENUS })
+        assertTrue((TimelinePreferences.keys+setOf("timeline_enabled","timeline_home","timeline_series","series_current_episode_label")).all { SettingsCatalog.page(it)==SettingsCatalog.Page.DISPLAY })
+        val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(6,menu.size)
+        assertEquals(menu.size,menu.map { it.id }.toSet().size)
+        assertTrue(menu.all { it.icon.isNotBlank() })
+        assertTrue(SettingsSchema.search("原生延迟释放播放器").any { it.key=="native_swipe_delayed_release" })
     }
     @Test fun searchUsesMultipleTermsAndAliases() {
         assertTrue(SettingsSchema.search("小窗 保活").any { it.key == "app_playback_mode" })

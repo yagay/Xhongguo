@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.SettingsKeys
+
 /** Post-configuration reconciliation groups. Unknown keys request a full
  * reconciliation rather than silently missing a compatibility feature. */
 internal object RuntimeSettingsDelta {
@@ -11,12 +13,12 @@ internal object RuntimeSettingsDelta {
         DANMAKU_MENU(listOf("danmaku_click_menu_*")),
         VIDEO_MENU(listOf("hide_video_menu_items","video_menu_hide_*")),
         PRESENTATION(listOf("in_app_*","mini_*","continuity_*","system_media_playback"),Group.PRESENTATION),
-        TIMELINE(listOf("timeline_*","player_controls_custom","player_control_*","progress_off","restore_controls_pause"),Group.CLEANUP),
+        TIMELINE(listOf("timeline_*","player_controls_custom","player_control_*",SettingsKeys.LEGACY_HIDE_PROGRESS,"restore_controls_pause"),Group.CLEANUP),
         EPISODE_LABEL(listOf("series_current_episode_label"),Group.CLEANUP),
         AUDIO(listOf("audio_*","system_media_playback")),
         AD(listOf("hide_all_ads","ad_*"),Group.CLEANUP),
         MINE(listOf("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*"),Group.CLEANUP),
-        QUALITY(listOf("max_quality","quality_*"),Group.QUALITY),
+        QUALITY(listOf(SettingsKeys.MAX_QUALITY,"quality_*"),Group.QUALITY),
         SWIPE(listOf("native_swipe_delayed_release"),Group.QUALITY);
         fun affected(key:String)=patterns.any { pattern->
             if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern
@@ -25,9 +27,9 @@ internal object RuntimeSettingsDelta {
     }
     private fun subscribers(key:String)=Feature.entries.filter { it.affected(key) }
     private val directGroups=mapOf(
-        "status_bar" to Group.WINDOW,"top_zone" to Group.WINDOW,"nav_bar_off" to Group.WINDOW,
+        "status_bar" to Group.WINDOW,"top_zone" to Group.WINDOW,SettingsKeys.HIDE_SYSTEM_NAVIGATION to Group.WINDOW,
         "notification_menu" to Group.NOTIFICATION,"default_speed" to Group.SPEED,"default_speed_value" to Group.SPEED,
-        "control_hide" to Group.CLEANUP,"player_bar" to Group.CLEANUP,"pull_refresh" to Group.CLEANUP,
+        SettingsKeys.LEGACY_CLEAR_SCREEN to Group.CLEANUP,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR to Group.CLEANUP,"pull_refresh" to Group.CLEANUP,
         "disable_shopping_mall" to Group.CLEANUP)
     private val groupOrder=listOf(Group.QUALITY,Group.PRESENTATION,Group.CLEANUP)
     private fun group(key:String):Group? {

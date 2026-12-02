@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.SettingsKeys
+
 /** Atomically published read model for hot-path settings. */
 internal data class RuntimeFeatureSettings(
     val master:Boolean,
@@ -36,25 +38,25 @@ internal data class RuntimeFeatureSettings(
             return RuntimeFeatureSettings(
                 master=b("master_on"),
                 status=b("status_bar"),
-                controls=b("control_hide"),
+                controls=b(SettingsKeys.LEGACY_CLEAR_SCREEN),
                 longPress=b("video_longpress_settings"),
-                player=b("player_bar"),
+                player=b(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR),
                 ads=b("hide_all_ads"),
                 vip=b("vip_unlock"),
                 vipIcon=b("vip_icon"),
                 mineShortcuts=b("hide_mine_shortcuts"),
                 refresh=b("pull_refresh"),
                 topZone=b("top_zone"),
-                navBar=b("nav_bar_off"),
-                progress=b("progress_off"),
+                navBar=b(SettingsKeys.HIDE_SYSTEM_NAVIGATION),
+                progress=b(SettingsKeys.LEGACY_HIDE_PROGRESS),
                 restorePause=b("restore_controls_pause"),
-                maxQuality=b("max_quality"),
+                maxQuality=b(SettingsKeys.MAX_QUALITY),
                 defaultSpeedOn=b("default_speed"),
                 notification=b("notification_menu"),
                 downloadUnlimited=b("download_limit_unlimit"),
                 shoppingMall=com.yagay.xhongguo.SettingsConsolidation.mallDisabled { b(it) },
                 speed=PlayerSpeedController.normalize(prefs.getFloat("default_speed_value")),
-                doubleTap=b("double_tap_comment"),oled=b("oled_protect"),
+                doubleTap=b(SettingsKeys.DISABLE_DOUBLE_TAP),oled=b("oled_protect"),
                 dailyEpisode=i("download_limit_one_day_episode"),
                 dailySeries=i("download_limit_one_day_series"),
                 totalSeries=i("download_limit_total_series"))

@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.ui
 
+import com.yagay.xhongguo.SettingsKeys
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.SharedPreferences
@@ -77,12 +79,12 @@ internal class SettingsSurface(
         com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
         com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),
-        com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES) -> rawEnabled(key) || rawEnabled("progress_off")
+        com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.SERIES) -> rawEnabled(key) || rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS)
         else -> rawEnabled(key)
     }
     private fun switchValues(key:String,value:Boolean):Map<String,Any> =
         if(key in PlayerControlPolicy.Scope.entries.map(com.yagay.xhongguo.SettingsConsolidation::progressKey))
-            com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled("progress_off"))
+            com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
         else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
     private fun actionMode(key:String)=com.yagay.xhongguo.SettingsConsolidation.mode(rawEnabled(key),
         rawEnabled(com.yagay.xhongguo.SettingsConsolidation.pairs.getValue(key)))
@@ -94,7 +96,7 @@ internal class SettingsSurface(
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
             (item.key !in setOf("continuity_protect_unknown_pause","continuity_protect_unknown_stop") || mode()!=0) &&
-            (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
+            (item.key != "restore_controls_pause" || listOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
     private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
@@ -292,17 +294,7 @@ internal class SettingsSurface(
             val card=group(content)
             for(category in visible) {
                 separator(card)
-                val icon=when(category) {
-                    SettingsCatalog.Page.BACKGROUND->"layers"
-                    SettingsCatalog.Page.AUDIO->"audio"
-                    SettingsCatalog.Page.PLAYER->"play"
-                    SettingsCatalog.Page.DISPLAY->"display"
-                    SettingsCatalog.Page.CONTENT->"grid"
-                    SettingsCatalog.Page.ADS->"scan"
-                    SettingsCatalog.Page.ADVANCED->"status"
-                    SettingsCatalog.Page.TOOLS->"file"
-                    else->"tune"
-                }
+                val icon=category.icon
                 val count=theme.counter()
                 val row=components.navigationRow(category.title,category.summary,icon,count) { open(category) }
                 card.addView(row);pageRows[category]=row
@@ -351,7 +343,7 @@ internal class SettingsSurface(
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.showStyled(theme)
             })
             parent.addView(theme.sectionHint("快捷预设"))
-            parent.addView(theme.label("保留原生兼容规则，不再禁用其他独立设置",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
+            parent.addView(theme.label("预设保留原有兼容行为，也可能调整首页底部导航；高级设置可单独调整旧版规则",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
             val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("隐藏所有进度条" to "progress","恢复默认显示" to "reset"))
             for (presetRow in presetRows) {
                 val actions=theme.row()
@@ -359,7 +351,7 @@ internal class SettingsSurface(
                     AlertDialog.Builder(theme.dialogContext()).setTitle(label)
                         .setMessage(if(id=="progress" || id=="reset")"将修改首页和全集的相关配置" else "将修改当前播放页面的控件预设；旧版整组规则仍可能影响两种页面")
                         .setNegativeButton("取消",null).setPositiveButton("应用") { _,_ ->
-                            val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope,rawEnabled("progress_off"))
+                            val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
                                 .filter { (key,value) -> value!=true || allowed(key) }
                             set(changes)
                         }.showStyled(theme)
@@ -383,12 +375,7 @@ internal class SettingsSurface(
                     revealRow(groupRows[g.id])
                 }
             }
-            val groupIcon=when(g.title) {
-                "顶部控件"->"panel-top";"右侧控件"->"panel-right";"底部导航"->"panel-bottom"
-                "视频信息"->"info";"播放控件","播放","播放时间","播放器界面"->"play"
-                "原有清屏模式"->"layers";"沉浸显示","外观"->"display";"手势"->"tune"
-                else->"grid"
-            }
+            val groupIcon=g.icon
             row.addView(UiIcon(activity,groupIcon,if(expanded)theme.accent else theme.secondary),LinearLayout.LayoutParams(theme.dp(24),theme.dp(24)).apply { marginEnd=theme.dp(6) })
             row.addView(theme.label(g.title,15,if (expanded) theme.accent else theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
             val count = theme.counter(expanded)
@@ -461,9 +448,9 @@ internal class SettingsSurface(
             }).filter { it.isNotBlank() }.distinct().joinToString("\n")
     }
     private fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
-        SettingsSchema.Kind.MODE -> arrayOf("关闭","持续播放","迷你播放条","小窗播放")[mode()]
+        SettingsSchema.Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.labels[mode()]
         SettingsSchema.Kind.SPEED -> "${revision.getFloat(item.key,1f)}×"
-        SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","隐藏数字","全部隐藏")[actionMode(item.key)]
+        SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","仅隐藏数字","全部隐藏")[actionMode(item.key)]
         SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray()[qualityMode()]
         SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${revision.getFloat("default_speed_value",1f)}×" else "关闭"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
@@ -576,8 +563,8 @@ internal class SettingsSurface(
         parent.addView(row)
         if (remember) rows[item.key]=row
     }
-    private fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled("max_quality"),
-        revision.getBoolean("quality_smooth",false),revision.getBoolean("quality_balanced",false))
+    private fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled(SettingsKeys.MAX_QUALITY),
+        revision.getBoolean(SettingsKeys.QUALITY_SMOOTH,false),revision.getBoolean(SettingsKeys.QUALITY_BALANCED,false))
     private fun mode()=com.yagay.xhongguo.AppPlaybackModePolicy.read(
         enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"),
         rawEnabled("in_app_audio_bar"),enabled("in_app_mini_player") && allowed("in_app_mini_player"))

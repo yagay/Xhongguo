@@ -20,6 +20,15 @@ class SettingsCatalogTest {
             assertEquals(SettingsCatalog.Page.BACKGROUND,SettingsCatalog.definition(key).page)
     }
 
+    @Test fun semanticNamesKeepPersistedKeys() {
+        assertEquals(listOf("double_tap_comment","progress_off","player_bar","control_hide","nav_bar_off","max_quality","quality_smooth","quality_balanced"),
+            listOf(SettingsKeys.DISABLE_DOUBLE_TAP,SettingsKeys.LEGACY_HIDE_PROGRESS,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.HIDE_SYSTEM_NAVIGATION,SettingsKeys.MAX_QUALITY,SettingsKeys.QUALITY_SMOOTH,SettingsKeys.QUALITY_BALANCED))
+    }
+    @Test fun presentationPagesHaveOneCanonicalSection() {
+        assertEquals(SettingsCatalog.categories,SettingsCatalog.sections.flatMap { it.second })
+        assertEquals(SettingsCatalog.categories.size,SettingsCatalog.categories.toSet().size)
+        assertTrue(SettingsCatalog.categories.all { it.title.isNotBlank() && it.icon.isNotBlank() })
+    }
     @Test fun backgroundModesAreExclusive() {
         assertEquals("in_app_mini_player", SettingsCatalog.otherMode("in_app_continuous_playback"))
         assertEquals("in_app_continuous_playback", SettingsCatalog.otherMode("in_app_mini_player"))

@@ -14,9 +14,9 @@ internal object FeatureTraceCatalog {
         key in MineMenuPolicy.drawer.keys || key=="hide_mine_drawer"->"mine.sidebar.enum.v1"
         key in MineMenuPolicy.shortcuts.keys || key=="hide_mine_shortcuts"->"mine.shortcut.model.v1"
         key in AdCleanupPolicy.keys || key==AdCleanupPolicy.MASTER->"ad.native.gate.v1"
-        key=="double_tap_comment"->"gesture.doubletap.dex.v2"
+        key==SettingsKeys.DISABLE_DOUBLE_TAP->"gesture.doubletap.dex.v2"
         key in setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar","app_playback_mode","mini_window_ratio")->"player.host.session.v2"
-        key in setOf("max_quality","quality_balanced","quality_smooth")->"player.stream.v4"
+        key in setOf(SettingsKeys.MAX_QUALITY,SettingsKeys.QUALITY_BALANCED,SettingsKeys.QUALITY_SMOOTH)->"player.stream.v4"
         key=="native_swipe_delayed_release"->"player.swipe.native.v1"
         key=="oled_protect"->"display.oled.actions.v1"
         key in setOf("default_speed","default_speed_value")->"player.sdk.v1"
@@ -62,7 +62,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("playback-config:")->setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar")
         route.startsWith("systemMedia") || route.startsWith("native-transport") || route=="native-state-confirmation"->setOf("system_media_playback")
         route=="dex-contract:videoshop-engine-read" || route.startsWith("videoshop-") -> setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player")
-        route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf("max_quality")
+        route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf(SettingsKeys.MAX_QUALITY)
         route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")
         route.startsWith("defaultSpeed") || route=="universalPlaybackParamsSpeed"->setOf("default_speed","default_speed_value")
         route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame") ||
@@ -80,20 +80,20 @@ internal object FeatureTraceCatalog {
         route.startsWith("audio")->setOf("audio_external_pause","audio_call_pause","audio_focus_pause")
         route=="ui-scan-shopping"->setOf("disable_shopping_mall")
         route=="ui-scan-roots"->MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys+setOf("hide_mine_drawer","hide_mine_shortcuts","ad_hide_mine")
-        route=="ui-scan-pause-restore"->setOf("control_hide","player_bar","progress_off","restore_controls_pause")
+        route=="ui-scan-pause-restore"->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS,"restore_controls_pause")
         route in setOf("legacy-holder-state-capture","legacy-holder-bind-capture")->setOf("restore_controls_pause","default_speed","default_speed_value")
-        route=="ui-scan-visibility" || route=="ui-scan-release-claims"->setOf("control_hide","player_bar","progress_off","pull_refresh","restore_controls_pause")
+        route=="ui-scan-visibility" || route=="ui-scan-release-claims"->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS,"pull_refresh","restore_controls_pause")
         route=="ui-scan-independent-controls"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER
-        route in setOf("ui-scan-series-masks","ui-scan-home-masks","ui-scan-bottom-navigation","ui-scan-viewport")->setOf("control_hide")
+        route in setOf("ui-scan-series-masks","ui-scan-home-masks","ui-scan-bottom-navigation","ui-scan-viewport")->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN)
         route.startsWith("shopping")->setOf("disable_shopping_mall")
-        route=="progressHide"->setOf("progress_off")
+        route=="progressHide"->setOf(SettingsKeys.LEGACY_HIDE_PROGRESS)
         route=="refreshAccessoryHide"->setOf("pull_refresh")
         route in setOf("oledBrightBlock","dex-contract:native-oled-actions","dex-publish:oled","oled-action-filter")->setOf("oled_protect")
         route in setOf("topBlock","touch-dispatch")->setOf("top_zone")
-        route in setOf("toolbarBlock","btmBlock","pb","gt7c","legacy-toolbar-toolbarBlock","legacy-toolbar-btmBlock")->setOf("player_bar")
-        route in setOf("pt","ctS","legacy-toolbar-topBlock","legacy-toolbar-top-show-registration")->setOf("player_bar","top_zone")
-        route in setOf("shortMask","cnHomeMask","legacy-native-clean-args","home-mask-native-args","home-mask-native-after")->setOf("control_hide")
-        route.startsWith("shortNativeClean") || route.startsWith("homeNativeClean") || route.startsWith("shortMaskDirect")->setOf("control_hide")
+        route in setOf("toolbarBlock","btmBlock","pb","gt7c","legacy-toolbar-toolbarBlock","legacy-toolbar-btmBlock")->setOf(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR)
+        route in setOf("pt","ctS","legacy-toolbar-topBlock","legacy-toolbar-top-show-registration")->setOf(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,"top_zone")
+        route in setOf("shortMask","cnHomeMask","legacy-native-clean-args","home-mask-native-args","home-mask-native-after")->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN)
+        route.startsWith("shortNativeClean") || route.startsWith("homeNativeClean") || route.startsWith("shortMaskDirect")->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN)
         route.startsWith("downloadLimit") || route=="download-config-model" || route=="dex-contract:download-config-model"->setOf("download_limit_unlimit")
         route.startsWith("videoLongPress") || route.startsWith("nativeVideoMenuSettings")->setOf("video_longpress_settings")
         route.startsWith("liveRaw") || route.startsWith("liveFeed") || route.startsWith("liveFirstData") ||
@@ -106,9 +106,9 @@ internal object FeatureTraceCatalog {
         route.startsWith("video-menu-settings")->setOf("video_longpress_settings")
         route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
         route.startsWith("timeline.") || route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
-        route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series","progress_off")
+        route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series",SettingsKeys.LEGACY_HIDE_PROGRESS)
         route=="series-episode-label"->setOf("series_current_episode_label")
-        route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf("double_tap_comment")
+        route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf(SettingsKeys.DISABLE_DOUBLE_TAP)
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys
         route.startsWith("adPause")->setOf("ad_hide_pause")
