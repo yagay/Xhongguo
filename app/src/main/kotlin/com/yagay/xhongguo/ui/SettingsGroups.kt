@@ -12,7 +12,7 @@ internal object SettingsGroups {
     private enum class Category(val title:String,val icon:String) {
         PLAY("基本播放","play"), AUDIO("音频中断与恢复","audio"), GESTURE("手势操作","tune"),
         SYSTEM_MEDIA("系统后台播放","audio"), CONTINUITY("应用内持续播放","layers"), MINI("小窗与播放条","display"),
-        PROGRESS("进度条与播放信息","play"), IMMERSIVE("显示与亮度","display"),
+        PROGRESS("进度条隐藏","play"), TIME("播放时间","play"), TIME_STYLE("时间样式","tune"), EPISODE("集数显示","info"), IMMERSIVE("显示与亮度","display"),
         TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
         BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
         NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
@@ -63,8 +63,9 @@ internal object SettingsGroups {
             key=="hide_mine_drawer" || key in MineMenuPolicy.drawer -> Category.DRAWER
             key in setOf(com.yagay.xhongguo.SettingsKeys.LEGACY_CLEAR_SCREEN,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR) -> Category.LEGACY
             key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS -> Category.PROGRESS
-            key in com.yagay.xhongguo.TimelinePreferences.keys || key in setOf("timeline_enabled","timeline_home","timeline_series") -> Category.PROGRESS
-            key=="series_current_episode_label" -> Category.PROGRESS
+            key in com.yagay.xhongguo.TimelinePreferences.keys -> Category.TIME_STYLE
+            key in setOf("timeline_enabled","timeline_home","timeline_series") -> Category.TIME
+            key=="series_current_episode_label" -> Category.EPISODE
             key=="status_bar" || key==com.yagay.xhongguo.SettingsKeys.HIDE_SYSTEM_NAVIGATION -> Category.IMMERSIVE
             key in setOf(com.yagay.xhongguo.SettingsKeys.DISABLE_DOUBLE_TAP,"top_zone","pull_refresh") -> Category.GESTURE
             key.startsWith("audio_") -> Category.AUDIO
@@ -104,7 +105,8 @@ internal object SettingsGroups {
         SettingsCatalog.Page.TOOLS -> false
         SettingsCatalog.Page.BACKGROUND -> !group.id.endsWith(":system_media")
         SettingsCatalog.Page.MODULE -> !group.id.endsWith(":host_features") && group.items.size>1
-        SettingsCatalog.Page.DISPLAY,SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.ADS,SettingsCatalog.Page.CONTENT -> true
+        SettingsCatalog.Page.DISPLAY -> !group.id.endsWith(":episode") && !group.id.endsWith(":time_style")
+        SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.ADS,SettingsCatalog.Page.CONTENT -> true
         else -> true
     }
     fun sectionLabel(page:SettingsCatalog.Page,g:Group):String=when(page) {
@@ -119,7 +121,10 @@ internal object SettingsGroups {
         "gesture" -> "双击、顶部下滑、首页下拉刷新"
         "continuity" -> "播放模式、自动暂停与停止保护"
         "mini" -> "小窗比例、播放条主题与回退"
-        "progress" -> "进度条、播放时间、当前集数"
+        "progress" -> "首页、全集及兼容设置"
+        "time" -> "显示时间与适用页面"
+        "time_style" -> "位置、字体、颜色与显示时机"
+        "episode" -> "选集入口显示当前集数"
         "immersive" -> "状态栏、系统导航条、亮度保护"
         "navigation" -> "底部标签、商城与消息提示"
         "extra" -> "暂停图标、搜同款浮层"
@@ -134,7 +139,7 @@ internal object SettingsGroups {
     }
     fun subsection(group:Group,item:SettingsSchema.Item):String=when(group.id.substringAfterLast(':')) {
         "audio" -> when { item.key.startsWith("audio_external_")->"其他应用音频";item.key.startsWith("audio_call_")->"通话";else->"音频焦点" }
-        "progress" -> when { item.key=="series_current_episode_label"->"集数显示";item.key in com.yagay.xhongguo.TimelinePreferences.keys->"时间样式与位置";item.key.startsWith("timeline_")->"播放时间显示";else->"进度条隐藏" }
+        "progress" -> if(item.key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)"旧版兼容" else ""
         "long_press" -> if(item.key==VideoMenuPolicy.MASTER) "" else menuSection(item.key)
         else -> ""
     }
@@ -143,6 +148,7 @@ internal object SettingsGroups {
             item.key !in setOf(PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)
     }
     /** Independent actions share a visual category but are not part of its batch or master. */
+    fun timelineStyle(group:Group)=group.id.endsWith(":time_style")
     fun independentTail(item:SettingsSchema.Item)=item.key==com.yagay.xhongguo.SettingsConsolidation.MALL
     fun trailingDirect(item:SettingsSchema.Item)=item.key==AdCleanupPolicy.Category.LIVE.key
     fun path(item:SettingsSchema.Item):String=listOf(item.page.title,groupName(item)).distinct().joinToString(" · ")

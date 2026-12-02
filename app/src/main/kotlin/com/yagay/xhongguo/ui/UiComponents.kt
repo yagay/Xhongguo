@@ -25,7 +25,7 @@ internal class UiComponents(private val t:UiTheme) {
         parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=t.dp(t.cardGap) })
     }
     fun divider(parent:LinearLayout,subtle:Boolean=false) {
-        if(parent.childCount>0)parent.addView(View(t.context).apply { setBackgroundColor(if(subtle)t.separatorColor else t.outline) },
+        if(parent.childCount>0)parent.addView(View(t.context).apply { setBackgroundColor(if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==t.expandedBodyColor)t.expandedDividerColor else if(subtle)t.separatorColor else t.outline) },
             LinearLayout.LayoutParams(-1,t.dp(1)).apply { marginStart=t.dp(12);marginEnd=t.dp(12) })
     }
     fun arrow(kind:String="chevron-right",selected:Boolean=false)=UiIcon(t.context,kind,if(selected)t.expandedTitleColor else t.secondary).apply {
@@ -40,6 +40,12 @@ internal class UiComponents(private val t:UiTheme) {
     fun labels(title:String,summary:String="",bold:Boolean=false,tint:Int=t.text,summaryTint:Int=t.secondary):LinearLayout=t.column().apply {
         addView(t.label(title,t.metrics.rowText,tint,bold))
         if(summary.isNotBlank())addView(t.label(summary,t.metrics.bodyText,summaryTint).apply { setPadding(0,t.dp(2),0,0) })
+    }
+    fun settingRow(role:SettingsRowPolicy.Role,nested:Boolean,stacked:Boolean)=
+        listRow(compact=role!=SettingsRowPolicy.Role.MASTER && role!=SettingsRowPolicy.Role.COMPLEX,nested=nested,stacked=stacked)
+    fun settingValue()=t.label("",t.metrics.valueText,t.secondary).apply {
+        gravity=Gravity.END or Gravity.CENTER_VERTICAL
+        setPaddingRelative(t.dp(4),t.dp(3),t.dp(2),t.dp(3))
     }
     fun symbol(icon:String,tint:Int=t.secondary)=UiIcon(t.context,icon,tint).apply {
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO

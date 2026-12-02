@@ -101,7 +101,7 @@ internal class SettingsSurface(
             (item.key != "restore_controls_pause" || listOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
     private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { SettingsCatalog.contains(target,it.page) }
     private var forcedVisibleKey:String?=null
-    private fun relevant(item:SettingsSchema.Item)=item.key==forcedVisibleKey || (SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) && (item.key!="ui_custom_rgb" || int("ui_color",UiPalette.DEFAULT)==UiPalette.CUSTOM))
+    private fun relevant(item:SettingsSchema.Item)=item.key==forcedVisibleKey || (SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) && (item.key!="ui_custom_rgb" || int("ui_color",UiPalette.DEFAULT)==UiPalette.CUSTOM) && (!SettingsRowPolicy.hideWhenParentOff(item) || item.parents.all { enabled(it) && allowed(it) }))
     private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
             Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
@@ -395,9 +395,23 @@ internal class SettingsSurface(
                 if(section.isNotBlank())title(parent,section)
                 previousSection=section
             }
+            if(SettingsGroups.timelineStyle(g)) {
+                accordionCard=null
+                val card=group(parent)
+                val styleRow=entry(card,"时间样式","位置、字体、颜色、透明度、显示时机","") {
+                    if(!saving && g.items.all { allowed(it.key) && dependencyReady(it) })edit(g.items.first())
+                }
+                g.items.forEach { rows[it.key]=styleRow }
+                bindings.add {
+                    val ready=!saving && g.items.all { allowed(it.key) && dependencyReady(it) }
+                    styleRow.isClickable=ready;styleRow.alpha=if(ready)1f else .65f
+                    styleRow.stateDescription=if(ready)"可编辑" else "需开启播放时间显示或当前版本不支持"
+                }
+                continue
+            }
             if(!SettingsGroups.collapsible(category,g)) {
                 accordionCard=null
-                title(parent,g.title)
+                if(g.items.size>1 || g.id.endsWith(":host_features"))title(parent,g.title)
                 val staticBody=group(parent)
                 g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it),nested=it.parents.any { key->g.items.any { candidate->candidate.key==key } }) }
                 continue
@@ -425,6 +439,8 @@ internal class SettingsSurface(
                 masters.forEach { master -> addItem(body,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
                 val childrenItems=g.items.filterNot { it in masters || SettingsGroups.independentTail(it) }
                 val selectable=SettingsBulkSelection.candidates(category,g.items)
+                val dependentItems=g.items.filter { it.parents.isNotEmpty() && !SettingsGroups.independentTail(it) }
+                if(dependentItems.isNotEmpty() && dependentItems.none { dependencyReady(it) })body.addView(theme.cardSectionHint("上级功能未启用 · 保留原选择"))
                 if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
                     fun eligible()=selectable.filter { allowed(it.key) && dependencyReady(it) }.map { item ->
                         SettingsBulkSelection.Selection(item.key,if(item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(item.key) else if(enabled(item.key))2 else 0)
@@ -449,7 +465,7 @@ internal class SettingsSurface(
                     }
                 }
                 childrenItems.groupBy { SettingsGroups.subsection(g,it) }.forEach { (label,items)->
-                    if(label.isNotBlank())body.addView(theme.cardSectionHint(label))
+                    if(label.isNotBlank()) { separator(body,true);body.addView(theme.cardSectionHint(label)) }
                     val sectionMasters=items.filter { SettingsGroups.isGroupMaster(it,g.items) }
                     (sectionMasters+items.filterNot { it in sectionMasters }).forEach { item ->
                         addItem(body,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })
@@ -524,20 +540,18 @@ internal class SettingsSurface(
                         locate: (() -> Unit)? = null,compact: Boolean = false,nested:Boolean=false) {
         separator(parent,compact)
         val stack=theme.metricsStacked
-        val row=components.listRow(compact,nested,stacked=stack)
+        val role=SettingsRowPolicy.role(item,SettingsSchema.visibleItems)
+        val row=components.settingRow(role,nested,stack)
         val controls=if(stack)theme.row().apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL } else row
-        val labels=components.labels(item.title)
+        val labels=components.labels(item.title,bold=role==SettingsRowPolicy.Role.MASTER)
         val detail=theme.label("",theme.metrics.bodyText,theme.secondary)
         labels.addView(detail)
         row.addView(labels,if(stack)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
         if(stack)row.addView(controls,LinearLayout.LayoutParams(-1,-2))
-        val status=theme.label("",12,theme.secondary,true).apply {
-            gravity=Gravity.CENTER;setPadding(theme.dp(8),theme.dp(5),theme.dp(8),theme.dp(5))
-            if(!stack)maxWidth=theme.dp(116)
-        }
+        val status=components.settingValue().apply { if(!stack)maxWidth=theme.dp(140) }
         controls.addView(status,LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(5) })
         val control: CompoundButton? = if (item.kind == SettingsSchema.Kind.SWITCH) {
-            val button = if (compact) theme.checkBox() else theme.toggle()
+            val button = if (role==SettingsRowPolicy.Role.CLEANUP || compact) theme.checkBox() else theme.toggle()
             button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
             controls.addView(button,LinearLayout.LayoutParams(-2,-2))
             button.setOnCheckedChangeListener { _, checked ->
@@ -555,20 +569,24 @@ internal class SettingsSurface(
         if (locate != null) {
             controls.addView(components.iconButton("chevron-right","定位到设置",locate),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
         } else {
-            val info=components.iconButton("info",item.title+"的说明") {
+            fun explain() {
                 AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)
                     .setMessage(description(item)).setPositiveButton("关闭",null).showStyled(theme)
             }
-            controls.addView(info,LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
+            row.setOnLongClickListener { explain();true }
+            if(SettingsRowPolicy.showInfo(role)) {
+                val info=components.iconButton("info",item.title+"的说明") { explain() }
+                controls.addView(info,LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
+            }
         }
         var previousStyle:Pair<Boolean,Boolean>?=null
         var previousClickable:Boolean?=null
         val update = {
             val supported=allowed(item.key)
             val ready=supported && dependencyReady(item)
-            val shortDetail=if(!supported)"当前版本不支持" else if(!ready)"需满足上级条件 · 原设置保留" else listOf(item.summary,if(state(item.key)==FeatureAvailabilityPolicy.State.PARTIAL)"部分适配 · 待验证" else "").filter { it.isNotBlank() }.joinToString("\n")
+            val shortDetail=if(!supported)"当前版本不支持" else if(!ready)"" else listOf(if(SettingsRowPolicy.showSummary(role))item.summary else "",if(state(item.key)==FeatureAvailabilityPolicy.State.PARTIAL)"部分适配 · 待验证" else "").filter { it.isNotBlank() }.joinToString("\n")
             if(detail.text.toString()!=shortDetail)detail.text=shortDetail
-            val detailVisibility=if(compact && ready)View.GONE else View.VISIBLE
+            val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE
             if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
             val modified=when(item.kind) {
                 SettingsSchema.Kind.ACTION_VISIBILITY -> actionMode(item.key)!=0
@@ -582,7 +600,7 @@ internal class SettingsSurface(
             val style=modified to ready
             if(previousStyle!=style) {
                 previousStyle=style
-                status.background=theme.valueBackground(modified,ready)
+                status.background=null
                 status.setTextColor(if(modified && ready)theme.accent else theme.secondary)
             }
             val clickable=control==null && ready && !saving
@@ -597,6 +615,7 @@ internal class SettingsSurface(
             val alpha=if(ready)1f else .85f
             if(labels.alpha!=alpha)labels.alpha=alpha
             row.isClickable=ready && !saving
+            row.stateDescription=if(!supported)"当前版本不支持" else if(!ready)"需满足上级条件；原设置保留" else null
             control?.let { 
                 val active=ready && !saving
                 if(it.isEnabled!=active)it.isEnabled=active
@@ -660,16 +679,19 @@ internal class SettingsSurface(
             val items = SettingsSchema.search(q)
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
             if(items.isEmpty()) { content.addView(theme.pageSummary("试试功能名称或关键词"));return }
+            items.groupBy { it.page }.forEach { (destination,results)->
+            title(content,destination.title)
             val g = group(content)
-            items.forEach { item ->
+            results.forEach { item ->
                 val go = {
                     recordQuery(q)
                     (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
                         ?.hideSoftInputFromWindow(input.windowToken, 0)
                     open(item.page, item.key)
                 }
-                val trail=SettingsGroups.path(item)
-                entry(g,item.title,trail+"\n"+item.summary+when { !allowed(item.key)->" · 当前版本不支持";!dependencyReady(item)->" · 需满足上级条件";else->"" },"",go)
+                val trail=SettingsGroups.groupName(item)
+                entry(g,item.title,trail+when { !allowed(item.key)->" · 当前版本不支持";!dependencyReady(item)->" · 需满足上级条件";else->"" },"",go)
+            }
             }
         }
         input.addTextChangedListener(object : TextWatcher {

@@ -121,49 +121,61 @@ internal class SettingsEditors(
         }
     }
     private fun editTimelineParameter(item:SettingsSchema.Item) {
-        val spec=TimelinePreferences.spec(item.key)
-        val initial=spec.normalize(int(spec.key,spec.default))
-        if(spec.labels.isNotEmpty()) {
-            choices(item.title,spec.labels.toTypedArray(),initial-spec.values.first) { save(mapOf(spec.key to it+spec.values.first)) }
-            return
-        }
+        val specs=TimelinePreferences.specs
+        val draft=specs.associate { it.key to it.normalize(int(it.key,it.default)) }.toMutableMap()
         val box=UiDialogs.content(theme)
-        val value=theme.label(spec.label(initial),18,theme.text,true).apply { gravity=Gravity.CENTER }
-        box.addView(value)
-        val slider=SeekBar(theme.dialogContext()).apply {
-            max=spec.values.last-spec.values.first
-            progress=initial-spec.values.first
-            progressTintList=ColorStateList.valueOf(theme.accent)
-            thumbTintList=ColorStateList.valueOf(theme.accent)
-            contentDescription=item.title
-        }
         val preview=theme.label("00:18    ━━━━━━━━━    02:36",13,Color.WHITE).apply {
-            gravity=Gravity.CENTER; minimumHeight=theme.dp(48);background=theme.shape(0xff24272b.toInt(),8)
+            gravity=Gravity.CENTER;minimumHeight=theme.dp(56)
         }
-        fun updateTimelinePreview() {
-            val appearance=TimelinePreferences.read { key,default -> if(key==spec.key)slider.progress+spec.values.first else int(key,default) }
-            preview.textSize=appearance.font.toFloat()
-            preview.typeface=android.graphics.Typeface.create(when(appearance.weight){0->"sans-serif-light";2->"sans-serif-medium";else->"sans-serif"},android.graphics.Typeface.NORMAL)
-            preview.setTextColor(((appearance.opacity*255/100) shl 24) or when(appearance.color){1->0;2->0xcccccc;3->0xffe6ab;else->0xffffff})
-            preview.background=theme.shape(Color.rgb(36-appearance.background/4,39-appearance.background/4,43-appearance.background/4),8)
-            preview.gravity=when { appearance.horizontal<35->Gravity.START or Gravity.CENTER_VERTICAL;appearance.horizontal>65->Gravity.END or Gravity.CENTER_VERTICAL;else->Gravity.CENTER }
+        val previewNote=theme.label("",12,theme.secondary)
+        fun updatePreview() {
+            val a=TimelinePreferences.read { key,default->draft[key] ?: default }
+            preview.textSize=a.font.toFloat()
+            preview.typeface=android.graphics.Typeface.create(when(a.weight){0->"sans-serif-light";2->"sans-serif-medium";else->"sans-serif"},android.graphics.Typeface.NORMAL)
+            preview.setTextColor(((a.opacity*255/100) shl 24) or when(a.color){1->0;2->0xcccccc;3->0xffe6ab;else->0xffffff})
+            preview.background=theme.shape(Color.rgb(36-a.background/4,39-a.background/4,43-a.background/4),8)
+            preview.gravity=Gravity.CENTER_VERTICAL or when { a.horizontal<35->Gravity.START;a.horizontal>65->Gravity.END;else->Gravity.CENTER }
+            previewNote.text="示意预览 · "+TimelinePreferences.spec("timeline_timing").label(a.timing)
         }
-        box.addView(preview,LinearLayout.LayoutParams(-1,-2));updateTimelinePreview()
-        box.addView(slider,LinearLayout.LayoutParams(-1,-2))
-        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) { value.text=spec.label(p+spec.values.first);updateTimelinePreview() }
-            override fun onStartTrackingTouch(bar:SeekBar) {}
-            override fun onStopTrackingTouch(bar:SeekBar) {}
-        })
-        box.addView(theme.label(item.summary,12,theme.secondary))
-        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(item.title).setView(box)
-            .setNegativeButton("取消",null)
-            .setNeutralButton("默认",null)
-            .setPositiveButton("保存") { _,_->save(mapOf(spec.key to slider.progress+spec.values.first)) }.create()
-        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            slider.progress=spec.default-spec.values.first
-        } }
+        box.addView(preview);box.addView(previewNote)
+        val fields=linkedMapOf<String,SeekBar>()
+        for(spec in specs) {
+            val line=theme.row()
+            line.addView(theme.label(spec.title,14,theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
+            val value=theme.label(spec.label(draft.getValue(spec.key)),13,theme.secondary)
+            line.addView(value)
+            box.addView(line,LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(10) })
+            val slider=SeekBar(theme.dialogContext()).apply {
+                max=spec.values.last-spec.values.first
+                progress=draft.getValue(spec.key)-spec.values.first
+                progressTintList=ColorStateList.valueOf(theme.accent)
+                thumbTintList=ColorStateList.valueOf(theme.accent)
+                contentDescription=spec.title
+            }
+            fields[spec.key]=slider
+            slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) {
+                    draft[spec.key]=p+spec.values.first
+                    value.text=spec.label(draft.getValue(spec.key));updatePreview()
+                }
+                override fun onStartTrackingTouch(bar:SeekBar) {}
+                override fun onStopTrackingTouch(bar:SeekBar) {}
+            })
+            box.addView(slider)
+        }
+        updatePreview()
+        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle("时间样式")
+            .setView(UiDialogs.scrollable(theme,box)).setNegativeButton("取消",null)
+            .setNeutralButton("默认",null).setPositiveButton("保存",null).create()
         dialog.show();UiDialogs.style(dialog,theme)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            specs.forEach { spec->fields.getValue(spec.key).progress=spec.default-spec.values.first }
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val changes=draft.filter { (key,value)->value!=int(key,TimelinePreferences.spec(key).default) }
+            if(changes.isEmpty())dialog.dismiss()
+            else save(changes) { if(dialog.isShowing)dialog.dismiss() }
+        }
     }
     private fun editLimits(combined:Boolean=false) {
         val box = UiDialogs.content(theme)

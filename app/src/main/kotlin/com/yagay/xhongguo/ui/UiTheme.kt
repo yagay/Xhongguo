@@ -56,6 +56,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     private val accordionColors=UiPalette.expandedColors(surface,accent,secondary)
     val expandedHeaderColor=0xFF000000.toInt() or accordionColors.header
     val expandedBodyColor=0xFF000000.toInt() or accordionColors.body
+    val expandedDividerColor=blend(expandedBodyColor,secondary,if(dark).23f else .22f)
     val expandedTitleColor=0xFF000000.toInt() or accordionColors.title
     val expandedSummaryColor=0xFF000000.toInt() or accordionColors.summary
     val controlOutline = blend(surface, secondary, if (dark) .35f else .26f)
@@ -166,8 +167,8 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     fun sectionHint(value:String)=label(value,12,secondary,true).apply {
         setPadding(dp(2),dp(8),dp(2),dp(5))
     }
-    fun cardSectionHint(value:String)=label(value,12,secondary,true).apply {
-        setPadding(dp(12),dp(10),dp(12),dp(5))
+    fun cardSectionHint(value:String)=label(value,metrics.subsectionText,text,true).apply {
+        setPadding(dp(12),dp(14),dp(12),dp(6))
     }
     fun label(value: String, size: Int = 14, tint: Int = text, bold: Boolean = false) =
         TextView(context).apply {
@@ -175,12 +176,15 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
     fun toggle()=android.widget.Switch(dialogContext()).apply {
-        // Use the readable accent and its contrast foreground instead of darkening every checked track.
+        // Opaque explicit drawables avoid OEM/platform track alpha and black checked thumbs.
         val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf())
-        val checkedTrack=accent
-        thumbTintList=ColorStateList(states,intArrayOf(blend(surface,secondary,.55f),onAccent,secondary))
-        trackTintList=ColorStateList(states,intArrayOf(muted,checkedTrack,controlOutline))
-        splitTrack=false
+        fun drawable(colors:IntArray,w:Int,h:Int)=android.graphics.drawable.StateListDrawable().apply {
+            for(i in states.indices)addState(states[i],shape(colors[i],h/2).apply { setSize(dp(w),dp(h)) })
+        }
+        thumbTintList=null;trackTintList=null
+        thumbDrawable=drawable(intArrayOf(blend(surface,secondary,.55f),Color.WHITE,secondary),16,16)
+        trackDrawable=drawable(intArrayOf(muted,UiPalette.switchTrack(accent),controlOutline),40,22)
+        switchMinWidth=dp(40);splitTrack=false
         setShowText(false);minimumHeight=dp(metrics.touchTarget)
     }
     fun checkBox()=android.widget.CheckBox(dialogContext()).apply {
