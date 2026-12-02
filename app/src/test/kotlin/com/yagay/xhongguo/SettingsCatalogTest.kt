@@ -7,7 +7,7 @@ class SettingsCatalogTest {
     @Test fun audioDefaultsAndDependencies() {
         val resume = SettingsCatalog.definition("audio_external_auto_resume")
         assertTrue(resume.defaultEnabled)
-        assertEquals(SettingsCatalog.Page.AUDIO, resume.page)
+        assertEquals(SettingsCatalog.Page.PLAYER, resume.page)
         assertEquals(listOf("audio_external_pause"), resume.parentKeys)
         assertEquals(listOf("audio_external_pause", "audio_external_auto_resume"),
             SettingsCatalog.definition("audio_external_resume_delay_ms").parentKeys)
@@ -26,12 +26,19 @@ class SettingsCatalogTest {
     }
     @Test fun presentationPagesHaveOneCanonicalSection() {
         assertEquals(SettingsCatalog.categories,SettingsCatalog.sections.flatMap { it.second })
-        assertEquals(7,SettingsCatalog.categories.size)
+        assertEquals(6,SettingsCatalog.categories.size)
         assertEquals(SettingsCatalog.categories.size,SettingsCatalog.categories.toSet().size)
-        assertEquals(SettingsCatalog.Page.DISPLAY,SettingsCatalog.parent(SettingsCatalog.Page.CONTROLS))
-        assertEquals(SettingsCatalog.Page.BACKGROUND,SettingsCatalog.parent(SettingsCatalog.Page.AUDIO))
-        assertEquals(SettingsCatalog.Page.MODULE,SettingsCatalog.parent(SettingsCatalog.Page.ADVANCED))
+        assertEquals(SettingsCatalog.Page.CONTENT,SettingsCatalog.parent(SettingsCatalog.Page.CONTROLS))
+        assertEquals(SettingsCatalog.Page.CONTENT,SettingsCatalog.parent(SettingsCatalog.Page.MENUS))
+        assertEquals(SettingsCatalog.Page.PLAYER,SettingsCatalog.canonical(SettingsCatalog.Page.AUDIO))
+        assertEquals(SettingsCatalog.Page.MODULE,SettingsCatalog.canonical(SettingsCatalog.Page.ADVANCED))
         assertTrue(SettingsCatalog.categories.all { it.title.isNotBlank() && it.icon.isNotBlank() })
+    }
+    @Test fun unknownConfigurationDoesNotBecomeAToolSetting() {
+        assertEquals(SettingsCatalog.Page.UNCLASSIFIED,SettingsCatalog.page("nonexistent_feature"))
+        assertEquals(SettingsCatalog.Page.TOOLS,SettingsCatalog.page("official_playback_probe"))
+        assertEquals(SettingsCatalog.Page.CONTENT,SettingsCatalog.page("pull_refresh"))
+        assertEquals(SettingsCatalog.Page.CONTROLS,SettingsCatalog.page(SettingsKeys.LEGACY_CLEAR_SCREEN))
     }
     @Test fun backgroundModesAreExclusive() {
         assertEquals("in_app_mini_player", SettingsCatalog.otherMode("in_app_continuous_playback"))

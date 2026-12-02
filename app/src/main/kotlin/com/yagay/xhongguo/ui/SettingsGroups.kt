@@ -10,93 +10,122 @@ import com.yagay.xhongguo.VideoMenuPolicy
 internal object SettingsGroups {
     data class Group(val id:String,val title:String,val icon:String,val items:List<SettingsSchema.Item>)
     private enum class Category(val title:String,val icon:String) {
-        PLAY("播放","play"), BACKGROUND("后台播放","layers"), CONTINUITY("应用内播放","layers"),
-        EXTERNAL("其他应用音频","audio"), CALL("通话","audio"), FOCUS("音频焦点","audio"),
-        GESTURE("手势操作","tune"), TIMELINE("进度条时间","play"), EPISODE_LABEL("集数显示","info"),
-        IMMERSIVE("沉浸显示","display"), LEGACY("旧版兼容规则","layers"), CUSTOM("自定义隐藏","tune"),
-        TOP("顶部导航","panel-top"), RIGHT("右侧互动控件","panel-right"), INFO("作品与作者信息","info"),
-        COMMENTS("评论与弹幕","grid"), EPISODES("全集与合集入口","layers"), TRANSPORT("播放操作","play"),
-        OVERLAY("画面遮罩与附加控件","display"), NAVIGATION("底部导航","panel-bottom"),
-        HOME_PAGE("首页","home"), SHORTCUTS("我的 · 快捷入口","grid"), DRAWER("我的 · 侧边菜单","grid"),
-        LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"), ACCOUNT("账号与会员","info"),
-        ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"),
-        ADS_MINE("我的页面推广","scan"), APPEARANCE("外观","display"), ENTRY("快捷入口","grid"),
-        EXPERIMENT("实验功能","status"), DIAGNOSTIC("诊断","file"), DOWNLOAD("下载配置","file"),
-        OTHER("其他设置","tune")
+        PLAY("基本播放","play"), AUDIO("音频管理","audio"), GESTURE("手势操作","tune"),
+        CONTINUITY("持续播放","layers"), TIMELINE("进度条设置","play"),
+        APPEARANCE_DISPLAY("其他显示","display"),
+        TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
+        BOTTOM("底部区域","panel-bottom"), EXTRA("附加控件","display"), LEGACY("清屏兼容设置","layers"),
+        NAVIGATION("首页","home"), SHORTCUTS("我的页面 · 快捷入口","grid"), DRAWER("我的页面 · 侧边菜单","grid"),
+        LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
+        ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面广告与推广","scan"),
+        HOST_FEATURES("红果功能","grid"), APPEARANCE("模块外观","display"), ENTRY("快捷入口","grid"),
+        DIAGNOSTIC("诊断","file"), COMMON("常用功能","home"), CLEANUP_MASTER("控件隐藏","panel-right"), ADS_MASTER("广告与推广","scan"), OTHER("未分类","status")
     }
     val sections=SettingsCatalog.sections
     val scopes=PlayerControlPolicy.Scope.entries
     private val controls=PlayerControlPolicy.options.associateBy { it.key }
+    private val extraControls=setOf(PlayerControlPolicy.Item.PAUSE_ICON,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,
+        PlayerControlPolicy.Item.TOP_MASK,PlayerControlPolicy.Item.BOTTOM_MASK)
     fun scope(item:SettingsSchema.Item):PlayerControlPolicy.Scope? =
         controls[item.key]?.scope?.takeIf { item.page==SettingsCatalog.Page.CONTROLS }
     fun direct(item:SettingsSchema.Item):Boolean =
-        item.page in setOf(SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.BACKGROUND,SettingsCatalog.Page.MODULE,SettingsCatalog.Page.TOOLS) ||
-        item.key in setOf(PlayerControlPolicy.MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"restore_controls_pause",
-            AdCleanupPolicy.Category.LIVE.key,"timeline_enabled","series_current_episode_label","status_bar",
-            com.yagay.xhongguo.SettingsKeys.HIDE_SYSTEM_NAVIGATION,"oled_protect")
-    private fun controlCategory(item:PlayerControlPolicy.Item):Category = when(item.name) {
-        "HOT_COMMENT","HOT_COMMENT_EXPAND","DANMAKU" -> Category.COMMENTS
-        "ALBUM_ENTRY","ALBUM_ICON","ALBUM_NAME","ALBUM_COUNT","ALBUM_ARROW","FULL_SERIES","SERIES_SELECTOR","SERIES_SELECTOR_ARROW" -> Category.EPISODES
-        "TOP_MASK","BOTTOM_MASK","SAME_PRODUCT_HOTSPOTS" -> Category.OVERLAY
+        item.page==SettingsCatalog.Page.BACKGROUND || item.page==SettingsCatalog.Page.TOOLS ||
+        item.key in setOf(PlayerControlPolicy.MASTER,AdCleanupPolicy.MASTER,AdCleanupPolicy.Category.LIVE.key,"restore_controls_pause")
+    private fun controlCategory(item:PlayerControlPolicy.Item):Category = when {
+        item in extraControls -> Category.EXTRA
+        item==PlayerControlPolicy.Item.PROGRESS -> Category.TIMELINE
         else -> when(item.section) {
             PlayerControlPolicy.Section.TOP -> Category.TOP
             PlayerControlPolicy.Section.RIGHT -> Category.RIGHT
             PlayerControlPolicy.Section.INFO -> Category.INFO
             PlayerControlPolicy.Section.NAVIGATION -> Category.NAVIGATION
-            PlayerControlPolicy.Section.PLAYBACK -> Category.TRANSPORT
+            PlayerControlPolicy.Section.PLAYBACK -> Category.BOTTOM
         }
     }
     private fun category(item:SettingsSchema.Item):Category {
-        controls[item.key]?.let { return controlCategory(it.item) }
-        if(item.key in VideoMenuPolicy.keys)return Category.LONG_PRESS
+        val key=item.key
+        controls[key]?.let { return controlCategory(it.item) }
         return when {
-            item.key==AdCleanupPolicy.Category.LIVE.key -> Category.LIVE
-            item.key in setOf(AdCleanupPolicy.Category.FEED.key,AdCleanupPolicy.Category.STORY.key,
+            key=="master_on" -> Category.COMMON
+            key==PlayerControlPolicy.MASTER || key=="restore_controls_pause" -> Category.CLEANUP_MASTER
+            key==AdCleanupPolicy.MASTER -> Category.ADS_MASTER
+            key==VideoMenuPolicy.MASTER || key in VideoMenuPolicy.keys -> Category.LONG_PRESS
+            key in com.yagay.xhongguo.DanmakuMenuPolicy.keys -> Category.DANMAKU
+            key==AdCleanupPolicy.Category.LIVE.key -> Category.LIVE
+            key in setOf(AdCleanupPolicy.Category.FEED.key,AdCleanupPolicy.Category.STORY.key,
                 AdCleanupPolicy.Category.PAUSE.key,AdCleanupPolicy.Category.END.key,AdCleanupPolicy.Category.MOTION.key) -> Category.ADS_VIDEO
-            item.key in setOf(AdCleanupPolicy.Category.ICON.key,AdCleanupPolicy.Category.COIN.key,
+            key in setOf(AdCleanupPolicy.Category.ICON.key,AdCleanupPolicy.Category.COIN.key,
                 AdCleanupPolicy.Category.PENDANT.key,AdCleanupPolicy.Category.RED_PACKET.key) -> Category.ADS_PROMO
-            item.key==AdCleanupPolicy.Category.MINE.key || item.key in AdCleanupPolicy.minePromotionKeys -> Category.ADS_MINE
-            item.key=="disable_shopping_mall" || item.key==PlayerControlPolicy.NAVIGATION_MASTER -> Category.NAVIGATION
-            else -> when(item.group) {
-                "播放" -> Category.PLAY
-                "后台播放" -> Category.BACKGROUND
-                "应用内播放" -> Category.CONTINUITY
-                "其他应用音频" -> Category.EXTERNAL
-                "通话" -> Category.CALL
-                "音频焦点" -> Category.FOCUS
-                "手势" -> Category.GESTURE
-                "播放时间" -> Category.TIMELINE
-                "播放器界面" -> Category.EPISODE_LABEL
-                "沉浸显示" -> Category.IMMERSIVE
-                "原有清屏模式" -> Category.LEGACY
-                "独立清理" -> Category.CUSTOM
-                "首页" -> Category.HOME_PAGE
-                "我的 · 快捷入口" -> Category.SHORTCUTS
-                "我的 · 右侧菜单" -> Category.DRAWER
-                "播放器 · 弹幕菜单" -> Category.DANMAKU
-                "账号与会员" -> Category.ACCOUNT
-                "外观" -> Category.APPEARANCE
-                "快捷入口" -> Category.ENTRY
-                "实验" -> Category.EXPERIMENT
-                "诊断" -> Category.DIAGNOSTIC
-                "下载" -> Category.DOWNLOAD
-                else -> Category.OTHER
-            }
+            key==AdCleanupPolicy.Category.MINE.key || key in AdCleanupPolicy.minePromotionKeys -> Category.ADS_MINE
+            key=="disable_shopping_mall" || key==PlayerControlPolicy.NAVIGATION_MASTER || key=="pull_refresh" -> Category.NAVIGATION
+            key=="hide_mine_shortcuts" || key in MineMenuPolicy.shortcuts -> Category.SHORTCUTS
+            key=="hide_mine_drawer" || key in MineMenuPolicy.drawer -> Category.DRAWER
+            key in setOf(com.yagay.xhongguo.SettingsKeys.LEGACY_CLEAR_SCREEN,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR) -> Category.LEGACY
+            key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS || key in com.yagay.xhongguo.TimelinePreferences.keys ||
+                key in setOf("timeline_enabled","timeline_home","timeline_series") -> Category.TIMELINE
+            key in setOf(com.yagay.xhongguo.SettingsKeys.DISABLE_DOUBLE_TAP,"top_zone") -> Category.GESTURE
+            key.startsWith("audio_") -> Category.AUDIO
+            item.page==SettingsCatalog.Page.PLAYER -> Category.PLAY
+            item.page==SettingsCatalog.Page.BACKGROUND -> Category.CONTINUITY
+            item.page==SettingsCatalog.Page.DISPLAY -> Category.APPEARANCE_DISPLAY
+            item.page==SettingsCatalog.Page.TOOLS -> Category.DIAGNOSTIC
+            key in setOf("vip_unlock","vip_icon","download_limit_unlimit","download_limit_values") -> Category.HOST_FEATURES
+            key in setOf("ui_theme","ui_density","ui_color","ui_custom_rgb") -> Category.APPEARANCE
+            key in setOf("notification_menu","video_longpress_settings") -> Category.ENTRY
+            else -> Category.OTHER
         }
     }
     fun groupName(item:SettingsSchema.Item)=category(item).title
+    private fun itemOrder(item:SettingsSchema.Item):Int=when(item.key) {
+        PlayerControlPolicy.NAVIGATION_MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",
+        com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE -> -30
+        "disable_shopping_mall" -> -20
+        "pull_refresh" -> -10
+        in SettingsCatalog.progressKeys -> -20
+        com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS -> -10
+        "timeline_enabled" -> 0
+        "timeline_home","timeline_series" -> 1
+        else -> 10
+    }
     fun groups(page:SettingsCatalog.Page,scope:PlayerControlPolicy.Scope,items:List<SettingsSchema.Item>):List<Group> =
         items.filter { it.page==page && !direct(it) && (scope(it)==null || scope(it)==scope) }
             .groupBy(::category).entries.sortedBy { it.key.ordinal }.map { (category,values)->
                 Group(page.name+":"+(if(page==SettingsCatalog.Page.CONTROLS && values.any { scope(it)!=null })scope.prefix+":" else "")+category.name.lowercase(java.util.Locale.ROOT),
-                    category.title,category.icon,values.sortedBy { if(it.key==PlayerControlPolicy.NAVIGATION_MASTER)-2 else if(it.key=="disable_shopping_mall")-1 else 0 })
+                    category.title,category.icon,values.sortedBy(::itemOrder))
             }
+    // Short sections are always visible; large cleanup lists use one accordion.
+    fun collapsible(page:SettingsCatalog.Page,group:Group):Boolean = when(page) {
+        SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.MODULE,SettingsCatalog.Page.TOOLS -> false
+        SettingsCatalog.Page.DISPLAY -> group.id.endsWith(":timeline")
+        SettingsCatalog.Page.CONTROLS -> !group.id.endsWith(":extra") && !group.id.endsWith(":legacy")
+        SettingsCatalog.Page.ADS -> false
+        SettingsCatalog.Page.CONTENT -> group.id.endsWith(":shortcuts") || group.id.endsWith(":drawer")
+        else -> true
+    }
+    fun favorite(item:SettingsSchema.Item):Boolean =
+        item.key!="master_on" && !AdCleanupPolicy.isAdSetting(item.key) && !PlayerControlPolicy.isSetting(item.key) &&
+        item.kind in setOf(SettingsSchema.Kind.SWITCH,SettingsSchema.Kind.SPEED_MODE,SettingsSchema.Kind.DOWNLOAD_MODE,
+            SettingsSchema.Kind.QUALITY_MODE,SettingsSchema.Kind.MODE)
+    fun modeRelevant(key:String,mode:Int,fallback:Boolean):Boolean=when(key) {
+        "mini_window_ratio","mini_fallback_bar" -> mode==3
+        "mini_audio_bar_theme" -> mode==2 || (mode==3 && fallback)
+        "continuity_protect_unknown_pause","continuity_protect_unknown_stop" -> mode!=0
+        else -> true
+    }
+    // Subheadings within the expanded long-press list, not additional accordion layers.
+    fun menuSection(key:String):String = when(key) {
+        in setOf("RESOLUTION","SPEED","MUTE","LANDING_MUTE","SCHEDULED_STOP","SCHEDULED_STOP_OPTION").map(VideoMenuPolicy::key) -> "播放设置"
+        in setOf("VIDEO_ASPECT_RATIO","FILL_SCREEN","FONT_SCALE","DISPLAY_SETTINGS","CLEAR_SCREEN").map(VideoMenuPolicy::key) -> "画面显示"
+        in setOf("SCREEN_MIRROR","FLOATING_WINDOW","LISTEN_MODE","SUPPORT_LISTEN_EXIT").map(VideoMenuPolicy::key) -> "播放方式"
+        in setOf("DANMAKU","DANMAKU_OPTION","SHARE").map(VideoMenuPolicy::key) -> "弹幕与互动"
+        else -> "内容操作"
+    }
     fun compact(item: SettingsSchema.Item): Boolean =
         item.kind != SettingsSchema.Kind.ACTION_VISIBILITY && (item.key in PlayerControlPolicy.keys || item.key in AdCleanupPolicy.keys ||
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
         item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer)
     fun copyScope(source: PlayerControlPolicy.Scope, selected: (String) -> Boolean): Map<String, Boolean> {
-        val values = PlayerControlPolicy.options.filter { it.scope == source && it.key !in PlayerControlPolicy.navigationKeys }.associate { it.item to selected(it.key) }
+        val values = PlayerControlPolicy.options.filter { it.scope == source && it.key !in PlayerControlPolicy.navigationKeys && it.key !in SettingsCatalog.progressKeys }.associate { it.item to selected(it.key) }
         return PlayerControlPolicy.options.filter { it.scope != source && it.item in values }
             .associate { it.key to values.getValue(it.item) }
     }
@@ -110,7 +139,7 @@ internal class AccordionState {
         private set
     var scope = PlayerControlPolicy.Scope.HOME
         private set
-    fun open(page: SettingsCatalog.Page, group: String? = null) { this.page = page; this.group = group }
+    fun open(page: SettingsCatalog.Page, group: String? = null) { this.page = SettingsCatalog.canonical(page); this.group = group }
     fun togglePage(target: SettingsCatalog.Page) = open(if (page == target) SettingsCatalog.Page.HOME else target)
     fun toggleGroup(target: String) { group = if (group == target) null else target }
     fun selectScope(value: PlayerControlPolicy.Scope) { if (scope != value) { scope = value; group = null } }

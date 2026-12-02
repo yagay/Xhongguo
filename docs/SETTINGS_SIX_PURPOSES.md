@@ -1,0 +1,9 @@
+# Six-purpose settings navigation
+
+The root entries are Playback, Background/mini-player, Player display, UI cleanup, Ads/promotion, and Other settings. Audio recovery is an inline playback section, not a background-only subpage. Home refresh belongs to home cleanup. The UI cleanup root links to the two large focused lists (player controls and menus); home and mine cleanup remain on the root. Player controls use four collapsible location-based sections, with supplemental controls and legacy cleanup switches inline.
+
+Display groups contain both scoped progress hiding options, the old global progress setting, and timeline appearance options. The independent per-page hide settings retain the existing player-control master prerequisite, with an explicit navigation link inside the progress section. Existing global progress compatibility and clear presets retain their behavior; the standalone global progress preset is replaced in the UI by the existing global compatibility switch in the progress section. Scope copy excludes progress keys now that they have their own settings section.
+
+Long-press and danmaku menu settings remain separate accordion groups; the former uses noncollapsible subheadings, and its master is in the same group. Danmaku action settings retain their values but are disabled when the entire click menu is disabled. Playback-mode-specific rows appear only when relevant; search can still reveal an inactive setting for explanation. Mode and quality options can be pinned to favorites.
+
+Existing keys, defaults, hooks, native identifiers, settings store and source layout are unchanged. Obsolete page names are redirected to their new destinations. Explicit unclassified fallback is not exposed as a Tools page. Regression checks cover page membership, four location groups, complete progress grouping, menu parent ordering, mode visibility and favorites. On-device verification is required.

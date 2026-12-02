@@ -6,43 +6,47 @@ internal object SettingsCatalog {
         HOME("X红果设置", "", "home", ""),
         BACKGROUND("后台与小窗", "持续播放、系统媒体、小窗、音频管理", "layers", "播放体验"),
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点", "audio", "播放体验"),
-        PLAYER("播放设置", "画质、倍速、滑动性能、手势", "play", "播放体验"),
-        DISPLAY("播放器界面", "显示设置、控件隐藏、沉浸显示", "display", "界面与内容"),
-        CONTROLS("自定义控件隐藏", "首页刷剧、全集播放、清屏预设", "panel-right", "界面与内容"),
-        CONTENT("页面精简", "底部导航、商城、我的页面", "grid", "界面与内容"),
+        PLAYER("播放设置", "画质、倍速、音频、手势", "play", "播放体验"),
+        DISPLAY("播放器显示", "进度条、时间、集数、沉浸显示", "display", "界面与内容"),
+        CONTROLS("播放器控件", "首页刷剧、全集播放、清屏预设", "panel-right", "界面与内容"),
+        CONTENT("界面清理", "播放器、首页、我的页面、菜单", "grid", "界面与内容"),
         ADS("广告与推广", "视频广告、直播、推广组件", "scan", "界面与内容"),
-        MODULE("模块设置", "外观、入口、下载、高级兼容", "tune", "模块管理"),
+        MODULE("其他设置", "红果功能、模块外观、快捷入口", "tune", "模块管理"),
         ADVANCED("高级兼容设置", "旧版清理规则、历史功能", "status", "模块管理"),
         TOOLS("工具与诊断", "工具与诊断", "file", "模块管理"),
         GESTURES("手势操作", "双击、下拉刷新、顶部手势", "tune", "播放体验"),
-        MENUS("菜单管理", "长按菜单、弹幕点击菜单", "grid", "界面与内容")
+        MENUS("播放器菜单", "长按菜单、弹幕点击菜单", "grid", "界面与内容"),
+        UNCLASSIFIED("未分类", "仅用于未注册配置的内部检查", "status", "")
     }
 
-    // Seven home entries; large option sets keep a single focused child page.
-    val categories = listOf(Page.PLAYER,Page.BACKGROUND,Page.DISPLAY,Page.MENUS,Page.CONTENT,Page.ADS,Page.MODULE)
+    // Root destinations follow the user's purpose; only large cleanup lists have child pages.
+    val categories = listOf(Page.PLAYER,Page.BACKGROUND,Page.DISPLAY,Page.CONTENT,Page.ADS,Page.MODULE)
     val sections = categories.groupBy { it.section }.map { it.key to it.value }
     fun children(page:Page):List<Page> = when(page) {
-        Page.BACKGROUND -> listOf(Page.AUDIO)
-        Page.DISPLAY -> listOf(Page.CONTROLS)
-        Page.MODULE -> listOf(Page.ADVANCED)
+        Page.CONTENT -> listOf(Page.CONTROLS,Page.MENUS)
         else -> emptyList()
     }
     fun parent(page:Page):Page = when(page) {
-        Page.AUDIO -> Page.BACKGROUND
-        Page.CONTROLS -> Page.DISPLAY
-        Page.ADVANCED -> Page.MODULE
+        Page.CONTROLS,Page.MENUS -> Page.CONTENT
         else -> Page.HOME
     }
-    fun canonical(page:Page):Page = if(page==Page.GESTURES)Page.PLAYER else page
+    // Preserve old deep links and saved page names, not obsolete navigation rows.
+    fun canonical(page:Page):Page = when(page) {
+        Page.GESTURES,Page.AUDIO -> Page.PLAYER
+        Page.ADVANCED -> Page.MODULE
+        else -> page
+    }
     val allPages=categories+categories.flatMap(::children)+Page.TOOLS
     fun contains(page:Page,member:Page)=member==page || member in children(page)
 
+    val progressKeys=PlayerControlPolicy.Scope.entries.map { PlayerControlPolicy.Option(it,PlayerControlPolicy.Item.PROGRESS).key }.toSet()
     private val navigationKeys = PlayerControlPolicy.navigationKeys
     fun isNavigationKey(key:String)=key in navigationKeys
 
     fun page(key: String): Page = when (key) {
         PlayerControlPolicy.NAVIGATION_MASTER, in navigationKeys -> Page.CONTENT
-        SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS -> Page.ADVANCED
+        SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> Page.CONTROLS
+        SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.DISPLAY
         PlayerControlPolicy.MASTER, in PlayerControlPolicy.keys, "restore_controls_pause" -> Page.CONTROLS
         AdCleanupPolicy.MASTER, in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> Page.ADS
         VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys, in DanmakuMenuPolicy.keys -> Page.MENUS
@@ -57,14 +61,15 @@ internal object SettingsCatalog {
         "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
-        "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.AUDIO
+        "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.PLAYER
         SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value" -> Page.PLAYER
-        SettingsKeys.DISABLE_DOUBLE_TAP, "pull_refresh", "top_zone" -> Page.PLAYER
+        SettingsKeys.DISABLE_DOUBLE_TAP, "top_zone" -> Page.PLAYER
+        "pull_refresh" -> Page.CONTENT
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,
         "status_bar", SettingsKeys.HIDE_SYSTEM_NAVIGATION, "series_current_episode_label", "oled_protect" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block" -> Page.CONTENT
-        "vip_unlock", "vip_icon" -> Page.ADVANCED
-        else -> Page.TOOLS
+        "vip_unlock", "vip_icon" -> Page.MODULE
+        else -> Page.UNCLASSIFIED
     }
 
     data class Definition(val key: String, val page: Page, val order: Int,

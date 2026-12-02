@@ -43,17 +43,17 @@ internal object SettingsSchema {
         Item("series_current_episode_label", "选集入口显示当前集数", "将全集底部的选集替换为第几集，保留完结状态、总集数和原点击功能", "播放器界面", aliases = "全集播放 底部选集 当前集数"),
         Item("timeline_enabled", "播放时间显示", "当前时间 / 总时长；保留原生进度条，自动横向避让", "播放时间"),
         *TimelinePreferences.specs.map { Item(it.key,it.title,it.summary,"播放时间",Kind.TIMELINE_PARAMETER) }.toTypedArray(),
-        Item("timeline_home", "首页刷剧", "在首页视频进度条显示时间", "播放时间"),
-        Item("timeline_series", "全集及合集播放", "在全集或独立合集播放页显示时间", "播放时间"),
+        Item("timeline_home", "首页刷剧显示时间", "在首页视频进度条显示时间", "播放时间"),
+        Item("timeline_series", "全集及合集显示时间", "在全集或独立合集播放页显示时间", "播放时间"),
         Item(SettingsKeys.DISABLE_DOUBLE_TAP, "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
-        Item("pull_refresh", "禁用下拉刷新", "关闭刷新手势与提示", "手势"),
+        Item("pull_refresh", "禁用首页下拉刷新", "关闭刷新手势与提示", "首页", aliases="禁用下拉刷新"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),
         Item(SettingsKeys.HIDE_SYSTEM_NAVIGATION, "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
         Item(SettingsKeys.LEGACY_CLEAR_SCREEN, "原有整组清屏", "保留原有清屏行为；启用时独立清理暂让位", "原有清屏模式"),
         Item(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
         Item(SettingsKeys.LEGACY_HIDE_PROGRESS, "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
-        Item("restore_controls_pause", "暂停后恢复控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
+        Item("restore_controls_pause", "暂停时恢复隐藏控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
         Item(PlayerControlPolicy.MASTER, "独立控件清理", "按播放页面单独选择；不改变底部导航，旧版清屏规则单独管理", "独立清理"),
         Item(PlayerControlPolicy.NAVIGATION_MASTER,"自定义底部导航隐藏","独立控制首页、剧场、我的入口与消息红点；商城开关单独生效","底部导航"),
         Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "首页"),
@@ -121,7 +121,7 @@ internal object SettingsSchema {
     } ?: item
     private fun buildItems():List<Item> = baseItems.flatMap { item ->
         if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
-            Item(option.key, "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
+            Item(option.key, if(option.key in SettingsCatalog.progressKeys) "隐藏"+option.scope.title+"进度条" else "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
         } else if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
             Item(category.key, "隐藏" + category.label, category.description, "广告清理")
         } + listOf(
@@ -150,7 +150,7 @@ internal object SettingsSchema {
                 item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口；原有任一选中即显示已选择")
                 item.key==SettingsKeys.LEGACY_CLEAR_SCREEN -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
                 item.key==SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
-                item.key==SettingsKeys.LEGACY_HIDE_PROGRESS -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")
+                item.key==SettingsKeys.LEGACY_HIDE_PROGRESS -> item.copy(title="隐藏所有视频进度条（兼容）",summary="保留旧版全局进度条隐藏；编辑单页进度条可改为独立选择")
                 else -> item
             }
         }

@@ -96,9 +96,12 @@ internal class SettingsSurface(
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
             (item.key !in setOf("continuity_protect_unknown_pause","continuity_protect_unknown_stop") || mode()!=0) &&
-            (item.key!="mini_audio_bar_theme" || mode()==2 || (mode()==3 && rawEnabled("mini_fallback_bar"))) &&
+            SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) &&
+            (item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE || item.key !in com.yagay.xhongguo.DanmakuMenuPolicy.keys || !rawEnabled(com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)) &&
             (item.key != "restore_controls_pause" || listOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
-    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { it.page == target }
+    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { SettingsCatalog.contains(target,it.page) }
+    private var forcedVisibleKey:String?=null
+    private fun relevant(item:SettingsSchema.Item)=item.key==forcedVisibleKey || SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar"))
     private fun set(values: Map<String, Any>, onSaved: () -> Unit = {}) {
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
             Toast.makeText(activity, "当前客户端不支持此功能", Toast.LENGTH_SHORT).show()
@@ -136,6 +139,7 @@ internal class SettingsSurface(
         try { bindings.toList().forEach { it() };boundSaving=saving } finally { updating = false }
     }
     fun refresh() {
+        val oldRelevant=if(page==SettingsCatalog.Page.BACKGROUND)SettingsSchema.visibleItems.filter { it.page==page && relevant(it) }.map { it.key } else emptyList()
         val nextRevision=RuntimeSettingsValues(prefs.all)
         com.yagay.xhongguo.MineMenuPolicy.remember(nextRevision.keys)
         val nextAvailability=FeatureAvailabilityRegistry.forUi(activity)
@@ -153,6 +157,8 @@ internal class SettingsSurface(
         } else if (styleChanged || keys != boundKeys) {
             render()
             scroll.post { scroll.scrollTo(0,pos) }
+        } else if(page==SettingsCatalog.Page.BACKGROUND && oldRelevant!=SettingsSchema.visibleItems.filter { it.page==page && relevant(it) }.map { it.key }) {
+            renderTree(true)
         } else if(stateChanged)refreshBindings()
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
@@ -164,6 +170,7 @@ internal class SettingsSurface(
         val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
             .firstOrNull { g -> g.items.any { it.key == value.key } }?.id }
         val destination=item?.page ?: SettingsCatalog.canonical(target)
+        forcedVisibleKey=primary
         accordion.open(destination,if(key!=null)group else openGroups[destination])
         val wasSearching = searching
         searching = false
@@ -281,7 +288,7 @@ internal class SettingsSurface(
     private fun home() {
         title(content, "常用功能")
         val common = group(content)
-        SettingsSchema.visibleItems.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key)) }
+        SettingsSchema.visibleItems.filter { it.key == "master_on" || (it.key in pinned && SettingsGroups.favorite(it)) }
             .distinctBy { it.key }.forEach { addItem(common, it, false) }
         entry(common, "管理常用功能", "选择固定在首页的功能", "›") { chooseFavorites() }
         val note = statusNote()
@@ -312,7 +319,7 @@ internal class SettingsSurface(
         return if (switches.isEmpty()) "${items.size} 项" else "${switches.count { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY) actionMode(it.key)!=0 else enabled(it.key) }}/${switches.size}"
     }
     private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
-        val list = SettingsSchema.visibleItems.filter { it.page == category }
+        val list = SettingsSchema.visibleItems.filter { it.page == category && (category!=SettingsCatalog.Page.BACKGROUND || relevant(it)) }
         parent.addView(theme.label(category.summary,12,theme.secondary).apply { setPadding(theme.dp(4),0,theme.dp(4),theme.dp(8)) })
         val direct=list.filter(SettingsGroups::direct)
         if(direct.isNotEmpty()) {
@@ -353,8 +360,8 @@ internal class SettingsSurface(
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.showStyled(theme)
             })
             parent.addView(theme.sectionHint("快捷预设"))
-            parent.addView(theme.label("预设只调整播放器独立控件；已有旧版整组清屏规则仍可能生效，可在高级兼容设置关闭",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
-            val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("隐藏所有进度条" to "progress","恢复自定义控件" to "reset"))
+            parent.addView(theme.label("预设只调整播放器控件；旧版清屏规则在本页下方管理，进度条单独设置位于播放器显示",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
+            val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("恢复自定义控件" to "reset"))
             for (presetRow in presetRows) {
                 val actions=theme.row()
                 for ((label,id) in presetRow) actions.addView(theme.outlinedAction(label,when(id) { "clear"->"scan";"playback"->"play";"progress"->"eye-off";else->"refresh" }) {
@@ -369,10 +376,18 @@ internal class SettingsSurface(
                 parent.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(6) })
             }
         }
-        if(category==SettingsCatalog.Page.CONTROLS)parent.addView(theme.sectionHint("控件分类"))
+        if(category==SettingsCatalog.Page.CONTROLS)parent.addView(theme.sectionHint("按显示位置清理控件"))
         val groupList=SettingsGroups.groups(category,accordion.scope,list)
-        val groupsCard=if(groupList.isNotEmpty())group(parent) else parent
+        var accordionCard:LinearLayout?=null
         for (g in groupList) {
+            if(!SettingsGroups.collapsible(category,g)) {
+                accordionCard=null
+                val staticBody=group(parent)
+                staticBody.addView(theme.sectionHint(g.title))
+                g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it)) }
+                continue
+            }
+            val groupsCard=accordionCard ?: group(parent).also { accordionCard=it }
             separator(groupsCard)
             val expanded = accordion.group == g.id
             val row = theme.row().apply {
@@ -402,7 +417,11 @@ internal class SettingsSurface(
                 }
                 groupsCard.addView(body,LinearLayout.LayoutParams(-1,-2))
                 expandedBody=body
-                val selectable = g.items.filter { SettingsGroups.compact(it) || it.kind==SettingsSchema.Kind.ACTION_VISIBILITY }
+                if(category==SettingsCatalog.Page.DISPLAY && g.items.any { it.key in SettingsCatalog.progressKeys }) {
+                    entry(body,"播放器控件隐藏总开关","单独隐藏某页进度条需启用；跳转到播放器控件设置","›") { open(SettingsCatalog.Page.CONTROLS,PlayerControlPolicy.MASTER) }
+                }
+                // Progress switches can atomically split the old global flag; do not combine them as a bulk edit.
+                val selectable = g.items.filter { it.key !in SettingsCatalog.progressKeys && (SettingsGroups.compact(it) || it.kind==SettingsSchema.Kind.ACTION_VISIBILITY) }
                 if (selectable.size > 1) {
                     val actions = theme.row()
                     fun bulk(label: String, value: (SettingsSchema.Item) -> Boolean) {
@@ -420,7 +439,13 @@ internal class SettingsSurface(
                     bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(it.key)==0 else !enabled(it.key) }
                     body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(5) })
                 }
-                g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
+                if(category==SettingsCatalog.Page.MENUS && g.items.any { it.key==com.yagay.xhongguo.VideoMenuPolicy.MASTER }) {
+                    g.items.filter { it.key==com.yagay.xhongguo.VideoMenuPolicy.MASTER }.forEach { addItem(body,it) }
+                    g.items.filter { it.key!=com.yagay.xhongguo.VideoMenuPolicy.MASTER }.groupBy { SettingsGroups.menuSection(it.key) }.forEach { (label,items)->
+                        body.addView(theme.sectionHint(label))
+                        items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
+                    }
+                } else g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
             }
         }
         parent.addView(theme.quietAction("重置当前页面","refresh") {
@@ -435,7 +460,7 @@ internal class SettingsSurface(
             }.showStyled(theme)
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.visibleItems.filter { it.kind in setOf(SettingsSchema.Kind.SWITCH,SettingsSchema.Kind.SPEED_MODE,SettingsSchema.Kind.DOWNLOAD_MODE) && it.key != "master_on" && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key) && allowed(it.key) }
+        val options = SettingsSchema.visibleItems.filter { SettingsGroups.favorite(it) && allowed(it.key) }
         val draft = options.map { it.key in pinned }.toBooleanArray()
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
             .setMultiChoiceItems(options.map { it.title }.toTypedArray(), draft) { _, i, checked -> draft[i] = checked }
@@ -448,7 +473,12 @@ internal class SettingsSurface(
         val status = availability[item.key] ?: availability[FeatureAvailabilityPolicy.key(item.key)]
         return listOf(item.summary,item.note,
             if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
-            if (!dependencyReady(item)) "需开启上级功能；原设置保留" else "",
+            if (!dependencyReady(item)) when {
+                item.key in SettingsCatalog.progressKeys -> "需开启播放器控件隐藏总开关；原设置保留"
+                item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE -> "弹幕点击菜单已禁用；原设置保留"
+                item.key in setOf("mini_window_ratio","mini_fallback_bar","mini_audio_bar_theme","continuity_protect_unknown_pause","continuity_protect_unknown_stop") -> "当前持续播放模式不适用；原设置保留"
+                else -> "需开启上级功能；原设置保留"
+            } else "",
 
             when (status?.state) {
                 FeatureAvailabilityPolicy.State.UNSUPPORTED -> status.reason

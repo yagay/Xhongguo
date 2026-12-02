@@ -28,11 +28,13 @@ class SettingsSchemaTest {
         assertTrue(speed.all { !SettingsCatalog.definition(it.key).defaultEnabled })
         val keys = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.CONTROLS }.map { it.key }
         val navigation=PlayerControlPolicy.keys.filter(SettingsCatalog::isNavigationKey).toSet()
-        assertTrue(keys.containsAll(PlayerControlPolicy.keys-navigation))
+        assertTrue(keys.containsAll(PlayerControlPolicy.keys-navigation-SettingsCatalog.progressKeys))
+        assertTrue(SettingsCatalog.progressKeys.all { SettingsCatalog.page(it)==SettingsCatalog.Page.DISPLAY })
         assertTrue(keys.none { it in navigation })
         assertTrue(navigation.all { SettingsCatalog.page(it)==SettingsCatalog.Page.CONTENT })
         assertTrue(keys.contains("restore_controls_pause"))
-        assertTrue(listOf("control_hide","player_bar","progress_off").all { SettingsCatalog.page(it)==SettingsCatalog.Page.ADVANCED })
+        assertTrue(listOf("control_hide","player_bar").all { SettingsCatalog.page(it)==SettingsCatalog.Page.CONTROLS })
+        assertEquals(SettingsCatalog.Page.DISPLAY,SettingsCatalog.page("progress_off"))
         assertEquals(keys.size, keys.distinct().size)
         for (key in PlayerControlPolicy.keys) {
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
@@ -45,7 +47,7 @@ class SettingsSchemaTest {
     @Test fun mainLegacyAccountOptionsAreVisibleAndOptIn() {
         for (key in listOf("vip_unlock", "vip_icon")) {
             assertEquals(1, SettingsSchema.items.count { it.key == key })
-            assertEquals(SettingsCatalog.Page.ADVANCED, SettingsCatalog.page(key))
+            assertEquals(SettingsCatalog.Page.MODULE, SettingsCatalog.page(key))
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
         }
     }
@@ -81,6 +83,7 @@ class SettingsSchemaTest {
     }
     @Test fun accordionCoversAllSettingsAndDoesNotDuplicateRows() {
         val items = SettingsSchema.items
+        assertTrue(items.all { it.page==SettingsCatalog.Page.HOME || it.page in SettingsCatalog.allPages })
         for (page in SettingsCatalog.allPages) {
             val expected=items.filter { it.page==page }.map { it.key }.toSet()
             val direct=items.filter { it.page==page && SettingsGroups.direct(it) }.map { it.key }
@@ -111,10 +114,12 @@ class SettingsSchemaTest {
     }
     @Test fun childPagesReturnToTheirParentAndSmallPagesAreDirect() {
         val state=AccordionState()
-        state.open(SettingsCatalog.Page.AUDIO)
+        state.open(SettingsCatalog.Page.CONTROLS)
         assertTrue(state.back())
-        assertEquals(SettingsCatalog.Page.BACKGROUND,state.page)
-        assertTrue(SettingsSchema.visibleItems.filter { it.page==SettingsCatalog.Page.PLAYER }.all(SettingsGroups::direct))
+        assertEquals(SettingsCatalog.Page.CONTENT,state.page)
+        val playback=SettingsGroups.groups(SettingsCatalog.Page.PLAYER,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(3,playback.size)
+        assertTrue(playback.none { SettingsGroups.collapsible(SettingsCatalog.Page.PLAYER,it) })
         assertTrue(SettingsSchema.visibleItems.filter { it.page==SettingsCatalog.Page.BACKGROUND }.all(SettingsGroups::direct))
     }
     @Test fun copyScopeOnlyChangesSharedDestinationKeys() {
@@ -139,6 +144,34 @@ class SettingsSchemaTest {
         assertEquals(menu.size,menu.map { it.id }.toSet().size)
         assertTrue(menu.all { it.icon.isNotBlank() })
         assertTrue(SettingsSchema.search("原生延迟释放播放器").any { it.key=="native_swipe_delayed_release" })
+    }
+    @Test fun sixRootsAndPositionGroupsCoverVisibleSettings() {
+        assertEquals(listOf(SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.BACKGROUND,SettingsCatalog.Page.DISPLAY,
+            SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS,SettingsCatalog.Page.MODULE),SettingsCatalog.categories)
+        assertTrue(SettingsSchema.visibleItems.none { it.page==SettingsCatalog.Page.UNCLASSIFIED || SettingsGroups.groupName(it)=="未分类" })
+        for(scope in SettingsGroups.scopes) {
+            val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,SettingsSchema.visibleItems)
+            assertEquals(listOf("顶部区域","右侧区域","作品信息区域","底部区域"),
+                groups.filter { SettingsGroups.collapsible(SettingsCatalog.Page.CONTROLS,it) }.map { it.title })
+        }
+        val display=SettingsGroups.groups(SettingsCatalog.Page.DISPLAY,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        val timeline=display.single { it.title=="进度条设置" }
+        assertTrue(timeline.items.map { it.key }.containsAll(SettingsCatalog.progressKeys+TimelinePreferences.keys+"progress_off"))
+        assertTrue(SettingsSchema.visibleItems.filter { it.key in SettingsCatalog.progressKeys }.all { it.title.contains("进度条") && SettingsGroups.scope(it)==null })
+        assertTrue(SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
+        val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(VideoMenuPolicy.MASTER,menu.first().items.first().key)
+        assertEquals(DanmakuMenuPolicy.DISABLE,menu.last().items.first().key)
+    }
+    @Test fun playbackModeAndFavoritesFollowActualSettingTypes() {
+        for(mode in 0..3) {
+            assertEquals(mode==3,SettingsGroups.modeRelevant("mini_window_ratio",mode,false))
+            assertEquals(mode!=0,SettingsGroups.modeRelevant("continuity_protect_unknown_pause",mode,false))
+            assertEquals(mode==2,SettingsGroups.modeRelevant("mini_audio_bar_theme",mode,false))
+        }
+        assertTrue(SettingsGroups.modeRelevant("mini_audio_bar_theme",3,true))
+        assertTrue(SettingsGroups.favorite(SettingsSchema.visibleItems.single { it.key=="app_playback_mode" }))
+        assertTrue(SettingsGroups.favorite(SettingsSchema.visibleItems.single { it.key==SettingsKeys.MAX_QUALITY }))
     }
     @Test fun searchUsesMultipleTermsAndAliases() {
         assertTrue(SettingsSchema.search("小窗 保活").any { it.key == "app_playback_mode" })
