@@ -28,6 +28,12 @@ internal object TimelineLayoutEngine {
         val size=minOf(requestedPx,10f*density,(bandPx-2*padPx-1f)/inkRatio)
         return size.takeIf { it>=6f*density && ceil(it*inkRatio).toInt()+2*padPx<=bandPx }
     }
+    /** The same reservation policy is used by runtime and settings preview. */
+    fun nativePlan(width:Int,height:Int,original:Padding,labelWidth:Int,labelHeight:Int,
+                   density:Float,preference:Int,allowReserve:Boolean,clip:Box):Plan? =
+        plan(width,height,original,labelWidth,labelHeight,ceil(6*density).toInt(),
+            ceil(4*density).toInt(),preference,
+            maxOf(ceil(width*.55f).toInt(),ceil(120*density).toInt()),allowReserve,clip)
     fun plan(width:Int,height:Int,original:Padding,labelWidth:Int,labelHeight:Int,margin:Int,gap:Int,
              preference:Int,minimumTrack:Int,allowReserve:Boolean,clip:Box=Box(0,0,width,height)):Plan? {
         if(width<=0 || height<=0 || labelWidth<=0 || labelHeight<=0 ||

@@ -343,7 +343,7 @@ internal object TimelineController {
         val home=p==NativeBusinessResolver.Page.FEED
         if(if(home)!config.home else !config.series)return false
         if((if(home)config.hideHome else config.hideSeries) && !(config.restoreOnPause && !s.playing))return false
-        return !(config.appearance.timing==1 && !s.playing || config.appearance.timing==2 && s.playing)
+        return TimelinePreferences.visible(config.appearance.timing,s.playing)
     }
     private fun release(reason:String) {
         val s=session ?: return
@@ -515,9 +515,8 @@ internal object TimelineController {
         s.geometry=TimelineSession.Geometry(view.width,view.height,PlaybackTimelineProvider.format(sample.duration).length,padding,view.layoutDirection,band)
         val size=s.renderer.measure(band.height,sample.duration) ?: run { block(s,"numeric ink exceeds native band");return }
         val ap=config.appearance
-        val plan=TimelineLayoutEngine.plan(view.width,view.height,padding,size.width,size.height,
-            ceil(6*d).toInt(),ceil(4*d).toInt(),ap.horizontal,
-            maxOf(ceil(view.width*.55f).toInt(),ceil(120*d).toInt()),!s.fallbackOnly,band)
+        val plan=TimelineLayoutEngine.nativePlan(view.width,view.height,padding,size.width,size.height,
+            d,ap.horizontal,!s.fallbackOnly,band)
             ?:run { block(s,"no safe native end reservation; page="+p+" band="+band+" label="+size.width+"x"+size.height);return }
         if(!s.track.apply(plan)){request(100);return}
         s.plan=plan;s.requestedAt=now;s.state=TimelineSession.State.PREPARING;s.effectRecorded=false

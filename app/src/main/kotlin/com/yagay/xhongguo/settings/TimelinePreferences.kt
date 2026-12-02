@@ -22,6 +22,8 @@ internal object TimelinePreferences {
     fun valid(key:String,value:Int)=value in spec(key).values
     data class Appearance(val horizontal:Int,val font:Int,val weight:Int,val color:Int,val opacity:Int,
         val background:Int,val timing:Int)
+    fun visible(timing:Int,playing:Boolean,trackVisible:Boolean=true)=trackVisible &&
+        !(timing==1 && !playing || timing==2 && playing)
     fun read(get:(String,Int)->Int):Appearance {
         fun v(key:String):Int { val s=spec("timeline_"+key);return s.normalize(get(s.key,s.default)) }
         return Appearance(v("horizontal"),v("font"),v("weight"),v("color"),v("opacity"),v("background"),v("timing"))

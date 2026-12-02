@@ -465,20 +465,19 @@ internal class SettingsSurface(
                         val styleRow=entry(styleBox,"编辑时间样式","位置、字体、颜色与显示时机","") {
                             if(!saving && styles.all { allowed(it.key) && dependencyReady(it) })edit(styles.first())
                         }
-                        val preview=theme.label("00:18    ━━━━━━━━━    02:36",12,theme.text).apply {
-                            gravity=Gravity.CENTER;minimumHeight=theme.dp(40)
+                        val preview=TimelinePreviewView(theme.context).apply {
+                            background=theme.shape(0xff30343a.toInt(),8)
                         }
-                        styleBox.addView(preview)
+                        styleBox.addView(preview,LinearLayout.LayoutParams(-1,theme.dp(48)).apply {
+                            setMargins(theme.dp(8),theme.dp(4),theme.dp(8),theme.dp(8))
+                        })
                         styles.forEach { rows[it.key]=styleRow }
                         bindings.add {
                             val ready=styles.all { allowed(it.key) && dependencyReady(it) }
                             styleSection.container.visibility=if(ready || styles.any { it.key==forcedVisibleKey })View.VISIBLE else View.GONE
                             styleRow.isClickable=ready && !saving
                             val appearance=TimelinePreferences.read { key,default->int(key,default) }
-                            preview.textSize=appearance.font.toFloat()
-                            preview.gravity=Gravity.CENTER_VERTICAL or when { appearance.horizontal<35->Gravity.START;appearance.horizontal>65->Gravity.END;else->Gravity.CENTER }
-                            preview.setTextColor(((appearance.opacity*255/100) shl 24) or when(appearance.color){1->0;2->0xcccccc;3->0xffe6ab;else->0xffffff})
-                            preview.background=theme.shape(0xff30343a.toInt(),8)
+                            preview.update(appearance,playing=appearance.timing!=2)
                         }
                     }
                 }

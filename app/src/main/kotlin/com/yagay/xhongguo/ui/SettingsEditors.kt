@@ -124,21 +124,28 @@ internal class SettingsEditors(
         val specs=TimelinePreferences.specs
         val draft=specs.associate { it.key to it.normalize(int(it.key,it.default)) }.toMutableMap()
         val box=UiDialogs.content(theme)
-        val preview=theme.label("00:18    ━━━━━━━━━    02:36",13,Color.WHITE).apply {
-            gravity=Gravity.CENTER;minimumHeight=theme.dp(56)
+        val preview=TimelinePreviewView(theme.context).apply {
+            background=theme.shape(0xff30343a.toInt(),8)
         }
-        val previewNote=theme.label("",12,theme.secondary)
+        val previewNote=theme.label("",12,theme.secondary).apply {
+            setPadding(theme.dp(10),theme.dp(4),theme.dp(10),theme.dp(4))
+        }
+        var playing=draft["timeline_timing"]!=2
         fun updatePreview() {
             val a=TimelinePreferences.read { key,default->draft[key] ?: default }
-            preview.textSize=a.font.toFloat()
-            preview.typeface=android.graphics.Typeface.create(when(a.weight){0->"sans-serif-light";2->"sans-serif-medium";else->"sans-serif"},android.graphics.Typeface.NORMAL)
-            preview.setTextColor(((a.opacity*255/100) shl 24) or when(a.color){1->0;2->0xcccccc;3->0xffe6ab;else->0xffffff})
-            preview.background=theme.shape(Color.rgb(36-a.background/4,39-a.background/4,43-a.background/4),8)
-            preview.gravity=Gravity.CENTER_VERTICAL or when { a.horizontal<35->Gravity.START;a.horizontal>65->Gravity.END;else->Gravity.CENTER }
-            previewNote.text="示意预览 · "+TimelinePreferences.spec("timeline_timing").label(a.timing)
+            preview.update(a,playing)
+            previewNote.text="模拟原生进度条 · "+TimelinePreferences.spec("timeline_timing").label(a.timing)+
+                " · "+if(TimelinePreferences.visible(a.timing,playing))"时间可见" else "时间隐藏"
         }
         val previewSection=SettingsSectionRenderer(theme).create(box,"效果预览","display",false).body
-        previewSection.addView(preview);previewSection.addView(previewNote)
+        previewSection.addView(preview,LinearLayout.LayoutParams(-1,theme.dp(56)).apply {
+            setMargins(theme.dp(8),theme.dp(4),theme.dp(8),0)
+        })
+        val states=theme.row()
+        val play=theme.textAction("播放中") { playing=true;updatePreview() }
+        val pause=theme.textAction("已暂停") { playing=false;updatePreview() }
+        states.addView(play,LinearLayout.LayoutParams(0,-2,1f));states.addView(pause,LinearLayout.LayoutParams(0,-2,1f))
+        previewSection.addView(states);previewSection.addView(previewNote)
         val resets=mutableListOf<()->Unit>()
         val sections=SettingsSectionRenderer(theme)
         val blocks=specs.groupBy { SettingsModel.timelineSection(it.key) }.keys.associateWith { sections.create(box,it,expanded=false).body }
@@ -191,7 +198,9 @@ internal class SettingsEditors(
             .setNeutralButton("默认",null).setPositiveButton("保存",null).create()
         dialog.show();UiDialogs.style(dialog,theme)
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            specs.forEach { draft[it.key]=it.default }
             resets.forEach { it() }
+            updatePreview()
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val changes=draft.filter { (key,value)->value!=int(key,TimelinePreferences.spec(key).default) }
