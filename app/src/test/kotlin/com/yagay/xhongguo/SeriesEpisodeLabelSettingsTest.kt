@@ -9,7 +9,8 @@ class SeriesEpisodeLabelSettingsTest {
     @Test fun labelBelongsToPlayerAppearanceNotTimelineOrCleanup() {
         val item=SettingsSchema.visibleItems.single { it.key=="series_current_episode_label" }
         assertEquals(SettingsCatalog.Page.DISPLAY,item.page)
-        assertEquals("播放器界面",SettingsGroups.groupName(item))
+        assertEquals("集数显示",SettingsGroups.groupName(item))
+        assertTrue(SettingsGroups.direct(item))
         assertTrue(item.parents.isEmpty())
         assertFalse(SettingsCatalog.definition(item.key).defaultEnabled)
         assertTrue(SettingsSchema.search("选集").any { it.key==item.key })

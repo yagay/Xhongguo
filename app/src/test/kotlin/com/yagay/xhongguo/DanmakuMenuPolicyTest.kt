@@ -8,8 +8,9 @@ class DanmakuMenuPolicyTest {
      assertTrue(key in ModuleSettingsStore.BOOLEANS)
      assertFalse(SettingsCatalog.definition(key).defaultEnabled)
      val item=SettingsSchema.items.single { it.key==key }
-     assertEquals(SettingsCatalog.Page.CONTENT,item.page)
+     assertEquals(SettingsCatalog.Page.MENUS,item.page)
      assertEquals("播放器 · 弹幕菜单",item.group)
+     assertEquals("弹幕点击菜单",com.yagay.xhongguo.ui.SettingsGroups.groupName(item))
    }
    assertEquals(setOf("DIGG"),DanmakuMenuPolicy.hidden { it==DanmakuMenuPolicy.key("DIGG") })
  }

@@ -10,7 +10,8 @@ class TimelinePreferencesTest {
    TimelinePreferences.specs.forEach {
       assertTrue(ModuleSettingsStore.validInt(it.key,it.default))
       assertFalse(ModuleSettingsStore.validInt(it.key,it.values.last+1))
-      assertEquals(SettingsCatalog.Page.PLAYER,SettingsCatalog.page(it.key))
+      assertEquals(SettingsCatalog.Page.DISPLAY,SettingsCatalog.page(it.key))
+      assertEquals(listOf("timeline_enabled"),SettingsCatalog.definition(it.key).parentKeys)
    }
  }
  @Test fun clampValues() {
