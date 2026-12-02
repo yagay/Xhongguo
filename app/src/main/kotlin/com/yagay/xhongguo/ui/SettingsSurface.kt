@@ -225,19 +225,16 @@ internal class SettingsSurface(
         }
     }
     private fun registerExpansion(id:String,slot:LinearLayout,body:LinearLayout,title:String,icon:String,summary:String,items:List<SettingsSchema.Item>) {
-        val count=if(SettingsGroups.counted(items).isNotEmpty())theme.counter() else null
+        val counted=SettingsGroups.counted(items).isNotEmpty()
+        var counter:TextView?=null
         fun header(open:Boolean):View {
-            val badge=if(count!=null)theme.counter(open).also { bindCount(it,items) } else null
-            val row=components.groupRow(title,icon,open,badge,summary) { toggleExpansion(id) }
+            counter=if(counted)theme.counter(open).also { bindCount(it,items) } else null
+            val row=components.groupRow(title,icon,open,counter,summary) { toggleExpansion(id) }
             groupRows[id]=row
             return row
         }
         expansionRenderer.register(id,slot,body,accordion.group==id,::header)
-        if(count!=null)bindings.add {
-            val row=groupRows[id] as? LinearLayout
-            val badge=row?.getChildAt((row.childCount-2).coerceAtLeast(0)) as? TextView
-            if(badge!=null)bindCount(badge,items)
-        }
+        if(counted)bindings.add { counter?.let { bindCount(it,items) } }
     }
     private fun toggleExpansion(id:String) {
         val row=groupRows[id]
@@ -391,10 +388,13 @@ internal class SettingsSurface(
             if(SettingsGroups.timelineStyle(g))continue
             if(!SettingsGroups.collapsible(category,g)) {
                 accordionCard=null
-                if(g.items.size>1 || g.id.endsWith(":host_features"))title(parent,g.title)
+                val heading=if(g.items.size>1 || g.id.endsWith(":host_features") || category==SettingsCatalog.Page.BACKGROUND || g.id.endsWith(":immersive"))theme.sectionTitle(if(g.id.endsWith(":mini"))"当前模式设置" else g.title).also { parent.addView(it) } else null
                 val staticBody=group(parent)
                 g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it),nested=it.parents.any { key->g.items.any { candidate->candidate.key==key } }) }
-                bindings.add { staticBody.visibility=if(g.items.any(::relevant))View.VISIBLE else View.GONE }
+                bindings.add {
+                    val visibility=if(g.items.any(::relevant))View.VISIBLE else View.GONE
+                    staticBody.visibility=visibility;heading?.visibility=visibility
+                }
                 continue
             }
             val groupsCard=accordionCard ?: group(parent).also { accordionCard=it }
@@ -419,7 +419,7 @@ internal class SettingsSurface(
                         setPadding(theme.dp(12),theme.dp(6),theme.dp(12),theme.dp(6))
                     }
                     body.addView(dependencyHint)
-                    bindings.add { dependencyHint.visibility=if(dependentItems.none { dependencyReady(it) })View.VISIBLE else View.GONE }
+                    bindings.add { dependencyHint.visibility=if(dependentItems.any { SettingsModel.hideInGroup(it) } && dependentItems.none { dependencyReady(it) })View.VISIBLE else View.GONE }
                 }
                 if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
                     fun eligible()=selectable.filter { allowed(it.key) && dependencyReady(it) }.map { item ->
@@ -438,6 +438,7 @@ internal class SettingsSurface(
                     body.addView(actions,LinearLayout.LayoutParams(-1,-2))
                     bindings.add {
                         val current=eligible()
+                        actions.visibility=if(current.isNotEmpty())View.VISIBLE else View.GONE
                         buttons.forEach { (action,button)->
                             button.isEnabled=SettingsBulkSelection.enabled(action,current,saving)
                             button.alpha=if(button.isEnabled)1f else .45f
@@ -455,14 +456,25 @@ internal class SettingsSurface(
                 if(g.id.endsWith(":time")) {
                     val styles=list.filter { it.key in TimelinePreferences.keys }
                     if(styles.isNotEmpty()) {
-                        val styleRow=entry(body,"时间样式","位置、字体、颜色与显示时机","") {
+                        val styleBox=theme.column()
+                        body.addView(styleBox)
+                        val styleRow=entry(styleBox,"时间样式","位置、字体、颜色与显示时机","") {
                             if(!saving && styles.all { allowed(it.key) && dependencyReady(it) })edit(styles.first())
                         }
+                        val preview=theme.label("00:18    ━━━━━━━━━    02:36",12,theme.text).apply {
+                            gravity=Gravity.CENTER;minimumHeight=theme.dp(40)
+                        }
+                        styleBox.addView(preview)
                         styles.forEach { rows[it.key]=styleRow }
                         bindings.add {
                             val ready=styles.all { allowed(it.key) && dependencyReady(it) }
-                            styleRow.visibility=if(ready || styles.any { it.key==forcedVisibleKey })View.VISIBLE else View.GONE
+                            styleBox.visibility=if(ready || styles.any { it.key==forcedVisibleKey })View.VISIBLE else View.GONE
                             styleRow.isClickable=ready && !saving
+                            val appearance=TimelinePreferences.read { key,default->int(key,default) }
+                            preview.textSize=appearance.font.toFloat()
+                            preview.gravity=Gravity.CENTER_VERTICAL or when { appearance.horizontal<35->Gravity.START;appearance.horizontal>65->Gravity.END;else->Gravity.CENTER }
+                            preview.setTextColor(((appearance.opacity*255/100) shl 24) or when(appearance.color){1->0;2->0xcccccc;3->0xffe6ab;else->0xffffff})
+                            preview.background=theme.shape(0xff30343a.toInt(),8)
                         }
                     }
                 }
@@ -508,16 +520,13 @@ internal class SettingsSurface(
     }
     private fun addItem(parent:LinearLayout,item:SettingsSchema.Item,remember:Boolean=true,
                         compact:Boolean=false,nested:Boolean=false) {
-        val line=if(parent.childCount>0)View(activity).apply {
-            setBackgroundColor(if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==theme.expandedBodyColor)theme.expandedDividerColor else theme.outline)
-            parent.addView(this,LinearLayout.LayoutParams(-1,theme.dp(1)).apply { marginStart=theme.dp(12);marginEnd=theme.dp(12) })
-        } else null
         val renderer=SettingsRowRenderer(theme,stateModel,{saving},{updating},{values->set(values)},::edit)
         val bound=renderer.create(parent,SettingsModel.row(item,compact),nested)
         bindings.add {
             val show=relevant(item) && (item.key==forcedVisibleKey || !SettingsModel.hideInGroup(item) || dependencyReady(item))
             bound.container.visibility=if(show)View.VISIBLE else View.GONE
-            line?.visibility=bound.container.visibility
+            val index=parent.indexOfChild(bound.container)
+            bound.divider.visibility=if(show && (0 until index).any { parent.getChildAt(it).visibility==View.VISIBLE })View.VISIBLE else View.GONE
             bound.update()
         }
         if(remember)rows[item.key]=bound.view
@@ -536,7 +545,7 @@ internal class SettingsSurface(
         stateModel.reload()
         if(::content.isInitialized)UiMotion.reset(content)
         expandedBody?.let(UiMotion::reset);expandedBody=null
-        theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear()
+        theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear();expansionRenderer.clear();groupRows.clear()
         boundKeys=SettingsSchema.visibleItems.map { it.key }.toSet()
         onNavigationChanged(false)
         val bar = theme.row().apply { setPadding(theme.dp(theme.pagePadding), theme.dp(4), theme.dp(theme.pagePadding), theme.dp(4)) }

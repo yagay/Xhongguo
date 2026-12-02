@@ -30,12 +30,16 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
     private val saving:()->Boolean,private val updating:()->Boolean,
     private val write:(Map<String,Any>)->Unit,private val edit:(SettingsSchema.Item)->Unit) {
     private val components=UiComponents(theme)
-    data class BoundRow(val view:View,val container:LinearLayout,val update:()->Unit)
+    data class BoundRow(val view:View,val container:LinearLayout,val divider:View,val update:()->Unit)
     fun create(parent:LinearLayout,model:SettingsModel.Row,nested:Boolean=false):BoundRow {
         val item=model.item
         val compact=model.compact
         val wrapper=theme.column()
-        components.divider(wrapper,compact)
+        val divider=View(theme.context).apply {
+            setBackgroundColor(if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==theme.expandedBodyColor)theme.expandedDividerColor else theme.outline)
+        }
+        wrapper.addView(divider,LinearLayout.LayoutParams(-1,theme.dp(1)).apply { marginStart=theme.dp(12);marginEnd=theme.dp(12) })
+        if(item.kind==SettingsSchema.Kind.MODE)return modeRow(parent,wrapper,divider,item)
         val stack=theme.metricsStacked
         val role=model.role
         val row=components.settingRow(role,nested,stack)
@@ -117,7 +121,42 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
         }
         wrapper.addView(row)
         parent.addView(wrapper)
-        return BoundRow(row,wrapper,update)
+        return BoundRow(row,wrapper,divider,update)
     }
 
+    private fun modeRow(parent:LinearLayout,wrapper:LinearLayout,divider:View,item:SettingsSchema.Item):BoundRow {
+        val panel=theme.column().apply { setPadding(theme.dp(12),theme.dp(8),theme.dp(12),theme.dp(8)) }
+        panel.addView(theme.label("播放模式",theme.metrics.rowText,theme.text,true))
+        val buttons=mutableListOf<TextView>()
+        val labels=com.yagay.xhongguo.AppPlaybackModePolicy.labels
+        for(pair in labels.indices.toList().chunked(2)) {
+            val line=theme.row()
+            for(index in pair) {
+                val tile=theme.label(labels[index],14,theme.text,true).apply {
+                    gravity=Gravity.CENTER;minimumHeight=theme.dp(60)
+                    setPadding(theme.dp(6),theme.dp(6),theme.dp(6),theme.dp(6))
+                    isFocusable=true
+                    setOnClickListener {
+                        if(!saving() && state.allowed(item.key) && state.dependencyReady(item)) {
+                            write(com.yagay.xhongguo.AppPlaybackModePolicy.values(index))
+                        }
+                    }
+                }
+                buttons.add(tile)
+                line.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply { setMargins(theme.dp(3),theme.dp(4),theme.dp(3),theme.dp(4)) })
+            }
+            panel.addView(line)
+        }
+        wrapper.addView(panel);parent.addView(wrapper)
+        return BoundRow(panel,wrapper,divider) {
+            val ready=!saving() && state.allowed(item.key) && state.dependencyReady(item)
+            buttons.forEachIndexed { index,tile->
+                val selected=state.mode()==index
+                tile.background=theme.clickBackground(if(selected)theme.accentSoft else theme.muted,theme.controlRadius)
+                tile.setTextColor(if(selected)theme.accent else theme.text)
+                tile.isSelected=selected;tile.isEnabled=ready;tile.alpha=if(ready)1f else .65f
+                tile.stateDescription=if(selected)"已选择" else "未选择"
+            }
+        }
+    }
 }

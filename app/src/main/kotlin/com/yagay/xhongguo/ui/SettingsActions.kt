@@ -41,6 +41,7 @@ internal class SettingsActions(
             refresh()
             return
         }
+        if(values.isEmpty()) { onSaved();return }
         pendingWrites.putAll(values)
         pendingSaved.add(onSaved)
         flushWrites()

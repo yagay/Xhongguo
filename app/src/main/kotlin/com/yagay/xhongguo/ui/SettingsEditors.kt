@@ -138,13 +138,31 @@ internal class SettingsEditors(
             previewNote.text="示意预览 · "+TimelinePreferences.spec("timeline_timing").label(a.timing)
         }
         box.addView(preview);box.addView(previewNote)
-        val fields=linkedMapOf<String,SeekBar>()
+        val resets=mutableListOf<()->Unit>()
         for(spec in specs) {
             val line=theme.row()
             line.addView(theme.label(spec.title,14,theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
             val value=theme.label(spec.label(draft.getValue(spec.key)),13,theme.secondary)
             line.addView(value)
             box.addView(line,LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(10) })
+            if(spec.labels.isNotEmpty()) {
+                val options=Spinner(theme.dialogContext())
+                options.adapter=ArrayAdapter(theme.dialogContext(),android.R.layout.simple_spinner_item,spec.labels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                options.setSelection(draft.getValue(spec.key)-spec.values.first)
+                options.contentDescription=spec.title
+                options.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
+                        draft[spec.key]=position+spec.values.first
+                        value.text=spec.label(draft.getValue(spec.key));updatePreview()
+                    }
+                    override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+                }
+                resets.add { options.setSelection(spec.default-spec.values.first) }
+                box.addView(options,LinearLayout.LayoutParams(-1,theme.dp(48)))
+                continue
+            }
             val slider=SeekBar(theme.dialogContext()).apply {
                 max=spec.values.last-spec.values.first
                 progress=draft.getValue(spec.key)-spec.values.first
@@ -152,7 +170,7 @@ internal class SettingsEditors(
                 thumbTintList=ColorStateList.valueOf(theme.accent)
                 contentDescription=spec.title
             }
-            fields[spec.key]=slider
+            resets.add { slider.progress=spec.default-spec.values.first }
             slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) {
                     draft[spec.key]=p+spec.values.first
@@ -169,7 +187,7 @@ internal class SettingsEditors(
             .setNeutralButton("默认",null).setPositiveButton("保存",null).create()
         dialog.show();UiDialogs.style(dialog,theme)
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            specs.forEach { spec->fields.getValue(spec.key).progress=spec.default-spec.values.first }
+            resets.forEach { it() }
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val changes=draft.filter { (key,value)->value!=int(key,TimelinePreferences.spec(key).default) }

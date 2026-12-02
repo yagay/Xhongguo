@@ -34,8 +34,9 @@ internal object SettingsModel {
         val items=SettingsSchema.visibleItems.filter { it.page==page }
         return Page(items,SettingsGroups.groups(page,scope,items))
     }
-    fun hideInGroup(item:SettingsSchema.Item)=item.key in PlayerControlPolicy.navigationKeys ||
-        item.key in com.yagay.xhongguo.MineMenuPolicy.shortcuts && item.key !in AdCleanupPolicy.minePromotionKeys ||
-        item.key in com.yagay.xhongguo.MineMenuPolicy.drawer ||
-        item.key in VideoMenuPolicy.keys || item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE
+    fun hideInGroup(item:SettingsSchema.Item)=!SettingsGroups.independentTail(item) &&
+        item.key !in SettingsCatalog.progressKeys &&
+        (SettingsGroups.compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)
+    fun expansionChanges(current:Set<String>,next:String?):Set<String> =
+        current.filter { it!=next }.toSet() + listOfNotNull(next).filter { it !in current }
 }

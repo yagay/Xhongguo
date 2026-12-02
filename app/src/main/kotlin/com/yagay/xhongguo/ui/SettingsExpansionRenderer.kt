@@ -37,9 +37,10 @@ internal class SettingsExpansionRenderer {
         slots[id]=Slot(parent,body,header,expanded,view)
     }
     fun show(id:String?) {
-        for((key,slot) in slots) {
+        val changed=SettingsModel.expansionChanges(slots.filterValues { it.expanded }.keys,id)
+        for(key in changed) {
+            val slot=slots[key] ?: continue
             val next=key==id
-            if(next==slot.expanded)continue
             slot.expanded=next
             slot.parent.removeView(slot.view)
             slot.view=slot.header(next)
