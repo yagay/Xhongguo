@@ -40,6 +40,7 @@ open class MainActivity : Activity() {
     private var checkingRoot = false
     private var busy = false
     private var stopResult = ""
+    private var statusGroup:String?=null
     private val changedPreferences=linkedSetOf<String>()
     private var availabilityChanged=false
     private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -83,6 +84,7 @@ open class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tab = savedInstanceState?.getInt("dashboard_tab", HOME)?.coerceIn(HOME, TOOLS) ?: HOME
+        statusGroup=savedInstanceState?.getString("status_group")
         savedInstanceState?.getIntArray("dashboard_scroll")?.takeIf { it.size == scrollOffsets.size }?.copyInto(scrollOffsets)
         shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body = FrameLayout(this).apply { setBackgroundColor(theme().page);clipChildren=true;clipToPadding=true }
@@ -158,6 +160,7 @@ open class MainActivity : Activity() {
         currentScroll?.let { scrollOffsets[tab] = it.scrollY }
         outState.putInt("dashboard_tab", tab); outState.putIntArray("dashboard_scroll", scrollOffsets.copyOf())
         outState.putString("page", settings.page.name)
+        outState.putString("status_group",statusGroup)
         super.onSaveInstanceState(outState)
     }
     @Deprecated("Activity navigation")
@@ -282,7 +285,6 @@ open class MainActivity : Activity() {
 
         c.heading("运行概况")
         val overview = c.card()
-        c.clientHeader(overview, "红果短剧", if (installed.isNotEmpty()) "已安装" else "未安装", if (installed.isNotEmpty()) t.success else t.secondary)
         for ((name, pkg) in VerifiedVersionDisplay.clients) clientSummary(c, overview, name, pkg)
         c.line(overview, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, "status")
         c.line(overview, "查看运行状态", "Hook 与功能可用性检测", "status") { showTab(STATUS) }
@@ -349,25 +351,29 @@ open class MainActivity : Activity() {
                 AlertDialog.Builder(palette.dialogContext()).setTitle("$name 功能检测")
                     .setView(scroll).setPositiveButton("关闭",null).showStyled(palette)
             }
-            val recent = c.card()
-            for ((label, key) in listOf("LSPosed Hook 初始化" to "hook_init", "设置同步" to "settings_sync",
-                "原生接口签名匹配" to "native_contract", "播放 Hook 注册（至少一项）" to "native_transport",
-                "系统框架音频快照" to "audio_snapshot", "原生播放确认" to "playback",
-                "系统媒体元数据" to "media_metadata", "外部音频自动恢复" to "audio_resume"))
-                c.evidence(recent, label, RuntimeStatus.describe(this, pkg, key))
+            val evidenceGroups=listOf(
+                "模块与同步" to listOf("LSPosed Hook 初始化" to "hook_init","设置同步" to "settings_sync"),
+                "播放与原生接口" to listOf("原生接口签名匹配" to "native_contract","播放 Hook 注册（至少一项）" to "native_transport","原生播放确认" to "playback"),
+                "系统媒体与音频" to listOf("系统框架音频快照" to "audio_snapshot","系统媒体元数据" to "media_metadata","外部音频自动恢复" to "audio_resume")
+            )
+            c.heading("最近运行证据")
+            val recent=c.card()
+            for((title,entries) in evidenceGroups) {
+                val id=pkg+":"+title
+                val expanded=statusGroup==id
+                UiComponents(t).divider(recent)
+                recent.addView(UiComponents(t).groupRow(title,"status",expanded,null) {
+                    statusGroup=if(expanded)null else id
+                    showTab(STATUS)
+                })
+                if(expanded)entries.forEach { (label,key)->c.evidence(recent,label,RuntimeStatus.describe(this,pkg,key)) }
+            }
         }
         c.heading("诊断")
         c.line(c.card(), "导出诊断日志", "用于核对运行和失效原因", "file") { ModuleDiagnostics.chooseDestination(this) }
     }
     private fun renderTools(c: DashboardCards) {
         val t = c.theme
-
-        c.heading("诊断与配置")
-        val d = c.card()
-        c.line(d, "导出诊断日志", "ZIP · Hook 与运行日志", "file") { ModuleDiagnostics.chooseDestination(this) }
-        c.line(d, "诊断设置", "官方播放接口诊断", "tune") { showTab(FEATURES);settings.open(SettingsCatalog.Page.TOOLS) }
-        c.line(d, "备份设置", "导出 JSON", "file") { SettingsBackup.choose(this, false) }
-        c.line(d, "恢复设置", "导入前预览差异", "refresh") { SettingsBackup.choose(this, true) }
 
         c.heading("红果版本下载")
         val compatible=c.card()
@@ -377,7 +383,15 @@ open class MainActivity : Activity() {
             CompatibleHongguoDownload.show(this)
         }
 
-        c.heading("版本与关于")
+        c.heading("配置管理")
+        val config=c.card()
+        c.line(config,"备份设置","导出 JSON","file") { SettingsBackup.choose(this,false) }
+        c.line(config,"恢复设置","导入前预览差异","refresh") { SettingsBackup.choose(this,true) }
+        c.heading("诊断工具")
+        val diagnostics=c.card()
+        c.line(diagnostics,"导出诊断日志","ZIP · Hook 与运行日志","file") { ModuleDiagnostics.chooseDestination(this) }
+        c.line(diagnostics,"诊断设置","官方播放接口诊断","tune") { showTab(FEATURES);settings.open(SettingsCatalog.Page.TOOLS) }
+        c.heading("联系我们")
         val u = c.card()
         c.line(u, "QQ群聊：106204749", "点击复制群号", "copy") {
             val clipboard=getSystemService(android.content.ClipboardManager::class.java)
@@ -391,7 +405,7 @@ open class MainActivity : Activity() {
         c.heading("高级操作")
         val advanced=c.card()
         c.line(advanced,"强制停止红果",if(stopResult.isBlank())"停止进程，不清除账号或缓存" else stopResult,"status",danger=true){stopTarget(false)}
-        c.quiet("恢复默认设置","refresh"){settings.confirmReset()}
+        c.line(advanced,"恢复默认设置","重置模块功能配置","refresh",danger=true){settings.confirmReset()}
     }
     private fun targets() = VerifiedVersionDisplay.clients
     private fun packageInfo(pkg: String): PackageInfo? = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()

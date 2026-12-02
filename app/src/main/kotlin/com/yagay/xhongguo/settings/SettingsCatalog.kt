@@ -4,7 +4,7 @@ package com.yagay.xhongguo
 internal object SettingsCatalog {
     enum class Page(val title: String, val summary: String, val icon:String, val section:String) {
         HOME("X红果设置", "", "home", ""),
-        BACKGROUND("后台与小窗", "持续播放、系统媒体、小窗、音频管理", "layers", "播放体验"),
+        BACKGROUND("后台与小窗", "系统媒体、持续播放、小窗设置", "layers", "播放体验"),
         AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点", "audio", "播放体验"),
         PLAYER("播放设置", "画质、倍速、音频、手势", "play", "播放体验"),
         DISPLAY("播放器显示", "进度条、时间、集数、沉浸显示", "display", "界面与内容"),

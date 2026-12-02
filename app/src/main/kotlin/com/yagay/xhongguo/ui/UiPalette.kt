@@ -40,5 +40,14 @@ internal object UiPalette {
         }
         return c
     }
+    /** Keep a white switch thumb distinguishable even with very light custom accents. */
+    fun switchTrack(rgb:Int):Int {
+        var c=rgb and 0xFFFFFF
+        while(contrast(c,0xFFFFFF)<3.0) {
+            fun lower(n:Int)=maxOf(0,n-8)
+            c=(lower(c shr 16 and 255) shl 16) or (lower(c shr 8 and 255) shl 8) or lower(c and 255)
+        }
+        return 0xFF000000.toInt() or c
+    }
     fun foreground(rgb:Int):Int=if(contrast(rgb,0xFFFFFF)>=contrast(rgb,0))0xFFFFFF else 0
 }

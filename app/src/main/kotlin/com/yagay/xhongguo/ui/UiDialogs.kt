@@ -16,7 +16,9 @@ internal object UiDialogs {
         dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(t.text)
         val list=dialog.listView
         list?.setBackgroundColor(t.surface)
-        list?.setSelector(t.clickBackground(t.accentSoft))
+        list?.setSelector(t.rowBackground())
+        list?.divider=null
+        list?.dividerHeight=0
         return dialog
     }
     fun show(builder:AlertDialog.Builder,t:UiTheme):AlertDialog=style(builder.show(),t)

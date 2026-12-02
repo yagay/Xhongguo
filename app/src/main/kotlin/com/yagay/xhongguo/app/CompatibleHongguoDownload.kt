@@ -1,5 +1,8 @@
 package com.yagay.xhongguo
 
+import com.yagay.xhongguo.ui.UiTheme
+import com.yagay.xhongguo.ui.UiDialogs
+import com.yagay.xhongguo.ui.showStyled
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -20,9 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Standalone tool only. No unattended installation and no arbitrary external APK URLs. */
 internal object CompatibleHongguoDownload {
     private val busy=AtomicBoolean(false)
+    private fun theme(a:Activity)=UiTheme(a,ModuleSettingsStore.prefs(a))
     private fun alive(a:Activity)=!a.isFinishing && !a.isDestroyed
     private fun dialog(a:Activity,title:String,message:String) {
-        if(alive(a))AlertDialog.Builder(a).setTitle(title).setMessage(message).setPositiveButton("关闭",null).show()
+        if(alive(a))AlertDialog.Builder(theme(a).dialogContext()).setTitle(title).setMessage(message).setPositiveButton("关闭",null).showStyled(theme(a))
     }
     private fun hex(bytes:ByteArray)=bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun connection(url:String):HttpURLConnection =
@@ -58,8 +62,8 @@ internal object CompatibleHongguoDownload {
         val version=VerifiedVersionDisplay.versions.singleOrNull { CompatibleApkPolicy.tag(it)!=null }
         if(version==null) { dialog(a,"红果版本下载","暂无唯一推荐适配版本");return }
         if(!busy.compareAndSet(false,true))return
-        val loading=AlertDialog.Builder(a).setTitle("红果版本下载").setMessage("正在检查兼容版本发布状态…").setCancelable(false).create()
-        loading.show()
+        val loading=AlertDialog.Builder(theme(a).dialogContext()).setTitle("红果版本下载").setMessage("正在检查兼容版本发布状态…").setCancelable(false).create()
+        loading.show();UiDialogs.style(loading,theme(a))
         Thread {
             val result=runCatching { manifest(version) }
             a.runOnUiThread {
@@ -68,10 +72,10 @@ internal object CompatibleHongguoDownload {
                 loading.dismiss()
                 result.fold({ entry ->
                     val installed=runCatching { a.packageManager.getPackageInfo(CompatibleApkPolicy.PACKAGE,0).versionName }.getOrNull()
-                    AlertDialog.Builder(a).setTitle("红果兼容版本 "+entry.version)
+                    AlertDialog.Builder(theme(a).dialogContext()).setTitle("红果兼容版本 "+entry.version)
                         .setMessage("当前安装：${installed ?: "未安装"}\n推荐适配版本：${entry.version}\n文件大小：%.1f MB".format(entry.size/1048576.0)+"\n\n下载后校验文件、包名、版本与签名，再打开系统安装器。")
                         .setNegativeButton("取消",null)
-                        .setPositiveButton("下载并安装") { _,_-> download(a,entry) }.show()
+                        .setPositiveButton("下载并安装") { _,_-> download(a,entry) }.showStyled(theme(a))
                 },{ error -> dialog(a,"红果版本下载",error.message ?: "暂时无法取得兼容版本") })
             }
         }.start()
@@ -104,21 +108,21 @@ internal object CompatibleHongguoDownload {
     private fun download(a:Activity,entry:CompatibleApkPolicy.Entry) {
         if(!alive(a))return
         if(!a.packageManager.canRequestPackageInstalls()) {
-            AlertDialog.Builder(a).setTitle("允许安装应用")
+            AlertDialog.Builder(theme(a).dialogContext()).setTitle("允许安装应用")
                 .setMessage("请允许 X红果安装未知来源应用，返回后重新选择下载。")
                 .setNegativeButton("取消",null).setPositiveButton("去设置") { _,_->
                     runCatching { a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.packageName))) }
                         .onFailure { dialog(a,"无法打开设置","请在系统设置中手动允许安装未知来源应用") }
-                }.show()
+                }.showStyled(theme(a))
             return
         }
         if(!busy.compareAndSet(false,true))return
         val cancelled=AtomicBoolean(false)
-        val progress=ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal).apply { max=100 }
-        val d=AlertDialog.Builder(a).setTitle("下载红果 "+entry.version).setView(progress)
+        val progress=ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal).apply { max=100;progressTintList=android.content.res.ColorStateList.valueOf(theme(a).accent) }
+        val d=AlertDialog.Builder(theme(a).dialogContext()).setTitle("下载红果 "+entry.version).setView(progress)
             .setMessage("正在下载并校验原版安装包…")
             .setNegativeButton("取消") { _,_->cancelled.set(true) }.setCancelable(false).create()
-        d.show()
+        d.show();UiDialogs.style(d,theme(a))
         Thread {
             val dir=File(a.cacheDir,"compatible-apk")
             val file=File(dir,CompatibleApkPolicy.apkName(entry.version))

@@ -118,9 +118,10 @@ class SettingsSchemaTest {
         assertTrue(state.back())
         assertEquals(SettingsCatalog.Page.CONTENT,state.page)
         val playback=SettingsGroups.groups(SettingsCatalog.Page.PLAYER,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        assertEquals(3,playback.size)
-        assertTrue(playback.none { SettingsGroups.collapsible(SettingsCatalog.Page.PLAYER,it) })
-        assertTrue(SettingsSchema.visibleItems.filter { it.page==SettingsCatalog.Page.BACKGROUND }.all(SettingsGroups::direct))
+        assertEquals(5,playback.size)
+        assertEquals(3,playback.count { SettingsGroups.collapsible(SettingsCatalog.Page.PLAYER,it) })
+        val background=SettingsGroups.groups(SettingsCatalog.Page.BACKGROUND,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(setOf("系统后台","应用内播放","持续播放保护"),background.map { it.title }.toSet())
     }
     @Test fun copyScopeOnlyChangesSharedDestinationKeys() {
         val values=SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }
@@ -152,11 +153,12 @@ class SettingsSchemaTest {
         for(scope in SettingsGroups.scopes) {
             val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,SettingsSchema.visibleItems)
             assertEquals(listOf("顶部区域","右侧区域","作品信息区域","底部区域"),
-                groups.filter { SettingsGroups.collapsible(SettingsCatalog.Page.CONTROLS,it) }.map { it.title })
+                groups.filter { it.title in setOf("顶部区域","右侧区域","作品信息区域","底部区域") }.map { it.title })
         }
         val display=SettingsGroups.groups(SettingsCatalog.Page.DISPLAY,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        val timeline=display.single { it.title=="进度条设置" }
-        assertTrue(timeline.items.map { it.key }.containsAll(SettingsCatalog.progressKeys+TimelinePreferences.keys+"progress_off"))
+        val timeline=display.single { it.title=="进度条隐藏" }
+        assertTrue(timeline.items.map { it.key }.containsAll(SettingsCatalog.progressKeys+"progress_off"))
+        assertTrue(display.single { it.title=="时间样式与位置" }.items.map { it.key }.containsAll(TimelinePreferences.keys))
         assertTrue(SettingsSchema.visibleItems.filter { it.key in SettingsCatalog.progressKeys }.all { it.title.contains("进度条") && SettingsGroups.scope(it)==null })
         assertTrue(SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
         val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)

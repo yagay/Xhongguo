@@ -1,5 +1,7 @@
 package com.yagay.xhongguo
 
+import com.yagay.xhongguo.ui.UiTheme
+import com.yagay.xhongguo.ui.showStyled
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -83,12 +85,13 @@ object UpdateChecker {
 
     fun showUpdateDialog(ctx: Context, current: String, latest: String) {
         try {
-            AlertDialog.Builder(ctx)
+            val theme=UiTheme(ctx,ModuleSettingsStore.prefs(ctx))
+            AlertDialog.Builder(theme.dialogContext())
                 .setTitle("发现新版本")
                 .setMessage("当前版本：$current\n最新版本：$latest\n\n是否前往 GitHub 下载更新？")
                 .setPositiveButton("去更新") { _, _ -> openUrl(ctx, RELEASES_URL) }
                 .setNegativeButton("取消", null)
-                .show()
+                .showStyled(theme)
         } catch (e: Exception) {
             LogUtil.error("更新弹窗失败", e)
         }

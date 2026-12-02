@@ -43,12 +43,15 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     }
     val accent=0xFF000000.toInt() or UiPalette.readable(rawAccent,dark)
     val onAccent=0xFF000000.toInt() or UiPalette.foreground(accent)
-    val pagePadding=if(compact)12 else 16
-    val cardGap=if(compact)6 else 8
-    val cardRadius=if(compact)12 else 16
-    val controlRadius=if(compact)8 else 10
-    val settingsHeight=if(compact)48 else 60
-    val groupHeight=if(compact)48 else 52
+    val metrics=UiMetrics.forDensity(compact)
+    val metricsStacked get()=context.resources.configuration.screenWidthDp in 1..340 || context.resources.configuration.fontScale>=1.3f
+    val pagePadding get()=metrics.pagePadding
+    val cardGap get()=metrics.cardGap
+    val cardRadius get()=metrics.cardRadius
+    val controlRadius get()=metrics.controlRadius
+    val settingsHeight get()=metrics.rowHeight
+    val groupHeight get()=metrics.groupHeight
+    val separatorColor get()=blend(surface,outline,.7f)
     val accentSoft = blend(surface, accent, if (dark) .16f else .10f)
     val controlOutline = blend(surface, secondary, if (dark) .35f else .26f)
     val accentOutline = blend(surface, accent, if (dark) .58f else .42f)
@@ -73,7 +76,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     }
     fun sectionTitle(value: String): LinearLayout = row().apply {
         setPadding(dp(4), dp(if (compact) 10 else 14), dp(4), dp(6))
-        addView(label(value, 14, secondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(label(value, metrics.sectionText, secondary, true), LinearLayout.LayoutParams(0, -2, 1f))
     }
     fun button(value: String, primary: Boolean = false, onClick: () -> Unit): TextView =
         label(value, 14, if (primary) onAccent else text, true).apply {
@@ -158,9 +161,18 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
     fun toggle()=android.widget.Switch(dialogContext()).apply {
-        thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(onAccent,secondary))
-        trackTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(accent,muted))
+        // Thumb contrast is independent of foreground text on accent-filled buttons.
+        val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf())
+        val checkedTrack=UiPalette.switchTrack(accent)
+        thumbTintList=ColorStateList(states,intArrayOf(blend(surface,secondary,.55f),Color.WHITE,secondary))
+        trackTintList=ColorStateList(states,intArrayOf(muted,checkedTrack,controlOutline))
+        splitTrack=false
         setShowText(false);minimumHeight=dp(48)
+    }
+    fun checkBox()=android.widget.CheckBox(dialogContext()).apply {
+        buttonTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),
+            intArrayOf(controlOutline,accent,secondary))
+        minimumHeight=dp(48);minimumWidth=dp(48)
     }
     fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     fun row() = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
