@@ -10,7 +10,7 @@ internal object FeatureAvailabilityPolicy {
     val local = setOf("master_on", "ui_theme", "ui_density", "ui_color", "ui_custom_rgb",
         "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon", PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER)
     val retired = SettingsConsolidation.retired
-    val experimental = setOf("oled_protect", "in_app_mini_player", "continuity_protect_unknown_stop")
+    val experimental = setOf("oled_protect", "in_app_mini_player", "continuity_protect_unknown_stop","system_media_playback","app_playback_mode")
     val dependencies = mapOf("default_speed_value" to "default_speed",
         "continuity_protect_unknown_pause" to "app_playback_mode",
         "continuity_protect_unknown_stop" to "app_playback_mode",
@@ -21,6 +21,7 @@ internal object FeatureAvailabilityPolicy {
         "audio_focus_auto_resume" to "audio_focus_pause",
         "audio_focus_pause_duck" to "audio_focus_pause",
         "download_limit_values" to "download_limit_unlimit") +
+        (TimelinePreferences.keys+setOf("timeline_home","timeline_series")).associateWith { "timeline_enabled" } +
         MineMenuPolicy.shortcuts.keys.associateWith { "hide_mine_shortcuts" } +
         MineMenuPolicy.drawer.keys.associateWith { "hide_mine_drawer" }
     // Legacy preferences remain readable for backups but cannot hide any function.

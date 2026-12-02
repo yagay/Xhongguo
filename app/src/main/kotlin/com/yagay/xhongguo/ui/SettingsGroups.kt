@@ -180,11 +180,8 @@ internal object SettingsGroups {
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
         item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer ||
         item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)
-    fun copyScope(source: PlayerControlPolicy.Scope, selected: (String) -> Boolean): Map<String, Boolean> {
-        val values = PlayerControlPolicy.options.filter { it.scope == source && it.key !in PlayerControlPolicy.navigationKeys && it.key !in SettingsCatalog.progressKeys }.associate { it.item to selected(it.key) }
-        return PlayerControlPolicy.options.filter { it.scope != source && it.item in values }
-            .associate { it.key to values.getValue(it.item) }
-    }
+    fun copyScope(source:PlayerControlPolicy.Scope,selected:(String)->Boolean):Map<String,Boolean> =
+        com.yagay.xhongguo.SettingsConsolidation.copyScope(source,selected)
 }
 
 /** Exactly one open page and one open group; selection/config is independent. */

@@ -46,6 +46,10 @@ class SettingsConsolidationTest {
             assertFalse(PlayerControlPolicy.NAVIGATION_MASTER in changes)
             assertFalse(SettingsKeys.LEGACY_CLEAR_SCREEN in changes)
             assertFalse(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR in changes)
+            if(name!="progress") {
+                assertTrue(changes.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
+                assertFalse(SettingsKeys.LEGACY_HIDE_PROGRESS in changes)
+            }
         }
     }
     @Test fun progressPresetAndSinglePageOverride() {

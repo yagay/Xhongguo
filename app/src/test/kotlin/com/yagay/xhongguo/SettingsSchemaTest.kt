@@ -127,7 +127,8 @@ class SettingsSchemaTest {
         val values=SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }
         assertTrue(values.isNotEmpty())
         assertTrue(values.keys.all { it.startsWith("player_control_series_") })
-        assertTrue(values.values.all { it })
+        assertTrue(values.filterKeys { it !in SettingsConsolidation.aliases }.values.all { it })
+        assertTrue(values.filterKeys { it in SettingsConsolidation.aliases }.values.none { it })
         assertTrue(PlayerControlPolicy.MASTER !in values)
     }
     @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {

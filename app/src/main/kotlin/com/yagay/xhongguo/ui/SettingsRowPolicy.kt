@@ -18,7 +18,7 @@ internal object SettingsRowPolicy {
         else -> Role.SWITCH
     }
     fun showSummary(role:Role)=role==Role.MASTER || role==Role.COMPLEX
-    fun showSummary(role:Role,item:SettingsSchema.Item)=showSummary(role) || item.key=="series_current_episode_label"
+    fun showSummary(role:Role,item:SettingsSchema.Item)=showSummary(role) || SettingsFeaturePolicy.needsSummary(item.key) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY
     fun showInfo(role:Role)=role==Role.COMPLEX
     fun hideWhenParentOff(item:SettingsSchema.Item)=item.key.startsWith("audio_") && item.parents.isNotEmpty() ||
         item.key in setOf("timeline_home","timeline_series")

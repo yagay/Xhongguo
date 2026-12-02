@@ -79,7 +79,14 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
         val update = {
             val supported=state.allowed(item.key)
             val ready=supported && state.dependencyReady(item)
-            val shortDetail=if(!supported)"当前版本不支持" else if(!ready)"" else listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else "",if(state.state(item.key)==FeatureAvailabilityPolicy.State.PARTIAL)"部分适配 · 待验证" else "").filter { it.isNotBlank() }.joinToString("\n")
+            val statusInfo=state.featureStatus(item)
+            val statusText=when(statusInfo.state) {
+                com.yagay.xhongguo.SettingsFeaturePolicy.State.REGISTERED,com.yagay.xhongguo.SettingsFeaturePolicy.State.UNKNOWN ->
+                    if(SettingsRowPolicy.showSummary(role,item))statusInfo.message else ""
+                else -> statusInfo.message
+            }
+            val shortDetail=listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else "",statusText)
+                .filter { it.isNotBlank() }.distinct().joinToString("\n")
             if(detail.text.toString()!=shortDetail)detail.text=shortDetail
             val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE
             if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
@@ -110,7 +117,7 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             val alpha=if(ready)1f else .85f
             if(labels.alpha!=alpha)labels.alpha=alpha
             row.isClickable=ready && !saving()
-            row.stateDescription=if(!supported)"当前版本不支持" else if(!ready)"需满足上级条件；原设置保留" else null
+            row.stateDescription=statusInfo.message.ifBlank { if(!ready)"需满足上级条件；原设置保留" else null }
             control?.let { 
                 val active=ready && !saving()
                 if(it.isEnabled!=active)it.isEnabled=active

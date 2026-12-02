@@ -64,9 +64,22 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
             SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) &&
             (item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE || item.key !in com.yagay.xhongguo.DanmakuMenuPolicy.keys || !rawEnabled(com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)) &&
             (item.key != "restore_controls_pause" || listOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
+    fun configured(item:SettingsSchema.Item):Boolean=when(item.kind) {
+        SettingsSchema.Kind.SWITCH -> enabled(item.key)
+        SettingsSchema.Kind.MODE -> mode()!=0
+        SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
+        SettingsSchema.Kind.ACTION_VISIBILITY -> actionMode(item.key)!=0
+        SettingsSchema.Kind.SPEED_MODE -> rawEnabled("default_speed")
+        SettingsSchema.Kind.DOWNLOAD_MODE -> rawEnabled("download_limit_unlimit")
+        else -> true
+    }
+    fun featureStatus(item:SettingsSchema.Item)=com.yagay.xhongguo.SettingsFeaturePolicy.status(
+        item.key,configured(item),rawEnabled("master_on"),dependencyReady(item),state(item.key),
+        com.yagay.xhongguo.SettingsFeaturePolicy.conflict(item.key,::rawEnabled),
+        SettingsCatalog.definition(item.key).restartRequired)
     fun description(item: SettingsSchema.Item): String {
         val status = availability[item.key] ?: availability[FeatureAvailabilityPolicy.key(item.key)]
-        return listOf(item.summary,item.note,
+        return listOf(item.summary,item.note,featureStatus(item).message,
             if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
             if (!dependencyReady(item)) when {
                 item.key in SettingsCatalog.progressKeys -> "需开启播放器控件隐藏总开关；原设置保留"
@@ -102,8 +115,8 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
     fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled(SettingsKeys.MAX_QUALITY),
         revision.getBoolean(SettingsKeys.QUALITY_SMOOTH,false),revision.getBoolean(SettingsKeys.QUALITY_BALANCED,false))
     fun mode()=com.yagay.xhongguo.AppPlaybackModePolicy.read(
-        enabled("in_app_continuous_playback") && allowed("in_app_continuous_playback"),
-        rawEnabled("in_app_audio_bar"),enabled("in_app_mini_player") && allowed("in_app_mini_player"))
+        enabled("in_app_continuous_playback"),
+        rawEnabled("in_app_audio_bar"),enabled("in_app_mini_player"))
 
     fun relevant(item:SettingsSchema.Item,forced:String?)=item.key==forced ||
         (SettingsGroups.modeRelevant(item.key,mode(),rawEnabled("mini_fallback_bar")) &&

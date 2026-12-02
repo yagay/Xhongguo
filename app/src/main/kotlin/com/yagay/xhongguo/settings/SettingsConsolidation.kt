@@ -41,18 +41,43 @@ internal object SettingsConsolidation {
             val k=progressKey(scope); k to (if(k==key)value else true)
         }+mapOf(SettingsKeys.LEGACY_HIDE_PROGRESS to false,PlayerControlPolicy.MASTER to true)
     }
+    /** Only canonical common controls are copied; normalize composite alias values. */
+    fun copyScope(source:PlayerControlPolicy.Scope,read:(String)->Boolean):Map<String,Boolean> {
+        val target=PlayerControlPolicy.Scope.entries.first { it!=source }
+        val options=PlayerControlPolicy.options.filter { it.scope==source && it.key !in PlayerControlPolicy.navigationKeys &&
+            it.key !in SettingsCatalog.progressKeys && it.key !in aliases }
+        val out=linkedMapOf<String,Boolean>()
+        for(option in options) {
+            val destination=PlayerControlPolicy.Option(target,option.item)
+            if(destination.key !in PlayerControlPolicy.keys)continue
+            val key=option.key
+            val next=destination.key
+            val writes=when {
+                key in pairs -> modeValues(next,mode(read(key),read(pairs.getValue(key))))
+                key in PlayerControlPolicy.authorGroups -> booleanValues(next,PlayerControlPolicy.authorHidden(key,read))
+                else -> mapOf(next to read(key))
+            }
+            for((k,v) in writes)out[k]=v as Boolean
+        }
+        return out
+    }
+    private val playbackEntrances=setOf(PlayerControlPolicy.Item.SERIES_BACK,PlayerControlPolicy.Item.SPEED_ENTRY,
+        PlayerControlPolicy.Item.SERIES_MORE,PlayerControlPolicy.Item.SERIES_SELECTOR,PlayerControlPolicy.Item.SERIES_SELECTOR_ARROW,
+        PlayerControlPolicy.Item.ALBUM_ENTRY,PlayerControlPolicy.Item.ALBUM_ICON,PlayerControlPolicy.Item.ALBUM_NAME,
+        PlayerControlPolicy.Item.ALBUM_COUNT,PlayerControlPolicy.Item.ALBUM_ARROW,PlayerControlPolicy.Item.FULL_SERIES,
+        PlayerControlPolicy.Item.WATCH_FULLSCREEN,PlayerControlPolicy.Item.CLEAR_SCREEN_ENTRY)
+    @Suppress("UNUSED_PARAMETER")
     fun preset(name:String,scope:PlayerControlPolicy.Scope,globalProgress:Boolean=false):Map<String,Any> {
-        val options=PlayerControlPolicy.options.filter { it.key !in PlayerControlPolicy.navigationKeys }
-        val counts=pairs.values.toSet()
+        val options=PlayerControlPolicy.options.filter { it.key !in PlayerControlPolicy.navigationKeys &&
+            it.key !in SettingsCatalog.progressKeys }
+        val aliasKeys=aliases
         return when(name) {
             "progress" -> PlayerControlPolicy.Scope.entries.associate { progressKey(it) to true }+
                 mapOf(PlayerControlPolicy.MASTER to true,SettingsKeys.LEGACY_HIDE_PROGRESS to true)
-            "reset" -> options.associate { it.key to false }+mapOf(SettingsKeys.LEGACY_HIDE_PROGRESS to false)
-            "clear" -> options.filter { it.scope==scope }.associate { it.key to (it.key !in counts) }+
-                mapOf(PlayerControlPolicy.MASTER to true)
-            "playback" -> options.filter { it.scope==scope }.associate { it.key to (it.item.section!=PlayerControlPolicy.Section.PLAYBACK && it.item!=PlayerControlPolicy.Item.SERIES_BACK && it.key !in counts) }+
-                mapOf(PlayerControlPolicy.MASTER to true,SettingsKeys.LEGACY_HIDE_PROGRESS to false)+
-                (if(globalProgress) mapOf(progressKey(PlayerControlPolicy.Scope.entries.first { it!=scope }) to true) else emptyMap())
+            "reset" -> options.associate { it.key to false }
+            "clear","playback" -> options.filter { it.scope==scope }.associate {
+                it.key to (it.key !in aliasKeys && (name=="clear" || it.item !in playbackEntrances))
+            }+mapOf(PlayerControlPolicy.MASTER to true)
             else -> emptyMap()
         }
     }

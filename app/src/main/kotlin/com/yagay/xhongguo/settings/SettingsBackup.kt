@@ -58,10 +58,41 @@ internal object SettingsBackup {
     data class Change(val page:SettingsCatalog.Page,val name:String,val before:String,val after:String)
     fun changes(activity:Activity,values:Map<String,Any>):List<Change> {
         val current = ModuleSettingsStore.prefs(activity).all
-        val names = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title }
-        val keys=(current.keys+values.keys).filter(SettingsTransaction::known).toSet()
-        return keys.filter { current[it] != values[it] }.map {
-            Change(SettingsCatalog.page(it),names[it] ?: it,current[it]?.toString() ?: "默认",values[it]?.toString() ?: "默认")
+        val before=com.yagay.xhongguo.hooks.RuntimeSettingsValues(current)
+        val after=com.yagay.xhongguo.hooks.RuntimeSettingsValues(values)
+        val items=com.yagay.xhongguo.ui.SettingsSchema.visibleItems
+        fun display(item:com.yagay.xhongguo.ui.SettingsSchema.Item,v:com.yagay.xhongguo.hooks.RuntimeSettingsValues):String {
+            fun b(k:String)=v.getBoolean(k)
+            fun i(k:String)=v.getInt(k)
+            fun on(x:Boolean)=if(x)"开启" else "关闭"
+            val key=item.key
+            return when(item.kind) {
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.MODE -> AppPlaybackModePolicy.labels[AppPlaybackModePolicy.read(b("in_app_continuous_playback"),b("in_app_audio_bar"),b("in_app_mini_player"))]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.QUALITY_MODE -> QualityModePolicy.labels[QualityModePolicy.read(true,b(SettingsKeys.MAX_QUALITY),b(SettingsKeys.QUALITY_SMOOTH),b(SettingsKeys.QUALITY_BALANCED))]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.ACTION_VISIBILITY -> listOf("正常显示","仅隐藏数字","全部隐藏")[SettingsConsolidation.mode(b(key),b(SettingsConsolidation.pairs.getValue(key)))]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.SPEED_MODE -> if(b("default_speed"))"${v.getFloat("default_speed_value")}×" else "关闭"
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.DOWNLOAD_MODE -> on(b(key))+" · "+SettingsRegistry.downloadKeys.joinToString("/") { i(it).toString() }
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.TIMELINE_PARAMETER -> TimelinePreferences.spec(key).label(i(key))
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.THEME -> listOf("跟随系统","浅色","深色","纯黑")[i(key).coerceIn(0,3)]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.DENSITY -> listOf("标准","紧凑")[i(key).coerceIn(0,1)]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.COLOR -> com.yagay.xhongguo.ui.UiPalette.choice(i(key)).name
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.CUSTOM_COLOR -> "#%06X".format(i(key) and 0xffffff)
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.DELAY -> "${i(key)/1000.0} 秒"
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.MINI_RATIO -> listOf("自动适配","固定 9:16","裁剪填充")[i(key).coerceIn(0,2)]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.MINI_AUDIO_THEME -> listOf("自动跟随","始终浅色","始终深色")[i(key).coerceIn(0,2)]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.SWITCH -> on(when(key) {
+                    PlayerControlPolicy.NAVIGATION_MASTER -> v.navigationEnabled()
+                    SettingsConsolidation.MALL -> SettingsConsolidation.mallDisabled(v.navigationEnabled(),::b)
+                    SettingsConsolidation.timer -> b(key)||b(SettingsConsolidation.timerAlias)
+                    in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::b)
+                    else -> b(key)
+                })
+                else -> v.getInt(key).toString()
+            }
+        }
+        return items.mapNotNull { item ->
+            val a=display(item,before);val z=display(item,after)
+            if(a==z)null else Change(item.page,item.title,a,z)
         }
     }
     fun diff(activity:Activity,values:Map<String,Any>):List<String> = changes(activity,values).map { "${it.name}: ${it.before} → ${it.after}" }

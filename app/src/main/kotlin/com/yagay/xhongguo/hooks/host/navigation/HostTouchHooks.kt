@@ -21,7 +21,7 @@ internal object HostTouchHooks {
             else->TopZoneGesture.Event.OTHER
         }
         return gestures.getOrPut(activity) { TopZoneGesture() }
-            .step(action,event.rawY,enabled,event.pointerCount==1)
+            .step(action,event.rawY,enabled,event.pointerCount==1,activity.resources.displayMetrics.density)
     }
 
     private fun dispatch(chain:XposedInterface.Chain,settings:()->RuntimeFeatureSettings,

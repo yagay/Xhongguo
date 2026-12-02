@@ -17,6 +17,12 @@ class TopZoneGestureTest {
         assertEquals(p,g.step(TopZoneGesture.Event.DOWN,400f,true,true))
         assertEquals(p,g.step(TopZoneGesture.Event.MOVE,600f,true,true))
     }
+    @Test fun thresholdsScaleWithDensity() {
+        val g=TopZoneGesture()
+        assertEquals(p,g.step(TopZoneGesture.Event.DOWN,600f,true,true,3f))
+        assertEquals(p,g.step(TopZoneGesture.Event.MOVE,750f,true,true,3f))
+        assertEquals(c,g.step(TopZoneGesture.Event.MOVE,790f,true,true,3f))
+    }
     @Test fun multiplePointersAndDifferentOwnersDoNotClaimAnUnstartedGesture() {
         val a=TopZoneGesture(); val other=TopZoneGesture()
         a.step(TopZoneGesture.Event.DOWN,10f,true,true)

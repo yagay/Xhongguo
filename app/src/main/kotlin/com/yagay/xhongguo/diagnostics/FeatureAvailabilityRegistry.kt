@@ -18,7 +18,9 @@ internal object FeatureAvailabilityRegistry {
         "double_tap_comment", "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
-        "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock") + AdCleanupPolicy.keys
+        "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock",
+        "timeline_enabled","series_current_episode_label",VideoMenuPolicy.MASTER,DanmakuMenuPolicy.DISABLE) +
+        AdCleanupPolicy.keys + PlayerControlPolicy.keys + VideoMenuPolicy.keys + DanmakuMenuPolicy.keys
     val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("availability").build()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     @Volatile private var live: Map<String, Evidence> = emptyMap()
@@ -49,8 +51,6 @@ internal object FeatureAvailabilityRegistry {
         else null
     }
     private fun baseline(pkg: String, pi: PackageInfo, key: String): Evidence {
-        if (key=="oled_protect" && pi.versionName!="7.4.7.67")
-            return Evidence(State.UNSUPPORTED, "当前 APK 未匹配亮度动作契约")
         return Evidence(State.UNKNOWN, "启动红果后检测实际 Hook")
     }
     fun snapshot(ctx: Context, pkg: String): Map<String, Evidence> {
@@ -79,7 +79,7 @@ internal object FeatureAvailabilityRegistry {
         FeatureAvailabilityPolicy.retired.forEach { all[it] = Evidence(State.UNSUPPORTED, "已停用的历史选项") }
         all["app_playback_mode"] = FeatureAvailabilityPolicy.aggregate(listOfNotNull(
             all["in_app_continuous_playback"], all["in_app_mini_player"]))
-        FeatureAvailabilityPolicy.dependencies.forEach { (key, parent) -> all[parent]?.let { all[key] = it } }
+        FeatureAvailabilityPolicy.dependencies.forEach { (key, parent) -> if(all[key]==null || all[key]?.state==State.UNKNOWN)all[parent]?.let { all[key] = it } }
         return all
     }
     @Synchronized fun publishLocal(values: Map<String, Evidence>) {

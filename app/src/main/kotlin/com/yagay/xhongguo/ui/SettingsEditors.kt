@@ -147,6 +147,7 @@ internal class SettingsEditors(
         states.addView(play,LinearLayout.LayoutParams(0,-2,1f));states.addView(pause,LinearLayout.LayoutParams(0,-2,1f))
         previewSection.addView(states);previewSection.addView(previewNote)
         val resets=mutableListOf<()->Unit>()
+        val readControls=mutableListOf<()->Unit>()
         val sections=SettingsSectionRenderer(theme)
         val blocks=specs.groupBy { SettingsModel.timelineSection(it.key) }.keys.associateWith { sections.create(box,it,expanded=false).body }
         for(spec in specs) {
@@ -170,7 +171,8 @@ internal class SettingsEditors(
                     }
                     override fun onNothingSelected(parent:AdapterView<*>?)=Unit
                 }
-                resets.add { options.setSelection(spec.optionValues.indexOf(spec.default).coerceAtLeast(0)) }
+                resets.add { options.setSelection(spec.optionValues.indexOf(spec.default).coerceAtLeast(0));value.text=spec.label(spec.default) }
+                readControls.add { draft[spec.key]=spec.optionValues.getOrElse(options.selectedItemPosition) { spec.default } }
                 target.addView(options,LinearLayout.LayoutParams(-1,theme.dp(48)).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
                 continue
             }
@@ -181,7 +183,8 @@ internal class SettingsEditors(
                 thumbTintList=ColorStateList.valueOf(theme.accent)
                 contentDescription=spec.title
             }
-            resets.add { slider.progress=spec.default-spec.values.first }
+            resets.add { slider.progress=spec.default-spec.values.first;value.text=spec.label(spec.default) }
+            readControls.add { draft[spec.key]=slider.progress+spec.values.first }
             slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) {
                     draft[spec.key]=p+spec.values.first
@@ -200,9 +203,10 @@ internal class SettingsEditors(
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
             specs.forEach { draft[it.key]=it.default }
             resets.forEach { it() }
-            updatePreview()
+            playing=true;updatePreview()
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            readControls.forEach { it() }
             val changes=draft.filter { (key,value)->value!=int(key,TimelinePreferences.spec(key).default) }
             if(changes.isEmpty())dialog.dismiss()
             else save(changes) { if(dialog.isShowing)dialog.dismiss() }

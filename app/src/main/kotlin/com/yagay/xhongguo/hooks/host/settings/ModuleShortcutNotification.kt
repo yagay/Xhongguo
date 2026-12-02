@@ -26,8 +26,8 @@ internal object ModuleShortcutNotification {
             val n = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, "lspilot_toggle") else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
             n.setContentTitle("Xhongguo 模块"); n.setContentText(if (master) "已启用" else "已停用"); n.setSmallIcon(android.R.drawable.ic_menu_view); n.setOngoing(true)
             n.setContentIntent(pi(9999, "$pkg.LSPilot.TOGGLE"))
-            n.addAction(android.R.drawable.ic_menu_view, if (master) "隐藏" else "显示", pi(10001, "$pkg.LSPilot.TOGGLE"))
-            n.addAction(android.R.drawable.ic_menu_edit, "面板", pi(10002, "$pkg.LSPilot.OPEN_PANEL"))
+            n.addAction(android.R.drawable.ic_menu_view, if (master) "停用模块" else "启用模块", pi(10001, "$pkg.LSPilot.TOGGLE"))
+            n.addAction(android.R.drawable.ic_menu_edit, "设置", pi(10002, "$pkg.LSPilot.OPEN_PANEL"))
             n.addAction(android.R.drawable.ic_menu_close_clear_cancel, "重启", pi(10003, "$pkg.LSPilot.RESTART"))
             nm.notify(9999, n.build())
         } catch (e: Exception) { LogUtil.error("通知", e) }

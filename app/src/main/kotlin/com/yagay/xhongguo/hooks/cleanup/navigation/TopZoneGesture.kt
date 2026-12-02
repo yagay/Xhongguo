@@ -7,9 +7,9 @@ internal class TopZoneGesture {
     private var tracking=false
     private var claimed=false
     private var startY=0f
-    fun step(event:Event,y:Float,enabled:Boolean,singlePointer:Boolean):Decision {
+    fun step(event:Event,y:Float,enabled:Boolean,singlePointer:Boolean,density:Float=1f):Decision {
         if(event==Event.DOWN) {
-            tracking=enabled && singlePointer && y in 0f..250f
+            tracking=enabled && singlePointer && y in 0f..(250f*density.coerceAtLeast(.1f))
             claimed=false
             startY=y
             return Decision.PASS
@@ -19,7 +19,7 @@ internal class TopZoneGesture {
             return Decision.CONSUME
         }
         if(!enabled || !singlePointer || event==Event.UP || event==Event.CANCEL)tracking=false
-        if(tracking && event==Event.MOVE && y-startY>60f) {
+        if(tracking && event==Event.MOVE && y-startY>60f*density.coerceAtLeast(.1f)) {
             claimed=true;tracking=false
             return Decision.CANCEL_NATIVE
         }
