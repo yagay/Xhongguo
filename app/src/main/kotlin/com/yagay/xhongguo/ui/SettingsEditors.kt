@@ -70,7 +70,7 @@ internal class SettingsEditors(
         }
     }
     private fun choosePalette(title:String) {
-        val box=theme.column().apply { setPadding(theme.dp(12),theme.dp(4),theme.dp(12),theme.dp(8)) }
+        val box=UiDialogs.content(theme)
         val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(title).setView(box).setNegativeButton("取消",null).create()
         for(choice in UiPalette.choices) {
             val selected=choice.id==theme.paletteId
@@ -91,7 +91,7 @@ internal class SettingsEditors(
         dialog.show();UiDialogs.style(dialog,theme)
     }
     private fun editCustomColor() {
-        val box=theme.column().apply { setPadding(theme.dp(20),theme.dp(8),theme.dp(20),theme.dp(8)) }
+        val box=UiDialogs.content(theme)
         val input=EditText(theme.dialogContext()).apply {
             setSingleLine(true);setText("#%06X".format(theme.customRgb and 0xFFFFFF));setTextColor(theme.text)
             hint="#287C68";selectAll()
@@ -127,7 +127,7 @@ internal class SettingsEditors(
             choices(item.title,spec.labels.toTypedArray(),initial-spec.values.first) { save(mapOf(spec.key to it+spec.values.first)) }
             return
         }
-        val box=theme.column().apply { setPadding(theme.dp(20),theme.dp(12),theme.dp(20),theme.dp(8)) }
+        val box=UiDialogs.content(theme)
         val value=theme.label(spec.label(initial),18,theme.text,true).apply { gravity=Gravity.CENTER }
         box.addView(value)
         val slider=SeekBar(theme.dialogContext()).apply {
@@ -166,7 +166,7 @@ internal class SettingsEditors(
         dialog.show();UiDialogs.style(dialog,theme)
     }
     private fun editLimits(combined:Boolean=false) {
-        val box = theme.column().apply { setPadding(theme.dp(20), 0, theme.dp(20), 0) }
+        val box = UiDialogs.content(theme)
         val active=theme.checkBox().apply { text="启用自定义下载限制";setTextColor(theme.text);isChecked=rawEnabled("download_limit_unlimit") }
         if(combined)box.addView(active)
         val fields = listOf("单日最大下载集数", "单日最大下载剧数", "总缓存剧数上限").mapIndexed { i, name ->

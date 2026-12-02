@@ -55,14 +55,16 @@ internal object SettingsBackup {
         val plan=requireNotNull(SettingsTransaction.plan(emptyMap<String,Any>(),result,SettingsTransaction.Mode.RESTORE)) { "无效备份" }
         return plan.writes
     }
-    fun diff(activity: Activity, values: Map<String, Any>): List<String> {
+    data class Change(val page:SettingsCatalog.Page,val name:String,val before:String,val after:String)
+    fun changes(activity:Activity,values:Map<String,Any>):List<Change> {
         val current = ModuleSettingsStore.prefs(activity).all
         val names = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title }
         val keys=(current.keys+values.keys).filter(SettingsTransaction::known).toSet()
         return keys.filter { current[it] != values[it] }.map {
-            "${names[it] ?: it}: ${current[it] ?: "默认"} → ${values[it] ?: "默认"}"
+            Change(SettingsCatalog.page(it),names[it] ?: it,current[it]?.toString() ?: "默认",values[it]?.toString() ?: "默认")
         }
     }
+    fun diff(activity:Activity,values:Map<String,Any>):List<String> = changes(activity,values).map { "${it.name}: ${it.before} → ${it.after}" }
     fun apply(activity: Activity, values: Map<String, Any>) {
         check(ModuleSettingsStore.transaction(activity,values,SettingsTransaction.Mode.RESTORE)) { "保存设置失败" }
     }

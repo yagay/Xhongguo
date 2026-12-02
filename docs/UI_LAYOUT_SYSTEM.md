@@ -4,3 +4,9 @@
 - Playback audio groups, background modes, timeline groups, home navigation, mine, ads, and other settings are organized by purpose. Only one accordion opens, masters precede their dependent rows and bulk actions. The controls preset panel uses the same accordion state. Counts are restricted to cleanup items. Detailed descriptions and evidence remain in info dialogs.
 - Home removes duplicate client heading; tool groups separate download, configuration, diagnostics, contact and dangerous actions. Download and update dialogs use the module palette. Search uses shared rows and empty state.
 - Existing host player surfaces and runtime logic intentionally not redesigned. Device measurements (font scaling, insets, orientation, color states, keyboard, dialog list contrast) still require verification.
+
+## Unified page organization
+- Keep six roots; merge audio subgroups and timeline settings; all home/navigation cleanup categories use shared expandable rows, with a separate heading for player child pages.
+- One category-row renderer with distinct navigation/expand arrows, explicit icon visual size and independent touch target, shared expansion primitive for settings and runtime status.
+- Counts represent configured selections, not runtime evidence; exclude group masters. Search results navigate to canonical settings. Reset includes child pages where applicable.
+- Device rendering and full CI are still required for acceptance; no host hook contracts or stored keys changed.

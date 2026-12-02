@@ -75,9 +75,10 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
         setPadding(dp(10), dp(5), dp(10), dp(5)); gravity = Gravity.CENTER
     }
     fun sectionTitle(value: String): LinearLayout = row().apply {
-        setPadding(dp(4), dp(if (compact) 10 else 14), dp(4), dp(6))
+        setPadding(dp(4), dp(metrics.sectionGap), dp(4), dp(metrics.sectionBottom))
         addView(label(value, metrics.sectionText, secondary, true), LinearLayout.LayoutParams(0, -2, 1f))
     }
+    fun pageSummary(value:String)=label(value,metrics.bodyText,secondary).apply { setPadding(dp(4),0,dp(4),dp(metrics.sectionBottom)) }
     fun button(value: String, primary: Boolean = false, onClick: () -> Unit): TextView =
         label(value, 14, if (primary) onAccent else text, true).apply {
             gravity = Gravity.CENTER; minimumHeight = dp(48)
@@ -161,13 +162,13 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
     fun toggle()=android.widget.Switch(dialogContext()).apply {
-        // Thumb contrast is independent of foreground text on accent-filled buttons.
+        // Use the readable accent and its contrast foreground instead of darkening every checked track.
         val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf())
-        val checkedTrack=UiPalette.switchTrack(accent)
-        thumbTintList=ColorStateList(states,intArrayOf(blend(surface,secondary,.55f),Color.WHITE,secondary))
+        val checkedTrack=accent
+        thumbTintList=ColorStateList(states,intArrayOf(blend(surface,secondary,.55f),onAccent,secondary))
         trackTintList=ColorStateList(states,intArrayOf(muted,checkedTrack,controlOutline))
         splitTrack=false
-        setShowText(false);minimumHeight=dp(48)
+        setShowText(false);minimumHeight=dp(metrics.touchTarget)
     }
     fun checkBox()=android.widget.CheckBox(dialogContext()).apply {
         buttonTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),

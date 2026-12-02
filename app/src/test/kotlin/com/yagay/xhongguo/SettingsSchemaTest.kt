@@ -118,10 +118,10 @@ class SettingsSchemaTest {
         assertTrue(state.back())
         assertEquals(SettingsCatalog.Page.CONTENT,state.page)
         val playback=SettingsGroups.groups(SettingsCatalog.Page.PLAYER,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        assertEquals(5,playback.size)
-        assertEquals(3,playback.count { SettingsGroups.collapsible(SettingsCatalog.Page.PLAYER,it) })
+        assertEquals(setOf("基本播放","音频中断与恢复","手势操作"),playback.map { it.title }.toSet())
+        assertTrue(playback.all { SettingsGroups.collapsible(SettingsCatalog.Page.PLAYER,it) })
         val background=SettingsGroups.groups(SettingsCatalog.Page.BACKGROUND,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        assertEquals(setOf("系统后台","应用内播放","持续播放保护"),background.map { it.title }.toSet())
+        assertEquals(setOf("系统后台播放","应用内持续播放","小窗与播放条"),background.map { it.title }.toSet())
     }
     @Test fun copyScopeOnlyChangesSharedDestinationKeys() {
         val values=SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }
@@ -156,9 +156,10 @@ class SettingsSchemaTest {
                 groups.filter { it.title in setOf("顶部区域","右侧区域","作品信息区域","底部区域") }.map { it.title })
         }
         val display=SettingsGroups.groups(SettingsCatalog.Page.DISPLAY,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        val timeline=display.single { it.title=="进度条隐藏" }
+        val timeline=display.single { it.title=="进度条与时间" }
         assertTrue(timeline.items.map { it.key }.containsAll(SettingsCatalog.progressKeys+"progress_off"))
-        assertTrue(display.single { it.title=="时间样式与位置" }.items.map { it.key }.containsAll(TimelinePreferences.keys))
+        assertTrue(timeline.items.map { it.key }.containsAll(TimelinePreferences.keys+setOf("timeline_enabled","timeline_home","timeline_series")))
+        assertEquals(3,display.size)
         assertTrue(SettingsSchema.visibleItems.filter { it.key in SettingsCatalog.progressKeys }.all { it.title.contains("进度条") && SettingsGroups.scope(it)==null })
         assertTrue(SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
         val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)

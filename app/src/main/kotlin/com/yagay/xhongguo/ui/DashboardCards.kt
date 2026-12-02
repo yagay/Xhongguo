@@ -39,10 +39,10 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
         row.addView(t.button(right, false, rightAction), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = t.dp(5) })
         hostContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = t.dp(10) })
     }
-    fun note(value:String) { hostContainer.addView(t.label(value,12,t.secondary).apply { setPadding(t.dp(4),0,t.dp(4),t.dp(8)) }) }
+    fun note(value:String) { hostContainer.addView(t.pageSummary(value)) }
     fun quiet(value:String,icon:String,action:()->Unit) { hostContainer.addView(t.quietAction(value,icon,action)) }
     fun quickActions(actions:List<Triple<String,String,()->Unit>>) {
-        for(pair in actions.chunked(2)) {
+        for(pair in actions.chunked(if(t.metricsStacked)1 else 2)) {
             val row=t.row()
             pair.forEachIndexed { i,(title,icon,action)-> row.addView(t.outlinedAction(title,icon,false,action),LinearLayout.LayoutParams(0,-2,1f).apply { if(i==0 && pair.size>1)marginEnd=t.dp(t.cardGap) }) }
             hostContainer.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=t.dp(t.cardGap) })
@@ -50,7 +50,7 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
     }
     fun counts(group: LinearLayout, counts: Map<State, Int>) {
         // Two columns keep four states readable even with increased font size.
-        for (pair in listOf(listOf(State.READY, State.PARTIAL), listOf(State.UNSUPPORTED, State.UNKNOWN))) {
+        for (pair in listOf(State.READY, State.PARTIAL, State.UNSUPPORTED, State.UNKNOWN).chunked(if(t.metricsStacked)1 else 2)) {
             val row = t.row()
             for (state in pair) {
                 val (label, color) = when (state) {

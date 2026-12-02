@@ -14,6 +14,8 @@ import com.yagay.xhongguo.ui.SettingsSurface
 import com.yagay.xhongguo.ui.UiTheme
 import com.yagay.xhongguo.ui.DashboardCards
 import com.yagay.xhongguo.ui.UiComponents
+import com.yagay.xhongguo.ui.SingleExpandedGroup
+import com.yagay.xhongguo.ui.UiDialogs
 import com.yagay.xhongguo.ui.UiMotion
 import com.yagay.xhongguo.ui.showStyled
 import android.content.res.ColorStateList
@@ -40,7 +42,7 @@ open class MainActivity : Activity() {
     private var checkingRoot = false
     private var busy = false
     private var stopResult = ""
-    private var statusGroup:String?=null
+    private val statusExpansion=SingleExpandedGroup()
     private val changedPreferences=linkedSetOf<String>()
     private var availabilityChanged=false
     private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -84,7 +86,7 @@ open class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tab = savedInstanceState?.getInt("dashboard_tab", HOME)?.coerceIn(HOME, TOOLS) ?: HOME
-        statusGroup=savedInstanceState?.getString("status_group")
+        statusExpansion.restore(savedInstanceState?.getString("status_group"))
         savedInstanceState?.getIntArray("dashboard_scroll")?.takeIf { it.size == scrollOffsets.size }?.copyInto(scrollOffsets)
         shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body = FrameLayout(this).apply { setBackgroundColor(theme().page);clipChildren=true;clipToPadding=true }
@@ -160,7 +162,7 @@ open class MainActivity : Activity() {
         currentScroll?.let { scrollOffsets[tab] = it.scrollY }
         outState.putInt("dashboard_tab", tab); outState.putIntArray("dashboard_scroll", scrollOffsets.copyOf())
         outState.putString("page", settings.page.name)
-        outState.putString("status_group",statusGroup)
+        outState.putString("status_group",statusExpansion.group)
         super.onSaveInstanceState(outState)
     }
     @Deprecated("Activity navigation")
@@ -278,9 +280,7 @@ open class MainActivity : Activity() {
         hero.addView(top, LinearLayout.LayoutParams(-1, -2))
         hero.addView(t.row().apply {
             setPadding(0, t.dp(13), 0, 0)
-            addView(t.pill(if (master) "模块已开启" else "模块已关闭", if (master) t.success else t.secondary))
-            addView(t.pill(if (observed) "收到 Hook 证据" else "Hook 待验证", if (observed) t.success else t.warning),
-                LinearLayout.LayoutParams(-2, -2).apply { marginStart = t.dp(8) })
+            addView(t.pill(if (observed) "收到 Hook 证据" else "Hook 待验证", if (observed) t.success else t.warning))
         })
 
         c.heading("运行概况")
@@ -290,19 +290,17 @@ open class MainActivity : Activity() {
         c.line(overview, "查看运行状态", "Hook 与功能可用性检测", "status") { showTab(STATUS) }
         c.heading("快捷操作")
         c.quickActions(listOf(Triple("打开红果","play",{chooseTarget { launch(it) }}),
-            Triple("重新启动红果","refresh",{stopTarget(true)}),Triple("功能设置","tune",{openFeatures()}),
-            Triple("导出日志","file",{ModuleDiagnostics.chooseDestination(this)})))
+            Triple("重新启动红果","refresh",{stopTarget(true)}),Triple("导出日志","file",{ModuleDiagnostics.chooseDestination(this)})))
         c.line(c.card(),"检查更新","Test 通道 · GitHub Actions","refresh"){UpdateChecker.openUrl(this,UpdateChecker.TEST_BUILDS_URL)}
     }
     private fun clientSummary(c: DashboardCards, parent: LinearLayout, name: String, pkg: String) {
         val t = c.theme
         val pi = packageInfo(pkg)
         val block = t.column().apply {
-            background = t.shape(t.inset,t.controlRadius)
-            setPadding(t.dp(12), t.dp(12), t.dp(12), t.dp(12))
+            setPadding(t.dp(t.metrics.horizontalInset), t.dp(t.metrics.rowVertical), t.dp(t.metrics.horizontalInset), t.dp(t.metrics.rowVertical))
         }
         parent.addView(block, LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(t.dp(12), t.dp(6), t.dp(12), t.dp(6))
+            setMargins(0,t.dp(4),0,t.dp(4))
         })
         val row = t.row()
         row.addView(t.label(name, 15, t.text, true), LinearLayout.LayoutParams(0, -2, 1f))
@@ -327,7 +325,7 @@ open class MainActivity : Activity() {
         c.line(device, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, "status")
         c.line(device, "验证说明", VerifiedVersionDisplay.note, "file")
         for ((name, pkg) in VerifiedVersionDisplay.clients) {
-            c.heading(name)
+            c.heading("客户端运行状态")
             val group = c.card()
             clientSummary(c, group, name, pkg)
             if (packageInfo(pkg) == null) continue
@@ -360,10 +358,10 @@ open class MainActivity : Activity() {
             val recent=c.card()
             for((title,entries) in evidenceGroups) {
                 val id=pkg+":"+title
-                val expanded=statusGroup==id
+                val expanded=statusExpansion.group==id
                 UiComponents(t).divider(recent)
                 recent.addView(UiComponents(t).groupRow(title,"status",expanded,null) {
-                    statusGroup=if(expanded)null else id
+                    statusExpansion.toggle(id)
                     showTab(STATUS)
                 })
                 if(expanded)entries.forEach { (label,key)->c.evidence(recent,label,RuntimeStatus.describe(this,pkg,key)) }
@@ -375,7 +373,7 @@ open class MainActivity : Activity() {
     private fun renderTools(c: DashboardCards) {
         val t = c.theme
 
-        c.heading("红果版本下载")
+        c.heading("红果版本")
         val compatible=c.card()
         val installed=packageInfo(TargetNames.CN_PACKAGE)?.versionName
         c.line(compatible,"当前安装版本",installed?.let { it+" · "+VerifiedVersionDisplay.state(it) } ?: "尚未安装红果国版","file")
@@ -387,11 +385,12 @@ open class MainActivity : Activity() {
         val config=c.card()
         c.line(config,"备份设置","导出 JSON","file") { SettingsBackup.choose(this,false) }
         c.line(config,"恢复设置","导入前预览差异","refresh") { SettingsBackup.choose(this,true) }
+        c.line(config,"恢复默认设置","重置模块功能配置","refresh",danger=true){settings.confirmReset()}
         c.heading("诊断工具")
         val diagnostics=c.card()
         c.line(diagnostics,"导出诊断日志","ZIP · Hook 与运行日志","file") { ModuleDiagnostics.chooseDestination(this) }
         c.line(diagnostics,"诊断设置","官方播放接口诊断","tune") { showTab(FEATURES);settings.open(SettingsCatalog.Page.TOOLS) }
-        c.heading("联系我们")
+        c.heading("关于与支持")
         val u = c.card()
         c.line(u, "QQ群聊：106204749", "点击复制群号", "copy") {
             val clipboard=getSystemService(android.content.ClipboardManager::class.java)
@@ -402,10 +401,9 @@ open class MainActivity : Activity() {
                 Toast.makeText(this,"无法访问剪贴板，请手动复制群号",Toast.LENGTH_SHORT).show()
             }
         }
-        c.heading("高级操作")
+        c.heading("进程管理")
         val advanced=c.card()
         c.line(advanced,"强制停止红果",if(stopResult.isBlank())"停止进程，不清除账号或缓存" else stopResult,"status",danger=true){stopTarget(false)}
-        c.line(advanced,"恢复默认设置","重置模块功能配置","refresh",danger=true){settings.confirmReset()}
     }
     private fun targets() = VerifiedVersionDisplay.clients
     private fun packageInfo(pkg: String): PackageInfo? = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()
@@ -472,10 +470,17 @@ open class MainActivity : Activity() {
                     if (result.isFailure) Toast.makeText(this, "操作失败：" + result.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
                     else if (values == null) Toast.makeText(this, "备份已导出", Toast.LENGTH_SHORT).show()
                     else {
-                        val changes = SettingsBackup.diff(this, values)
-                        val preview = if (changes.isEmpty()) "没有配置差异" else changes.joinToString("\n")
-                        AlertDialog.Builder(theme().dialogContext()).setTitle("恢复配置 · ${changes.size} 项变化")
-                            .setMessage(preview).setNegativeButton("取消", null).setPositiveButton("确认恢复") { _, _ ->
+                        val changes = SettingsBackup.changes(this, values)
+                        val palette=theme()
+                        val preview=UiDialogs.content(palette)
+                        val cards=DashboardCards(palette,preview)
+                        if(changes.isEmpty())cards.note("没有配置差异") else changes.groupBy { it.page }.forEach { (page,items)->
+                            cards.heading(page.title)
+                            val group=cards.card()
+                            items.forEach { change->cards.line(group,change.name,change.before+" → "+change.after,"tune") }
+                        }
+                        AlertDialog.Builder(palette.dialogContext()).setTitle("恢复配置 · ${changes.size} 项变化")
+                            .setView(UiDialogs.scrollable(palette,preview)).setNegativeButton("取消", null).setPositiveButton("确认恢复") { _, _ ->
                                 val ok = runCatching { SettingsBackup.apply(this, values) }
                                 Toast.makeText(this, if (ok.isSuccess) "配置已恢复" else "恢复失败", Toast.LENGTH_LONG).show()
                                 settings.refresh(); showTab(tab)

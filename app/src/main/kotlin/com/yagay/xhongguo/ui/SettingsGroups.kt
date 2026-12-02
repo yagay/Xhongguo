@@ -10,13 +10,13 @@ import com.yagay.xhongguo.VideoMenuPolicy
 internal object SettingsGroups {
     data class Group(val id:String,val title:String,val icon:String,val items:List<SettingsSchema.Item>)
     private enum class Category(val title:String,val icon:String) {
-        PLAY("基本播放","play"), AUDIO_EXTERNAL("其他应用音频","audio"), AUDIO_CALL("通话中断与恢复","audio"), AUDIO_FOCUS("音频焦点","audio"), GESTURE("手势操作","tune"),
-        SYSTEM_MEDIA("系统后台","audio"), CONTINUITY("应用内播放","layers"), PROTECTION("持续播放保护","layers"),
-        PROGRESS("进度条隐藏","play"), TIMELINE("播放时间显示","play"), TIMELINE_STYLE("时间样式与位置","tune"),
-        WORK_INFO("作品信息","info"), IMMERSIVE("沉浸显示","display"), APPEARANCE_DISPLAY("其他显示","display"),
+        PLAY("基本播放","play"), AUDIO("音频中断与恢复","audio"), GESTURE("手势操作","tune"),
+        SYSTEM_MEDIA("系统后台播放","audio"), CONTINUITY("应用内持续播放","layers"), MINI("小窗与播放条","display"),
+        PROGRESS("进度条与时间","play"),
+        WORK_INFO("作品信息","info"), IMMERSIVE("沉浸与显示保护","display"),
         TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
         BOTTOM("底部区域","panel-bottom"), EXTRA("附加控件","display"), LEGACY("清屏兼容设置","layers"),
-        HOME_OPTIONS("首页功能","home"), NAVIGATION("底部导航","home"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","grid"),
+        HOME_OPTIONS("首页功能","home"), NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
         LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
         ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面广告与推广","scan"),
         HOST_FEATURES("会员相关设置","grid"), DOWNLOAD("下载数量设置","file"), APPEARANCE("模块外观","display"), ENTRY("快捷入口","grid"),
@@ -64,19 +64,16 @@ internal object SettingsGroups {
             key=="hide_mine_drawer" || key in MineMenuPolicy.drawer -> Category.DRAWER
             key in setOf(com.yagay.xhongguo.SettingsKeys.LEGACY_CLEAR_SCREEN,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR) -> Category.LEGACY
             key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS -> Category.PROGRESS
-            key in com.yagay.xhongguo.TimelinePreferences.keys -> Category.TIMELINE_STYLE
-            key in setOf("timeline_enabled","timeline_home","timeline_series") -> Category.TIMELINE
+            key in com.yagay.xhongguo.TimelinePreferences.keys || key in setOf("timeline_enabled","timeline_home","timeline_series") -> Category.PROGRESS
             key=="series_current_episode_label" -> Category.WORK_INFO
             key=="status_bar" || key==com.yagay.xhongguo.SettingsKeys.HIDE_SYSTEM_NAVIGATION -> Category.IMMERSIVE
             key in setOf(com.yagay.xhongguo.SettingsKeys.DISABLE_DOUBLE_TAP,"top_zone") -> Category.GESTURE
-            key.startsWith("audio_external_") -> Category.AUDIO_EXTERNAL
-            key.startsWith("audio_call_") -> Category.AUDIO_CALL
-            key.startsWith("audio_focus_") -> Category.AUDIO_FOCUS
+            key.startsWith("audio_") -> Category.AUDIO
             key=="system_media_playback" -> Category.SYSTEM_MEDIA
-            key.startsWith("continuity_protect_") -> Category.PROTECTION
+            key.startsWith("mini_") -> Category.MINI
             item.page==SettingsCatalog.Page.PLAYER -> Category.PLAY
             item.page==SettingsCatalog.Page.BACKGROUND -> Category.CONTINUITY
-            item.page==SettingsCatalog.Page.DISPLAY -> Category.APPEARANCE_DISPLAY
+            item.page==SettingsCatalog.Page.DISPLAY -> Category.IMMERSIVE
             item.page==SettingsCatalog.Page.TOOLS -> Category.DIAGNOSTIC
             key in setOf("vip_unlock","vip_icon") -> Category.HOST_FEATURES
             key in setOf("download_limit_unlimit","download_limit_values") -> Category.DOWNLOAD
@@ -105,20 +102,46 @@ internal object SettingsGroups {
             }
     // Short sections are always visible; large cleanup lists use one accordion.
     fun collapsible(page:SettingsCatalog.Page,group:Group):Boolean = when(page) {
-        SettingsCatalog.Page.PLAYER -> group.id.contains(":audio_")
-        SettingsCatalog.Page.MODULE -> group.id.endsWith(":host_features") || group.id.endsWith(":download")
         SettingsCatalog.Page.TOOLS -> false
-        SettingsCatalog.Page.BACKGROUND -> group.id.endsWith(":protection")
-        SettingsCatalog.Page.DISPLAY -> group.id.endsWith(":progress") || group.id.endsWith(":timeline") || group.id.endsWith(":timeline_style")
-        SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.ADS -> true
-        SettingsCatalog.Page.CONTENT -> !group.id.endsWith(":home_options")
+        SettingsCatalog.Page.BACKGROUND -> !group.id.endsWith(":system_media")
+        SettingsCatalog.Page.DISPLAY -> !group.id.endsWith(":work_info")
+        SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.MODULE,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.ADS,SettingsCatalog.Page.CONTENT -> true
         else -> true
     }
     fun sectionLabel(page:SettingsCatalog.Page,g:Group):String=when(page) {
-        SettingsCatalog.Page.PLAYER -> if(g.id.contains(":audio_"))"音频管理" else ""
         SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer"))"我的页面" else "首页与导航"
-        SettingsCatalog.Page.MODULE -> if(g.id.endsWith(":host_features") || g.id.endsWith(":download"))"红果功能" else ""
+        SettingsCatalog.Page.MODULE -> if(g.id.endsWith(":host_features") || g.id.endsWith(":download"))"红果设置" else "模块设置"
         else -> ""
+    }
+    fun summary(g:Group):String=when(g.id.substringAfterLast(':')) {
+        "play" -> "画质、倍速、滑动切集"
+        "audio" -> "其他应用音频、通话、音频焦点"
+        "gesture" -> "双击、顶部下滑"
+        "continuity" -> "播放模式、自动暂停与停止保护"
+        "mini" -> "小窗比例、播放条主题与回退"
+        "progress" -> "进度条隐藏、时间显示与样式"
+        "immersive" -> "系统栏、OLED 保护"
+        "home_options" -> "商城入口、下拉刷新"
+        "navigation" -> "底部标签与入口"
+        "shortcuts" -> "我的页面快捷功能"
+        "drawer" -> "我的页面侧边菜单"
+        "long_press" -> "原生长按菜单项目"
+        "danmaku" -> "弹幕点击操作"
+        "host_features" -> "会员相关功能"
+        "download" -> "下载数量上限"
+        "appearance" -> "主题、密度、配色"
+        "entry" -> "通知栏与长按菜单入口"
+        else -> ""
+    }
+    fun subsection(group:Group,item:SettingsSchema.Item):String=when(group.id.substringAfterLast(':')) {
+        "audio" -> when { item.key.startsWith("audio_external_")->"其他应用音频";item.key.startsWith("audio_call_")->"通话";else->"音频焦点" }
+        "progress" -> when { item.key in com.yagay.xhongguo.TimelinePreferences.keys->"时间样式与位置";item.key.startsWith("timeline_")->"播放时间显示";else->"进度条隐藏" }
+        "long_press" -> if(item.key==VideoMenuPolicy.MASTER) "" else menuSection(item.key)
+        else -> ""
+    }
+    fun counted(items:List<SettingsSchema.Item>):List<SettingsSchema.Item> = items.filter { item ->
+        (countable(item) || item.key in setOf("disable_shopping_mall","pull_refresh")) && !isGroupMaster(item,items) &&
+            item.key !in setOf(PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)
     }
     fun countable(item:SettingsSchema.Item)=compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY
     fun isGroupMaster(item:SettingsSchema.Item,items:List<SettingsSchema.Item>)=items.any { item.key in it.parents } ||
@@ -156,16 +179,16 @@ internal object SettingsGroups {
 internal class AccordionState {
     var page = SettingsCatalog.Page.HOME
         private set
-    var group: String? = null
-        private set
+    private val expansion=SingleExpandedGroup()
+    val group: String? get()=expansion.group
     var scope = PlayerControlPolicy.Scope.HOME
         private set
-    fun open(page: SettingsCatalog.Page, group: String? = null) { this.page = SettingsCatalog.canonical(page); this.group = group }
+    fun open(page: SettingsCatalog.Page, group: String? = null) { this.page = SettingsCatalog.canonical(page); expansion.restore(group) }
     fun togglePage(target: SettingsCatalog.Page) = open(if (page == target) SettingsCatalog.Page.HOME else target)
-    fun toggleGroup(target: String) { group = if (group == target) null else target }
-    fun selectScope(value: PlayerControlPolicy.Scope) { if (scope != value) { scope = value; group = null } }
+    fun toggleGroup(target: String) { expansion.toggle(target) }
+    fun selectScope(value: PlayerControlPolicy.Scope) { if (scope != value) { scope = value; expansion.restore(null) } }
     fun back(): Boolean {
-        if (group != null) { group = null; return true }
+        if (group != null) { expansion.restore(null); return true }
         if (page != SettingsCatalog.Page.HOME) { open(SettingsCatalog.parent(page)); return true }
         return false
     }

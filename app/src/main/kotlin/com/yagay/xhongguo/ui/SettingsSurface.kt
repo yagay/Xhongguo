@@ -168,7 +168,7 @@ internal class SettingsSurface(
         rememberPosition()
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
         val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
-            .firstOrNull { g -> g.items.any { it.key == value.key } }?.id }
+            .firstOrNull { g -> SettingsGroups.collapsible(value.page,g) && g.items.any { it.key == value.key } }?.id }
         val destination=item?.page ?: SettingsCatalog.canonical(target)
         forcedVisibleKey=primary
         accordion.open(destination,if(key!=null)group else openGroups[destination])
@@ -292,10 +292,10 @@ internal class SettingsSurface(
             for(category in visible) {
                 separator(card)
                 val icon=category.icon
-                val count=if(category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS))theme.counter() else null
+                val count=if(SettingsGroups.counted(SettingsSchema.visibleItems.filter { SettingsCatalog.contains(category,it.page) }).isNotEmpty() && category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS))theme.counter() else null
                 val row=components.navigationRow(category.title,category.summary,icon,count) { open(category) }
                 card.addView(row);pageRows[category]=row
-                if(count!=null)bindings.add { count.text=countLabel(SettingsSchema.visibleItems.filter { SettingsCatalog.contains(category,it.page) }) }
+                if(count!=null)bindings.add { bindCount(count,SettingsSchema.visibleItems.filter { SettingsCatalog.contains(category,it.page) }) }
             }
         }
         if (!standalone) {
@@ -304,12 +304,17 @@ internal class SettingsSurface(
         }
     }
     private fun countLabel(items: List<SettingsSchema.Item>): String {
-        val switches = items.filter(SettingsGroups::countable)
-        return if (switches.isEmpty()) "${items.size} 项" else "${switches.count { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY) actionMode(it.key)!=0 else enabled(it.key) }}/${switches.size}"
+        val switches = SettingsGroups.counted(items)
+        return "${switches.count { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY) actionMode(it.key)!=0 else enabled(it.key) }}/${switches.size}"
+    }
+    private fun bindCount(view:TextView,items:List<SettingsSchema.Item>) {
+        val value=countLabel(items)
+        view.text=value
+        view.contentDescription="已选择 "+value.replace("/", " 项，共 ")+" 项"
     }
     private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
         val list = SettingsSchema.visibleItems.filter { it.page == category && relevant(it) }
-        parent.addView(theme.label(category.summary,12,theme.secondary).apply { setPadding(theme.dp(4),0,theme.dp(4),theme.dp(8)) })
+        parent.addView(theme.pageSummary(category.summary + if(category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.MENUS,SettingsCatalog.Page.ADS))" · 数字为已选择/可选项" else ""))
         val direct=list.filter(SettingsGroups::direct)
         if(direct.isNotEmpty()) {
             val card=group(parent)
@@ -317,12 +322,13 @@ internal class SettingsSurface(
         }
         val children=SettingsCatalog.children(category).filter(::availablePage)
         if(children.isNotEmpty()) {
+            if(category==SettingsCatalog.Page.CONTENT)title(parent,"播放器")
             val card=group(parent)
             for(child in children) {
                 val count=theme.counter()
                 separator(card)
                 card.addView(components.navigationRow(child.title,child.summary,child.icon,count) { open(child) })
-                bindings.add { count.text=countLabel(SettingsSchema.visibleItems.filter { it.page==child }) }
+                bindings.add { bindCount(count,SettingsSchema.visibleItems.filter { it.page==child }) }
             }
         }
         if (category == SettingsCatalog.Page.CONTROLS) {
@@ -395,13 +401,13 @@ internal class SettingsSurface(
             val groupsCard=accordionCard ?: group(parent).also { accordionCard=it }
             separator(groupsCard)
             val expanded = accordion.group == g.id
-            val count=if(g.items.any(SettingsGroups::countable))theme.counter(expanded) else null
-            val row=components.groupRow(g.title,g.icon,expanded,count) {
+            val count=if(SettingsGroups.counted(g.items).isNotEmpty())theme.counter(expanded) else null
+            val row=components.groupRow(g.title,g.icon,expanded,count,SettingsGroups.summary(g)) {
                 accordion.toggleGroup(g.id);renderTree(true)
                 expandedBody?.let { UiMotion.enter(it,UiMotion.Route.GROUP) }
                 revealRow(groupRows[g.id])
             }
-            if(count!=null)bindings.add { count.text=countLabel(g.items) }
+            if(count!=null)bindings.add { bindCount(count,g.items) }
             groupsCard.addView(row,LinearLayout.LayoutParams(-1,-2)); groupRows[g.id]=row
             if (expanded) {
                 val body = theme.column().apply {
@@ -415,10 +421,11 @@ internal class SettingsSurface(
                     entry(body,"播放器控件隐藏总开关","单独隐藏某页进度条需启用；跳转到播放器控件设置","›") { open(SettingsCatalog.Page.CONTROLS,PlayerControlPolicy.MASTER) }
                 }
                 // Progress switches can atomically split the old global flag; do not combine them as a bulk edit.
-                val masters=g.items.filter { SettingsGroups.isGroupMaster(it,g.items) }
+                val hasSubsections=g.items.any { SettingsGroups.subsection(g,it).isNotBlank() }
+                val masters=g.items.filter { SettingsGroups.isGroupMaster(it,g.items) && (!hasSubsections || SettingsGroups.subsection(g,it).isBlank()) }
                 masters.forEach { master -> addItem(body,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
                 val childrenItems=g.items.filterNot { it in masters }
-                val selectable = childrenItems.filter { it.key !in SettingsCatalog.progressKeys && SettingsGroups.countable(it) }
+                val selectable = if(category==SettingsCatalog.Page.DISPLAY || category==SettingsCatalog.Page.PLAYER) emptyList() else SettingsGroups.counted(childrenItems)
                 if (selectable.size > 1) {
                     val actions = theme.row()
                     fun bulk(label: String, value: (SettingsSchema.Item) -> Boolean) {
@@ -436,16 +443,17 @@ internal class SettingsSurface(
                     bulk("全选") { true }; bulk("全不选") { false }; bulk("反选") { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(it.key)==0 else !enabled(it.key) }
                     body.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(5) })
                 }
-                if(category==SettingsCatalog.Page.MENUS && masters.any { it.key==com.yagay.xhongguo.VideoMenuPolicy.MASTER }) {
-                    childrenItems.groupBy { SettingsGroups.menuSection(it.key) }.forEach { (label,items)->
-                        body.addView(theme.cardSectionHint(label))
-                        items.forEach { addItem(body,it,compact=SettingsGroups.compact(it),nested=true) }
+                childrenItems.groupBy { SettingsGroups.subsection(g,it) }.forEach { (label,items)->
+                    if(label.isNotBlank())body.addView(theme.cardSectionHint(label))
+                    val sectionMasters=items.filter { SettingsGroups.isGroupMaster(it,g.items) }
+                    (sectionMasters+items.filterNot { it in sectionMasters }).forEach { item ->
+                        addItem(body,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })
                     }
-                } else childrenItems.forEach { addItem(body,it,compact=SettingsGroups.compact(it),nested=masters.isNotEmpty()) }
+                }
             }
         }
         parent.addView(theme.quietAction("重置当前页面","refresh") {
-            confirmReset(SettingsSchema.items.filter { it.page == category },"重置当前页面")
+            confirmReset(SettingsSchema.items.filter { SettingsCatalog.contains(category,it.page) },if(SettingsCatalog.children(category).isEmpty())"重置当前页面" else "重置当前页面及子页面")
         },LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(4) })
     }
     fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = "恢复默认设置") {
@@ -506,9 +514,8 @@ internal class SettingsSurface(
         val stack=theme.metricsStacked
         val row=components.listRow(compact,nested,stacked=stack)
         val controls=if(stack)theme.row().apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL } else row
-        val labels=theme.column()
-        labels.addView(theme.label(item.title,theme.metrics.rowText,theme.text,false))
-        val detail=theme.label("",12,theme.secondary)
+        val labels=components.labels(item.title)
+        val detail=theme.label("",theme.metrics.bodyText,theme.secondary)
         labels.addView(detail)
         row.addView(labels,if(stack)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
         if(stack)row.addView(controls,LinearLayout.LayoutParams(-1,-2))
@@ -640,7 +647,7 @@ internal class SettingsSurface(
             }
             val items = SettingsSchema.search(q)
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
-            if(items.isEmpty()) { content.addView(theme.label("试试功能名称或关键词",14,theme.secondary));return }
+            if(items.isEmpty()) { content.addView(theme.pageSummary("试试功能名称或关键词"));return }
             val g = group(content)
             items.forEach { item ->
                 val go = {
@@ -649,12 +656,8 @@ internal class SettingsSurface(
                         ?.hideSoftInputFromWindow(input.windowToken, 0)
                     open(item.page, item.key)
                 }
-                if (!allowed(item.key)) {
-                    entry(g,item.title,item.page.title + " · " + description(item),"定位 ›",go)
-                } else if (item.kind == SettingsSchema.Kind.SWITCH && dependencyReady(item)) {
-                    addItem(g, item.copy(summary = "${item.page.title} · ${item.summary}"), false, go)
-                } else entry(g, item.title, "${item.page.title} · ${item.summary}" +
-                    if (dependencyReady(item)) "" else " · 需满足上级功能条件", "›", go)
+                val trail=listOf(item.page.title,SettingsGroups.groupName(item)).distinct().joinToString(" · ")
+                entry(g,item.title,trail+"\n"+item.summary+when { !allowed(item.key)->" · 当前版本不支持";!dependencyReady(item)->" · 需满足上级条件";else->"" },"",go)
             }
         }
         input.addTextChangedListener(object : TextWatcher {

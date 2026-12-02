@@ -15,8 +15,8 @@ internal class UiComponents(private val t:UiTheme) {
         addView(t.label(title,22,t.text,true),LinearLayout.LayoutParams(0,-2,1f))
         action?.let { addView(it,LinearLayout.LayoutParams(-2,-2)) }
     }
-    fun iconButton(icon:String,label:String,click:()->Unit):View=UiIcon(t.context,icon,t.secondary).apply {
-        minimumWidth=t.dp(48);minimumHeight=t.dp(48)
+    fun iconButton(icon:String,label:String,click:()->Unit):View=UiIcon(t.context,icon,t.secondary,t.metrics.buttonIcon).apply {
+        minimumWidth=t.dp(t.metrics.touchTarget);minimumHeight=t.dp(t.metrics.touchTarget)
         background=t.clickBackground(Color.TRANSPARENT,10)
         contentDescription=label;isFocusable=true;setOnClickListener { click() }
     }
@@ -34,7 +34,7 @@ internal class UiComponents(private val t:UiTheme) {
     fun listRow(compact:Boolean=false,nested:Boolean=false,interactive:Boolean=true,stacked:Boolean=false):LinearLayout=t.row().apply {
         if(stacked) { orientation=LinearLayout.VERTICAL;gravity=Gravity.START }
         minimumHeight=t.dp(if(compact)t.metrics.compactRowHeight else t.settingsHeight)
-        setPaddingRelative(t.dp(t.metrics.horizontalInset+(if(nested)12 else 0)),t.dp(if(compact)4 else 8),t.dp(t.metrics.horizontalInset),t.dp(if(compact)4 else 8))
+        setPaddingRelative(t.dp(t.metrics.horizontalInset+(if(nested)t.metrics.nestedInset else 0)),t.dp(if(compact)t.metrics.compactVertical else t.metrics.rowVertical),t.dp(t.metrics.horizontalInset),t.dp(if(compact)t.metrics.compactVertical else t.metrics.rowVertical))
         if(interactive) { background=t.rowBackground();isFocusable=true }
     }
     fun labels(title:String,summary:String="",bold:Boolean=false,tint:Int=t.text):LinearLayout=t.column().apply {
@@ -45,7 +45,7 @@ internal class UiComponents(private val t:UiTheme) {
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     fun addSymbol(row:LinearLayout,icon:String,tint:Int=t.secondary) {
-        row.addView(symbol(icon,tint),LinearLayout.LayoutParams(t.dp(t.metrics.iconSize),t.dp(t.metrics.iconSize)).apply { marginEnd=t.dp(10) })
+        row.addView(symbol(icon,tint),LinearLayout.LayoutParams(t.dp(t.metrics.iconSize),t.dp(t.metrics.iconSize)).apply { marginEnd=t.dp(t.metrics.iconGap) })
     }
     fun actionRow(title:String,summary:String="",icon:String?=null,value:String="",danger:Boolean=false,click:(()->Unit)?=null):LinearLayout=listRow(interactive=click!=null).apply {
         if(icon!=null)addSymbol(this,icon,if(danger)t.danger else t.secondary)
@@ -56,20 +56,20 @@ internal class UiComponents(private val t:UiTheme) {
             setOnClickListener { click() }
         }
     }
-    fun groupRow(title:String,icon:String,expanded:Boolean,count:TextView?,click:()->Unit):LinearLayout=listRow(compact=true).apply {
-        minimumHeight=t.dp(t.groupHeight);background=t.groupBackground(expanded)
-        addSymbol(this,icon,if(expanded)t.accent else t.secondary)
-        addView(t.label(title,t.metrics.rowText,if(expanded)t.accent else t.text,true),LinearLayout.LayoutParams(0,-2,1f))
+    private fun categoryRow(title:String,summary:String,icon:String,count:TextView?,expanded:Boolean?,click:()->Unit):LinearLayout=listRow().apply {
+        val selected=expanded==true
+        if(expanded!=null)background=t.groupBackground(selected)
+        if(summary.isBlank())minimumHeight=t.dp(t.metrics.groupHeight)
+        addSymbol(this,icon,if(selected)t.accent else t.secondary)
+        addView(labels(title,summary,true,if(selected)t.accent else t.text),LinearLayout.LayoutParams(0,-2,1f))
         count?.let { addView(it) }
-        addView(arrow(if(expanded)"chevron-up" else "chevron-down",expanded),LinearLayout.LayoutParams(t.dp(20),t.dp(20)).apply { marginStart=t.dp(6) })
-        contentDescription=title+if(expanded)"，已展开" else "，已收起"
+        addView(arrow(when(expanded){true->"chevron-up";false->"chevron-down";null->"chevron-right"},selected),
+            LinearLayout.LayoutParams(t.dp(t.metrics.arrowSize),t.dp(t.metrics.arrowSize)).apply { marginStart=t.dp(6) })
+        if(expanded!=null)stateDescription=if(selected)"已展开" else "已收起"
         setOnClickListener { click() }
     }
-    fun navigationRow(title:String,summary:String,icon:String,count:TextView?=null,click:()->Unit):LinearLayout=listRow().apply {
-        addSymbol(this,icon)
-        addView(labels(title,summary,true),LinearLayout.LayoutParams(0,-2,1f))
-        count?.let { addView(it) }
-        addView(arrow(),LinearLayout.LayoutParams(t.dp(22),t.dp(22)).apply { marginStart=t.dp(4) })
-        setOnClickListener { click() }
-    }
+    fun groupRow(title:String,icon:String,expanded:Boolean,count:TextView?,summary:String="",click:()->Unit)=
+        categoryRow(title,summary,icon,count,expanded,click)
+    fun navigationRow(title:String,summary:String,icon:String,count:TextView?=null,click:()->Unit)=
+        categoryRow(title,summary,icon,count,null,click)
 }
