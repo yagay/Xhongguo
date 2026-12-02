@@ -6,25 +6,50 @@ import pathlib
 import re
 import sys
 
-badging_path, signer_path, apk_path, run = sys.argv[1:]
-assert re.fullmatch(r"[1-9][0-9]{0,7}", run), "invalid release sequence"
-apk = pathlib.Path(apk_path)
-badging = pathlib.Path(badging_path).read_text(encoding="utf-8")
-signer = pathlib.Path(signer_path).read_text(encoding="utf-8")
-match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
-assert match, "missing package identity"
-package, code, version = match.groups()
-assert package == "com.yagay.xhongguo"
-assert int(code) == 100000000 + int(run)
-assert version == "1.1.0-release." + run
-certs = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})\s*$", signer, re.M)
-assert len(certs) == 1, "expected exactly one verified signing certificate"
-assert 0 < apk.stat().st_size <= 67108864
-sha = hashlib.sha256()
-with apk.open("rb") as stream:
-    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-        sha.update(chunk)
-manifest = dict(packageName=package, versionName=version, versionCode=int(code), tag="v"+version,
-                channel="release", size=apk.stat().st_size, sha256=sha.hexdigest(),
-                signerSha256=certs[0].lower(), notes="正式发布版，已完成构建与签名校验。")
-(apk.parent / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+def signing_certificate(report):
+    """Accept legacy and scheme-labelled apksigner output, not public-key hashes.
+
+    The caller must have already checked the exit status of apksigner verify.
+    Repeated copies of the same certificate across signature schemes are OK;
+    multiple signers or different certificates remain unsupported.
+    """
+    count = re.findall(r"^\s*Number of signers:\s*(\d+)\s*$", report, re.M)
+    if any(int(n) != 1 for n in count):
+        raise ValueError("expected exactly one verified signer")
+    matches = re.findall(
+        r"^\s*(?:V\d+(?:\.\d+)?\s+)?Signer(?:\s+#(\d+))?(?::)?\s+certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$",
+        report, re.M | re.I)
+    if any(index and int(index) != 1 for index, _ in matches):
+        raise ValueError("multiple signer indices")
+    certs = {digest.lower() for _, digest in matches}
+    if len(certs) != 1:
+        raise ValueError("expected exactly one distinct verified signing certificate")
+    return certs.pop()
+
+
+def main(argv):
+    badging_path, signer_path, apk_path, run = argv
+    assert re.fullmatch(r"[1-9][0-9]{0,7}", run), "invalid release sequence"
+    apk = pathlib.Path(apk_path)
+    badging = pathlib.Path(badging_path).read_text(encoding="utf-8")
+    signer = pathlib.Path(signer_path).read_text(encoding="utf-8")
+    match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
+    assert match, "missing package identity"
+    package, code, version = match.groups()
+    assert package == "com.yagay.xhongguo"
+    assert int(code) == 100000000 + int(run)
+    assert version == "1.1.0-release." + run
+    cert = signing_certificate(signer)
+    assert 0 < apk.stat().st_size <= 67108864
+    sha = hashlib.sha256()
+    with apk.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    manifest = dict(packageName=package, versionName=version, versionCode=int(code), tag="v"+version,
+                    channel="release", size=apk.stat().st_size, sha256=sha.hexdigest(),
+                    signerSha256=cert, notes="正式发布版，已完成构建与签名校验。")
+    (apk.parent / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

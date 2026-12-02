@@ -32,6 +32,8 @@ jobs:
           test -n "$SDKMANAGER"
           "$SDKMANAGER" --install "platforms;android-36"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Test update manifest signer parsing
+        run: python3 -m unittest discover -s tools -p test_update_manifest.py -v
       - name: Verify public distribution access
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}

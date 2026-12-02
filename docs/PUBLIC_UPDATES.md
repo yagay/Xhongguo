@@ -9,3 +9,5 @@ App 比较实际 Android versionCode，正式版使用 100000000 + Release workf
 公开发布会拒绝将 latest 回退到较早的工作流版本；重复执行已经发布的版本不会覆盖正式资产。
 
 Debug / Release 均仅手动触发（workflow_dispatch）；普通提交不触发编译。公开发布前检查 Token 和仓库读取权限，实际上传成功后才算发布完成。
+
+签名信息解析兼容旧版 `Signer #1` 和新版 `V2 Signer:` 等格式。重复的同一证书可以合并，不接受多签名者、不同证书或仅公钥摘要。Release 构建前运行解析回归测试。实际 APK 仍须通过 apksigner verify。
