@@ -345,14 +345,16 @@ internal class SettingsSurface(
             val presetBody=components.expandedBody(presetCard,startInset=theme.metrics.horizontalInset,endInset=theme.metrics.horizontalInset,verticalInset=theme.metrics.compactVertical)
             registerExpansion(presetId,presetCard,presetBody,"快捷预设与配置复制","tune","",emptyList())
             run {
-            presetBody.addView(components.actionRow("复制当前配置到" + destination.title,"","copy") {
+            val sections=SettingsSectionRenderer(theme)
+            val copyBlock=sections.create(presetBody,"配置复制","copy").body
+            copyBlock.addView(components.actionRow("复制当前配置到" + destination.title,"","copy") {
                 val values = SettingsGroups.copyScope(accordion.scope,::enabled).filterKeys(::allowed)
                 AlertDialog.Builder(theme.dialogContext()).setTitle("复制控件配置")
                     .setMessage("覆盖" + destination.title + "中共有控件的选择；其他控件和总开关不变。")
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.showStyled(theme)
             })
-            presetBody.addView(theme.sectionHint("快捷预设"))
-            presetBody.addView(theme.label("预设只调整播放器控件；旧版清屏规则在本页下方管理，进度条单独设置位于播放器显示",11,theme.secondary).apply { setPadding(0,0,0,theme.dp(5)) })
+            val presets=sections.create(presetBody,"快捷预设","tune").body
+            presets.addView(theme.label("预设只调整播放器控件；旧版清屏和进度条单独设置",11,theme.secondary).apply { setPadding(theme.dp(10),theme.dp(6),theme.dp(10),theme.dp(5)) })
             val presetRows=listOf(listOf("一键清屏" to "clear","仅保留播放控件" to "playback"),listOf("恢复自定义控件" to "reset"))
             for (presetRow in presetRows) {
                 val actions=theme.row()
@@ -370,7 +372,7 @@ internal class SettingsSurface(
                     val action=if(id=="reset")theme.textAction(label,theme.expandedTitleColor,applyPreset) else theme.outlinedAction(label,if(id=="clear")"scan" else "play",onClick=applyPreset)
                     actions.addView(action,LinearLayout.LayoutParams(0,-2,1f).apply { if(presetRow.size>1 && id==presetRow.first().second)marginEnd=theme.dp(6) })
                 }
-                presetBody.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=theme.dp(6) })
+                presets.addView(actions,LinearLayout.LayoutParams(-1,-2).apply { setMargins(theme.dp(8),0,theme.dp(8),theme.dp(6)) })
             }
             }
         }
@@ -390,7 +392,8 @@ internal class SettingsSurface(
                 accordionCard=null
                 val heading=if(g.items.size>1 || g.id.endsWith(":host_features") || category==SettingsCatalog.Page.BACKGROUND || g.id.endsWith(":immersive"))theme.sectionTitle(if(g.id.endsWith(":mini"))"当前模式设置" else g.title).also { parent.addView(it) } else null
                 val staticBody=group(parent)
-                g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it),nested=it.parents.any { key->g.items.any { candidate->candidate.key==key } }) }
+                if(g.id.endsWith(":continuity"))renderSubsections(staticBody,g,g.items,false)
+                else g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it),nested=it.parents.any { key->g.items.any { candidate->candidate.key==key } }) }
                 bindings.add {
                     val visibility=if(g.items.any(::relevant))View.VISIBLE else View.GONE
                     staticBody.visibility=visibility;heading?.visibility=visibility
@@ -404,13 +407,17 @@ internal class SettingsSurface(
             val body=components.expandedBody(slot)
             registerExpansion(g.id,slot,body,g.title,g.icon,SettingsGroups.summary(g),g.items)
             run {
+                val sections=SettingsSectionRenderer(theme)
+                val isNavigation=g.id.endsWith(":navigation") && category==SettingsCatalog.Page.CONTENT
+                val listBody=if(isNavigation)sections.create(body,"导航清理","panel-bottom").body else body
                 if(category==SettingsCatalog.Page.DISPLAY && g.items.any { it.key in SettingsCatalog.progressKeys }) {
-                    entry(body,"播放器控件隐藏总开关","单独隐藏某页进度条需启用；跳转到播放器控件设置","›") { open(SettingsCatalog.Page.CONTROLS,PlayerControlPolicy.MASTER) }
+                    val link=entry(listBody,"播放器控件隐藏总开关","单独隐藏某页进度条需启用","›") { open(SettingsCatalog.Page.CONTROLS,PlayerControlPolicy.MASTER) }
+                    bindings.add { link.visibility=if(enabled(PlayerControlPolicy.MASTER) && allowed(PlayerControlPolicy.MASTER))View.GONE else View.VISIBLE }
                 }
                 // Progress switches can atomically split the old global flag; do not combine them as a bulk edit.
                 val hasSubsections=g.items.any { SettingsGroups.subsection(g,it).isNotBlank() }
                 val masters=g.items.filter { SettingsGroups.isGroupMaster(it,g.items) && (!hasSubsections || SettingsGroups.subsection(g,it).isBlank()) }
-                masters.forEach { master -> addItem(body,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
+                masters.forEach { master -> addItem(listBody,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
                 val childrenItems=g.items.filterNot { it in masters || SettingsGroups.independentTail(it) }
                 val selectable=SettingsBulkSelection.candidates(category,g.items)
                 val dependentItems=g.items.filter { it.parents.isNotEmpty() && !SettingsGroups.independentTail(it) }
@@ -418,7 +425,7 @@ internal class SettingsSurface(
                     val dependencyHint=theme.label("上级功能未启用 · 保留原选择",theme.metrics.bodyText,theme.secondary).apply {
                         setPadding(theme.dp(12),theme.dp(6),theme.dp(12),theme.dp(6))
                     }
-                    body.addView(dependencyHint)
+                    listBody.addView(dependencyHint)
                     bindings.add { dependencyHint.visibility=if(dependentItems.any { SettingsModel.hideInGroup(it) } && dependentItems.none { dependencyReady(it) })View.VISIBLE else View.GONE }
                 }
                 if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
@@ -434,8 +441,7 @@ internal class SettingsSurface(
                         }.associate { it.key to it.value }
                         if(changes.isNotEmpty())set(changes)
                     }
-                    separator(body,true)
-                    body.addView(actions,LinearLayout.LayoutParams(-1,-2))
+                    listBody.addView(actions,LinearLayout.LayoutParams(-1,-2))
                     bindings.add {
                         val current=eligible()
                         actions.visibility=if(current.isNotEmpty())View.VISIBLE else View.GONE
@@ -445,20 +451,18 @@ internal class SettingsSurface(
                         }
                     }
                 }
-                childrenItems.groupBy { SettingsGroups.subsection(g,it) }.forEach { (label,items)->
-                    if(label.isNotBlank()) { separator(body,true);body.addView(theme.cardSectionHint(label)) }
-                    val sectionMasters=items.filter { SettingsGroups.isGroupMaster(it,g.items) }
-                    (sectionMasters+items.filterNot { it in sectionMasters }).forEach { item ->
-                        addItem(body,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })
-                    }
+                renderSubsections(listBody,g,childrenItems,true)
+                val independent=g.items.filter(SettingsGroups::independentTail)
+                if(independent.isNotEmpty()) {
+                    val independentBlock=sections.create(body,"商城功能","grid").body
+                    independent.forEach { addItem(independentBlock,it) }
                 }
-                g.items.filter(SettingsGroups::independentTail).forEach { addItem(body,it) }
                 if(g.id.endsWith(":time")) {
                     val styles=list.filter { it.key in TimelinePreferences.keys }
                     if(styles.isNotEmpty()) {
-                        val styleBox=theme.column()
-                        body.addView(styleBox)
-                        val styleRow=entry(styleBox,"时间样式","位置、字体、颜色与显示时机","") {
+                        val styleSection=sections.create(body,"时间样式","tune")
+                        val styleBox=styleSection.body
+                        val styleRow=entry(styleBox,"编辑时间样式","位置、字体、颜色与显示时机","") {
                             if(!saving && styles.all { allowed(it.key) && dependencyReady(it) })edit(styles.first())
                         }
                         val preview=theme.label("00:18    ━━━━━━━━━    02:36",12,theme.text).apply {
@@ -468,7 +472,7 @@ internal class SettingsSurface(
                         styles.forEach { rows[it.key]=styleRow }
                         bindings.add {
                             val ready=styles.all { allowed(it.key) && dependencyReady(it) }
-                            styleBox.visibility=if(ready || styles.any { it.key==forcedVisibleKey })View.VISIBLE else View.GONE
+                            styleSection.container.visibility=if(ready || styles.any { it.key==forcedVisibleKey })View.VISIBLE else View.GONE
                             styleRow.isClickable=ready && !saving
                             val appearance=TimelinePreferences.read { key,default->int(key,default) }
                             preview.textSize=appearance.font.toFloat()
@@ -502,13 +506,13 @@ internal class SettingsSurface(
         val draft=options.filter { it.key in pinned }.map { it.key }.toMutableSet()
         val body=UiDialogs.content(theme)
         options.groupBy { it.page }.forEach { (destination,items)->
-            body.addView(theme.sectionTitle(destination.title))
+            val section=SettingsSectionRenderer(theme).create(body,destination.title,destination.icon,false)
             items.forEach { item->
                 val check=theme.checkBox().apply {
                     text=item.title;setTextColor(theme.text);isChecked=item.key in draft
                     setOnCheckedChangeListener { _,checked->if(checked)draft.add(item.key) else draft.remove(item.key) }
                 }
-                body.addView(check,LinearLayout.LayoutParams(-1,-2))
+                section.body.addView(check,LinearLayout.LayoutParams(-1,-2).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
             }
         }
         AlertDialog.Builder(theme.dialogContext()).setTitle("常用功能")
@@ -518,15 +522,28 @@ internal class SettingsSurface(
                 favorites.edit().putStringSet("keys", pinned.toSet()).apply(); renderTree(false)
             }.showStyled(theme)
     }
+    private fun itemVisible(item:SettingsSchema.Item)=relevant(item) &&
+        (item.key==forcedVisibleKey || !SettingsModel.hideInGroup(item) || dependencyReady(item))
+    private fun renderSubsections(parent:LinearLayout,g:SettingsGroups.Group,items:List<SettingsSchema.Item>,expanded:Boolean) {
+        val renderer=SettingsSectionRenderer(theme)
+        SettingsModel.subsections(g,items).forEach { section->
+            val block=if(section.title.isNotBlank())renderer.create(parent,section.title,section.icon,expanded) else null
+            val target=block?.body ?: parent
+            section.items.forEach { item->
+                addItem(target,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })
+            }
+            if(block!=null)bindings.add { block.container.visibility=if(section.items.any(::itemVisible))View.VISIBLE else View.GONE }
+        }
+    }
     private fun addItem(parent:LinearLayout,item:SettingsSchema.Item,remember:Boolean=true,
                         compact:Boolean=false,nested:Boolean=false) {
         val renderer=SettingsRowRenderer(theme,stateModel,{saving},{updating},{values->set(values)},::edit)
-        val bound=renderer.create(parent,SettingsModel.row(item,compact),nested)
+        val model=SettingsModel.row(item,compact)
+        val bound=renderer.create(parent,model,nested)
         bindings.add {
-            val show=relevant(item) && (item.key==forcedVisibleKey || !SettingsModel.hideInGroup(item) || dependencyReady(item))
+            val show=itemVisible(item)
             bound.container.visibility=if(show)View.VISIBLE else View.GONE
-            val index=parent.indexOfChild(bound.container)
-            bound.divider.visibility=if(show && (0 until index).any { parent.getChildAt(it).visibility==View.VISIBLE })View.VISIBLE else View.GONE
+            bound.divider.visibility=if(show && SettingsSectionRenderer.lineVisible(parent,bound.container,model.role==SettingsRowPolicy.Role.MASTER))View.VISIBLE else View.GONE
             bound.update()
         }
         if(remember)rows[item.key]=bound.view

@@ -137,14 +137,18 @@ internal class SettingsEditors(
             preview.gravity=Gravity.CENTER_VERTICAL or when { a.horizontal<35->Gravity.START;a.horizontal>65->Gravity.END;else->Gravity.CENTER }
             previewNote.text="示意预览 · "+TimelinePreferences.spec("timeline_timing").label(a.timing)
         }
-        box.addView(preview);box.addView(previewNote)
+        val previewSection=SettingsSectionRenderer(theme).create(box,"效果预览","display",false).body
+        previewSection.addView(preview);previewSection.addView(previewNote)
         val resets=mutableListOf<()->Unit>()
+        val sections=SettingsSectionRenderer(theme)
+        val blocks=specs.groupBy { SettingsModel.timelineSection(it.key) }.keys.associateWith { sections.create(box,it,expanded=false).body }
         for(spec in specs) {
-            val line=theme.row()
+            val target=blocks.getValue(SettingsModel.timelineSection(spec.key))
+            val line=theme.row().apply { setPadding(theme.dp(10),0,theme.dp(10),0) }
             line.addView(theme.label(spec.title,14,theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
             val value=theme.label(spec.label(draft.getValue(spec.key)),13,theme.secondary)
             line.addView(value)
-            box.addView(line,LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(10) })
+            target.addView(line,LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(8) })
             if(spec.labels.isNotEmpty()) {
                 val options=Spinner(theme.dialogContext())
                 options.adapter=ArrayAdapter(theme.dialogContext(),android.R.layout.simple_spinner_item,spec.labels).apply {
@@ -160,7 +164,7 @@ internal class SettingsEditors(
                     override fun onNothingSelected(parent:AdapterView<*>?)=Unit
                 }
                 resets.add { options.setSelection(spec.default-spec.values.first) }
-                box.addView(options,LinearLayout.LayoutParams(-1,theme.dp(48)))
+                target.addView(options,LinearLayout.LayoutParams(-1,theme.dp(48)).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
                 continue
             }
             val slider=SeekBar(theme.dialogContext()).apply {
@@ -179,7 +183,7 @@ internal class SettingsEditors(
                 override fun onStartTrackingTouch(bar:SeekBar) {}
                 override fun onStopTrackingTouch(bar:SeekBar) {}
             })
-            box.addView(slider)
+            target.addView(slider,LinearLayout.LayoutParams(-1,-2).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
         }
         updatePreview()
         val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle("时间样式")

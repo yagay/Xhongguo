@@ -8,9 +8,10 @@ internal data class UiMetrics(val pagePadding:Int,val cardGap:Int,val cardRadius
     val buttonIcon:Int=20,val arrowSize:Int=20,val nestedInset:Int=12,val iconGap:Int=10,
     val dialogInset:Int=20,val dialogRadius:Int=20,val expandedInset:Int=8,
     val bulkText:Int=13,val bulkPadding:Int=8,val bulkGap:Int=2,
-    val valueText:Int=13,val subsectionText:Int=13) {
+    val valueText:Int=13,val subsectionText:Int=13,val subsectionGap:Int=8,
+    val subsectionInset:Int=4,val subsectionTitleGap:Int=5,val subsectionRadius:Int=10) {
     companion object {
-        fun forDensity(compact:Boolean)=if(compact)UiMetrics(12,6,12,8,52,48,48,14,12,sectionGap=10,buttonIcon=18,compactVertical=0,rowVertical=4)
+        fun forDensity(compact:Boolean)=if(compact)UiMetrics(12,6,12,8,52,48,48,14,12,sectionGap=10,buttonIcon=18,compactVertical=0,rowVertical=4,subsectionGap=6,subsectionInset=3,subsectionRadius=8)
             else UiMetrics(16,8,16,10,56,48,56,15,13,sectionGap=14,compactVertical=0,rowVertical=6)
     }
 }

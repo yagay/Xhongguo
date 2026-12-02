@@ -34,9 +34,9 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
     fun create(parent:LinearLayout,model:SettingsModel.Row,nested:Boolean=false):BoundRow {
         val item=model.item
         val compact=model.compact
-        val wrapper=theme.column()
+        val wrapper=theme.column().apply { tag=model.role }
         val divider=View(theme.context).apply {
-            setBackgroundColor(if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==theme.expandedBodyColor)theme.expandedDividerColor else theme.outline)
+            setBackgroundColor(if(parent is SettingsSectionRenderer.Body)parent.lineColor else if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==theme.expandedBodyColor)theme.expandedDividerColor else theme.outline)
         }
         wrapper.addView(divider,LinearLayout.LayoutParams(-1,theme.dp(1)).apply { marginStart=theme.dp(12);marginEnd=theme.dp(12) })
         if(item.kind==SettingsSchema.Kind.MODE)return modeRow(parent,wrapper,divider,item)

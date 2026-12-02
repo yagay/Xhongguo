@@ -57,6 +57,7 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     val expandedHeaderColor=0xFF000000.toInt() or accordionColors.header
     val expandedBodyColor=0xFF000000.toInt() or accordionColors.body
     val expandedDividerColor=blend(expandedBodyColor,secondary,if(dark).23f else .22f)
+    fun subsectionColors(expanded:Boolean)=UiPalette.subsectionColors(if(expanded)expandedBodyColor else surface,accent,text)
     val expandedTitleColor=0xFF000000.toInt() or accordionColors.title
     val expandedSummaryColor=0xFF000000.toInt() or accordionColors.summary
     val controlOutline = blend(surface, secondary, if (dark) .35f else .26f)

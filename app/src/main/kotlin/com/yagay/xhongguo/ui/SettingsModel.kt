@@ -34,6 +34,29 @@ internal object SettingsModel {
         val items=SettingsSchema.visibleItems.filter { it.page==page }
         return Page(items,SettingsGroups.groups(page,scope,items))
     }
+    data class Subsection(val title:String,val icon:String?,val items:List<SettingsSchema.Item>)
+    fun subsectionIcon(title:String):String?=when(title) {
+        "其他应用音频","音频焦点","通话" -> "audio"
+        "页面进度条","画面显示" -> "display"
+        "旧版兼容","播放方式","播放保护" -> "layers"
+        "播放设置","播放模式" -> "play"
+        "弹幕与互动","内容操作" -> "grid"
+        "导航清理" -> "panel-bottom"
+        "商城功能" -> "grid"
+        "配置复制" -> "copy"
+        "快捷预设" -> "tune"
+        else -> null
+    }
+    fun subsections(group:SettingsGroups.Group,items:List<SettingsSchema.Item>):List<Subsection> =
+        items.groupBy { SettingsGroups.subsection(group,it) }.map { (title,entries)->
+            val masters=entries.filter { SettingsGroups.isGroupMaster(it,group.items) }
+            Subsection(title,subsectionIcon(title),masters+entries.filterNot { it in masters })
+        }
+    fun timelineSection(key:String):String=when(key) {
+        "timeline_horizontal","timeline_font" -> "位置与大小"
+        "timeline_timing" -> "显示时机"
+        else -> "文字外观"
+    }
     fun hideInGroup(item:SettingsSchema.Item)=!SettingsGroups.independentTail(item) &&
         item.key !in SettingsCatalog.progressKeys &&
         (SettingsGroups.compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)

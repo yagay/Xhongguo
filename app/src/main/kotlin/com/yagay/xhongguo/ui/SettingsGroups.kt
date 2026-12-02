@@ -139,7 +139,8 @@ internal object SettingsGroups {
     }
     fun subsection(group:Group,item:SettingsSchema.Item):String=when(group.id.substringAfterLast(':')) {
         "audio" -> when { item.key.startsWith("audio_external_")->"其他应用音频";item.key.startsWith("audio_call_")->"通话";else->"音频焦点" }
-        "progress" -> if(item.key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)"旧版兼容" else ""
+        "progress" -> if(item.key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)"旧版兼容" else "页面进度条"
+        "continuity" -> if(item.key=="app_playback_mode")"播放模式" else "播放保护"
         "long_press" -> if(item.key==VideoMenuPolicy.MASTER) "" else menuSection(item.key)
         else -> ""
     }
