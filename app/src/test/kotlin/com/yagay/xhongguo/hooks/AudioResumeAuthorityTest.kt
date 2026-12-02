@@ -35,8 +35,47 @@ class AudioResumeAuthorityTest {
         a.finish(old,true)
         assertSame(replacement.ticket,a.grant()?.ticket)
         a.quiet(200);a.attemptExternal();assertEquals(1,a.externalAttempts)
+        val quietGrant=a.grant()!!
+        assertFalse(a.owns(replacement))
         a.active();assertEquals(0L,a.quietSince)
-        a.finish(replacement,true);assertNull(a.grant())
+        assertFalse(a.owns(quietGrant))
+        a.finish(replacement,true)
+        a.finish(quietGrant,true)
+        assertSame(replacement.ticket,a.grant()?.ticket)
+        a.quiet(300)
+        val current=a.grant()!!
+        assertTrue(a.owns(current))
+        a.finish(current,true);assertNull(a.grant())
+    }
+    @Test fun clearedAndReissuedSameTicketRejectsOldGrant() {
+        val a=AudioResumeAuthority<Ticket> { x,y->x.generation==y.generation }
+        val t=Ticket(1)
+        a.transient(t,true)
+        val old=a.grant()!!
+        a.clearResume()
+        a.transient(t,true)
+        val current=a.grant()!!
+        assertSame(old.ticket,current.ticket)
+        assertFalse(a.owns(old))
+        a.finish(old,false)
+        assertTrue(a.owns(current))
+        a.finish(current,true)
+        assertNull(a.grant())
+    }
+    @Test fun repeatedQuietEvidenceDoesNotRetireCurrentGrant() {
+        val a=AudioResumeAuthority<Ticket> { x,y->x.generation==y.generation }
+        a.rememberExternal(Ticket(1))
+        a.quiet(100)
+        val old=a.grant()!!
+        a.quiet(100)
+        assertTrue(a.owns(old))
+        a.quiet(200)
+        assertFalse(a.owns(old))
+        a.finish(old,false)
+        val current=a.grant()!!
+        assertTrue(a.owns(current))
+        a.finish(current,true)
+        assertNull(a.grant())
     }
     @Test fun recentCandidateExpiresIndependently() {
         val a=AudioResumeAuthority<String> { x,y->x==y }
