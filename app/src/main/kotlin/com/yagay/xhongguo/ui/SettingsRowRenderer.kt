@@ -79,7 +79,7 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
         val update = {
             val supported=state.allowed(item.key)
             val ready=supported && state.dependencyReady(item)
-            val shortDetail=if(!supported)"当前版本不支持" else if(!ready)"" else listOf(if(SettingsRowPolicy.showSummary(role))item.summary else "",if(state.state(item.key)==FeatureAvailabilityPolicy.State.PARTIAL)"部分适配 · 待验证" else "").filter { it.isNotBlank() }.joinToString("\n")
+            val shortDetail=if(!supported)"当前版本不支持" else if(!ready)"" else listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else "",if(state.state(item.key)==FeatureAvailabilityPolicy.State.PARTIAL)"部分适配 · 待验证" else "").filter { it.isNotBlank() }.joinToString("\n")
             if(detail.text.toString()!=shortDetail)detail.text=shortDetail
             val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE
             if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
