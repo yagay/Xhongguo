@@ -13,7 +13,7 @@ internal object UiDialogs {
     }
     fun scrollable(t:UiTheme,body:android.view.View)=android.widget.ScrollView(t.context).apply {
         isFillViewport=false
-        addView(body,android.widget.ScrollView.LayoutParams(-1,-2))
+        addView(body,android.widget.FrameLayout.LayoutParams(-1,-2))
     }
     fun style(dialog:AlertDialog,t:UiTheme):AlertDialog {
         dialog.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(t.card(t.metrics.dialogRadius),t.dp(t.metrics.horizontalInset),t.dp(t.metrics.cardGap),t.dp(t.metrics.horizontalInset),t.dp(t.metrics.cardGap)))
