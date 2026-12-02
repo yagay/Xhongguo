@@ -24,7 +24,7 @@ internal object SettingsGroups {
     val sections=SettingsCatalog.sections
     val scopes=PlayerControlPolicy.Scope.entries
     private val controls=PlayerControlPolicy.options.associateBy { it.key }
-    private val extraControls=setOf(PlayerControlPolicy.Item.PAUSE_ICON,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS)
+    private val extraControls=setOf(PlayerControlPolicy.Item.PAUSE_ICON,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,PlayerControlPolicy.Item.GUIDE_BUBBLES)
     fun scope(item:SettingsSchema.Item):PlayerControlPolicy.Scope? =
         controls[item.key]?.scope?.takeIf { item.page==SettingsCatalog.Page.CONTROLS }
     fun direct(item:SettingsSchema.Item):Boolean =

@@ -5,6 +5,7 @@ import com.yagay.xhongguo.ui.SettingsSchema
 internal object FeatureTraceCatalog {
     data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
     fun contract(key:String):String=when {
+        PlayerControlPolicy.options.any { it.key==key && it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }->"player.guide.presentation.v1"
         key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER || key==PlayerControlPolicy.NAVIGATION_MASTER->"player.control.v2"
         key in VideoMenuPolicy.keys || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
         key=="video_longpress_settings"->"menu.more.entry.v1"
@@ -38,6 +39,7 @@ internal object FeatureTraceCatalog {
         }
     }
     fun routeFeatures(route:String):Set<String> = when {
+        route.startsWith("player-guide-")->PlayerControlPolicy.options.filter { it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }.map { it.key }.toSet()
         route.startsWith("native-install:")->when(route.substringAfter(':')) {
             "host-observe","render-host","normal-observe","series-page","page-mini","series-mini","surface-contract"->setOf("in_app_mini_player","in_app_continuous_playback","in_app_audio_bar")
             "feed-entry","continuity","main-drawer","continuity-visibility"->setOf("in_app_continuous_playback")

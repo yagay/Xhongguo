@@ -616,12 +616,14 @@ internal class LegacyUiController(
             ::onRecyclerBound,::onContentChanged,
         ).install(module,classLoader,bindingAudit,registrar)
         NativeRightControls.onRootChanged={ view->requestFirstDraw(view,true) }
+        PlayerGuideCleaner.install(classLoader,registrar,current)
     }
 
     private fun onContentChanged(view:View?) {
         if(Looper.myLooper()!=Looper.getMainLooper() || !gMasterOn || ViewMutationRegistry.isMutating())return
         if(view!=null) {
             UiTraversalEngine.current()?.labelsChanged(view)
+            PlayerGuideCleaner.observe(view)
             requestFirstDraw(view)
         }
     }
@@ -706,6 +708,7 @@ internal class LegacyUiController(
         try {
             if(v!=null) {
                 UiTraversalEngine.current()?.structureChanged(parent)
+                PlayerGuideCleaner.observe(v)
                 if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,v) ||
                     (parent!=null && !NativeWindowRoots.acceptsHotView(gCurrentActivity,parent))) {
                     requestFullScan();return

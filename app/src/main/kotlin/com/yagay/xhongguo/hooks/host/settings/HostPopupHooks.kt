@@ -37,6 +37,13 @@ internal object HostPopupHooks {
             val popup = Class.forName("android.widget.PopupWindow", false, classLoader)
             for (methodName in listOf("showAtLocation", "showAsDropDown")) {
                 val registered=registrar.methods(popup, methodName, "xh_video_longpress_popup_" + methodName) { chain ->
+                    val candidate=chain.thisObject as? android.widget.PopupWindow
+                    val anchor=chain.args.firstOrNull() as? android.view.View
+                    val block=FeatureFaultGuard.prepare("player-guide-popup") {
+                        candidate!=null && !settingsEntry.isInLongPressMenuWindow() &&
+                            PlayerGuideCleaner.blockPopup(candidate,anchor,methodName=="showAsDropDown")
+                    }==true
+                    if(block)return@methods null
                     val result = chain.proceed()
                     try {
                         val instance = chain.thisObject as? android.widget.PopupWindow
