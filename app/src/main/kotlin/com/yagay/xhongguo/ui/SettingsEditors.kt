@@ -161,16 +161,16 @@ internal class SettingsEditors(
                 options.adapter=ArrayAdapter(theme.dialogContext(),android.R.layout.simple_spinner_item,spec.labels).apply {
                     setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
                 }
-                options.setSelection(draft.getValue(spec.key)-spec.values.first)
+                options.setSelection(spec.optionValues.indexOf(draft.getValue(spec.key)).coerceAtLeast(0))
                 options.contentDescription=spec.title
                 options.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
-                        draft[spec.key]=position+spec.values.first
+                        draft[spec.key]=spec.optionValues[position]
                         value.text=spec.label(draft.getValue(spec.key));updatePreview()
                     }
                     override fun onNothingSelected(parent:AdapterView<*>?)=Unit
                 }
-                resets.add { options.setSelection(spec.default-spec.values.first) }
+                resets.add { options.setSelection(spec.optionValues.indexOf(spec.default).coerceAtLeast(0)) }
                 target.addView(options,LinearLayout.LayoutParams(-1,theme.dp(48)).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
                 continue
             }

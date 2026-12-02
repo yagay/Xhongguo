@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.TimelinePreferences
+
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -57,9 +59,9 @@ internal object TimelineLayoutEngine {
         // A continuous native track has two ends, not a free middle.
         // Prefer a side, or choose the smaller adjustment for centered preference.
         return candidates.minWithOrNull(compareBy<Plan> {
-            when {
-                preference<35->if(it.side=="left")0 else 1
-                preference>65->if(it.side=="right")0 else 1
+            when(TimelinePreferences.positionValue(preference)) {
+                0->if(it.side=="left")0 else 1
+                100->if(it.side=="right")0 else 1
                 else->0
             }
         }.thenBy { it.reserve }.thenBy { if(it.side=="right")0 else 1 })
