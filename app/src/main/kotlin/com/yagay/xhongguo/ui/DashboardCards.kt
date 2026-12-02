@@ -11,7 +11,7 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
     fun heading(text: String) { hostContainer.addView(t.sectionTitle(text)) }
     fun card():LinearLayout=UiComponents(t).card(hostContainer)
     fun hero(): LinearLayout = t.column().apply {
-        background = t.hero()
+        t.applyCardSurface(this)
         setPadding(t.dp(12), t.dp(12), t.dp(12), t.dp(12))
         hostContainer.addView(this, LinearLayout.LayoutParams(-1, -2))
     }
@@ -26,9 +26,7 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
         group.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
     private fun divider(group: LinearLayout) {
-        if (group.childCount == 0) return
-        group.addView(View(ctx).apply { setBackgroundColor(t.outline) },
-            LinearLayout.LayoutParams(-1, t.dp(1)).apply { marginStart = t.dp(14); marginEnd = t.dp(14) })
+        UiComponents(t).divider(group)
     }
     fun line(group: LinearLayout, name: String, desc: String, icon: String, danger:Boolean=false, action: (() -> Unit)? = null) {
         divider(group)
@@ -43,7 +41,7 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
             addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             if (action != null) {
                 addView(UiComponents(t).arrow(),LinearLayout.LayoutParams(t.dp(22),t.dp(22)))
-                background = t.clickBackground(); isFocusable = true; setOnClickListener { action() }
+                background = t.rowBackground(); isFocusable = true; setOnClickListener { action() }
             }
         }
         group.addView(row, LinearLayout.LayoutParams(-1, -2))

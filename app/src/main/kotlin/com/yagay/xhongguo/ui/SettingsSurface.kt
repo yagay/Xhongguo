@@ -272,7 +272,7 @@ internal class SettingsSurface(
         val row = theme.row().apply {
             minimumHeight = theme.dp(if (theme.compact) 52 else 64)
             setPadding(theme.dp(14), theme.dp(8), theme.dp(10), theme.dp(8))
-            background = theme.clickBackground(); isFocusable = true
+            background = theme.rowBackground(); isFocusable = true
         }
         val text = theme.column()
         text.addView(theme.label(name, 16, theme.text, false))
@@ -383,7 +383,7 @@ internal class SettingsSurface(
             if(!SettingsGroups.collapsible(category,g)) {
                 accordionCard=null
                 val staticBody=group(parent)
-                staticBody.addView(theme.sectionHint(g.title))
+                staticBody.addView(theme.cardSectionHint(g.title))
                 g.items.forEach { addItem(staticBody,it,compact=SettingsGroups.compact(it)) }
                 continue
             }
@@ -411,8 +411,7 @@ internal class SettingsSurface(
             groupsCard.addView(row,LinearLayout.LayoutParams(-1,-2)); groupRows[g.id]=row
             if (expanded) {
                 val body = theme.column().apply {
-                    background=theme.shape(theme.surface,theme.controlRadius)
-                    clipToOutline=true
+                    // The outer card provides the fill, clipping and foreground border.
                     setPadding(theme.dp(4),theme.dp(4),theme.dp(4),theme.dp(4))
                 }
                 groupsCard.addView(body,LinearLayout.LayoutParams(-1,-2))
@@ -442,7 +441,7 @@ internal class SettingsSurface(
                 if(category==SettingsCatalog.Page.MENUS && g.items.any { it.key==com.yagay.xhongguo.VideoMenuPolicy.MASTER }) {
                     g.items.filter { it.key==com.yagay.xhongguo.VideoMenuPolicy.MASTER }.forEach { addItem(body,it) }
                     g.items.filter { it.key!=com.yagay.xhongguo.VideoMenuPolicy.MASTER }.groupBy { SettingsGroups.menuSection(it.key) }.forEach { (label,items)->
-                        body.addView(theme.sectionHint(label))
+                        body.addView(theme.cardSectionHint(label))
                         items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
                     }
                 } else g.items.forEach { addItem(body,it,compact=SettingsGroups.compact(it)) }
@@ -509,8 +508,8 @@ internal class SettingsSurface(
         separator(parent)
         val row = theme.row().apply {
             minimumHeight=theme.dp(if(compact)48 else theme.settingsHeight)
-            setPadding(theme.dp(8),theme.dp(if (compact) 3 else 7),theme.dp(6),theme.dp(if (compact) 3 else 7))
-            background=theme.clickBackground()
+            setPadding(theme.dp(12),theme.dp(if (compact) 3 else 7),theme.dp(10),theme.dp(if (compact) 3 else 7))
+            background=theme.rowBackground()
             isFocusable=true
         }
         val labels=theme.column()
@@ -544,7 +543,7 @@ internal class SettingsSurface(
         if (compact) {
             val info=theme.label("ⓘ",17,theme.secondary).apply {
                 gravity=Gravity.CENTER; minimumWidth=theme.dp(32); minimumHeight=theme.dp(48)
-                background=theme.clickBackground(theme.surface,8)
+                background=theme.rowBackground(8)
                 contentDescription=item.title+"的说明"; isFocusable=true
                 setOnClickListener {
                     AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)

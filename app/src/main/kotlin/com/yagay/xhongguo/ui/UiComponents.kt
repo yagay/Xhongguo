@@ -21,7 +21,7 @@ internal class UiComponents(private val t:UiTheme) {
         contentDescription=label;isFocusable=true;setOnClickListener { click() }
     }
     fun card(parent:LinearLayout):LinearLayout=t.column().apply {
-        background=t.card();clipToOutline=true
+        t.applyCardSurface(this)
         parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=t.dp(t.cardGap) })
     }
     fun divider(parent:LinearLayout) {
@@ -34,7 +34,7 @@ internal class UiComponents(private val t:UiTheme) {
     fun navigationRow(title:String,summary:String,icon:String,count:TextView?=null,click:()->Unit):LinearLayout=t.row().apply {
         minimumHeight=t.dp(if(t.compact)56 else 64)
         setPadding(t.dp(12),t.dp(6),t.dp(10),t.dp(6))
-        background=t.clickBackground(t.surface,t.controlRadius);isFocusable=true
+        background=t.rowBackground();isFocusable=true
         addView(UiIcon(t.context,icon,t.secondary),LinearLayout.LayoutParams(t.dp(28),t.dp(28)).apply { marginEnd=t.dp(8) })
         val labels=t.column()
         labels.addView(t.label(title,if(t.compact)16 else 17,t.text,true))

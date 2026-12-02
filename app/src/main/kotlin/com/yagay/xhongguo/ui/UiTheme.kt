@@ -58,7 +58,15 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
         (Color.green(a) * (1-f) + Color.green(b) * f).toInt(),
         (Color.blue(a) * (1-f) + Color.blue(b) * f).toInt())
     fun card(radius: Int = cardRadius, color: Int = surface) = shape(color, radius).apply { setStroke(dp(1), outline) }
-    fun hero() = card(cardRadius,surface)
+    /** The opaque fill defines the clipping outline; the transparent stroke
+     * is drawn as a View foreground after all children, including their ripples.
+     * Never use a background-only stroke for a container with edge-to-edge rows. */
+    fun applyCardSurface(view:View,radius:Int=cardRadius,color:Int=surface) {
+        view.background=shape(color,radius)
+        view.foregroundGravity=Gravity.FILL
+        view.foreground=shape(Color.TRANSPARENT,radius).apply { setStroke(dp(1).coerceAtLeast(1),outline) }
+        view.clipToOutline=true
+    }
     fun pill(value: String, tint: Int = secondary): TextView = label(value, 12, tint, true).apply {
         background = shape(blend(surface, tint, .13f), 50).apply { setStroke(dp(1), blend(surface, tint, .24f)) }
         setPadding(dp(10), dp(5), dp(10), dp(5)); gravity = Gravity.CENTER
@@ -81,13 +89,15 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     fun clickBackground(color: Int = surface, radius: Int = 12) =
         RippleDrawable(ColorStateList.valueOf(if (dark) 0x24ffffff else 0x16000000),
             shape(color, radius), shape(Color.WHITE, radius))
+    /** A list row inherits its card/page fill. The mask keeps press feedback bounded. */
+    fun rowBackground(radius:Int=controlRadius)=clickBackground(Color.TRANSPARENT,radius)
     /** Shared, visibly bounded interactive surfaces for both settings hosts. */
     fun outlinedClick(color:Int=surface,stroke:Int=controlOutline,radius:Int=10) =
         RippleDrawable(ColorStateList.valueOf(if(dark) 0x28ffffff else 0x18000000),
             shape(color,radius).apply { setStroke(dp(1),stroke) },shape(Color.WHITE,radius))
     fun categoryBackground(expanded:Boolean)=outlinedClick(
         if(expanded)accentSoft else surface,if(expanded)accentOutline else controlOutline,12)
-    fun groupBackground(expanded:Boolean)=clickBackground(if(expanded)accentSoft else surface,controlRadius)
+    fun groupBackground(expanded:Boolean)=if(expanded)clickBackground(accentSoft,controlRadius) else rowBackground()
     fun counter(expanded:Boolean=false)=label("",12,if(expanded)accent else secondary,true).apply {
         background=shape(if(expanded)blend(surface,accent,.20f) else muted,7)
         gravity=Gravity.CENTER;setPadding(dp(7),dp(4),dp(7),dp(4))
@@ -138,6 +148,9 @@ internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOver
     }
     fun sectionHint(value:String)=label(value,12,secondary,true).apply {
         setPadding(dp(2),dp(8),dp(2),dp(5))
+    }
+    fun cardSectionHint(value:String)=label(value,12,secondary,true).apply {
+        setPadding(dp(12),dp(10),dp(12),dp(5))
     }
     fun label(value: String, size: Int = 14, tint: Int = text, bold: Boolean = false) =
         TextView(context).apply {
