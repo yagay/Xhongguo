@@ -13,6 +13,19 @@ class UpdatePolicyTest {
         assertFalse(e.newer(100000026))
         assertFalse(e.newer(100000027))
     }
+    @Test fun distributionNeverAcceptsOtherPackageOrAsset() {
+        val original = BuildConfig.FLAVOR == "original"
+        val expected = if (original) "com.yagay.xhongguo" else "io.github.yagay.xhongguo"
+        val other = if (original) "io.github.yagay.xhongguo" else "com.yagay.xhongguo"
+        assertEquals(expected, ModuleIdentity.PACKAGE)
+        assertEquals(expected + ".settings", ModuleIdentity.SETTINGS_AUTHORITY)
+        assertEquals(if (original) "lspilot_kejiyu" else "lspilot_kejiyu_lsposed", ModuleIdentity.PREF_FILE)
+        assertEquals(if (original) "K_红果logs" else "K_红果logs_lsposed", ModuleIdentity.LOG_DIR)
+        assertEquals(if (original) "Xhongguo-release.apk" else "Xhongguo-lsposed-release.apk", UpdatePolicy.APK)
+        assertTrue(UpdatePolicy.MANIFEST.endsWith(if (original) "/latest.json" else "/latest-lsposed.json"))
+        assertFalse(e.copy(packageName=other).valid)
+        assertTrue(e.url.endsWith("/" + UpdatePolicy.APK))
+    }
     @Test fun rejectsWrongIdentityOrInvalidManifest() {
         assertFalse(e.copy(code=26).valid)
         assertFalse(e.copy(tag="../bad").valid)

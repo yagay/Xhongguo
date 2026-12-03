@@ -10,7 +10,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/rewrite'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     concurrency:
       group: xhongguo-public-release
       cancel-in-progress: false
@@ -74,38 +74,39 @@ jobs:
         run: |
           python3 tools/verify_universal_mapping.py
           python3 tools/verify_module_identity.py
-          bash ./gradlew :app:testReleaseUnitTest :app:assembleRelease --stacktrace
-      - name: Verify signed APK and module resources
-        run: |
-          set -eu
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
-          test -n "$APKSIGNER"
-          mkdir -p release-artifacts
-          found=0
-          for apk in app/build/outputs/apk/release/*.apk; do
-            test -f "$apk"
-            "$APKSIGNER" verify --verbose --print-certs "$apk"
-            python3 - "$apk" <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              assert z.read("META-INF/xposed/java_init.list").decode().strip() == "com.yagay.xhongguo.MainHook"
-              assert "com.yagay.xhongguo" in z.read("META-INF/xposed/scope.list").decode().splitlines()
-              assert "AndroidManifest.xml" in z.namelist()
-              assert "classes.dex" in z.namelist()
-          PY
-            cp "$apk" release-artifacts/Xhongguo-release.apk
-            found=1
-          done
-          test "$found" = 1
-      - name: Generate verified public release manifest
+          bash ./gradlew :app:testOriginalReleaseUnitTest :app:testLsposedReleaseUnitTest :app:assembleOriginalRelease :app:assembleLsposedRelease --stacktrace
+      - name: Verify both signed APKs and module resources
         run: |
           set -eu
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
           test -n "$AAPT" && test -n "$APKSIGNER"
-          "$AAPT" dump badging release-artifacts/Xhongguo-release.apk > "$RUNNER_TEMP/update-badging.txt"
-          "$APKSIGNER" verify --print-certs release-artifacts/Xhongguo-release.apk > "$RUNNER_TEMP/update-signer.txt"
-          python3 tools/create_update_manifest.py "$RUNNER_TEMP/update-badging.txt" "$RUNNER_TEMP/update-signer.txt" release-artifacts/Xhongguo-release.apk "$GITHUB_RUN_NUMBER"
+          python3 tools/verify_module_identity.py --apk --build-type release --aapt "$AAPT"
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/original/release/*.apk release-artifacts/Xhongguo-release.apk
+          cp app/build/outputs/apk/lsposed/release/*.apk release-artifacts/Xhongguo-lsposed-release.apk
+          for apk in release-artifacts/*.apk; do
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+          done
+      - name: Generate verified public release manifests
+        run: |
+          set -eu
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          for flavor in original lsposed; do
+            if [ "$flavor" = original ]; then APK=release-artifacts/Xhongguo-release.apk; else APK=release-artifacts/Xhongguo-lsposed-release.apk; fi
+            "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/update-badging.txt"
+            "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/update-signer.txt"
+            python3 tools/create_update_manifest.py "$RUNNER_TEMP/update-badging.txt" "$RUNNER_TEMP/update-signer.txt" "$APK" "$GITHUB_RUN_NUMBER" "$flavor"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          a=json.loads(Path("release-artifacts/latest.json").read_text())
+          b=json.loads(Path("release-artifacts/latest-lsposed.json").read_text())
+          assert a["signerSha256"] == b["signerSha256"], "distribution signing certificates differ"
+          assert a["versionCode"] == b["versionCode"], "distribution versions differ"
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-release-apk
@@ -131,9 +132,9 @@ jobs:
               echo "Published release already exists; refusing to replace immutable assets."
               exit 0
             fi
-            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --clobber
+            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json --repo "$REPO" --clobber
           else
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
           fi
           gh release edit "$TAG" --repo "$REPO" --draft=false --latest
       - name: Optional mirror to private Releases
@@ -144,8 +145,33 @@ jobs:
           set -eu
           TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
           fi
+      - name: Optional LSPosed repository publication
+        env:
+          GH_TOKEN: ${{ secrets.LSPOSED_PUBLISH_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::LSPOSED_PUBLISH_TOKEN is not configured; both APKs remain available in the public distribution repository."
+            exit 0
+          fi
+          REPO="Xposed-Modules-Repo/io.github.yagay.xhongguo"
+          CODE=$(jq -r .versionCode release-artifacts/latest-lsposed.json)
+          VERSION=$(jq -r .versionName release-artifacts/latest-lsposed.json)
+          TAG="$CODE-$VERSION"
+          test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
+          DEFAULT=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name)
+          test -n "$DEFAULT"
+          LATEST=$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | python3 -c 'import sys; print(max((int(l.split("-",1)[0]) for l in sys.stdin if l.split("-",1)[0].isdigit()),default=0))')
+          if [ "$LATEST" -gt "$CODE" ]; then echo "Newer LSPosed release exists; skip stale run."; exit 0; fi
+          if gh release view "$TAG" --repo "$REPO" --json isDraft > "$RUNNER_TEMP/lsposed-release.json" 2>/dev/null; then
+            if [ "$(jq -r .isDraft "$RUNNER_TEMP/lsposed-release.json")" != true ]; then echo "LSPosed release already published."; exit 0; fi
+            gh release upload "$TAG" release-artifacts/Xhongguo-lsposed-release.apk --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" release-artifacts/Xhongguo-lsposed-release.apk --repo "$REPO" --target "$DEFAULT" --draft --title "Xhongguo $VERSION" --notes "Signed LSPosed distribution. Disable the original module before enabling this edition."
+          fi
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"

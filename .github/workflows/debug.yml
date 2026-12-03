@@ -9,7 +9,7 @@ permissions:
 jobs:
   debug:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,17 +34,22 @@ jobs:
       - name: Verify module identity
         run: python3 tools/verify_module_identity.py
       - name: Build Debug and run regression tests
-        run: bash ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: bash ./gradlew :app:testOriginalDebugUnitTest :app:testLsposedDebugUnitTest :app:assembleOriginalDebug :app:assembleLsposedDebug --stacktrace
       - name: Validate packaged LSPosed resources
-        run: python3 tools/verify_module_identity.py --apk
+        run: |
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          python3 tools/verify_module_identity.py --apk --aapt "$AAPT"
+          mkdir -p debug-artifacts
+          cp app/build/outputs/apk/original/debug/*.apk debug-artifacts/Xhongguo-original-debug.apk
+          cp app/build/outputs/apk/lsposed/debug/*.apk debug-artifacts/Xhongguo-lsposed-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Xhongguo-test-results
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: app/build/reports/tests/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: debug-artifacts/*.apk
           if-no-files-found: error

@@ -99,7 +99,7 @@ internal object DexContractDiscovery {
         require(entries.isNotEmpty())
         val id=fingerprint.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         FeatureTrace.fingerprint(id)
-        val prefs=ctx.getSharedPreferences("xhongguo_dex_contract_cache",Context.MODE_PRIVATE)
+        val prefs=ctx.getSharedPreferences(if (com.yagay.xhongguo.ModuleIdentity.original) "xhongguo_dex_contract_cache" else "xhongguo_dex_contract_cache_lsposed",Context.MODE_PRIVATE)
         val menuOwner=MoreMenuContract.resolve(loader)?.model?.name
         val hostOwner=NativeHostContractResolver.resolve(loader)?.wrapper?.name
         val same=prefs.getString("fingerprint",null)==id
