@@ -11,3 +11,7 @@ App 比较实际 Android versionCode，正式版使用 100000000 + Release workf
 Debug / Release 均仅手动触发（workflow_dispatch）；普通提交不触发编译。公开发布前检查 Token 和仓库读取权限，实际上传成功后才算发布完成。
 
 签名信息解析兼容旧版 `Signer #1` 和新版 `V2 Signer:` 等格式。重复的同一证书可以合并，不接受多签名者、不同证书或仅公钥摘要。Release 构建前运行解析回归测试。实际 APK 仍须通过 apksigner verify。
+
+## 发布验证记录（2026-12-03）
+
+[v1.1.0-release.28](https://github.com/yagay/Xhongguo-release/releases/tag/v1.1.0-release.28) 已正式发布，公开资产 latest.json 和 Xhongguo-release.apk 均存在。[CI 46989394999](https://github.com/yagay/Xhongguo/actions/runs/46989394999) 的签名、单元测试、清单生成及公开上传成功。此记录不表示真机自动更新链路已经实际测试。维护流程参见 [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md)。

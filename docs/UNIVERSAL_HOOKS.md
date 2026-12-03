@@ -1,4 +1,6 @@
-# Xhongguo 通用 Hook 重构与兼容性契约
+# Xhongguo 通用 Hook 重构与兼容性契约（历史研究记录）
+
+> 当前 TargetNames 仅使用 AUTO 身份，国版源码参考为 7.4.7.67，推荐正式版为 7.4.7.32；下文 7.3.5.32 及旧映射规则只作为历史研究资料，不代表现行实现。当前规则见 [兼容性](COMPATIBILITY.md) 与 [强制合同规范](FEATURE_HOOK_CONTRACT_RULES.md)。
 
 > **现行永久开发要求：** 所有后续修改以 [AGENTS.md](../AGENTS.md) 和 [强制合同规范](FEATURE_HOOK_CONTRACT_RULES.md) 为准。以下旧版 APK 记录仅为历史证据，不可用于推断新版兼容性。
 

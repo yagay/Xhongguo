@@ -17,3 +17,7 @@
 ## Enforcement
 
 Universal/dynamic-first is a mandatory engineering constraint, not a UI preference. The static CI gate rejects newly introduced obvious fixed obfuscated class lookups, hardcoded app resource IDs, and bypasses of the shared physical hook registrar. A passing gate is necessary but not sufficient: review semantic discovery, failure isolation and real-device evidence separately.
+
+## 文档同步要求
+
+每次新增功能、修改行为、调整设置名称/归类或更改发布流程时，同步更新 README、docs/USER_GUIDE.md、docs/FEATURE_REFERENCE.md、docs/SOURCE_ARCHITECTURE.md、docs/COMPATIBILITY.md、docs/BUILD_AND_RELEASE.md 中受影响的内容。更新说明基于实际源码与运行证据，不将历史笔记、计划、UI 配置、注册记录或 CI 成功描述为功能已经真机生效。保持 main 的现行说明入口与 rewrite 文档指向一致；公开发布仓库只同步用户可见功能与下载说明，不公开私人源码及内部诊断信息。

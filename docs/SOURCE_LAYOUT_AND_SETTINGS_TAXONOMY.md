@@ -1,5 +1,7 @@
 # Source layout and settings taxonomy
 
+> 历史目录迁移记录，文件数和分类为当时快照。现行目录、功能分类及独立导航以 [SOURCE_ARCHITECTURE.md](SOURCE_ARCHITECTURE.md)、[USER_GUIDE.md](USER_GUIDE.md) 为准。
+
 This change separates presentation taxonomy from persisted preferences and native behavior. SettingsCatalog owns page order, section, title and icon; SettingsGroups owns stable presentation group IDs and icons. SettingsSchema keeps old display names searchable. Legacy visibility rules remain in advanced settings; page navigation remains subject to the existing custom-control master and presets preserve their behavior.
 
 The following directories under `app/src/main/kotlin/com/yagay/xhongguo/hooks/` physically organize the existing runtime code. Kotlin package declarations are deliberately unchanged in this revision so existing references, tests and reflection contracts remain compatible. This is a source layout migration, not a JVM namespace migration.

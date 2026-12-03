@@ -1,0 +1,85 @@
+# 当前源码架构（rewrite）
+
+源码基线：2026-12-03 的 `d6fa926`，文档更新不改变功能行为。Kotlin 物理目录按职责组织，部分包声明仍为 `com.yagay.xhongguo.hooks`；不要按目录盲目重命名包或反射契约。
+
+## 模块边界
+
+```text
+Xhongguo App
+  MainActivity / SettingsActivity
+    ├─ ui / settings / settings/policy：配置、展示、迁移
+    ├─ app：官方红果下载、公开模块更新
+    └─ diagnostics：状态、证据、ZIP
+              │ ContentProvider / 已有跨进程配置通道
+              ▼
+MainHook → hooks（目标进程/系统框架）
+  runtime → discovery → hook → 领域功能
+       │         │          │
+       │         └─ 验证与缓存 └─ 统一注册与异常隔离
+       └─ 运行配置、会话、调度
+  cleanup / playback / media / audio / presentation / quality / timeline
+```
+
+核心目录：`app/src/main/kotlin/com/yagay/xhongguo/`。
+
+| 层 | 文件 / 目录 | 责任 |
+| --- | --- | --- |
+| 入口 | MainActivity.kt、MainHook.kt | 模块 UI、Xposed 入口 |
+| 配置 | settings/、settings/policy/、ui/ | 统一设置 ID、默认值、父依赖、组合别名、搜索、预设、备份、渲染 |
+| 独立 App | app/UpdateChecker.kt、app/UpdatePolicy.kt、app/OfficialHongguoDownloadPolicy.kt | 正式模块更新、官方红果渠道，不涉及宿主 Hook |
+| 诊断 | diagnostics/ | 可用性、真实证据、日志和导出 |
+| 通用合同 | hooks/discovery/、hooks/hook/、hooks/core/ | 原生合同解析、唯一匹配、共享注册、缓存及可逆状态 |
+| 运行控制 | hooks/runtime/、hooks/host/ | 运行设置变更、页面/窗口与原生入口 |
+| 播放 | hooks/playback/、hooks/media/、hooks/audio/ | 当前引擎与剧集、媒体发布、音频中断及恢复 |
+| 展示 | hooks/presentation/ | 持续播放、音频条、视频宿主与小窗 |
+| 质量与时间 | hooks/quality/、hooks/timeline/ | 画质、倍速、原生滑动释放、进度与时间 |
+| 清理 | hooks/cleanup/ | 控件、导航、菜单、广告、可逆修改与遍历 |
+
+### 当前 hooks 目录索引
+
+- `hooks/audio/`
+- `hooks/cleanup/ads/`
+- `hooks/cleanup/controls/`
+- `hooks/cleanup/menus/`
+- `hooks/cleanup/mutation/`
+- `hooks/cleanup/navigation/`
+- `hooks/cleanup/traversal/`
+- `hooks/core/`
+- `hooks/diagnostics/`
+- `hooks/discovery/`
+- `hooks/hook/`
+- `hooks/host/contracts/`
+- `hooks/host/lifecycle/`
+- `hooks/host/navigation/`
+- `hooks/host/settings/`
+- `hooks/media/`
+- `hooks/playback/`
+- `hooks/playback/episode/`
+- `hooks/presentation/`
+- `hooks/presentation/background/`
+- `hooks/presentation/render/`
+- `hooks/quality/`
+- `hooks/runtime/`
+- `hooks/timeline/`
+
+测试位于 `app/src/test/kotlin/com/yagay/xhongguo/`；构建脚本位于 app/build.gradle、gradle/、.github/workflows/、tools/。上表目录以当前树为准，历史文档中的文件数不作为现行统计。
+
+## 设置与运行链路
+
+`SettingsSchema` 定义项目；`SettingsCatalog` 定义页面与依赖；`SettingsGroups` 组织显示；`SettingsConsolidation` 归并历史别名、复制、预设；`SettingsFeaturePolicy` 解释已配置、冲突、父项关闭、重启要求及未验证状态。配置通过共享存储/Provider 同步，`RuntimeSettingsEngine` 与 `RuntimeSettingsDelta` 等路由运行变化；不要为单一 UI 增加另一套配置。
+
+## Hook 合同与失败隔离
+
+`TargetNames` 仅表示真实包名与版本身份，AUTO 不携带旧混淆映射。优先公共 API，再通过 DEX 语义、类型、完整签名和结构约束验证候选。`NativeContractRegistry` 按加载器维护已确认合同，`NativeHookRegistrar` 统一物理注册，`HookBindingAudit`、`FeatureFaultGuard`、`FeatureTrace` 分别记录注册证据、隔离模块错误与记录实际效果。未知角色保留原生行为。
+
+## 控件清理
+
+原生菜单/列表模型过滤优先，原生显示前拦截、绑定后一次性绘制前处理和有界延迟兜底共享识别与可逆所有权。核心：`PlayerControlCleaner`、`FirstDrawCleanup`、`NativeViewHooks`、`LegacyUiController`、`RightControlPacking`、`ViewMutationRegistry`、`PlaybackTextCleanup`。回收复用时退还旧所有权，不扫描整页每一帧。暂停恢复、作用域切换、关闭设置均需处理。详见 [首次绘制](FIRST_DRAW_CLEANUP.md)、[引导气泡](PLAYER_GUIDE_CLEANUP.md)。
+
+## 播放及媒体
+
+系统媒体、应用内持续播放、迷你播放条和视频小窗以当前原生播放会话为中心，媒体信息与切集能力按已验证引擎/剧集和可见页面发布，不重复创建播放器。音频暂停恢复与用户主动停止区分；切集和资源释放必须保留原生行为。画质和预准备需避免重复设置及破坏滑动节奏。时间布局复用原生进度条空间，隐藏进度条时不强制绘制。
+
+## 扩展要求
+
+所有后续修改使用 [AGENTS.md](../AGENTS.md) 和 [强制 Hook 规则](FEATURE_HOOK_CONTRACT_RULES.md)。修改功能时同步设置元数据、使用说明、源码说明、合同证据与回归测试。不得把历史文档中的混淆名复制到新 Hook；不以编译成功冒充真机通过。
