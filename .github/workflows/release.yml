@@ -106,6 +106,11 @@ jobs:
           b=json.loads(Path("release-artifacts/latest-lsposed.json").read_text())
           assert a["signerSha256"] == b["signerSha256"], "distribution signing certificates differ"
           assert a["versionCode"] == b["versionCode"], "distribution versions differ"
+          expected=Path("signing/release-certificate.sha256").read_text().strip().lower()
+          assert a["signerSha256"] == expected, "Release certificate differs from pinned certificate"
+          Path("release-artifacts/SHA256SUMS.txt").write_text(
+              a["sha256"]+"  Xhongguo-release.apk\n"+b["sha256"]+"  Xhongguo-lsposed-release.apk\n")
+          Path("release-artifacts/signature.txt").write_text("Certificate SHA-256: "+expected+"\n")
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -132,9 +137,9 @@ jobs:
               echo "Published release already exists; refusing to replace immutable assets."
               exit 0
             fi
-            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json --repo "$REPO" --clobber
+            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt --repo "$REPO" --clobber
           else
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
           fi
           gh release edit "$TAG" --repo "$REPO" --draft=false --latest
       - name: Optional mirror to private Releases
@@ -145,33 +150,8 @@ jobs:
           set -eu
           TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
           fi
-      - name: Optional LSPosed repository publication
-        env:
-          GH_TOKEN: ${{ secrets.LSPOSED_PUBLISH_TOKEN }}
-        run: |
-          set -eu
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::LSPOSED_PUBLISH_TOKEN is not configured; both APKs remain available in the public distribution repository."
-            exit 0
-          fi
-          REPO="Xposed-Modules-Repo/io.github.yagay.xhongguo"
-          CODE=$(jq -r .versionCode release-artifacts/latest-lsposed.json)
-          VERSION=$(jq -r .versionName release-artifacts/latest-lsposed.json)
-          TAG="$CODE-$VERSION"
-          test "$(gh repo view "$REPO" --json isPrivate --jq .isPrivate)" = false
-          DEFAULT=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name)
-          test -n "$DEFAULT"
-          LATEST=$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | python3 -c 'import sys; print(max((int(l.split("-",1)[0]) for l in sys.stdin if l.split("-",1)[0].isdigit()),default=0))')
-          if [ "$LATEST" -gt "$CODE" ]; then echo "Newer LSPosed release exists; skip stale run."; exit 0; fi
-          if gh release view "$TAG" --repo "$REPO" --json isDraft > "$RUNNER_TEMP/lsposed-release.json" 2>/dev/null; then
-            if [ "$(jq -r .isDraft "$RUNNER_TEMP/lsposed-release.json")" != true ]; then echo "LSPosed release already published."; exit 0; fi
-            gh release upload "$TAG" release-artifacts/Xhongguo-lsposed-release.apk --repo "$REPO" --clobber
-          else
-            gh release create "$TAG" release-artifacts/Xhongguo-lsposed-release.apk --repo "$REPO" --target "$DEFAULT" --draft --title "Xhongguo $VERSION" --notes "Signed LSPosed distribution. Disable the original module before enabling this edition."
-          fi
-          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"

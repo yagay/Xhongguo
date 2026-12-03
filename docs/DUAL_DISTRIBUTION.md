@@ -21,8 +21,12 @@
 ./gradlew :app:testOriginalDebugUnitTest :app:testLsposedDebugUnitTest :app:assembleOriginalDebug :app:assembleLsposedDebug
 ```
 
-Debug 和 Release 均保持 workflow_dispatch。Release 同一密钥签名，验证两个 APK 的实际包名、Provider、入口与独立 scope，验证相同版本码及签名证书；公开发布四个文件。原版兼容旧更新清单 URL。LSPosed 版同时在公开仓库分发，官方仓库审核通过之后，可配置独立的 `LSPOSED_PUBLISH_TOKEN`（有权写入 Xposed-Modules-Repo/io.github.yagay.xhongguo 的 Token；确保仓库初始化、有描述及默认分支）。无 Token 时跳过官方同步，不影响公开发布。配置 Token 后官方发布使用 versionCode-versionName 标签；官方发布失败将报告工作流错误，但不会撤销已经公开的两个 APK。
+Debug 和 Release 均保持 workflow_dispatch。Release 同一密钥签名，验证两个 APK 的实际包名、Provider、入口与独立 scope，验证相同版本码及签名证书；公开发布四个文件。原版兼容旧更新清单 URL。LSPosed 版同时在公开仓库分发。独立的 Sync LSPosed Release 工作流在 Signed Release APK 成功后自动触发，也可以手动选择公开 tag（留空为 latest），无需重新编译或使用签名密钥。使用 RELEASE_PUBLISH_TOKEN 读取公开发行、LSPOSED_PUBLISH_TOKEN 写入官方仓库；固定证书、APK 包名、版本、SHA256 及更新清单均重新验证。仅同步 LSPosed 版 APK、SHA256SUMS.txt 和 signature.txt；同步双语 README/SUMMARY，保持已发布资产不可覆盖。官方同步失败不影响主 Release，可独立重试。
 
 ## 维护
 
 ModuleIdentity 由 BuildConfig 提供真实模块身份，不能在宿主 Context 上取 packageName 作为模块身份。Provider 使用 manifest placeholder；scope.list 按 flavor 单独打包；java_init.list 与源码 namespace 保持一致。纯设置 UI 无需引入 Hook。所有功能仍走统一通用/动态 Hook 架构。两套构建及真实设备上的配置同步、导入、更新、媒体与小窗须分别验收。
+
+## 独立同步（ListCleaner 模式）
+
+手动运行 [Sync LSPosed Release](https://github.com/yagay/Xhongguo/actions/workflows/sync-lsposed.yml)，选择 main 或 rewrite，输入 `v1.1.0-release.29` 可补发已编译的首个双包名版本。固定证书来自实际成功签名的 release.29，保存在 `signing/release-certificate.sha256`；主编译和官方同步都校验。官方发布沿用 `versionCode-versionName` 标签和版本名标题。主仓库现有 tag 和 APK/JSON 文件名不变。官方 Description 由仓库管理员维护，避免要求额外管理权限。

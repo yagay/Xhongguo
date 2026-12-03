@@ -27,3 +27,5 @@ Universal/dynamic-first is a mandatory engineering constraint, not a UI preferen
 rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](docs/DUAL_DISTRIBUTION.md)。
 
 新增功能禁止硬编码发行 applicationId；统一通过 ModuleIdentity 识别发行身份。必须保留双变体编译、独立设置、更新清单和真实 APK 身份校验。
+
+正式发布构建与 LSPosed 同步分离。仅从已公开的已签名 LSPosed 变体同步；固定证书、包名、版本、哈希及清单校验必须保留，不允许覆盖不一致的同版本资产，不需要重新签名。同步文档位于 docs/lsposed，中文英文 section 标记必须一致。默认分支同步工作流与 rewrite 的工作流保持一致。
