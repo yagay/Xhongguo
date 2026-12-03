@@ -38,3 +38,7 @@
 - 已签名旧版本升级、同签名覆盖安装、错误签名拒绝、下载取消和无网络提示。
 
 最近已确认的 CI： [Release 28](https://github.com/yagay/Xhongguo/actions/runs/46989394999) 构建、单元测试、APK 签名、清单及公开发布成功。没有据此宣称以上所有真机情景通过。
+
+## 双包名发行（新构建架构）
+
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](DUAL_DISTRIBUTION.md)。

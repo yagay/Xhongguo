@@ -1,6 +1,6 @@
 # Xhongguo · X红果
 
-基于 libxposed API 102 的 Android Xposed / LSPosed 模块，为红果免费短剧提供播放体验优化、界面精简、独立设置和运行诊断。模块包名 `com.yagay.xhongguo`。本说明以 **rewrite** 当前代码为准，不将历史实现或已注册 Hook 当作真机已验证功能。
+基于 libxposed API 102 的 Android Xposed / LSPosed 模块，为红果免费短剧提供播放体验优化、界面精简、独立设置和运行诊断。原版包名 `com.yagay.xhongguo`，LSPosed 发行版 `io.github.yagay.xhongguo`。本说明以 **rewrite** 当前代码为准，不将历史实现或已注册 Hook 当作真机已验证功能。
 
 **[下载最新正式版 APK](https://github.com/yagay/Xhongguo-release/releases/latest)** · [所有正式发布](https://github.com/yagay/Xhongguo-release/releases) · [功能使用说明](docs/USER_GUIDE.md) · [源码架构](docs/SOURCE_ARCHITECTURE.md) · [文档索引](docs/README.md)
 
@@ -58,3 +58,7 @@
 截至 2026-12-03，公开发布 `v1.1.0-release.28` 的签名构建、回归测试、版本清单生成及公开发布均已通过（[工作流](https://github.com/yagay/Xhongguo/actions/runs/46989394999)）。真机效果仍需逐项验证。
 
 历史技术来源和阶段记录保留于 Git 历史与 [docs/README.md](docs/README.md)。本模块仅用于个人学习和技术交流，使用时应遵守适用法律及服务规则。
+
+## 双包名发行（新构建架构）
+
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](docs/DUAL_DISTRIBUTION.md)。

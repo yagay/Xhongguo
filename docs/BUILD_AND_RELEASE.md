@@ -11,7 +11,7 @@ python3 tools/verify_universal_mapping.py
 python3 tools/verify_module_identity.py
 python3 tools/verify_hook_policy.py
 python3 -m unittest discover -s tools -p test_update_manifest.py -v
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testOriginalDebugUnitTest :app:testLsposedDebugUnitTest :app:assembleOriginalDebug :app:assembleLsposedDebug
 ```
 
 Hook policy 默认比较 HEAD 与父提交；可通过 HOOK_POLICY_BASE 指定有效基线。源码门禁是有限静态规则，不代替合同审核和真机验收。不要将签名材料提交到仓库。
@@ -42,3 +42,7 @@ Release： [Signed Release APK](https://github.com/yagay/Xhongguo/actions/workfl
 ## 验收
 
 最新已确认发布：v1.1.0-release.28 / [CI 46989394999](https://github.com/yagay/Xhongguo/actions/runs/46989394999)。构建和公开发布成功，真机升级仍须验证。发生错误先检查失败步骤：Token 访问、依赖网络、编译、签名、清单解析、公开上传；修复后启动新的 Run workflow 使用新提交，不重试旧源码。
+
+## 双包名发行（新构建架构）
+
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](DUAL_DISTRIBUTION.md)。

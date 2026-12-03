@@ -83,3 +83,7 @@ MainHook → hooks（目标进程/系统框架）
 ## 扩展要求
 
 所有后续修改使用 [AGENTS.md](../AGENTS.md) 和 [强制 Hook 规则](FEATURE_HOOK_CONTRACT_RULES.md)。修改功能时同步设置元数据、使用说明、源码说明、合同证据与回归测试。不得把历史文档中的混淆名复制到新 Hook；不以编译成功冒充真机通过。
+
+## 双包名发行（新构建架构）
+
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](DUAL_DISTRIBUTION.md)。

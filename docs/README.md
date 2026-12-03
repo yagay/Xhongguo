@@ -129,3 +129,7 @@
 - [architecture/swipe-release-dex-migration.md](architecture/swipe-release-dex-migration.md)
 
 [旧通用 Hook 研究记录](UNIVERSAL_HOOKS.md) · [早期目录重组说明](SOURCE_LAYOUT_AND_SETTINGS_TAXONOMY.md)
+
+## 双包名发行（新构建架构）
+
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](DUAL_DISTRIBUTION.md)。
