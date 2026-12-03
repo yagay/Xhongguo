@@ -13,3 +13,5 @@
 已经发布的 APK 和 JSON 不覆盖；历史版本不自动补写。旧 App 可能只显示前 1200 字，新的 App 增大预览长度，并打开对应 release 的完整日志。此流程不更改包名、证书、版本码规则或 Hook。
 
 测试：`python3 -m unittest discover -s tools -p test_release_notes.py -v`。Release 构建自动执行测试。官方同步独立执行，不需要重新编译。
+
+发布前写入并校验私有源码 tag；即使可选的私人 Release 镜像失败，下一次发布仍有正确基线。官方同步对新版本额外校验并上传同一个 CHANGELOG.md；历史 release.29 没有该资产，仍可同步，不修改既有已公开文件。

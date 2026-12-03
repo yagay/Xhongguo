@@ -131,6 +131,16 @@ jobs:
           name: Xhongguo-release-apk
           path: release-artifacts/
           if-no-files-found: error
+      - name: Record immutable private source tag
+        run: |
+          set -euo pipefail
+          TAG="v1.1.0-release.$GITHUB_RUN_NUMBER"
+          if git rev-parse --verify "refs/tags/$TAG^{commit}" >/dev/null 2>&1; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA" || { echo "::error::Source tag points to a different commit"; exit 1; }
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG:refs/tags/$TAG"
+          fi
       - name: Publish signed APK and manifest to public distribution repo
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}

@@ -193,6 +193,10 @@ def main():
     if not tag or source['draft'] or source['prerelease']:
         raise ValueError('Only published stable releases can be synchronized')
     source_assets = {name: exact_uploaded_asset(source, name) for name in (APK_NAME, MANIFEST_NAME)}
+    # release.29 predates the changelog asset. Future releases mirror it verbatim.
+    has_changelog = any(a.get('name') == 'CHANGELOG.md' for a in source.get('assets', []))
+    if has_changelog:
+        source_assets['CHANGELOG.md'] = exact_uploaded_asset(source, 'CHANGELOG.md')
     with tempfile.TemporaryDirectory(prefix='xhongguo-lsposed-sync-') as directory:
         directory = Path(directory)
         for name, asset in source_assets.items():
@@ -216,6 +220,11 @@ def main():
         signature_file = directory / 'signature.txt'
         signature_file.write_text(f'Package: {PACKAGE}\nVersion: {version}\nVersion code: {code}\nCertificate SHA-256: {PINNED_CERT}\n')
         files = [apk, checksum, signature_file]
+        if has_changelog:
+            changelog = directory / 'CHANGELOG.md'
+            if changelog.read_text(encoding='utf-8').strip() != (source.get('body') or '').strip():
+                raise ValueError('Published CHANGELOG.md does not match Release notes')
+            files.append(changelog)
         metadata = api(target_token, TARGET)
         if metadata.get('private') or not metadata.get('default_branch'):
             raise ValueError('Official repository must be public and initialized')
