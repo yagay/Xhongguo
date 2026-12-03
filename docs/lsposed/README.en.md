@@ -5,9 +5,13 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 
 <!-- section:features -->
 ## Features
-- Customize player controls and menus.
-- Background playback, system media controls, playback speed and gestures.
-- Settings backup, restoration and compatibility diagnostics.
+- **Playback settings:** native quality policies (default, maximum, smoothness, balanced), default speed, disabling double-tap and pull-to-refresh, top gestures.
+- **Background playback and mini player (experimental):** background/lockscreen audio, system media metadata and episode controls, call/external audio interruption and recovery, in-app audio bar and video mini player. Requires device validation and host playback support.
+- **Player display:** independent feed/series progress and time display; adjustable position, size, weight, color and opacity; current episode label and immersive display.
+- **Interface cleanup:** top/right/work information/bottom/pause overlay controls, grouped avatar/follow controls, separate count visibility for favorites/likes/comments, bottom navigation, profile shortcuts and drawer, long-press and danmaku menus, independent product hotspots and automatic guide bubbles.
+- **Ad and content filtering:** recognized feed ads, live content, story/pause/end promotions and widgets only; unknown entries are preserved and results depend on host version.
+- **Module management:** theme, density and colors, notification shortcuts, long-press settings entry, settings backup/restore with preview, compatibility status, diagnostics, log export, official Hongguo download and module updates.
+- **Compatibility strategy:** universal-first hooks, semantic and structural discovery, fail-open for uncertain capabilities. A setting does not establish verified functionality on every device.
 
 <!-- section:requirements -->
 ## Requirements
@@ -16,6 +20,10 @@ Android 10 (API 29) or newer and a framework supporting modern libxposed API 102
 <!-- section:installation -->
 ## Installation
 Install the official release APK, enable the module and Hongguo scope in LSPosed, and restart the target app. Enable system framework scope only as needed. Do not enable both distributions for the same scope; back up settings before switching.
+
+<!-- section:changelog -->
+## Release changelog
+Bilingual release notes are synchronized from the public release, with changes, upgrade guidance and signing verification. In-app updates use the corresponding release notes.
 
 <!-- section:links -->
 ## Downloads and feedback

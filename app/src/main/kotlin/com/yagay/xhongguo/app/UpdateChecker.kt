@@ -112,10 +112,10 @@ object UpdateChecker {
     private fun showRelease(a:Activity,e:UpdatePolicy.Entry) {
         val sameSigner=runCatching { installedSigners(a)==setOf(e.signerSha256) }.getOrDefault(false)
         val message="当前版本：${BuildConfig.VERSION_NAME}\n最新版本：${e.name}\n大小：%.1f MB".format(e.size/1048576.0)+
-            if(!sameSigner)"\n\n当前安装签名与正式版不一致，不能直接覆盖安装。请备份设置，并从正式发布渠道安装。" else
-                "\n\n"+e.notes.take(1200)
+            (if(!sameSigner)"\n\n当前安装签名与正式版不一致，不能直接覆盖安装。请备份设置，并从正式发布渠道安装。" else "") +
+            "\n\n"+e.notes.take(12000)
         val d=AlertDialog.Builder(theme(a).dialogContext()).setTitle("发现新版本").setMessage(message)
-            .setNegativeButton("取消",null).setNeutralButton("发布页面") { _,_->openUrl(a,RELEASES_URL) }
+            .setNegativeButton("取消",null).setNeutralButton("完整更新日志") { _,_->openUrl(a,"$REPO_URL/releases/tag/${e.tag}") }
         if(sameSigner)d.setPositiveButton("下载并安装") { _,_->download(a,e) }
         d.showStyled(theme(a))
     }

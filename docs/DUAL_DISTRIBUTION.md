@@ -30,3 +30,7 @@ ModuleIdentity 由 BuildConfig 提供真实模块身份，不能在宿主 Contex
 ## 独立同步（ListCleaner 模式）
 
 手动运行 [Sync LSPosed Release](https://github.com/yagay/Xhongguo/actions/workflows/sync-lsposed.yml)，选择 main 或 rewrite，输入 `v1.1.0-release.29` 可补发已编译的首个双包名版本。固定证书来自实际成功签名的 release.29，保存在 `signing/release-certificate.sha256`；主编译和官方同步都校验。官方发布沿用 `versionCode-versionName` 标签和版本名标题。主仓库现有 tag 和 APK/JSON 文件名不变。官方 Description 由仓库管理员维护，避免要求额外管理权限。
+
+## 统一发布日志
+
+正式版从上一公开稳定版对应源码 tag 汇总 `docs/changes/*.json` 的新增双语条目；`CHANGELOG.md` 与 Release 正文、两套更新 JSON、LSPosed 同步内容统一生成。完整 Git 提交记录仅进入私有 Actions artifact `Xhongguo-private-release-history`。App 显示版本说明并提供对应版本完整日志链接。公开说明禁止泄露私人源码或内部诊断，旧版 32 KiB 更新清单上限保留。详见 [发布日志维护](RELEASE_CHANGELOG.md)。

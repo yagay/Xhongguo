@@ -29,3 +29,7 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 新增功能禁止硬编码发行 applicationId；统一通过 ModuleIdentity 识别发行身份。必须保留双变体编译、独立设置、更新清单和真实 APK 身份校验。
 
 正式发布构建与 LSPosed 同步分离。仅从已公开的已签名 LSPosed 变体同步；固定证书、包名、版本、哈希及清单校验必须保留，不允许覆盖不一致的同版本资产，不需要重新签名。同步文档位于 docs/lsposed，中文英文 section 标记必须一致。默认分支同步工作流与 rewrite 的工作流保持一致。
+
+## 强制发布日志维护
+
+每次用户可见功能、修复、性能、兼容、界面、发布流程修改都须新增唯一 `docs/changes/YYYYMMDD-topic.json`，结构为 category（feature/fix/performance/ui/compatibility/release）、zh、en。每条中英文均为真实且可公开的单行变更说明；禁止包含私人代码、日志、Token、未验证效果。已经发布的片段不可修改或删除。正式版以最近公开稳定版在私有源码的 tag 为基线，自动汇总新增片段、中英文说明、提交数及升级说明。完整 Git 提交记录仅保存在私人 Actions artifact，不公开私人提交内容。两套 JSON、公开/私有 Release、LSPosed 同步正文与 App 更新提示共用同一生成结果；旧版 manifest 32 KiB 限制不改变。修改功能时同步 docs/lsposed/README.md、README.en.md 的对应段落，保持 section 标记一致；SUMMARY 仅在模块定位变化时修改。

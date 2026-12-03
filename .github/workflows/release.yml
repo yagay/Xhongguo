@@ -34,6 +34,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test update manifest signer parsing
         run: python3 -m unittest discover -s tools -p test_update_manifest.py -v
+      - name: Test bilingual release notes
+        run: python3 -m unittest discover -s tools -p test_release_notes.py -v
       - name: Verify public distribution access
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
@@ -112,6 +114,18 @@ jobs:
               a["sha256"]+"  Xhongguo-release.apk\n"+b["sha256"]+"  Xhongguo-lsposed-release.apk\n")
           Path("release-artifacts/signature.txt").write_text("Certificate SHA-256: "+expected+"\n")
           PY
+      - name: Generate bilingual release notes and private commit history
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/yagay/Xhongguo-release/releases?per_page=100" | jq 'add // []' > "$RUNNER_TEMP/public-releases.json"
+          python3 tools/generate_release_notes.py --tag "v1.1.0-release.$GITHUB_RUN_NUMBER" --public-releases "$RUNNER_TEMP/public-releases.json" --assets release-artifacts --private-history private-release-history/COMMITS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xhongguo-private-release-history
+          path: private-release-history/COMMITS.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-release-apk
@@ -137,11 +151,11 @@ jobs:
               echo "Published release already exists; refusing to replace immutable assets."
               exit 0
             fi
-            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt --repo "$REPO" --clobber
+            gh release upload "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt release-artifacts/CHANGELOG.md --repo "$REPO" --clobber
           else
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes "已签名 APK；通过回归测试及安装包完整性验证。"
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt release-artifacts/CHANGELOG.md --repo "$REPO" --target main --draft --title "Xhongguo $TAG" --notes-file release-artifacts/CHANGELOG.md
           fi
-          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+          gh release edit "$TAG" --repo "$REPO" --notes-file release-artifacts/CHANGELOG.md --draft=false --latest
       - name: Optional mirror to private Releases
         continue-on-error: true
         env:
@@ -150,7 +164,7 @@ jobs:
           set -eu
           TAG="v1.1.0-release.${GITHUB_RUN_NUMBER}"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes "Signed Release APK. Source commit: $GITHUB_SHA." --latest
+            gh release create "$TAG" release-artifacts/Xhongguo-release.apk release-artifacts/latest.json release-artifacts/Xhongguo-lsposed-release.apk release-artifacts/latest-lsposed.json release-artifacts/SHA256SUMS.txt release-artifacts/signature.txt release-artifacts/CHANGELOG.md --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Xhongguo $TAG" --notes-file release-artifacts/CHANGELOG.md --latest
           fi
       - name: Remove signing materials
         if: always()

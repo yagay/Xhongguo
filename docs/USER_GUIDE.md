@@ -76,3 +76,7 @@
 ## 7. 排查
 
 先检查总开关、父开关、当前页面、相互冲突的设置及需重启提示；确认 LSPosed 作用域，重启红果。复现后导出诊断 ZIP，附上官方 APK 版本、模块版本、功能设置和复现路径。区分未检测、部分支持、不支持、已注册及实际生效；参见 [兼容性与诊断](COMPATIBILITY.md)。
+
+## 统一发布日志
+
+正式版从上一公开稳定版对应源码 tag 汇总 `docs/changes/*.json` 的新增双语条目；`CHANGELOG.md` 与 Release 正文、两套更新 JSON、LSPosed 同步内容统一生成。完整 Git 提交记录仅进入私有 Actions artifact `Xhongguo-private-release-history`。App 显示版本说明并提供对应版本完整日志链接。公开说明禁止泄露私人源码或内部诊断，旧版 32 KiB 更新清单上限保留。详见 [发布日志维护](RELEASE_CHANGELOG.md)。
