@@ -30,7 +30,7 @@ internal object HostSettingsPanel {
                 }
             }, { dialog.dismiss() }, false, {
                 val opened = runCatching {
-                    act.startActivity(Intent().setClassName("com.yagay.xhongguo", "com.yagay.xhongguo.MainActivity")
+                    act.startActivity(Intent().setClassName(com.yagay.xhongguo.ModuleIdentity.PACKAGE, "com.yagay.xhongguo.MainActivity")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }.isSuccess
                 if (opened) dialog.dismiss()

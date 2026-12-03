@@ -13,7 +13,7 @@ class MainHook : XposedModule() {
     companion object {
         private const val TAG = "ZongHe"
         @Volatile private var currentProcessName: String = ""
-        private const val DEMO_PACKAGE = "com.yagay.xhongguo"
+        private const val DEMO_PACKAGE = ModuleIdentity.PACKAGE
 
         private val TARGET_PACKAGES = setOf(
             "com.phoenix.read",

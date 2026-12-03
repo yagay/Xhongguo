@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 object LogUtil {
     private const val LOG_TAG="ZongHe"
     private const val LOG_ROOT="/storage/emulated/0/Android/media"
-    private const val LOG_DIR_NAME="K_红果logs"
+    private const val LOG_DIR_NAME=ModuleIdentity.LOG_DIR
     private const val LOG_RETENTION_MS=24L*60L*60L*1000L
     private data class Entry(val time:Long,val level:String,val message:String,
         val error:Throwable?=null,val barrier:CountDownLatch?=null)
@@ -39,8 +39,8 @@ object LogUtil {
         if(initialized)return
         val pkg=processName?.substringBefore(':')
         val owner=when(pkg) {
-            "com.phoenix.read","com.phoenix.read.oversea.gp","com.yagay.xhongguo"->pkg
-            else->"com.yagay.xhongguo"
+            "com.phoenix.read","com.phoenix.read.oversea.gp",ModuleIdentity.PACKAGE->pkg
+            else->ModuleIdentity.PACKAGE
         }
         val dir=File("$LOG_ROOT/$owner/$LOG_DIR_NAME")
         val safe=(processName ?: "unknown").replace(Regex("[^A-Za-z0-9._-]"),"_").takeLast(56)

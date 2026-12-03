@@ -17,7 +17,7 @@ import android.util.Log
  * A signature permission on the receiver authenticates the sender.
  */
 internal object SystemAudioActivity {
-    const val ACTION = "com.yagay.xhongguo.SYSTEM_AUDIO_ACTIVITY"
+    const val ACTION = com.yagay.xhongguo.ModuleIdentity.PACKAGE + ".SYSTEM_AUDIO_ACTIVITY"
     const val SENDER_PERMISSION = "android.permission.MODIFY_AUDIO_ROUTING"
     private val packages = listOf(TargetNames.CN_PACKAGE)
     private var installed = false

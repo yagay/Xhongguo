@@ -11,10 +11,10 @@ import android.os.Bundle
 
 /** One module-owned settings file, shared with the hooked target via an allowlisted provider. */
 object ModuleSettingsStore {
-    const val PREF_FILE = "lspilot_kejiyu"
+    const val PREF_FILE = ModuleIdentity.PREF_FILE
     // Pure settings metadata is also used by JVM regression tests. Resolve
     // Android framework objects only when the provider is actually accessed.
-    val URI: Uri by lazy { Uri.parse("content://com.yagay.xhongguo.settings/config") }
+    val URI: Uri by lazy { Uri.parse("content://${ModuleIdentity.SETTINGS_AUTHORITY}/config") }
     val BOOLEANS:Set<String> get()=SettingsRegistry.booleanKeys
     // Same default for module UI, target Hook and diagnostic export.
     fun defaultBoolean(key: String): Boolean = SettingsRegistry.defaultBoolean(key)

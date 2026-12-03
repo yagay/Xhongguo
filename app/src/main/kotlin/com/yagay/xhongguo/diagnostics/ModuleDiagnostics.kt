@@ -104,7 +104,7 @@ object ModuleDiagnostics {
             files["status/system-audio.txt"] = "No system audio listener log; check Android framework LSPosed scope and reboot."
         }
         for (pkg in targets) {
-            val dir = "/storage/emulated/0/Android/media/" + pkg + "/K_红果logs"
+            val dir = "/storage/emulated/0/Android/media/" + pkg + "/" + ModuleIdentity.LOG_DIR
             // Avoid blending months-old international-build logs into a current
             // diagnosis; retain today and yesterday across midnight.
             val recentDates = setOf(

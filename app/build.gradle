@@ -25,6 +25,26 @@ android {
         resConfigs("zh", "en")
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        original {
+            dimension "distribution"
+            applicationId 'com.yagay.xhongguo'
+            buildConfigField 'String', 'SETTINGS_PREF_FILE', '"lspilot_kejiyu"'
+            buildConfigField 'String', 'MODULE_LOG_DIR', '"K_红果logs"'
+            buildConfigField 'String', 'UPDATE_APK', '"Xhongguo-release.apk"'
+            buildConfigField 'String', 'UPDATE_MANIFEST', '"latest.json"'
+        }
+        lsposed {
+            dimension "distribution"
+            applicationId 'io.github.yagay.xhongguo'
+            buildConfigField 'String', 'SETTINGS_PREF_FILE', '"lspilot_kejiyu_lsposed"'
+            buildConfigField 'String', 'MODULE_LOG_DIR', '"K_红果logs_lsposed"'
+            buildConfigField 'String', 'UPDATE_APK', '"Xhongguo-lsposed-release.apk"'
+            buildConfigField 'String', 'UPDATE_MANIFEST', '"latest-lsposed.json"'
+        }
+    }
+
     buildFeatures {
         buildConfig = true
     }

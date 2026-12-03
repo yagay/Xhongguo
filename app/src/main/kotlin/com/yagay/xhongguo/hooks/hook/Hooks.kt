@@ -235,7 +235,7 @@ object Hooks {
 
     private fun legacySettingsFile():java.io.File {
         val dir=runCatching { appCtx?.applicationInfo?.dataDir }.getOrNull() ?: "/data/user/0/$gPkg"
-        return java.io.File(dir,"shared_prefs/lspilot_kejiyu.xml")
+        return java.io.File(dir,"shared_prefs/${ModuleSettingsStore.PREF_FILE}.xml")
     }
     private fun downloadLimitsNow():NativeDownloadConfig.Limits? {
         val settings=runtimeSettings

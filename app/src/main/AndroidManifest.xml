@@ -34,11 +34,11 @@
 
         <meta-data
             android:name="xposedscope"
-            android:value="com.phoenix.read,com.phoenix.read.oversea.gp,com.yagay.xhongguo" />
+            android:value="com.phoenix.read,android,${applicationId}" />
 
         <provider
             android:name=".ModuleSettingsProvider"
-            android:authorities="com.yagay.xhongguo.settings"
+            android:authorities="${applicationId}.settings"
             android:exported="true" />
 
         <provider

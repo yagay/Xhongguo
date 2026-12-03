@@ -38,7 +38,7 @@ internal object OfficialPlaybackProbe {
     )
 
     fun attach(context: Context) {
-        val current = context.getSharedPreferences("lspilot_kejiyu", Context.MODE_PRIVATE)
+        val current = context.getSharedPreferences(com.yagay.xhongguo.ModuleIdentity.PREF_FILE, Context.MODE_PRIVATE)
         val active = current.getBoolean("official_playback_probe", false)
         val first = prefs == null
         val changed = enabled != active

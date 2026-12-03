@@ -3,9 +3,9 @@ package com.yagay.xhongguo
 /** Pure, shared manifest validation. URLs are derived locally, never trusted from JSON. */
 internal object UpdatePolicy {
     const val REPO = "https://github.com/yagay/Xhongguo-release"
-    const val APK = "Xhongguo-release.apk"
-    const val PACKAGE = "com.yagay.xhongguo"
-    const val MANIFEST = "$REPO/releases/latest/download/latest.json"
+    const val APK = ModuleIdentity.UPDATE_APK
+    const val PACKAGE = ModuleIdentity.PACKAGE
+    const val MANIFEST = "$REPO/releases/latest/download/" + ModuleIdentity.UPDATE_MANIFEST
     const val MAX_SIZE = 67108864L
     private val version = Regex("1\\.1\\.0-release\\.([1-9][0-9]{0,7})")
     private val digest = Regex("[a-f0-9]{64}")
