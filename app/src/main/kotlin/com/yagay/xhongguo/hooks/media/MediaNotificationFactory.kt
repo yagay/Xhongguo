@@ -14,7 +14,7 @@ internal object MediaNotificationFactory {
               artwork:Bitmap?,playing:Boolean,episode:EpisodeNavigator.Controls,launch:Intent?,
               toggleAction:String,previousAction:String,nextAction:String):Notification {
         val action = Intent(toggleAction).setPackage(ctx.packageName)
-        val toggleIntent = PendingIntent.getBroadcast(ctx, 790114, action,
+        val toggleIntent = PendingIntent.getBroadcast(ctx, MediaSessionPlatform.requestCode(790114), action,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val icon = if (playing) android.R.drawable.ic_media_pause
             else android.R.drawable.ic_media_play
@@ -28,7 +28,7 @@ internal object MediaNotificationFactory {
             .setOngoing(playing)
             .setShowWhen(false)
             .setContentIntent(
-                PendingIntent.getActivity(ctx, 790115,
+                PendingIntent.getActivity(ctx, MediaSessionPlatform.requestCode(790115),
                     launch ?: Intent(Intent.ACTION_MAIN)
                         .setPackage(ctx.packageName),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -37,7 +37,7 @@ internal object MediaNotificationFactory {
                 val actionIndices = ArrayList<Int>()
                 var actionNumber = 0
                 if (episode.previous) {
-                    val prev = PendingIntent.getBroadcast(ctx, 790116,
+                    val prev = PendingIntent.getBroadcast(ctx, MediaSessionPlatform.requestCode(790116),
                         Intent(previousAction).setPackage(ctx.packageName),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     addAction(Notification.Action.Builder(
@@ -48,7 +48,7 @@ internal object MediaNotificationFactory {
                     icon, if (playing) "暂停" else "播放", toggleIntent).build())
                 actionIndices.add(actionNumber++)
                 if (episode.next) {
-                    val next = PendingIntent.getBroadcast(ctx, 790117,
+                    val next = PendingIntent.getBroadcast(ctx, MediaSessionPlatform.requestCode(790117),
                         Intent(nextAction).setPackage(ctx.packageName),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     addAction(Notification.Action.Builder(

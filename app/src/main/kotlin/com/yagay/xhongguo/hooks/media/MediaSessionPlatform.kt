@@ -11,17 +11,19 @@ import android.media.session.MediaSession
 import android.os.Build
 import android.os.Handler
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.ModuleIdentity
 
 /** Android platform endpoint. The bridge owns publication epochs; this
  * adapter owns only registration, action routing and platform construction. */
 internal class MediaSessionPlatform(private val main:Handler) {
     data class Created(val media:MediaSession,val manager:NotificationManager)
     companion object {
-        const val CHANNEL="xhongguo_system_media"
-        const val NOTIFICATION_ID=790112
-        const val TOGGLE_ACTION="com.yagay.xhongguo.SYSTEM_MEDIA_TOGGLE"
-        const val PREVIOUS_ACTION="com.yagay.xhongguo.SYSTEM_MEDIA_PREVIOUS"
-        const val NEXT_ACTION="com.yagay.xhongguo.SYSTEM_MEDIA_NEXT"
+        val CHANNEL get()=if(ModuleIdentity.original) "xhongguo_system_media" else "xhongguo_system_media_lsposed"
+        val NOTIFICATION_ID get()=if(ModuleIdentity.original) 790112 else 790212
+        const val TOGGLE_ACTION=ModuleIdentity.PACKAGE+".SYSTEM_MEDIA_TOGGLE"
+        const val PREVIOUS_ACTION=ModuleIdentity.PACKAGE+".SYSTEM_MEDIA_PREVIOUS"
+        const val NEXT_ACTION=ModuleIdentity.PACKAGE+".SYSTEM_MEDIA_NEXT"
+        fun requestCode(original:Int)=if(ModuleIdentity.original)original else original+100
         fun launchIntent(ctx:Context):Intent?=runCatching {
             ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -43,7 +45,7 @@ internal class MediaSessionPlatform(private val main:Handler) {
                 NotificationChannel(CHANNEL,"红果后台媒体播放",NotificationManager.IMPORTANCE_LOW).apply {
                     description="系统媒体播放控制";setShowBadge(false);enableVibration(false);setSound(null,null)
                 })
-            val media=MediaSession(ctx,"XhongguoVideo")
+            val media=MediaSession(ctx,if(ModuleIdentity.original)"XhongguoVideo" else "XhongguoVideoLSPosed")
             candidate=media
             media.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             fun dispatch(action:()->Unit) { main.post { if(epoch==token)action() } }
@@ -55,7 +57,7 @@ internal class MediaSessionPlatform(private val main:Handler) {
                 override fun onSkipToPrevious()=dispatch { episode(-1,"media-session") }
                 override fun onSkipToNext()=dispatch { episode(1,"media-session") }
             },main)
-            launchIntent(ctx)?.let { media.setSessionActivity(PendingIntent.getActivity(ctx,790113,it,
+            launchIntent(ctx)?.let { media.setSessionActivity(PendingIntent.getActivity(ctx,requestCode(790113),it,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)) }
             media.isActive=true
             register(ctx,token,toggle,episode)
