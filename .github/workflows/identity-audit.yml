@@ -1,0 +1,20 @@
+name: Source Identity Audit
+on:
+  push:
+    branches: [rewrite]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/rewrite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Scan all tracked source and documentation
+        run: python3 tools/verify_brand_identity.py
+      - name: Check distribution identity
+        run: python3 tools/verify_module_identity.py
