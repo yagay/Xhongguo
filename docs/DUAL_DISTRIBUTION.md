@@ -8,7 +8,7 @@
 | Kotlin namespace | com.yagay.xhongguo | com.yagay.xhongguo |
 | Hook 入口 | com.yagay.xhongguo.MainHook | 同左 |
 | 设置 Provider | com.yagay.xhongguo.settings | io.github.yagay.xhongguo.settings |
-| 宿主镜像配置 | lspilot_kejiyu | lspilot_kejiyu_lsposed |
+| 宿主镜像配置 | xhongguo_settings | xhongguo_settings_lsposed |
 | Debug | Xhongguo-original-debug.apk | Xhongguo-lsposed-debug.apk |
 | 公开 Release APK | Xhongguo-release.apk（保留旧 URL） | Xhongguo-lsposed-release.apk |
 | 更新清单 | latest.json（保留旧 URL） | latest-lsposed.json |

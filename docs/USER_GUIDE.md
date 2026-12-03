@@ -80,3 +80,7 @@
 ## 统一发布日志
 
 正式版从上一公开稳定版对应源码 tag 汇总 `docs/changes/*.json` 的新增双语条目；`CHANGELOG.md` 与 Release 正文、两套更新 JSON、LSPosed 同步内容统一生成。完整 Git 提交记录仅进入私有 Actions artifact `Xhongguo-private-release-history`。App 显示版本说明并提供对应版本完整日志链接。公开说明禁止泄露私人源码或内部诊断，旧版 32 KiB 更新清单上限保留。详见 [发布日志维护](RELEASE_CHANGELOG.md)。
+
+## 设置文件命名与迁移
+
+原版使用 `xhongguo_settings`，LSPosed 版使用 `xhongguo_settings_lsposed`。模块自身及宿主镜像统一走 `ModuleSettingsStore.prefs`。首次访问时按对应发行版迁移旧文件；新文件非空时优先保留新数据。迁移持久化及独立标记成功后清理旧文件；恢复默认设置不会重新导入旧文件。包名、Provider、设置键、备份 schema 和升级通道不变。源码与实际设备迁移分别验证。

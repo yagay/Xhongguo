@@ -33,3 +33,7 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 ## 强制发布日志维护
 
 每次用户可见功能、修复、性能、兼容、界面、发布流程修改都须新增唯一 `docs/changes/YYYYMMDD-topic.json`，结构为 category（feature/fix/performance/ui/compatibility/release）、zh、en。每条中英文均为真实且可公开的单行变更说明；禁止包含私人代码、日志、Token、未验证效果。已经发布的片段不可修改或删除。正式版以最近公开稳定版在私有源码的 tag 为基线，自动汇总新增片段、中英文说明、提交数及升级说明。完整 Git 提交记录仅保存在私人 Actions artifact，不公开私人提交内容。两套 JSON、公开/私有 Release、LSPosed 同步正文与 App 更新提示共用同一生成结果；旧版 manifest 32 KiB 限制不改变。修改功能时同步 docs/lsposed/README.md、README.en.md 的对应段落，保持 section 标记一致；SUMMARY 仅在模块定位变化时修改。
+
+## 命名与发行身份
+
+应用身份统一 Xhongguo，不新增历史上游品牌命名、旧包名、旧存储路径或配置文件名。`SettingsFileMigration` 是唯一允许持有旧设置文件名的运行时边界；正式访问必须走 `ModuleSettingsStore.prefs`，禁止绕过迁移或恢复旧名称。`tools/verify_brand_identity.py` 通过全仓库 tracked UTF-8 文本扫描防止重新引入；依法保留第三方许可证及必要署名，若扫描命中真实版权声明须人工审核而不是删除署名。历史 Git 提交不改写。

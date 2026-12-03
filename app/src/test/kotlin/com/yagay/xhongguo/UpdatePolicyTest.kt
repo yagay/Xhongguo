@@ -19,7 +19,7 @@ class UpdatePolicyTest {
         val other = if (original) "io.github.yagay.xhongguo" else "com.yagay.xhongguo"
         assertEquals(expected, ModuleIdentity.PACKAGE)
         assertEquals(expected + ".settings", ModuleIdentity.SETTINGS_AUTHORITY)
-        assertEquals(if (original) "lspilot_kejiyu" else "lspilot_kejiyu_lsposed", ModuleIdentity.PREF_FILE)
+        assertEquals(if (original) "xhongguo_settings" else "xhongguo_settings_lsposed", ModuleIdentity.PREF_FILE)
         assertEquals(if (original) "K_红果logs" else "K_红果logs_lsposed", ModuleIdentity.LOG_DIR)
         assertEquals(if (original) "Xhongguo-release.apk" else "Xhongguo-lsposed-release.apk", UpdatePolicy.APK)
         assertTrue(UpdatePolicy.MANIFEST.endsWith(if (original) "/latest.json" else "/latest-lsposed.json"))

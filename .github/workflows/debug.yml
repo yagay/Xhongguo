@@ -31,6 +31,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Prevent legacy profile fallback
         run: python3 tools/verify_universal_mapping.py
+      - name: Audit repository naming
+        run: python3 tools/verify_brand_identity.py
       - name: Verify module identity
         run: python3 tools/verify_module_identity.py
       - name: Build Debug and run regression tests

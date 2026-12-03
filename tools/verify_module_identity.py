@@ -27,10 +27,8 @@ def verify_source():
     assert not (xposed / "scope.list").exists(), "Shared scope would merge both identities"
     assert (xposed / "java_init.list").read_text().strip() == ENTRY
     assert (APP / "src/main/assets/xposed_init").read_text().strip() == ENTRY
-    old = "xyz." + "kejiyu.hongguo"
-    for p in (APP / "src").rglob("*"):
-        if p.is_file() and p.suffix in {".kt", ".java", ".xml", ".list", ".prop"}:
-            assert old not in p.read_text(), f"Old namespace: {p}"
+    from verify_brand_identity import verify
+    verify()
 
 def verify_apk(apk, package, aapt):
     with zipfile.ZipFile(apk) as z:

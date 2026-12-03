@@ -70,6 +70,8 @@ jobs:
             exit 1
           fi
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+      - name: Audit repository naming
+        run: python3 tools/verify_brand_identity.py
       - name: Verify source and build signed APK
         env:
           XHONGGUO_PUBLIC_RELEASE: '1'

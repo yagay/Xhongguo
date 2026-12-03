@@ -34,7 +34,7 @@ object ModuleSettingsStore {
     val INTS=SettingsRegistry.intKeys
 
     fun prefs(ctx: Context): SharedPreferences =
-        ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        SettingsFileMigration.open(ctx)
 
     fun notifyChanged(ctx: Context) { ctx.contentResolver.notifyChange(URI, null) }
 
