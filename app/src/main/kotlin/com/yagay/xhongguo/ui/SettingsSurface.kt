@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.ui
 
 import com.yagay.xhongguo.SettingsKeys
+import com.yagay.xhongguo.PanelPreferences
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -48,7 +49,7 @@ internal class SettingsSurface(
     private var searching = false
     private var query = ""
     private var searchRefresh: (() -> Unit)? = null
-    private var theme = UiTheme(activity, prefs)
+    private var theme = UiTheme(activity, prefs, panel=!standalone)
     val view = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private lateinit var header: LinearLayout
     private lateinit var scroll: ScrollView
@@ -86,7 +87,8 @@ internal class SettingsSurface(
             addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(com.yagay.xhongguo.SettingsConsolidation::primary))
         }
     }
-    private fun availablePage(target: SettingsCatalog.Page) = SettingsSchema.visibleItems.any { SettingsCatalog.contains(target,it.page) }
+    private fun visibleItems()=SettingsSchema.visibleItems.filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }
+    private fun availablePage(target: SettingsCatalog.Page) = visibleItems().any { SettingsCatalog.contains(target,it.page) }
     private var forcedVisibleKey:String?=null
     private fun relevant(item:SettingsSchema.Item)=stateModel.relevant(item,forcedVisibleKey)
     init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
@@ -96,8 +98,8 @@ internal class SettingsSurface(
     }
     fun refresh() {
         val stateChanged=stateModel.reload() || boundSaving!=saving
-        val nextTheme = UiTheme(activity,prefs)
-        val keys = SettingsSchema.visibleItems.map { it.key }.toSet()
+        val nextTheme = UiTheme(activity,prefs,panel=!standalone)
+        val keys = visibleItems().map { it.key }.toSet()
         val styleChanged = nextTheme.mode != theme.mode || nextTheme.compact != theme.compact ||
             nextTheme.accent != theme.accent || nextTheme.dark != theme.dark || nextTheme.paletteId != theme.paletteId || nextTheme.customRgb != theme.customRgb
         val pos = if (::scroll.isInitialized) scroll.scrollY else 0
@@ -112,10 +114,10 @@ internal class SettingsSurface(
     fun open(target: SettingsCatalog.Page, key: String? = null) {
         val previousPage=page
         val primary=key?.let(com.yagay.xhongguo.SettingsConsolidation::primary)
-        val item = SettingsSchema.visibleItems.firstOrNull { it.key == primary }
+        val item = visibleItems().firstOrNull { it.key == primary }
         rememberPosition()
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
-        val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,SettingsSchema.visibleItems)
+        val group = item?.let { value -> SettingsGroups.groups(value.page,accordion.scope,visibleItems())
             .firstOrNull { g -> SettingsGroups.collapsible(value.page,g) && (g.items.any { it.key == value.key } || value.key in TimelinePreferences.keys && g.id.endsWith(":time")) }?.id }
         val destination=item?.page ?: SettingsCatalog.canonical(target)
         forcedVisibleKey=primary
@@ -167,9 +169,9 @@ internal class SettingsSurface(
     private fun updateHeader() {
         header.removeAllViews()
         val actions=theme.row()
-        if(page==SettingsCatalog.Page.HOME)actions.addView(theme.action("搜索") { showSearch() })
-        if(!standalone && page==SettingsCatalog.Page.HOME)actions.addView(theme.action("关闭",close),LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(4) })
-        header.addView(components.toolbar(if(page==SettingsCatalog.Page.HOME)"功能设置" else page.title,
+        if(page==SettingsCatalog.Page.HOME)actions.addView(if(standalone)theme.action("搜索") { showSearch() } else components.iconButton("search","搜索设置") { showSearch() },LinearLayout.LayoutParams(if(standalone)-2 else theme.dp(48),theme.dp(48)))
+        if(!standalone)actions.addView(components.iconButton("close","关闭设置",close),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
+        header.addView(components.toolbar(if(page==SettingsCatalog.Page.HOME) { if(standalone) "功能设置" else "X红果设置" } else page.title,
             if(page==SettingsCatalog.Page.HOME)null else { { back();Unit } },actions),LinearLayout.LayoutParams(-1,-2))
         onNavigationChanged(isRoot)
     }
@@ -177,7 +179,7 @@ internal class SettingsSurface(
         stateModel.reload()
         searchRefresh = null
         if (page != SettingsCatalog.Page.HOME && !availablePage(page)) accordion.open(SettingsCatalog.Page.HOME)
-        theme = UiTheme(activity,prefs)
+        theme = UiTheme(activity,prefs,panel=!standalone)
         if(::content.isInitialized)UiMotion.reset(content)
         expandedBody?.let(UiMotion::reset);expandedBody=null
         view.removeAllViews(); view.setBackgroundColor(theme.page)
@@ -201,7 +203,7 @@ internal class SettingsSurface(
             oldContent.offsetDescendantRectToMyCoords(row,rect);rect.top-previousY
         }
         rows.clear(); pageRows.clear(); groupRows.clear(); bindings.clear();expansionRenderer.clear()
-        boundKeys = SettingsSchema.visibleItems.map { it.key }.toSet()
+        boundKeys = visibleItems().map { it.key }.toSet()
         content = theme.column().apply {
             setBackgroundColor(theme.page)
             setPadding(theme.dp(theme.pagePadding),theme.dp(4),theme.dp(theme.pagePadding),theme.dp(20))
@@ -267,13 +269,11 @@ internal class SettingsSurface(
     private fun home() {
         title(content, "常用功能")
         val common = group(content)
-        SettingsSchema.visibleItems.filter { it.key == "master_on" || (it.key in pinned && SettingsGroups.favorite(it)) }
+        visibleItems().filter { it.key == "master_on" || (it.key in pinned && SettingsGroups.favorite(it)) }
             .distinctBy { it.key }.forEach { addItem(common, it, false) }
         entry(common, "管理常用功能", "选择固定在首页的功能", "›") { chooseFavorites() }
         val note = statusNote()
-        if (note.isNotBlank()) content.addView(theme.label(note, 12, theme.secondary).apply {
-            setPadding(theme.dp(10), theme.dp(8), theme.dp(10), 0)
-        })
+        if (standalone && note.isNotBlank()) content.addView(theme.label(note,12,theme.secondary))
         for((section,pages) in SettingsGroups.sections) {
             val visible=pages.filter(::availablePage)
             if(visible.isEmpty())continue
@@ -282,15 +282,19 @@ internal class SettingsSurface(
             for(category in visible) {
                 separator(card)
                 val icon=category.icon
-                val count=if(SettingsGroups.counted(SettingsSchema.visibleItems.filter { SettingsCatalog.contains(category,it.page) }).isNotEmpty() && category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS))theme.counter() else null
+                val count=if(SettingsGroups.counted(visibleItems().filter { SettingsCatalog.contains(category,it.page) }).isNotEmpty() && category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS))theme.counter() else null
                 val row=components.navigationRow(category.title,category.summary,icon,count) { open(category) }
                 card.addView(row);pageRows[category]=row
-                if(count!=null)bindings.add { bindCount(count,SettingsSchema.visibleItems.filter { SettingsCatalog.contains(category,it.page) }) }
+                if(count!=null)bindings.add { bindCount(count,visibleItems().filter { SettingsCatalog.contains(category,it.page) }) }
             }
         }
         if (!standalone) {
             title(content,"工具")
-            entry(group(content),"模块工具与运行状态","打开 Xhongguo 独立 App","›",tools)
+            val toolsGroup=group(content)
+            entry(toolsGroup,"模块工具与运行状态","打开 Xhongguo 独立 App","›",tools)
+            if(note.isNotBlank() && rawEnabled(PanelPreferences.STATUS)) entry(toolsGroup,"版本兼容状态","查看当前及推荐版本","›") {
+                AlertDialog.Builder(theme.dialogContext()).setTitle("版本兼容状态").setMessage(note).setPositiveButton("关闭",null).showStyled(theme)
+            }
         }
     }
     private fun countLabel(items: List<SettingsSchema.Item>): String {
@@ -303,7 +307,7 @@ internal class SettingsSurface(
         view.contentDescription="已选择 "+value.replace("/", " 项，共 ")+" 项"
     }
     private fun category(parent: LinearLayout, category: SettingsCatalog.Page) {
-        val model=SettingsModel.page(category,accordion.scope)
+        val model=SettingsModel.page(category,accordion.scope,visibleItems())
         val list=model.items
         parent.addView(theme.pageSummary(category.summary + if(category in setOf(SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.CONTROLS,SettingsCatalog.Page.MENUS,SettingsCatalog.Page.ADS))" · 数字为已选择/可选项" else ""))
         val direct=list.filter { SettingsGroups.direct(it) && !SettingsGroups.trailingDirect(it) }
@@ -319,7 +323,7 @@ internal class SettingsSurface(
                 val count=theme.counter()
                 separator(card)
                 card.addView(components.navigationRow(child.title,child.summary,child.icon,count) { open(child) })
-                bindings.add { bindCount(count,SettingsSchema.visibleItems.filter { it.page==child }) }
+                bindings.add { bindCount(count,visibleItems().filter { it.page==child }) }
             }
         }
         if (category == SettingsCatalog.Page.CONTROLS) {
@@ -497,11 +501,11 @@ internal class SettingsSurface(
         AlertDialog.Builder(theme.dialogContext()).setTitle(heading)
             .setMessage("将恢复所选设置的默认值，不清除账号、收藏或视频缓存。")
             .setNegativeButton("取消", null).setPositiveButton("恢复") { _, _ ->
-                set(SettingsSchema.resetValues(items).filter { (key,value)->value!=true || allowed(key) })
+                set(SettingsSchema.resetValues(items.filter { standalone || it.key !in PanelPreferences.keys }).filter { (key,value)->value!=true || allowed(key) })
             }.showStyled(theme)
     }
     private fun chooseFavorites() {
-        val options = SettingsSchema.visibleItems.filter { SettingsGroups.favorite(it) && allowed(it.key) }
+        val options = visibleItems().filter { SettingsGroups.favorite(it) && allowed(it.key) }
         val draft=options.filter { it.key in pinned }.map { it.key }.toMutableSet()
         val body=UiDialogs.content(theme)
         options.groupBy { it.page }.forEach { (destination,items)->
@@ -551,6 +555,29 @@ internal class SettingsSurface(
         SettingsEditors(activity,prefs,theme,::rawEnabled,::int,{ key,default->revision.getFloat(key,default) },
             ::actionMode,::qualityMode,::mode,::set).edit(item)
     }
+    fun savePanelPosition() {
+        if(standalone)return
+        val local=activity.getSharedPreferences("xh_panel_position",Context.MODE_PRIVATE)
+        if(!rawEnabled(PanelPreferences.POSITION)){local.edit().clear().apply();return}
+        rememberPosition()
+        local.edit().putString("page",page.name).putString("group",accordion.group)
+            .putString("scope",accordion.scope.name).putInt("scroll",scrollPositions[page] ?: 0).apply()
+    }
+    fun restorePanelPosition() {
+        if(standalone || !rawEnabled(PanelPreferences.POSITION))return
+        val local=activity.getSharedPreferences("xh_panel_position",Context.MODE_PRIVATE)
+        val dest=runCatching { SettingsCatalog.canonical(SettingsCatalog.Page.valueOf(local.getString("page","HOME") ?: "HOME")) }.getOrDefault(SettingsCatalog.Page.HOME)
+        val scope=runCatching { PlayerControlPolicy.Scope.valueOf(local.getString("scope","HOME") ?: "HOME") }.getOrDefault(PlayerControlPolicy.Scope.HOME)
+        accordion.selectScope(scope)
+        if(dest!=SettingsCatalog.Page.HOME && !availablePage(dest))return
+        val y=local.getInt("scroll",0)
+        if(dest!=SettingsCatalog.Page.HOME) {
+            openGroups[dest]=local.getString("group",null)
+            scrollPositions[dest]=y
+            open(dest)
+        }
+        scroll.post { scroll.scrollTo(0,y) }
+    }
     private fun recordQuery(q: String) {
         if (q.isBlank()) return
         history.edit().putString("recent", (listOf(q) + history.getString("recent", "").orEmpty().split("\n"))
@@ -561,8 +588,8 @@ internal class SettingsSurface(
         stateModel.reload()
         if(::content.isInitialized)UiMotion.reset(content)
         expandedBody?.let(UiMotion::reset);expandedBody=null
-        theme = UiTheme(activity, prefs); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear();expansionRenderer.clear();groupRows.clear()
-        boundKeys=SettingsSchema.visibleItems.map { it.key }.toSet()
+        theme = UiTheme(activity, prefs, panel=!standalone); view.removeAllViews(); view.setBackgroundColor(theme.page); rows.clear(); bindings.clear();expansionRenderer.clear();groupRows.clear()
+        boundKeys=visibleItems().map { it.key }.toSet()
         onNavigationChanged(false)
         val bar = theme.row().apply { setPadding(theme.dp(theme.pagePadding), theme.dp(4), theme.dp(theme.pagePadding), theme.dp(4)) }
         bar.addView(components.iconButton("chevron-right","返回") { back() }.apply { rotation=180f },LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
@@ -574,6 +601,7 @@ internal class SettingsSurface(
         }
         bar.addView(input, LinearLayout.LayoutParams(0, theme.dp(48), 1f).apply { marginStart=theme.dp(6);marginEnd=theme.dp(6) })
         bar.addView(theme.action("清除") { input.setText("") })
+        if(!standalone)bar.addView(components.iconButton("close","关闭设置",close),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
         view.addView(bar)
         scroll = ScrollView(activity).apply { isFillViewport=true;isVerticalScrollBarEnabled=false;setBackgroundColor(theme.page) }
         content = theme.column().apply { setPadding(theme.dp(theme.pagePadding), 0, theme.dp(theme.pagePadding), theme.dp(20)) }
@@ -588,7 +616,7 @@ internal class SettingsSurface(
                     recent.forEach { s -> entry(recentGroup, s, "", "›") { input.setText(s); input.setSelection(s.length) } }
                 }
             }
-            val items = SettingsSchema.search(q)
+            val items = SettingsSchema.search(q).filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
             if(items.isEmpty()) { content.addView(theme.pageSummary("试试功能名称或关键词"));return }
             items.groupBy { it.page }.forEach { (destination,results)->

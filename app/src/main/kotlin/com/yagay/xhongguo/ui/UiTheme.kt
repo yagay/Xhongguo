@@ -16,9 +16,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /** No app resource IDs here: also safe to construct with the target Activity. */
-internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOverride:Int?=null) {
+internal class UiTheme(val context: Context, prefs: SharedPreferences?, modeOverride:Int?=null,panel:Boolean=false) {
     val mode = modeOverride ?: prefs?.getInt("ui_theme", 0) ?: 0
-    val compact = prefs?.getInt("ui_density", 0) == 1
+    val compact = when(if(panel) prefs?.getInt("panel_density",0) else 0) { 1->false;2->true;else->prefs?.getInt("ui_density",0)==1 }
     val dark = mode == 2 || mode == 3 || mode == 0 &&
         (context.resources.configuration.uiMode and 0x30) == 0x20
     val page = if (mode == 3) Color.BLACK else if (dark) 0xff0d1014.toInt() else 0xfff5f6f8.toInt()

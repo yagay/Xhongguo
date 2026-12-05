@@ -58,6 +58,9 @@ internal class SettingsEditors(
                 val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - ModuleSettingsStore.externalResumeDelay(prefs)) } ?: 0
                 choices(item.title, options.map { "${it / 1000} 秒" }.toTypedArray(), selected) { i -> save(mapOf(item.key to options[i])) }
             }
+            SettingsSchema.Kind.PANEL_MODE -> choices(item.title,arrayOf("底部面板","居中面板","全屏设置"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.PANEL_DENSITY -> choices(item.title,arrayOf("跟随模块","标准","紧凑"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.PANEL_PERCENT -> editPanelPercent(item)
             SettingsSchema.Kind.TIMELINE_PARAMETER -> editTimelineParameter(item)
             SettingsSchema.Kind.MINI_AUDIO_THEME -> choices(item.title,arrayOf("自动跟随","始终浅色","始终深色"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
             SettingsSchema.Kind.MINI_RATIO -> choices(item.title,arrayOf("自动适配","固定 9:16","裁剪填充"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
@@ -119,6 +122,24 @@ internal class SettingsEditors(
             if(rgb==null)input.error="请输入六位 HEX 色值"
             else save(mapOf("ui_custom_rgb" to rgb,"ui_color" to UiPalette.CUSTOM)) { if(dialog.isShowing)dialog.dismiss() }
         }
+    }
+    private fun editPanelPercent(item:SettingsSchema.Item) {
+        val min=if(item.key==com.yagay.xhongguo.PanelPreferences.HEIGHT)30 else 0
+        val max=if(min==30)100 else 80
+        val fallback=com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)
+        val initial=int(item.key,fallback).coerceIn(min,max)
+        val body=UiDialogs.content(theme)
+        val value=theme.label(initial.toString()+"%",18,theme.text,true)
+        val slider=SeekBar(theme.dialogContext()).apply { this.max=max-min;progress=initial-min;contentDescription=item.title }
+        body.addView(value);body.addView(slider)
+        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean){value.text=(p+min).toString()+"%"}
+            override fun onStartTrackingTouch(bar:SeekBar){}
+            override fun onStopTrackingTouch(bar:SeekBar){}
+        })
+        AlertDialog.Builder(theme.dialogContext()).setTitle(item.title).setView(body).setNegativeButton("取消",null)
+            .setNeutralButton("恢复默认"){ _,_->save(mapOf(item.key to fallback)) }
+            .setPositiveButton("保存"){ _,_->save(mapOf(item.key to slider.progress+min)) }.showStyled(theme)
     }
     private fun editTimelineParameter(item:SettingsSchema.Item) {
         val specs=TimelinePreferences.specs

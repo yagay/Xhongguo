@@ -13,7 +13,7 @@ import com.yagay.xhongguo.TimelinePreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         private val definition get()=com.yagay.xhongguo.SettingsRegistry.descriptor(key,true)?.catalog ?: SettingsCatalog.definition(key)
@@ -80,6 +80,15 @@ internal object SettingsSchema {
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
         Item("notification_menu", "通知栏快捷菜单", "提供启停模块、打开设置及重启红果操作；需要红果通知权限", "模块入口",aliases="快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生视频长按菜单末尾添加模块设置入口", "模块入口",aliases="快捷入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.MODE,"面板显示方式","底部、居中或全屏","模块入口",Kind.PANEL_MODE),
+        Item(com.yagay.xhongguo.PanelPreferences.HEIGHT,"默认面板高度","30%～100%；全屏模式固定100%","模块入口",Kind.PANEL_PERCENT),
+        Item(com.yagay.xhongguo.PanelPreferences.DIM,"背景遮罩","0%～80%","模块入口",Kind.PANEL_PERCENT),
+        Item(com.yagay.xhongguo.PanelPreferences.DENSITY,"面板界面密度","仅影响红果内设置","模块入口",Kind.PANEL_DENSITY),
+        Item(com.yagay.xhongguo.PanelPreferences.DRAG,"允许拖动调整高度","拖动顶部横条；全屏模式除外","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.REMEMBER,"记住上次面板高度","关闭后每次使用默认高度","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.OUTSIDE,"点击外部关闭","点击面板以外的区域关闭","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.POSITION,"记住上次浏览位置","恢复上次分类及滚动位置","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.STATUS,"显示功能兼容状态","在工具区显示版本兼容入口","模块入口"),
         Item("oled_protect", "禁止红果自动调整亮度", "拦截已识别的官方亮度指令，不是防烧屏功能", "显示与亮度", note = "识别到原生亮度动作时生效，默认关闭"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),

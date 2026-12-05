@@ -96,6 +96,9 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
             }).filter { it.isNotBlank() }.distinct().joinToString("\n")
     }
     fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
+        SettingsSchema.Kind.PANEL_MODE -> arrayOf("底部面板","居中面板","全屏设置")[int(item.key).coerceIn(0,2)]
+        SettingsSchema.Kind.PANEL_DENSITY -> arrayOf("跟随模块","标准","紧凑")[int(item.key).coerceIn(0,2)]
+        SettingsSchema.Kind.PANEL_PERCENT -> int(item.key,com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)).toString()+"%"
         SettingsSchema.Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.labels[mode()]
         SettingsSchema.Kind.SPEED -> "${revision.getFloat(item.key,1f)}×"
         SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","仅隐藏数字","全部隐藏")[actionMode(item.key)]

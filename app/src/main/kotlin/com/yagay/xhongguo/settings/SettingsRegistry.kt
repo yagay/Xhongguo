@@ -29,7 +29,11 @@ internal object SettingsRegistry {
         "ui_color" to IntSpec(0..7,2),
         "ui_custom_rgb" to IntSpec(0..0xFFFFFF,0x287C68),
         "mini_window_ratio" to IntSpec(0..2,0),
-        "mini_audio_bar_theme" to IntSpec(0..2,0)
+        "mini_audio_bar_theme" to IntSpec(0..2,0),
+        PanelPreferences.MODE to IntSpec(0..2,0),
+        PanelPreferences.HEIGHT to IntSpec(30..100,90),
+        PanelPreferences.DIM to IntSpec(0..80,40),
+        PanelPreferences.DENSITY to IntSpec(0..2,0)
     )+downloadKeys.associateWith { IntSpec(1..999_999_999,99999) }+
         TimelinePreferences.specs.associate { it.key to IntSpec(it.values,it.default) }
     val intKeys:Set<String> = integers.keys
@@ -39,7 +43,7 @@ internal object SettingsRegistry {
     fun normalizeInt(key:String,value:Int):Int=integers[key]?.values?.let { value.coerceIn(it.first,it.last) } ?: value
     fun defaultFloat(key:String):Float=if(key in floatKeys)1f else 0f
     fun validSpeed(value:Float,strict:Boolean=true)=value.isFinite() && (!strict || value in speedOptions.first()..speedOptions.last())
-    private val fixedBooleans=baseBooleans+VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+
+    private val fixedBooleans=baseBooleans+PanelPreferences.booleans+VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+
         DanmakuMenuPolicy.keys+AdCleanupPolicy.keys+PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
     private data class Keys(val drawer:Map<String,String>,val shortcuts:Map<String,String>,val booleans:Set<String>,val all:Set<String>)
     @Volatile private var snapshot:Keys?=null

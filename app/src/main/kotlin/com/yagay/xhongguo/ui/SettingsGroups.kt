@@ -77,7 +77,7 @@ internal object SettingsGroups {
             item.page==SettingsCatalog.Page.TOOLS -> Category.DIAGNOSTIC
             key in setOf("vip_unlock","vip_icon","download_limit_unlimit","download_limit_values") -> Category.HOST_FEATURES
             key in setOf("ui_theme","ui_density","ui_color","ui_custom_rgb") -> Category.APPEARANCE
-            key in setOf("notification_menu","video_longpress_settings") -> Category.ENTRY
+            key in setOf("notification_menu","video_longpress_settings") || key in com.yagay.xhongguo.PanelPreferences.keys -> Category.ENTRY
             else -> Category.OTHER
         }
     }

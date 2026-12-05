@@ -30,8 +30,8 @@ internal object SettingsModel {
     data class Row(val item:SettingsSchema.Item,val role:SettingsRowPolicy.Role,val compact:Boolean)
     fun row(item:SettingsSchema.Item,compact:Boolean=false)=Row(item,SettingsRowPolicy.role(item,SettingsSchema.visibleItems),compact)
     data class Page(val items:List<SettingsSchema.Item>,val groups:List<SettingsGroups.Group>)
-    fun page(page:SettingsCatalog.Page,scope:PlayerControlPolicy.Scope):Page {
-        val items=SettingsSchema.visibleItems.filter { it.page==page }
+    fun page(page:SettingsCatalog.Page,scope:PlayerControlPolicy.Scope,visible:List<SettingsSchema.Item> = SettingsSchema.visibleItems):Page {
+        val items=visible.filter { it.page==page }
         return Page(items,SettingsGroups.groups(page,scope,items))
     }
     data class Subsection(val title:String,val icon:String?,val items:List<SettingsSchema.Item>)
