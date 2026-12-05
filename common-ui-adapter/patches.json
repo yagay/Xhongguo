@@ -163,6 +163,41 @@
       "file": "com/yagay/xhongguo/ui/SettingsEditors.kt",
       "before": "            EditText(theme.dialogContext()).apply {\n                inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true)\n                setText(int(SettingsSchema.limitKeys[i], 99999).toString()); box.addView(this)\n            }\n",
       "after": "            CommonSettingsEditors.input(theme,int(SettingsSchema.limitKeys[i],99999).toString(),\"\",true).also { box.addView(it) }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    private var updating = false",
+      "after": "    private val bindingRefresh=com.yagay.common.BindingRefresh()\n    private val updating get()=bindingRefresh.updating"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        updating = true\n        try { bindings.toList().forEach { it() };boundSaving=saving } finally { updating = false }",
+      "after": "        bindingRefresh.run { bindings.toList().forEach { it() };boundSaving=saving }"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        scroll = ScrollView(activity).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; setBackgroundColor(theme.page) }\n        content = theme.column().apply { setPadding(theme.dp(theme.pagePadding),theme.dp(4),theme.dp(theme.pagePadding),theme.dp(20)) }\n        scroll.addView(content,ViewGroup.LayoutParams(-1,-2))",
+      "after": "        val frame=CommonSettingsPage.list(theme,4,20,false,true)\n        scroll=frame.scroll;content=frame.content"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        content = theme.column().apply {\n            setBackgroundColor(theme.page)\n            setPadding(theme.dp(theme.pagePadding),theme.dp(4),theme.dp(theme.pagePadding),theme.dp(20))\n        }",
+      "after": "        content=CommonSettingsPage.content(theme,4,20)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        scroll = ScrollView(activity).apply { isFillViewport=true;isVerticalScrollBarEnabled=false;setBackgroundColor(theme.page) }\n        content = theme.column().apply { setPadding(theme.dp(theme.pagePadding), 0, theme.dp(theme.pagePadding), theme.dp(20)) }\n        scroll.addView(content); view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))",
+      "after": "        val frame=CommonSettingsPage.list(theme,0,20,false,true)\n        scroll=frame.scroll;content=frame.content\n        view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    private fun chooseFavorites() {\n        val options = visibleItems().filter { SettingsGroups.favorite(it) && allowed(it.key) }\n        val draft=options.filter { it.key in pinned }.map { it.key }.toMutableSet()\n        val body=UiDialogs.content(theme)\n        options.groupBy { it.page }.forEach { (destination,items)->\n            val section=SettingsSectionRenderer(theme).create(body,destination.title,destination.icon,false)\n            items.forEach { item->\n                val check=theme.checkBox().apply {\n                    text=item.title;setTextColor(theme.text);isChecked=item.key in draft\n                    setOnCheckedChangeListener { _,checked->if(checked)draft.add(item.key) else draft.remove(item.key) }\n                }\n                section.body.addView(check,LinearLayout.LayoutParams(-1,-2).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })\n            }\n        }\n        AlertDialog.Builder(theme.dialogContext()).setTitle(\"常用功能\")\n            .setView(UiDialogs.scrollable(theme,body))\n            .setNegativeButton(\"取消\", null).setPositiveButton(\"保存\") { _, _ ->\n                val replaced=com.yagay.common.SettingsCollections.replaceFavorites(pinned.filterNot(com.yagay.xhongguo.AdCleanupPolicy::isAdSetting),options.map { it.key },draft)\n                pinned.clear();pinned.addAll(replaced)\n                favorites.edit().putStringSet(\"keys\", pinned.toSet()).apply(); renderTree(false)\n            }.showStyled(theme)\n    }\n",
+      "after": "    private fun chooseFavorites() {\n        val options = visibleItems().filter { SettingsGroups.favorite(it) && allowed(it.key) }\n        val choices=options.map { CommonSettingsPage.Option(it.key,it.title,it.page.title,it.page.icon) }\n        CommonSettingsPage.favorites(theme,choices,options.filter { it.key in pinned }.map { it.key }) { draft ->\n            val replaced=com.yagay.common.SettingsCollections.replaceFavorites(pinned.filterNot(com.yagay.xhongguo.AdCleanupPolicy::isAdSetting),options.map { it.key },draft)\n            pinned.clear();pinned.addAll(replaced)\n            favorites.edit().putStringSet(\"keys\",pinned.toSet()).apply();renderTree(false)\n        }\n    }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = \"恢复默认设置\") {\n        AlertDialog.Builder(theme.dialogContext()).setTitle(heading)\n            .setMessage(\"将恢复所选设置的默认值，不清除账号、收藏或视频缓存。\")\n            .setNegativeButton(\"取消\", null).setPositiveButton(\"恢复\") { _, _ ->\n                set(SettingsSchema.resetValues(items.filter { standalone || it.key !in PanelPreferences.keys }).filter { (key,value)->value!=true || allowed(key) })\n            }.showStyled(theme)\n    }\n",
+      "after": "    fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = \"恢复默认设置\") {\n        CommonSettingsPage.confirm(theme,heading,\"将恢复所选设置的默认值，不清除账号、收藏或视频缓存。\",\"恢复\") {\n            set(SettingsSchema.resetValues(items.filter { standalone || it.key !in PanelPreferences.keys }).filter { (key,value)->value!=true || allowed(key) })\n        }\n    }\n"
     }
   ]
 }

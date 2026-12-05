@@ -22,12 +22,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK 36
+      - name: Install Android SDK 37.0
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
           if [ -z "$SDKMANAGER" ]; then echo "sdkmanager is missing"; exit 1; fi
-          "$SDKMANAGER" --install "platforms;android-36"
+          "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Prevent legacy profile fallback
         run: python3 tools/verify_universal_mapping.py
