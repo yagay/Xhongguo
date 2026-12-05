@@ -105,3 +105,6 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 ### Framework-first runtime configuration
 
 `ModuleApplication` connects the public libxposed service; `ModuleRemoteConfig` publishes a schema-marked, monotonic revision snapshot from the durable module settings under the existing transaction lock. `RemoteConfigPolicy` validates types, bounds and playback-mode invariants. `HostSettingsMirror` reads framework preferences before Application/Activity initialization, observes revisions and maintains the existing target XML mirror. `Instrumentation.callApplicationOnCreate` initializes the same runtime settings engine in service-only target processes. A missing/invalid/stale replica uses cached settings, with bounded migration/compatibility Provider sync. Permanent writes use `ModuleSettingsStore.saveFromTarget`. Runtime/capability evidence and newly discovered menu labels remain in target storage until management access requests export. No extra resident service, system_server business logic, or hot-reload support is introduced.
+
+### 右侧操作组
+`PlayerControlPolicy.actionAliases` 将历史数字键统一映射为整组清理；`RightActionGroup` 在已验证右侧根内根据原生类型、语义标签和真实资源名解析完整操作槽位。优先使用已验证互连布局链的直接子项，拒绝混合、重复或未知角色，沿用可逆可见性及紧凑排列机制。不会按序号或屏幕坐标猜测。

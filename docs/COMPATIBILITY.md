@@ -51,4 +51,6 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 
 ### Remote Preferences capability
 
-API 102 的 `getRemotePreferences` 在目标进程内只读；模块 App 通过 libxposed service 102.0.1 写入框架副本。需要框架支持 remote capability 并完成一次配置发布。未知、无效或较旧快照不覆盖更新的目标缓存。框架断开时允许本地永久保存，运行中的目标通过兼容通知同步；未运行的目标若尚未收到新版本，可能暂时使用旧框架副本，待服务重连或兼容同步后收敛。首次迁移、明确永久写入与按需证据导出仍可能启动模块 Provider 进程，但不主动打开 Activity。实际 LSPosed 服务连接、冷启动、进程被杀与配置热更新需真机验证。
+API 102 的 `getRemotePreferences` 在目标进程内只读；模块 App 通过 libxposed service 102.0.0 写入框架副本。需要框架支持 remote capability 并完成一次配置发布。未知、无效或较旧快照不覆盖更新的目标缓存。框架断开时允许本地永久保存，运行中的目标通过兼容通知同步；未运行的目标若尚未收到新版本，可能暂时使用旧框架副本，待服务重连或兼容同步后收敛。首次迁移、明确永久写入与按需证据导出仍可能启动模块 Provider 进程，但不主动打开 Activity。实际 LSPosed 服务连接、冷启动、进程被杀与配置热更新需真机验证。
+
+右侧控件整组模式仍需实际目标版本语义合同命中；未知槽位保留并记录类型、资源名及角色命中结果供诊断。

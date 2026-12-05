@@ -26,9 +26,6 @@ internal object PlayerControlCleaner {
     private const val RIGHT = "com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
     private const val HEADER = "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView"
     private const val BOTTOM = "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView"
-    private const val COLLECT = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoCollectPreloadSlot"
-    private const val LIKE = "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot"
-    private const val COMMENT = "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView"
     private const val SHARE_ADAPTER = "com.dragon.read.component.shortvideo.impl.rightview.ShortVideoShareProductAdapter"
     private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
     private const val SERIES_TITLE_BAR = "com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"
@@ -184,8 +181,6 @@ internal object PlayerControlCleaner {
         // exact statement text before the entire container can be hidden.
         return v.takeIf { AiDeclarationPolicy.matches(ownText(label)) }
     }
-    private val countPattern=Regex("^[0-9]+(?:[.,][0-9]+)?(?:万|亿|[kKwWmM])?$")
-    private fun isCount(v: View): Boolean = v is TextView && countPattern.matches(ownText(v))
     private fun clickableSlot(v: View, boundary: View): View {
         var p = v
         while (p !== boundary) {
@@ -213,8 +208,7 @@ internal object PlayerControlCleaner {
         }
         return null
     }
-    private val rightItems=setOf(Item.AUTHOR_CARD,Item.COLLECT,Item.COLLECT_COUNT,Item.COMMENT,Item.COMMENT_COUNT,
-        Item.LIKE,Item.LIKE_COUNT,Item.SHARE,Item.SHARE_LABEL)
+    private val rightItems=setOf(Item.AUTHOR_CARD,Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE,Item.SHARE_LABEL)
     private val packedItems=setOf(Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE,Item.AUTHOR_CARD)
     private fun collectRight(right:View,chosen:Set<Item>,traversal:UiTraversalEngine,add:(View?,Item)->Unit) {
         if(chosen.none { it in rightItems })return
@@ -224,22 +218,9 @@ internal object PlayerControlCleaner {
             for(target in AuthorControlGroup.resolve(snapshot,traversal))add(target,Item.AUTHOR_CARD)
         }
         if(Item.SHARE_LABEL in chosen)sub.asSequence().filterIsInstance<TextView>().filter { snapshot.text(it)=="分享" }.take(2).toList().singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
-        for ((cls, button, count) in listOf(Triple(COLLECT, Item.COLLECT, Item.COLLECT_COUNT),
-            Triple(COMMENT, Item.COMMENT, Item.COMMENT_COUNT), Triple(LIKE, Item.LIKE, Item.LIKE_COUNT))) {
-            if(button !in chosen && count !in chosen)continue
-            val native=snapshot.typed(cls)
-            val fallback = when (button) {
-                Item.COLLECT -> setOf("收藏", "取消收藏")
-                Item.COMMENT -> setOf("评论", "打开评论")
-                else -> setOf("点赞", "取消点赞", "喜欢")
-            }
-            val slots = if (native.isNotEmpty()) native else
-                listOfNotNull(snapshot.unique(fallback)?.let { clickableSlot(it, right) })
-            for (slot in slots) {
-                if(button in chosen)add(RightControlPacking.slotFor(right,slot),button)
-                if(count in chosen)snapshot.subtree(slot).asSequence().filter(::isCount).take(2).toList().singleOrNull()?.let { add(it,count) }
-            }
-        }
+        // Like, comment and collect use the same whole-action ownership as share.
+        // Never independently claim a number or split a Compose-rendered slot.
+        for((slot,role) in RightActionGroup.resolve(snapshot,chosen))add(slot,role)
         // The adapter owns the actual share icon/count returned by createShareView.
         if(Item.SHARE in chosen) {
             val adapters=snapshot.typed(SHARE_ADAPTER)

@@ -1,0 +1,5 @@
+{
+  "category": "compatibility",
+  "zh": "将构建工具链升级至 SDK 37.0 与 AGP 9.2.1，满足已发布的 LSPosed 服务依赖要求。",
+  "en": "Upgrade the build toolchain to SDK 37.0 and AGP 9.2.1 to meet the published LSPosed service dependency requirements."
+}

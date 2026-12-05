@@ -20,11 +20,11 @@ internal object PlayerControlPolicy {
         SERIES_BACK("左上角返回按钮", Section.TOP, false, true),
         SERIES_EPISODE("顶部集数", Section.TOP, false, true),
         SERIES_MORE("右上角三点菜单", Section.TOP, false, true),
-        COLLECT("收藏按钮及其数字", Section.RIGHT, true, true),
+        COLLECT("收藏按钮", Section.RIGHT, true, true),
         COLLECT_COUNT("收藏数量", Section.RIGHT, true, true),
-        COMMENT("评论按钮及其数字", Section.RIGHT, true, true),
+        COMMENT("评论按钮", Section.RIGHT, true, true),
         COMMENT_COUNT("评论数量", Section.RIGHT, true, true),
-        LIKE("点赞按钮及其数字", Section.RIGHT, true, true),
+        LIKE("点赞按钮", Section.RIGHT, true, true),
         LIKE_COUNT("点赞数量", Section.RIGHT, true, true),
         SHARE("分享按钮", Section.RIGHT, true, true),
         SHARE_LABEL("分享文字", Section.RIGHT, true, true),
@@ -78,14 +78,25 @@ internal object PlayerControlPolicy {
         Option(scope,Item.AUTHOR_CARD).key to setOf(Option(scope,Item.AUTHOR_AVATAR).key,Option(scope,Item.AUTHOR_FOLLOW).key)
     }
     val authorAliases=authorGroups.values.flatten().toSet()
+    // Retain old count-only keys for upgrades, backups and older replicas.
+    // Every runtime selection is now a whole native interaction slot.
+    val actionAliases=Scope.entries.flatMap { scope ->
+        listOf(Item.COLLECT to Item.COLLECT_COUNT,Item.COMMENT to Item.COMMENT_COUNT,Item.LIKE to Item.LIKE_COUNT)
+            .map { (action,count)->Option(scope,action).key to Option(scope,count).key }
+    }.toMap()
+    fun actionHidden(key:String,read:(String)->Boolean)=read(key) || actionAliases[key]?.let(read)==true
     fun authorHidden(key:String,read:(String)->Boolean)=read(key) || authorGroups[key].orEmpty().any(read)
     fun selected(read:(String)->Boolean):Set<Option> = selected(read(MASTER),read)
     fun selected(navigationEnabled:Boolean,read:(String)->Boolean):Set<Option> {
         val controlsEnabled=read(MASTER)
         return options.filter { option->
             (if(option.key in navigationKeys)navigationEnabled else controlsEnabled) &&
-                option.key !in authorAliases &&
-                (if(option.item==Item.AUTHOR_CARD)authorHidden(option.key,read) else read(option.key))
+                option.key !in authorAliases && option.key !in actionAliases.values &&
+                when {
+                    option.item==Item.AUTHOR_CARD -> authorHidden(option.key,read)
+                    option.key in actionAliases -> actionHidden(option.key,read)
+                    else -> read(option.key)
+                }
         }.toSet()
     }
     fun description(item: Item): String = when (item) {
@@ -110,10 +121,10 @@ internal object PlayerControlPolicy {
         Item.GUIDE_BUBBLES -> "清理已识别的添加收藏、搜图等自动引导；保留正常按钮、操作反馈和菜单，不受暂停恢复影响"
         Item.SAME_PRODUCT_HOTSPOTS -> "清理暂停播放时的搜同款圆点、搜索标签及点击区域；不受暂停恢复控件设置影响"
         Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
-        Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "仅隐藏独立原生数字控件；Compose 合并渲染时不强拆"
+        Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "旧版数量设置兼容键，统一为整组隐藏"
         Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "原生信息区匹配文字或模型；合集当前集数与介绍合并时支持安全拆分"
         Item.TOP_MASK, Item.BOTTOM_MASK, Item.PAUSE_ICON, Item.RED_DOT -> "仅识别明确的原生标识；当前客户端效果待验证"
-        Item.COLLECT, Item.COMMENT, Item.LIKE -> "隐藏对应交互入口；不改变收藏、评论或点赞状态"
+        Item.COLLECT, Item.COMMENT, Item.LIKE -> "同时隐藏按钮与数字，不改变收藏、评论或点赞状态"
         else -> "原生控件或明确语义匹配；未识别时保留"
     }
 }

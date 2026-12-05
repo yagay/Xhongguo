@@ -2,7 +2,7 @@
 
 ## 环境和分支
 
-当前开发与发布分支 `rewrite`，默认分支 `main` 保留历史代码和手动 Release 工作流入口。不要将 main 当作当前源码。JDK 17 / Android SDK 36 / Gradle Wrapper 9.0.0 / AGP 8.13.0 / Kotlin 2.1.0。minSdk 29，targetSdk 34；Material 实际依赖 1.12.0，libxposed API 102.0.0。版本以 Gradle 文件为准。
+当前开发与发布分支 `rewrite`，默认分支 `main` 保留历史代码和手动 Release 工作流入口。不要将 main 当作当前源码。JDK 17 / Android SDK 37.0 / Gradle Wrapper 9.0.0 / AGP 8.13.0 / Kotlin 2.1.0。minSdk 29，targetSdk 34；Material 实际依赖 1.12.0，libxposed API 102.0.0。版本以 Gradle 文件为准。
 
 ## 本地测试
 
@@ -61,4 +61,8 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 
 ### Framework configuration regression
 
-Debug/Release 新增 libxposed service 102.0.1 依赖；两发行身份使用各自框架模块命名空间和已有本地设置文件。`RemoteConfigPolicyTest` 验证未配置、类型异常、完整空恢复、配置回滚保护、动态键和备份元数据隔离。真机检查：升级保留配置、服务连接、关闭模块界面、杀掉模块进程后红果冷启动、首次双击、跨进程下载、永久设置、断连重连和旧框架兼容。状态仅按需导出，不将旧证据误报为实时。
+Debug/Release 新增 libxposed service 102.0.0 依赖；两发行身份使用各自框架模块命名空间和已有本地设置文件。`RemoteConfigPolicyTest` 验证未配置、类型异常、完整空恢复、配置回滚保护、动态键和备份元数据隔离。真机检查：升级保留配置、服务连接、关闭模块界面、杀掉模块进程后红果冷启动、首次双击、跨进程下载、永久设置、断连重连和旧框架兼容。状态仅按需导出，不将旧证据误报为实时。
+
+右侧清理回归覆盖旧数字配置兼容、两个页面独立开关、恢复默认、批量复制及语义识别拒绝混合角色；真机验证点赞、评论、收藏隐藏和恢复。
+
+构建工具链使用 AGP 9.2.1、Gradle 9.4.1、JDK 17、内置 Kotlin 和 SDK 37.0，以符合 libxposed service/interface 102.0.0 的 AAR 要求；保留原有 targetSdk、minSdk 及签名流程。
