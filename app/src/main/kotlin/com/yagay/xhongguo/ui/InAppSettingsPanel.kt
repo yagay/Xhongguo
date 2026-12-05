@@ -22,6 +22,7 @@ import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.TextView
+import com.yagay.xhongguo.PanelPreferences
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -32,12 +33,13 @@ internal class InAppSettingsPanel(
 ) : Dialog(activity, if (UiTheme(activity,modulePrefs).dark)
     android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar) {
     private val local = activity.getSharedPreferences("xh_in_app_panel", Context.MODE_PRIVATE)
-    private var defaultHeight = local.getInt("default_height",90).coerceIn(30,100)
-    private var remember = local.getBoolean("remember_height",true)
-    private var percent = if(remember) local.getInt("last_height",defaultHeight).coerceIn(30,100) else defaultHeight
-    private var mode = local.getInt("mode",0).coerceIn(0,2)
-    private var outside = local.getBoolean("outside_close",true)
-    private var dim = local.getInt("dim",40).coerceIn(0,80)
+    private var defaultHeight = modulePrefs.getInt(PanelPreferences.HEIGHT,90).coerceIn(30,100)
+    private var remember = modulePrefs.getBoolean(PanelPreferences.REMEMBER,true)
+    private var percent = if(remember && local.getInt("last_default",-1)==defaultHeight) local.getInt("last_height",defaultHeight).coerceIn(30,100) else defaultHeight
+    private var mode = modulePrefs.getInt(PanelPreferences.MODE,0).coerceIn(0,2)
+    private var outside = modulePrefs.getBoolean(PanelPreferences.OUTSIDE,true)
+    private var dim = modulePrefs.getInt(PanelPreferences.DIM,40).coerceIn(0,80)
+    private var allowDrag = modulePrefs.getBoolean(PanelPreferences.DRAG,true)
     private var imeVisible = false
     private val root = FrameLayout(activity)
     private val panel = LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL; isClickable=true; clipToOutline=true }
@@ -45,15 +47,15 @@ internal class InAppSettingsPanel(
     private val grip = View(activity)
     private val indicator = TextView(activity)
     private var lastPageColor: Int? = null
-    private fun theme()=UiTheme(activity,modulePrefs)
+    private fun theme()=UiTheme(activity,modulePrefs,true)
     private fun dp(v:Int)=theme().dp(v)
 
-    fun attach(content: View) {
+    fun attach(content: View,openOptions:()->Unit) {
         root.setBackgroundColor(Color.TRANSPARENT)
         root.setOnClickListener { if(outside) dismiss() }
         handle.isFocusable=true
         handle.isClickable=true
-        handle.setOnClickListener { showOptions() }
+        handle.setOnClickListener { if(modulePrefs.getBoolean(PanelPreferences.ENTRY,true))openOptions() }
         handle.addView(grip,FrameLayout.LayoutParams(dp(36),dp(4),Gravity.CENTER))
         indicator.gravity=Gravity.CENTER_VERTICAL or Gravity.END
         indicator.textSize=12f
@@ -144,11 +146,10 @@ internal class InAppSettingsPanel(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val delta=downY-e.rawY
-                    if(!imeVisible && (dragging || abs(delta)>slop)) {
+                    if(allowDrag && mode!=2 && !imeVisible && (dragging || abs(delta)>slop)) {
                         dragging=true
                         val available=availableHeight()
                         if(available>0) {
-                            if(mode==2)mode=0
                             val target=startHeight+delta*(if(beforeMode==1)2 else 1)
                             percent=(target*100f/available).roundToInt().coerceIn(30,100)
                             resize()
@@ -159,9 +160,7 @@ internal class InAppSettingsPanel(
                 MotionEvent.ACTION_UP -> {
                     v.parent.requestDisallowInterceptTouchEvent(false)
                     if(dragging) {
-                        val edit=local.edit().putInt("mode",mode)
-                        if(remember)edit.putInt("last_height",percent)
-                        edit.apply()
+                        if(remember)local.edit().putInt("last_height",percent).putInt("last_default",defaultHeight).apply()
                     } else v.performClick()
                     true
                 }
@@ -175,49 +174,18 @@ internal class InAppSettingsPanel(
         }
     }
 
-    private fun showOptions() {
-        if(activity.isFinishing || activity.isDestroyed || !isShowing)return
-        val t=theme()
-        val body=t.column().apply { setPadding(dp(20),dp(8),dp(20),dp(8)) }
-        body.addView(t.label("显示方式",14,t.secondary,true))
-        val choices=RadioGroup(t.dialogContext()).apply { orientation=RadioGroup.VERTICAL }
-        val ids=listOf(View.generateViewId(),View.generateViewId(),View.generateViewId())
-        listOf("底部面板","居中面板","全屏设置").forEachIndexed { i,label ->
-            choices.addView(RadioButton(t.dialogContext()).apply { id=ids[i];text=label;setTextColor(t.text);minimumHeight=dp(44) })
+    fun reloadPreferences() {
+        val nextHeight=modulePrefs.getInt(PanelPreferences.HEIGHT,90).coerceIn(30,100)
+        val nextRemember=modulePrefs.getBoolean(PanelPreferences.REMEMBER,true)
+        if(nextHeight!=defaultHeight || nextRemember!=remember) {
+            percent=nextHeight
+            local.edit().remove("last_height").remove("last_default").apply()
         }
-        choices.check(ids[mode]);body.addView(choices)
-        fun slider(title:String,min:Int,max:Int,initial:Int):SeekBar {
-            val label=t.label("",14,t.text,true)
-            val bar=SeekBar(t.dialogContext()).apply { this.max=max-min;progress=initial-min }
-            fun update(p:Int){label.text=title+" "+(p+min)+"%"}
-            update(bar.progress);body.addView(label);body.addView(bar)
-            bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean){update(progress)}
-                override fun onStartTrackingTouch(seekBar:SeekBar?){}
-                override fun onStopTrackingTouch(seekBar:SeekBar?){}
-            })
-            return bar
-        }
-        val height=slider("面板高度",30,100,percent)
-        val darkness=slider("背景遮罩",0,80,dim)
-        val keep=CheckBox(t.dialogContext()).apply { text="记住拖动后的高度";isChecked=remember;setTextColor(t.text) }
-        val tap=CheckBox(t.dialogContext()).apply { text="点击面板外部关闭";isChecked=outside;setTextColor(t.text) }
-        body.addView(keep);body.addView(tap)
-        body.addView(t.label("拖动顶部横条可自由调节高度；内容列表独立滚动。",12,t.secondary))
-        val scroll=ScrollView(t.dialogContext()).apply { addView(body) }
-        AlertDialog.Builder(t.dialogContext()).setTitle("面板设置").setView(scroll)
-            .setNegativeButton("取消",null)
-            .setNeutralButton("恢复默认") { _,_ -> applyOptions(0,90,40,true,true) }
-            .setPositiveButton("保存") { _,_ ->
-                applyOptions(ids.indexOf(choices.checkedRadioButtonId).coerceAtLeast(0),height.progress+30,darkness.progress,keep.isChecked,tap.isChecked)
-            }.showStyled(t)
-    }
-
-    private fun applyOptions(newMode:Int,height:Int,newDim:Int,keep:Boolean,tap:Boolean) {
-        mode=newMode;defaultHeight=height;percent=height;dim=newDim;remember=keep;outside=tap
-        local.edit().putInt("mode",mode).putInt("default_height",defaultHeight)
-            .putInt("last_height",percent).putInt("dim",dim)
-            .putBoolean("remember_height",remember).putBoolean("outside_close",outside).apply()
+        defaultHeight=nextHeight;remember=nextRemember
+        mode=modulePrefs.getInt(PanelPreferences.MODE,0).coerceIn(0,2)
+        outside=modulePrefs.getBoolean(PanelPreferences.OUTSIDE,true)
+        dim=modulePrefs.getInt(PanelPreferences.DIM,40).coerceIn(0,80)
+        allowDrag=modulePrefs.getBoolean(PanelPreferences.DRAG,true)
         window?.setDimAmount(dim/100f)
         resize()
     }

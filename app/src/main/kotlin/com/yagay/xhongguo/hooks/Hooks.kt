@@ -3431,7 +3431,7 @@ object Hooks {
             dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             val surface = com.yagay.xhongguo.ui.SettingsSurface(act, prefs, { values ->
                 val ok = ModuleSettingsStore.pushBatch(act, values)
-                ok && ModuleSettingsStore.pullIntoTarget(act, prefs)
+                (ok && ModuleSettingsStore.pullIntoTarget(act, prefs)).also { if(it)dialog.reloadPreferences() }
             }, { dialog.dismiss() }, false, {
                 val opened = runCatching {
                     act.startActivity(Intent().setClassName("com.yagay.xhongguo", "com.yagay.xhongguo.MainActivity")
@@ -3441,8 +3441,9 @@ object Hooks {
                 else Toast.makeText(act, "请打开 Xhongguo 模块 App", Toast.LENGTH_SHORT).show()
             }, statusNote = { targetCompatLabel(act) })
             activeSettingsPanel = java.lang.ref.WeakReference(dialog)
-            dialog.attach(surface.view)
-            dialog.setOnDismissListener { activeSettingsPanel = null }
+            dialog.attach(surface.view) { surface.open(com.yagay.xhongguo.SettingsCatalog.Page.MODULE,"video_longpress_settings") }
+            surface.restorePanelPosition()
+            dialog.setOnDismissListener { surface.savePanelPosition(); activeSettingsPanel = null }
             dialog.setOnKeyListener { _, key, event ->
                 if (key == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
                     if (!surface.back()) dialog.dismiss()

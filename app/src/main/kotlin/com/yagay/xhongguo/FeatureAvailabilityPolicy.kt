@@ -8,7 +8,7 @@ internal object FeatureAvailabilityPolicy {
     }
     data class Evidence(val state: State, val reason: String)
     val local = setOf("master_on", "ui_theme", "ui_density", "ui_color", "ui_custom_rgb",
-        "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon", PlayerControlPolicy.MASTER)
+        "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon", PlayerControlPolicy.MASTER) + PanelPreferences.keys
     val retired = SettingsConsolidation.retired
     val experimental = setOf("oled_protect", "in_app_mini_player")
     val dependencies = mapOf("default_speed_value" to "default_speed",

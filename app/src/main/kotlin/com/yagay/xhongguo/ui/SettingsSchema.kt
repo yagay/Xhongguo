@@ -7,10 +7,11 @@ import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.TimelinePreferences
+import com.yagay.xhongguo.PanelPreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_PARAMETER }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         val page get() = SettingsCatalog.page(key)
@@ -70,6 +71,15 @@ internal object SettingsSchema {
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
         Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
+        Item(PanelPreferences.MODE,"面板显示方式","底部、居中或全屏","快捷入口",Kind.PANEL_MODE),
+        Item(PanelPreferences.HEIGHT,"默认面板高度","30%～100%；全屏模式固定100%","快捷入口",Kind.PANEL_PERCENT),
+        Item(PanelPreferences.DIM,"背景遮罩","0%～80%","快捷入口",Kind.PANEL_PERCENT),
+        Item(PanelPreferences.DENSITY,"面板界面密度","仅影响红果内设置","快捷入口",Kind.PANEL_DENSITY),
+        Item(PanelPreferences.DRAG,"允许拖动调整高度","拖动顶部横条；全屏模式除外","快捷入口"),
+        Item(PanelPreferences.REMEMBER,"记住上次面板高度","关闭后每次使用默认高度","快捷入口"),
+        Item(PanelPreferences.OUTSIDE,"点击外部关闭","点击面板外部关闭","快捷入口"),
+        Item(PanelPreferences.POSITION,"记住上次浏览位置","恢复上次分类及滚动位置","快捷入口"),
+        Item(PanelPreferences.STATUS,"显示功能兼容状态","显示版本兼容入口","快捷入口"),
         Item("oled_protect", "OLED 亮度保护", "实验性亮度拦截", "实验", note = "最新 APK 待适配"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
@@ -122,6 +132,7 @@ internal object SettingsSchema {
         Kind.SPEED -> mapOf(item.key to 1f)
         Kind.DELAY -> mapOf(item.key to 1000)
         Kind.TIMELINE_PARAMETER -> mapOf(item.key to TimelinePreferences.spec(item.key).default)
+        Kind.PANEL_MODE,Kind.PANEL_PERCENT,Kind.PANEL_DENSITY -> mapOf(item.key to PanelPreferences.defaultInt(item.key))
         Kind.COLOR -> mapOf(item.key to UiPalette.DEFAULT)
         Kind.CUSTOM_COLOR -> mapOf(item.key to UiPalette.DEFAULT_RGB)
         Kind.LIMITS -> limitKeys.associateWith { 99999 }
