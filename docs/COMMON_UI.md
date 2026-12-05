@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 04ee470ec9a539b6e3a47db47cac35e7a6d7e79c。
+common-ui-upstream 固定指向 YDouyin 的 cf258b81548385de6c0bd4c941fcd3a20af31a64。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -44,3 +44,6 @@ common-ui-upstream 固定指向 YDouyin 的 04ee470ec9a539b6e3a47db47cac35e7a6d7
 
 ## 第十一阶段：可逆控件状态与弱引用
 公共路径使用 common-hook 的 WeakIdentityStore 与 ReversibleValue；VisibilityLedger、OwnedPropertyLedger、宿主控件匹配、多 owner 仲裁、重试和生命周期保持原逻辑。通过生成树 typealias 保持源码兼容，原始 WeakIdentityStore 不删除。YDouyin FeedAppearance 使用同一弱身份容器与可逆值检查。仅比较标量无法区分宿主恰好写入相同数值的情况，仍需真机验证。
+
+## 第十二阶段：有界控件树遍历
+公共路径的 UiTraversalEngine 使用 BoundedTree 的 BFS 与祖先查找，保留扫描内子节点缓存、标签更新、阶段失效与各功能裁剪规则。YDouyin 菜单使用同一库的 DFS，保留 600 节点、18 层、单文本可点击祖先限制。原始红果源码保留。增量扫描调度及资源名称索引仍由各项目负责，性能待真机验证。

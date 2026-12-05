@@ -274,6 +274,16 @@
       "file": "com/yagay/xhongguo/hooks/core/ReversibleFieldPolicy.kt",
       "before": "fun <T> baseline(current:T,original:T,applied:T):T = if(current==applied)original else current",
       "after": "fun <T> baseline(current:T,original:T,applied:T):T = com.yagay.hook.ReversibleValue.baseline(current,original,applied)"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/cleanup/traversal/UiTraversalEngine.kt",
+      "before": "        val out=ArrayList<View>()\n        val queue=java.util.ArrayDeque<View>()\n        queue.add(root)\n        var visited=0\n        while(queue.isNotEmpty() && visited++<limit) {\n            val node=queue.removeFirst()\n            if(!accept(node))continue\n            out.add(node)\n            for(child in direct(node)) {\n                if(visited+queue.size>=limit)break\n                queue.addLast(child)\n            }\n        }\n        return out\n",
+      "after": "        return com.yagay.hook.BoundedTree.breadthFirst(root,limit,{ direct(it) },{ accept(it) })\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/cleanup/traversal/UiTraversalEngine.kt",
+      "before": "            var node=start\n            var remaining=limit\n            while(node!=null && remaining-->0) {\n                if(match(node))return node\n                node=node.parent as? View\n            }\n            return null\n",
+      "after": "            return com.yagay.hook.BoundedTree.ancestor(start,limit,{ it.parent as? View },{ match(it) })\n"
     }
   ]
 }
