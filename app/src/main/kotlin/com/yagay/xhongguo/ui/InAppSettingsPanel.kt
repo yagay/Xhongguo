@@ -36,7 +36,7 @@ internal class InAppSettingsPanel(
     private var dim = modulePrefs.getInt(PanelPreferences.DIM,40).coerceIn(0,80)
     private var allowDrag = modulePrefs.getBoolean(PanelPreferences.DRAG,true)
     private var imeVisible = false
-    private val root = object:FrameLayout(activity) {
+    private val root:FrameLayout = object:FrameLayout(activity) {
         override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
             // Resolve the panel before the very first composition, not in an
             // onShow/layout callback after an empty full-window frame.
@@ -68,6 +68,10 @@ internal class InAppSettingsPanel(
         // The dialog must already be translucent when WindowManager attaches it.
         prepareWindow()
         setContentView(root)
+        root.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) { v.requestApplyInsets() }
+            override fun onViewDetachedFromWindow(v:View) {}
+        })
         setCanceledOnTouchOutside(false)
         installDrag()
         if(Build.VERSION.SDK_INT>=30) {
