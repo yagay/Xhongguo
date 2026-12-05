@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.Gravity
@@ -25,7 +26,7 @@ internal class InAppSettingsPanel(
     private val activity: Activity,
     private val modulePrefs: SharedPreferences
 ) : Dialog(activity, if (UiTheme(activity,modulePrefs).dark)
-    android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar) {
+    android.R.style.Theme_Material_Dialog_NoActionBar else android.R.style.Theme_Material_Light_Dialog_NoActionBar) {
     private val local = activity.getSharedPreferences("xh_in_app_panel", Context.MODE_PRIVATE)
     private var defaultHeight = modulePrefs.getInt(PanelPreferences.HEIGHT,90).coerceIn(30,100)
     private var remember = modulePrefs.getBoolean(PanelPreferences.REMEMBER,true)
@@ -35,7 +36,14 @@ internal class InAppSettingsPanel(
     private var dim = modulePrefs.getInt(PanelPreferences.DIM,40).coerceIn(0,80)
     private var allowDrag = modulePrefs.getBoolean(PanelPreferences.DRAG,true)
     private var imeVisible = false
-    private val root = FrameLayout(activity)
+    private val root:FrameLayout = object:FrameLayout(activity) {
+        override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
+            // Resolve the panel before the very first composition, not in an
+            // onShow/layout callback after an empty full-window frame.
+            sizePanel(View.MeasureSpec.getSize(widthMeasureSpec),View.MeasureSpec.getSize(heightMeasureSpec),false)
+            super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+        }
+    }
     private val panel = LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL; isClickable=true; clipToOutline=true }
     private val handle = FrameLayout(activity)
     private val grip = View(activity)
@@ -45,7 +53,7 @@ internal class InAppSettingsPanel(
     private fun dp(v:Int)=theme().dp(v)
 
     fun attach(content: View) {
-        root.setBackgroundColor(Color.TRANSPARENT)
+        applyScrim()
         root.setOnClickListener { if(outside) dismiss() }
         handle.isFocusable=false
         handle.isClickable=false
@@ -57,9 +65,14 @@ internal class InAppSettingsPanel(
         panel.addView(handle,LinearLayout.LayoutParams(-1,dp(36)))
         panel.addView(content,LinearLayout.LayoutParams(-1,0,1f))
         root.addView(panel,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        // The dialog must already be translucent when WindowManager attaches it.
+        prepareWindow()
         setContentView(root)
+        root.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) { v.requestApplyInsets() }
+            override fun onViewDetachedFromWindow(v:View) {}
+        })
         setCanceledOnTouchOutside(false)
-        root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> resize() }
         installDrag()
         if(Build.VERSION.SDK_INT>=30) {
             root.setOnApplyWindowInsetsListener { _,insets ->
@@ -71,25 +84,47 @@ internal class InAppSettingsPanel(
                 WindowInsets.CONSUMED
             }
         }
-        setOnShowListener {
-            window?.apply {
-                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                clearFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                setDimAmount(dim/100f)
-                setGravity(Gravity.CENTER)
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                if(Build.VERSION.SDK_INT>=30) {
-                    setDecorFitsSystemWindows(false)
-                    statusBarColor=Color.TRANSPARENT
-                    navigationBarColor=Color.TRANSPARENT
-                }
-                setLayout(-1,-1)
+        // Seed insets from the existing player window, then let the dialog
+        // receive its own insets (including IME) without changing host flags.
+        if(Build.VERSION.SDK_INT>=30) {
+            activity.window.decorView.rootWindowInsets?.let { insets ->
+                val safe=insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                root.setPadding(safe.left,safe.top,safe.right,safe.bottom)
             }
-            root.requestApplyInsets()
-            root.post { resize() }
         }
         repaint()
+    }
+
+    private fun applyScrim() {
+        // Render one stable overlay color in this view; no WindowManager dim
+        // surface or background blur behind a hardware video SurfaceView.
+        root.setBackgroundColor(Color.argb((dim*255/100).coerceIn(0,255),0,0,0))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun prepareWindow() {
+        window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setFormat(PixelFormat.TRANSLUCENT)
+            setWindowAnimations(0)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                WindowManager.LayoutParams.FLAG_BLUR_BEHIND or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            setDimAmount(0f)
+            if(Build.VERSION.SDK_INT>=31)setBackgroundBlurRadius(0)
+            setGravity(Gravity.CENTER)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            if(Build.VERSION.SDK_INT>=29) {
+                isNavigationBarContrastEnforced=false
+                isStatusBarContrastEnforced=false
+            }
+            if(Build.VERSION.SDK_INT>=30)setDecorFitsSystemWindows(false)
+            statusBarColor=Color.TRANSPARENT
+            navigationBarColor=Color.TRANSPARENT
+            // Preserve immersive/light-system-bar state of the underlying player.
+            decorView.systemUiVisibility=activity.window.decorView.systemUiVisibility
+            setLayout(-1,-1)
+        }
     }
 
     private fun repaint() {
@@ -107,9 +142,12 @@ internal class InAppSettingsPanel(
 
     private fun availableHeight()=(root.height-root.paddingTop-root.paddingBottom).coerceAtLeast(0)
     private fun resize() {
-        val available=availableHeight()
-        val width=root.width-root.paddingLeft-root.paddingRight
-        if(available<=0 || width<=0)return
+        sizePanel(root.width,root.height,true)
+    }
+    private fun sizePanel(rootWidth:Int,rootHeight:Int,request:Boolean) {
+        val available=(rootHeight-root.paddingTop-root.paddingBottom).coerceAtLeast(0)
+        val width=rootWidth-root.paddingLeft-root.paddingRight
+        if(available<=0 || width<=0 || panel.parent!==root)return
         val height=if(mode==2 || imeVisible) available else
             (available*percent/100f).roundToInt().coerceIn(minOf(dp(200),available),available)
         val targetWidth=minOf(width,dp(620))
@@ -117,7 +155,7 @@ internal class InAppSettingsPanel(
         val lp=panel.layoutParams as FrameLayout.LayoutParams
         if(lp.height!=height || lp.width!=targetWidth || lp.gravity!=gravity) {
             lp.height=height;lp.width=targetWidth;lp.gravity=gravity
-            panel.layoutParams=lp
+            if(request)panel.layoutParams=lp
         }
         repaint()
     }
@@ -179,7 +217,7 @@ internal class InAppSettingsPanel(
         outside=modulePrefs.getBoolean(PanelPreferences.OUTSIDE,true)
         dim=modulePrefs.getInt(PanelPreferences.DIM,40).coerceIn(0,80)
         allowDrag=modulePrefs.getBoolean(PanelPreferences.DRAG,true)
-        window?.setDimAmount(dim/100f)
+        applyScrim()
         resize()
     }
 }

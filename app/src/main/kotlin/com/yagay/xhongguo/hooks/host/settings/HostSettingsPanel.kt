@@ -2,11 +2,8 @@ package com.yagay.xhongguo.hooks
 
 import android.app.Activity
 import android.app.Dialog
-import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Build
-import android.view.WindowManager
 import android.widget.Toast
 import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.LogUtil
@@ -14,7 +11,6 @@ import com.yagay.xhongguo.LogUtil
 /** The same SettingsSurface as the standalone module. Host window lifetime
  * and post-save reconciliation belong here, not in hook registration. */
 internal object HostSettingsPanel {
-    private fun dp(ctx:Context,value:Float)=(ctx.resources.displayMetrics.density*value+0.5f).toInt()
     fun showing()=activeSettingsPanel?.get()?.isShowing==true
     private var activeSettingsPanel: java.lang.ref.WeakReference<Dialog>? = null
     fun show(act:Activity,prefs:SharedPreferences,statusNote:()->String,onSaved:()->Unit) {
@@ -47,6 +43,7 @@ internal object HostSettingsPanel {
                 } else false
             }
             dialog.show()
+            LogUtil.info("设置面板: preconfigured translucent window; view scrim; no window animation/dim")
         } catch (e: Throwable) { LogUtil.error("模块设置面板", e) }
     }
 }
