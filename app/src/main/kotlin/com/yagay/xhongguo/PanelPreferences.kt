@@ -16,5 +16,5 @@ internal object PanelPreferences {
     val defaultOn=setOf(DRAG,REMEMBER,OUTSIDE,STATUS)
     fun defaultInt(key:String)=when(key){HEIGHT->90;DIM->40;else->0}
     fun valid(key:String,value:Int)=when(key){MODE,DENSITY->value in 0..2;HEIGHT->value in 30..100;DIM->value in 0..80;else->false}
-    fun visible(key:String,entryEnabled:Boolean)=key !in keys || entryEnabled
+    fun visible(key:String,entryEnabled:Boolean,standalone:Boolean=true)=key !in keys || (standalone && entryEnabled)
 }

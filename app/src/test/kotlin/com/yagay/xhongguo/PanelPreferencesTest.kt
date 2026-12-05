@@ -9,6 +9,8 @@ class PanelPreferencesTest {
             assertEquals(listOf(PanelPreferences.ENTRY),SettingsCatalog.definition(key).parentKeys)
             assertFalse(PanelPreferences.visible(key,false))
             assertTrue(PanelPreferences.visible(key,true))
+            assertFalse(PanelPreferences.visible(key,true,false))
+            assertFalse(PanelPreferences.visible(key,false,false))
             assertTrue(SettingsSchema.items.any { it.key==key })
             assertTrue(key in ModuleSettingsStore.BOOLEANS || key in ModuleSettingsStore.INTS)
         }

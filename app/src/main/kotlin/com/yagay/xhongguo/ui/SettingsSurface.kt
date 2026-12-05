@@ -88,7 +88,7 @@ internal class SettingsSurface(
     private fun dependencyReady(item: SettingsSchema.Item): Boolean =
         item.parents.all { enabled(it) && allowed(it) } &&
             (item.key != "restore_controls_pause" || listOf("control_hide", "player_bar", "progress_off", PlayerControlPolicy.MASTER).any { enabled(it) && allowed(it) })
-    private fun visibleItems()=SettingsSchema.visibleItems.filter { PanelPreferences.visible(it.key,rawEnabled(PanelPreferences.ENTRY)) }
+    private fun visibleItems()=SettingsSchema.visibleItems.filter { PanelPreferences.visible(it.key,rawEnabled(PanelPreferences.ENTRY),standalone) }
     private fun availablePage(target: SettingsCatalog.Page) = visibleItems().any { it.page == target }
     private fun set(values: Map<String, Any>, rebuild: Boolean = true): Boolean {
         if (values.any { (key, value) -> value == true && !allowed(key) }) {
@@ -409,7 +409,7 @@ internal class SettingsSurface(
         AlertDialog.Builder(theme.dialogContext()).setTitle(heading)
             .setMessage("将恢复所选设置的默认值，不清除账号、收藏或视频缓存。")
             .setNegativeButton("取消", null).setPositiveButton("恢复") { _, _ ->
-                set(items.filter { allowed(it.key) }.flatMap { SettingsSchema.defaults(it).entries }.associate { it.key to it.value })
+                set(items.filter { allowed(it.key) && (standalone || it.key !in PanelPreferences.keys) }.flatMap { SettingsSchema.defaults(it).entries }.associate { it.key to it.value })
             }.showStyled(theme)
     }
     private fun chooseFavorites() {
@@ -761,7 +761,7 @@ internal class SettingsSurface(
                     recent.forEach { s -> entry(recentGroup, s, "", "›") { input.setText(s); input.setSelection(s.length) } }
                 }
             }
-            val items = SettingsSchema.search(q).filter { PanelPreferences.visible(it.key,rawEnabled(PanelPreferences.ENTRY)) }
+            val items = SettingsSchema.search(q).filter { PanelPreferences.visible(it.key,rawEnabled(PanelPreferences.ENTRY),standalone) }
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
             val g = group(content)
             items.forEach { item ->

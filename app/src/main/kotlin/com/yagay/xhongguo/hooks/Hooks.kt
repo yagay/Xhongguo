@@ -3441,7 +3441,7 @@ object Hooks {
                 else Toast.makeText(act, "请打开 Xhongguo 模块 App", Toast.LENGTH_SHORT).show()
             }, statusNote = { targetCompatLabel(act) })
             activeSettingsPanel = java.lang.ref.WeakReference(dialog)
-            dialog.attach(surface.view) { surface.open(com.yagay.xhongguo.SettingsCatalog.Page.MODULE,"video_longpress_settings") }
+            dialog.attach(surface.view)
             surface.restorePanelPosition()
             dialog.setOnDismissListener { surface.savePanelPosition(); activeSettingsPanel = null }
             dialog.setOnKeyListener { _, key, event ->

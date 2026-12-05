@@ -50,12 +50,11 @@ internal class InAppSettingsPanel(
     private fun theme()=UiTheme(activity,modulePrefs,true)
     private fun dp(v:Int)=theme().dp(v)
 
-    fun attach(content: View,openOptions:()->Unit) {
+    fun attach(content: View) {
         root.setBackgroundColor(Color.TRANSPARENT)
         root.setOnClickListener { if(outside) dismiss() }
-        handle.isFocusable=true
-        handle.isClickable=true
-        handle.setOnClickListener { if(modulePrefs.getBoolean(PanelPreferences.ENTRY,true))openOptions() }
+        handle.isFocusable=false
+        handle.isClickable=false
         handle.addView(grip,FrameLayout.LayoutParams(dp(36),dp(4),Gravity.CENTER))
         indicator.gravity=Gravity.CENTER_VERTICAL or Gravity.END
         indicator.textSize=12f
@@ -109,7 +108,7 @@ internal class InAppSettingsPanel(
             lastPageColor=t.page
         }
         indicator.text=if(mode==2) "100%" else "${percent}%"
-        handle.contentDescription="面板高度 "+indicator.text+"，上下拖动调整，点击面板设置"
+        handle.contentDescription="面板高度 "+indicator.text+if(allowDrag && mode!=2) "，上下拖动调整" else ""
     }
 
     private fun availableHeight()=(root.height-root.paddingTop-root.paddingBottom).coerceAtLeast(0)
@@ -161,7 +160,7 @@ internal class InAppSettingsPanel(
                     v.parent.requestDisallowInterceptTouchEvent(false)
                     if(dragging) {
                         if(remember)local.edit().putInt("last_height",percent).putInt("last_default",defaultHeight).apply()
-                    } else v.performClick()
+                    }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
