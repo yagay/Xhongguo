@@ -18,13 +18,11 @@ if (sharedUi) {
                 throw new GradleException('Shared UI missing. Run git submodule update --init common-ui-upstream, or omit -PuseSharedUi=true.')
             }
             def expected = rootProject.file('common-ui.lock').text.trim()
-            def output = new ByteArrayOutputStream()
-            project.exec {
+            def actual = providers.exec {
                 workingDir rootProject.file('common-ui-upstream')
                 commandLine 'git','rev-parse','HEAD'
-                standardOutput = output
-            }
-            if (output.toString('UTF-8').trim() != expected) {
+            }.standardOutput.asText.get().trim()
+            if (actual != expected) {
                 throw new GradleException('Common UI checkout differs from pinned revision '+expected)
             }
         }
