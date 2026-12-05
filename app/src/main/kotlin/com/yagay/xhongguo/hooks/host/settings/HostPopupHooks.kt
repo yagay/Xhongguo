@@ -20,6 +20,7 @@ internal object HostPopupHooks {
                         val dialog = chain.thisObject as? Dialog
                         if (dialog != null) requestMineScan()
                         if (dialog != null && settingsEntry.isInLongPressMenuWindow()) {
+                            settingsEntry.observeNativeMenuWindow(dialog.window?.decorView)
                             settingsEntry.scheduleLongPressMenuInjection(
                                 dialog.window?.decorView,
                                 { dialog.dismiss() },
@@ -49,6 +50,7 @@ internal object HostPopupHooks {
                         val instance = chain.thisObject as? android.widget.PopupWindow
                         if (instance != null) requestMineScan()
                         if (instance != null && settingsEntry.isInLongPressMenuWindow()) {
+                            settingsEntry.observeNativeMenuWindow(instance.contentView)
                             settingsEntry.scheduleLongPressMenuInjection(
                                 instance.contentView,
                                 { instance.dismiss() },

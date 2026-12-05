@@ -42,3 +42,5 @@
 ## 双包名发行（新构建架构）
 
 rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](DUAL_DISTRIBUTION.md)。
+
+官方菜单设置容器复用仅适用于已验证的独立、有效尺寸的 Dialog/PopupWindow 或 Compose 容器。未知全屏、非独立窗口或候选不唯一时回退到透明面板。实际红果版本、闪屏改善和关闭动画仍需真机确认。

@@ -49,8 +49,10 @@ internal class HostSettingsEntryController(
     private fun resetMenuTasks() {
         holdTasks.cancel();menuTasks.cancel()
         scheduledMenuRoots.clear();scheduledFallbackPress=-1L
+        NativeSettingsMenuHost.clearCandidates()
     }
     fun onDestroyed(a:Activity) {
+        NativeSettingsMenuHost.ownerDestroyed(a)
         if(gVideoLongPressOwner?.get()===a) {
             resetMenuTasks()
             gVideoLongPressOwner=null
@@ -215,6 +217,11 @@ internal class HostSettingsEntryController(
         return strong >= 2 || (strong >= 1 && other >= 1)
     }
 
+    fun observeNativeMenuWindow(root:View?) {
+        val owner=current() ?: return
+        if(root!=null && isInLongPressMenuWindow())NativeSettingsMenuHost.observe(owner,root)
+    }
+
     fun openLongPressModuleSettings(act: Activity) {
         // Both Compose and legacy menu rows use the existing shared in-process
         // SettingsSurface. Do not launch the module's standalone activity.
@@ -259,8 +266,7 @@ internal class HostSettingsEntryController(
                 includeFontPadding = false
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             setOnClickListener {
-                try { dismissMenu() } catch (_: Throwable) {}
-                openLongPressModuleSettings(act)
+                NativeSettingsMenuHost.open(dismissMenu,parent) { openLongPressModuleSettings(act) }
             }
         }
     }

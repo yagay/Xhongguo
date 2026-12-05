@@ -10,7 +10,7 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 - **Player display:** independent feed/series progress and time display; adjustable position, size, weight, color and opacity; current episode label and immersive display.
 - **Interface cleanup:** top/right/work information/bottom/pause overlay controls, grouped avatar/follow controls, separate count visibility for favorites/likes/comments, bottom navigation, profile shortcuts and drawer, long-press and danmaku menus, independent product hotspots and automatic guide bubbles.
 - **Ad and content filtering:** recognized feed ads, live content, story/pause/end promotions and widgets only; unknown entries are preserved and results depend on host version.
-- **Module management:** theme, density and colors, notification shortcuts, long-press settings entry, settings backup/restore with preview, compatibility status, diagnostics, log export, official Hongguo download and module updates.
+- **Module management:** theme, density and colors, notification shortcuts, long-press settings entry (verified native popup reuse when available), settings backup/restore with preview, compatibility status, diagnostics, log export, official Hongguo download and module updates.
 - **Compatibility strategy:** universal-first hooks, semantic and structural discovery, fail-open for uncertain capabilities. A setting does not establish verified functionality on every device.
 
 <!-- section:requirements -->

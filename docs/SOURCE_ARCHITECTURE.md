@@ -91,3 +91,7 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 ## 设置文件命名与迁移
 
 原版使用 `xhongguo_settings`，LSPosed 版使用 `xhongguo_settings_lsposed`。模块自身及宿主镜像统一走 `ModuleSettingsStore.prefs`。首次访问时按对应发行版迁移旧文件；新文件非空时优先保留新数据。迁移持久化及独立标记成功后清理旧文件；恢复默认设置不会重新导入旧文件。包名、Provider、设置键、备份 schema 和升级通道不变。源码与实际设备迁移分别验证。
+
+### Native settings menu handoff
+
+`NativeSettingsMenuHost` 接收经过验证的菜单点击，在独立原生弹出窗口中查找唯一匹配的已测量容器。`HostSettingsPanel` 统一创建 `SettingsSurface`，原生挂载和透明兜底共用配置存储。关闭沿用官方回调，失效时恢复原视图，不修改播放器 Surface。

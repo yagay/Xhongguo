@@ -43,8 +43,10 @@ internal class NativeVideoMenuEntry private constructor(
                     if (isOurEvent(value)) {
                         if (enabled()) {
                             LogUtil.incr("nativeVideoMenuSettingsClicked")
-                            runCatching { invoke0.invoke(dismiss) }
-                            Handler(Looper.getMainLooper()).post { open() }
+                            // Keep the official menu alive until native content mounting is attempted.
+                            Handler(Looper.getMainLooper()).post {
+                                NativeSettingsMenuHost.open({ invoke0.invoke(dismiss);Unit }) { open() }
+                            }
                         }
                         unit
                     } else {
