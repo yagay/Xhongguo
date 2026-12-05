@@ -155,7 +155,7 @@ internal object FeatureTraceCatalog {
             "native adapter positions and video lookup on the attached ViewPager2")
         "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction",
             "BottomTabBarItemType selection, BottomTabBarLayout button, FragmentTransaction hide/show/commit")
-        "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","VideoGestureDetectLayout","CenterAnimationResConfigsWrap")
+        "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","onDoubleTapEvent(android.view.MotionEvent):boolean","VideoGestureDetectLayout","GestureDetector listener registration (observe only)","CenterAnimationResConfigsWrap")
         "mine.sidebar.enum.v1"->listOf("MineSidebarController","MyTabCellType")
         "mine.shortcut.model.v1"->listOf("JgZoneItemId","MineForegroundTone","MineAnchoredPromptDismissReason",
             "Compose capture, presentation copy fields and shortcut dispatch branches")

@@ -18,6 +18,19 @@ class DexGestureDiscoveryTest {
         assertFalse(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("float","android.view.GestureDetector\$SimpleOnGestureListener",listOf("com.dragon.read.component.shortvideo.impl.floatwindow.GestureLayout")),"l55.j"))
         assertFalse(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("wrong","l55.j",listOf(adapter,"java.lang.String")),"l55.j"))
     }
+    @Test fun earlyListenerCandidatesStillRequireSemanticContract() {
+        val parent="android.view.GestureDetector\$SimpleOnGestureListener"
+        val base="verified.ListenerBase"
+        val valid=DexSignatureIndex.Shape("verified.Wrapper",parent,listOf(NativeDoubleTapContract.GESTURE_LAYOUT))
+        assertTrue(NativeDoubleTapContract.runtimeCandidate(valid,base))
+        assertTrue(NativeDoubleTapContract.matchesShape(valid,base))
+        val unrelated=DexSignatureIndex.Shape("verified.Other",parent,listOf("android.view.View"))
+        assertTrue(NativeDoubleTapContract.runtimeCandidate(unrelated,base))
+        assertFalse(NativeDoubleTapContract.matchesShape(unrelated,base))
+        val otherParent=DexSignatureIndex.Shape("verified.Other","android.view.View",emptyList())
+        assertFalse(NativeDoubleTapContract.runtimeCandidate(otherParent,base))
+        assertFalse(NativeDoubleTapContract.matchesShape(otherParent,base))
+    }
     @Test fun malformedDexRejected() {
         assertTrue(runCatching { DexSignatureIndex.search(ByteArray(112),"onDoubleTap","Z",listOf("Landroid/view/MotionEvent;")) }.isFailure)
     }

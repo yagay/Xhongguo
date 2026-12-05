@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "在实际原生视频监听器注册时提前绑定双击回调，修复完整动态扫描完成前的双击行为空档。",
+  "en": "Bind verified native double-tap callbacks during listener registration to reduce the cold-start gap before DEX discovery completes."
+}

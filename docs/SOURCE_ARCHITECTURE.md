@@ -99,3 +99,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 ### Video control reveal
 
 `VideoGesturePolicy` 编解码双击行为，`VideoDoubleTapDispatch` 消费已验证的 `onDoubleTap`/`onDoubleTapEvent` 回调并去重，`ControlRevealController` 持有 Activity 生命周期内的临时状态。`LegacyUiController` 和 `PlayerControlCleaner` 共同释放并恢复原生控件清理；原生菜单动作走同一控制器，动态 Compose 合同或已验证的旧式垂直菜单承载入口。没有新的播放器、手势全局拦截或悬浮按钮。
+
+`NativeDoubleTapBootstrap` observes actual listener registration before asynchronous APK discovery completes. It shares validated native callback signatures and the same per-method installation registry with DEX discovery, never replaces native listeners or consumes global touch events.

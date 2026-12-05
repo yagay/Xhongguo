@@ -62,7 +62,7 @@ object Hooks {
 
     private val gDefaultSpeedOn get()=runtimeSettings.defaultSpeedOn
     private val gDefaultSpeed get()=runtimeSettings.speed
-    private val gDisableDoubleTapOn get()=(runtimeSettings.doubleTap || runtimeSettings.doubleTapReveal) && doubleTapBindingReady
+    private val gDisableDoubleTapOn get()=runtimeSettings.doubleTap || runtimeSettings.doubleTapReveal
 
     private val gOledProtectOn get()=runtimeSettings.oled && oledBindingReady
 
@@ -90,7 +90,7 @@ object Hooks {
      */
     private var hookInitializationObserved = false
     private var nativeContractObserved = false
-    private var doubleTapBindingReady = false
+    @Volatile private var doubleTapBindingReady = false
     private var oledBindingReady = false
     private var maxQualityBindingCount = 0
     private var speedBindingReady = false
@@ -555,12 +555,12 @@ object Hooks {
             }
         }
 
-        // Consume the native double-tap callbacks before they dispatch a like,
-        // animation or alternative double-tap action. No comment dependency,
-        // global GestureDetector hook or time-window suppression of manual likes.
-        val installedDoubleTaps=mutableSetOf<java.lang.reflect.Method>()
-        fun installDoubleTap(method:java.lang.reflect.Method):Boolean {
-            if(method in installedDoubleTaps)return true
+        // Bind verified listener instances before native gesture registration;
+        // background DEX discovery remains an independent supplemental source.
+        val installedDoubleTaps=java.util.concurrent.ConcurrentHashMap.newKeySet<java.lang.reflect.Method>()
+        val doubleTapInstallLock=Any()
+        fun installDoubleTap(method:java.lang.reflect.Method,source:String):Boolean = synchronized(doubleTapInstallLock) {
+            if(method in installedDoubleTaps)return@synchronized true
             val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"disableVideoDoubleTap_"+installedDoubleTaps.size,Hooker { chain->
                         if(gMasterOn && gDisableDoubleTapOn) {
@@ -570,10 +570,15 @@ object Hooks {
                         } else chain.proceed()
                     })
             }
-            if(ok)installedDoubleTaps.add(method)
-            return ok
+            if(ok) {
+                installedDoubleTaps.add(method)
+                doubleTapBindingReady=true
+                LogUtil.info("视频双击: bound source=$source route="+method.declaringClass.name+"."+method.name)
+            }
+            ok
         }
         if(pkg==TargetNames.CN_PACKAGE) {
+            NativeDoubleTapBootstrap.install(classLoader,registrar,::installDoubleTap)
             DexContractDiscovery.arm(pkg,classLoader) { ctx,methods,popup,quality,controller,prepared,live,evidence->
                 val publication=DiscoveredFeaturePublication(bindingAudit) { id,error ->
                     com.yagay.xhongguo.FeatureTrace.route(id,com.yagay.xhongguo.FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
@@ -621,7 +626,7 @@ object Hooks {
                 }
                 port("dex-publish:danmaku",{ popup!=null && DanmakuMenuCleaner.installed() }) { if(popup!=null)DanmakuMenuCleaner.installResolved(module,classLoader,popup,bindingAudit) }
                 port("dex-publish:double-tap",{ methods.isNotEmpty() && methods.all { it in installedDoubleTaps } }) {
-                    methods.forEach(::installDoubleTap)
+                    methods.forEach { installDoubleTap(it,"dex") }
                     doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
                 }
                 // Status publication is not a native hook registration.
