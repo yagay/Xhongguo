@@ -2,6 +2,9 @@ name: Debug APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [test]
+    paths: ['.github/workflows/debug.yml']
 
 permissions:
   contents: read
