@@ -1,123 +1,18 @@
-// Optional common UI overlay. Original app/src/main/kotlin is never modified.
-def sharedUi = providers.gradleProperty('useSharedUi').map { it.toBoolean() }.getOrElse(false)
-if (sharedUi) {
-    def upstream = rootProject.file('common-ui-upstream/common-ui/src/main/kotlin')
-    def legacy = file('src/main/kotlin')
-    def target = layout.buildDirectory.dir('generated/commonUi/main/kotlin')
-    def oldUi = ['UiTheme.kt','UiMetrics.kt','UiPalette.kt','UiIcon.kt','UiDialogs.kt','UiMotion.kt','SettingsSwitchDrawable.kt','SettingsSectionRenderer.kt','UiComponents.kt','DashboardCards.kt','SettingsExpansionRenderer.kt']
-    def packagePath = 'com/yagay/xhongguo/ui/'
-    def prepare = tasks.register('prepareCommonUi', Sync) {
-        into target
-        from(legacy) { exclude (oldUi.collect { packagePath + it } + ['com/yagay/xhongguo/settings/SettingsWriteDispatcher.kt']) }
-        from(upstream)
-        from(rootProject.file('common-ui-adapter/src/main/kotlin'))
-        inputs.file(rootProject.file('common-ui.lock'))
-        inputs.file(rootProject.file('gradle/common-ui.gradle'))
-        doFirst {
-            if (!new File(upstream, packagePath + 'SharedNavigation.kt').isFile()) {
-                throw new GradleException('Shared UI missing. Run git submodule update --init common-ui-upstream, or omit -PuseSharedUi=true.')
-            }
-            def expected = rootProject.file('common-ui.lock').text.trim()
-            def actual = providers.exec {
-                workingDir rootProject.file('common-ui-upstream')
-                commandLine 'git','rev-parse','HEAD'
-            }.standardOutput.asText.get().trim()
-            if (actual != expected) {
-                throw new GradleException('Common UI checkout differs from pinned revision '+expected)
-            }
-        }
-        doLast {
-            def main = new File(target.get().asFile,'com/yagay/xhongguo/MainActivity.kt')
-            def source = main.getText('UTF-8')
-            def begin = source.indexOf('        navigation = BottomNavigationView(this).apply {')
-            def end = source.indexOf('        shell.addView(body,',begin)
-            if (begin < 0 || end < 0) throw new GradleException('Legacy navigation creation changed; review the common UI adapter.')
-            source = source.substring(0,begin) + '''        navigation = com.yagay.xhongguo.ui.SharedNavigation.create(
-            this,theme(),navigationIds,intArrayOf(R.drawable.ic_nav_home,R.drawable.ic_nav_features,R.drawable.ic_nav_status,R.drawable.ic_nav_tools)
-        ) { index ->
-            if(!updatingNavigation && tab!=index) showTab(index)
-        }
-''' + source.substring(end)
-            begin = source.indexOf('    private fun renderNavigation() {')
-            end = source.indexOf('    private fun showTab(',begin)
-            if (begin < 0 || end < 0) throw new GradleException('Legacy navigation render changed; review the common UI adapter.')
-            source = source.substring(0,begin) + '''    private fun renderNavigation() {
-        val t=theme()
-        shell.setBackgroundColor(t.page)
-        body.setBackgroundColor(t.page)
-        navigation.visibility=if(tab==FEATURES && ::settings.isInitialized && !settings.isRoot)View.GONE else View.VISIBLE
-        updatingNavigation=true
-        try {
-            com.yagay.xhongguo.ui.SharedNavigation.render(navigation,t,navigationIds[tab])
-        } finally {
-            updatingNavigation=false
-        }
-        window.navigationBarColor=t.surface
-        window.isNavigationBarContrastEnforced=false
-    }
-''' + source.substring(end)
-            main.setText(source,'UTF-8')
-            // Exact, fail-closed transformations of generated copies only.
-            def transform = { String path, Closure operation ->
-                def file = new File(target.get().asFile,'com/yagay/xhongguo/'+path)
-                def before = file.getText('UTF-8')
-                def after = operation(before)
-                if(after==before)throw new GradleException('Common UI adapter did not match '+path)
-                file.setText(after,'UTF-8')
-            }
-            def replaceExact = { String value,String before,String after ->
-                if(!value.contains(before))throw new GradleException('Common UI adapter anchor not found: '+before.take(100))
-                value.replace(before,after)
-            }
-            transform('ui/SettingsRowRenderer.kt') { s ->
-                replaceExact(s,'''        val stack=theme.metricsStacked
-        val role=model.role
-        val row=components.settingRow(role,nested,stack)
-        val controls=if(stack)theme.row().apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL } else row
-        val labels=components.labels(item.title,bold=role==SettingsRowPolicy.Role.MASTER)
-        val detail=theme.label("",theme.metrics.bodyText,theme.secondary)
-        labels.addView(detail)
-        row.addView(labels,if(stack)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
-        if(stack)row.addView(controls,LinearLayout.LayoutParams(-1,-2))
-        val status=components.settingValue().apply { if(!stack)maxWidth=theme.dp(140) }
-        controls.addView(status,LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(5) })
-''','''        val role=model.role
-        val frame=CommonSettingsRow(theme,item.title,role==SettingsRowPolicy.Role.MASTER,
-            role!=SettingsRowPolicy.Role.MASTER && role!=SettingsRowPolicy.Role.COMPLEX,nested)
-        val row=frame.row
-        val controls=frame.controls
-        val labels=frame.labels
-        val detail=frame.detail
-        val status=frame.status
-''')
-            }
-            transform('ui/SettingsSchema.kt') { s ->
-                replaceExact(s,'tokens.all { all.contains(it, ignoreCase = true) }','com.yagay.common.SettingsTools.matches(query,all)')
-            }
-            transform('ui/SettingsModel.kt') { s ->
-                replaceExact(s,'current.filter { it!=next }.toSet() + listOfNotNull(next).filter { it !in current }','com.yagay.common.SettingsTools.expansionChanges(current,next)')
-            }
-            transform('diagnostics/FeatureTrace.kt') { s ->
-                s=replaceExact(s,'private val events=LinkedHashMap<String,Entry>()','private val events=com.yagay.common.EvidenceLedger<Stage>(900)')
-                s=replaceExact(s,'    private var dropped=0L','')
-                s=replaceExact(s,'val events:List<Entry>)','val events:List<com.yagay.common.EvidenceLedger.Entry<Stage>>)')
-                s=replaceExact(s,'dropped,configuration.toMap(),events.values.map { it.copy() }','events.droppedCount(),configuration.toMap(),events.snapshot()')
-                def start=s.indexOf('            val safeRoute=clean(route,120)')
-                def end=s.indexOf('        }catch(_:Exception) {}',start)
-                if(start<0 || end<0)throw new GradleException('FeatureTrace ledger adapter changed')
-                s.substring(0,start)+'''            synchronized(lock) {
-                events.record(route,id,stage,detail,amount)
-                revision++;scheduleLocked()
-            }
-'''+s.substring(end)
-            }
-
-        }
-    }
-    // AGP 8.x with kotlin-android: use exactly one Kotlin source root in shared mode.
-    kotlin.sourceSets.named('main') { kotlin.setSrcDirs([target.get().asFile]) }
-    android.sourceSets.named('main') { java.setSrcDirs(['src/main/java']) }
-    tasks.configureEach {
-        if (name.startsWith('compile') && name.endsWith('Kotlin')) dependsOn prepare
-    }
+// Loaded only when -PuseSharedUi=true. Legacy builds never parse this script.
+def target = layout.buildDirectory.dir('generated/commonUi/main/kotlin')
+def root = rootProject.projectDir
+def prepare = tasks.register('prepareCommonUi', Exec) {
+    inputs.dir file('src/main/kotlin')
+    inputs.dir rootProject.file('common-ui-upstream/common-ui/src/main/kotlin')
+    inputs.dir rootProject.file('common-ui-adapter')
+    inputs.file rootProject.file('common-ui.lock')
+    inputs.file rootProject.file('tools/prepare_common_ui.py')
+    outputs.dir target
+    commandLine 'python3', rootProject.file('tools/prepare_common_ui.py').absolutePath,
+        '--root', root.absolutePath, '--output', target.get().asFile.absolutePath
+}
+kotlin.sourceSets.named('main') { kotlin.setSrcDirs([target.get().asFile]) }
+android.sourceSets.named('main') { java.setSrcDirs(['src/main/java']) }
+tasks.configureEach {
+    if (name.startsWith('compile') && name.endsWith('Kotlin')) dependsOn prepare
 }

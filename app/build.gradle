@@ -112,4 +112,6 @@ dependencies {
 }
 
 // Legacy UI remains the default until common UI is verified on real devices.
-apply from: rootProject.file('gradle/common-ui.gradle')
+if (providers.gradleProperty('useSharedUi').map { it.toBoolean() }.getOrElse(false)) {
+    apply from: rootProject.file('gradle/common-ui.gradle')
+}

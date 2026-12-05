@@ -1,0 +1,128 @@
+{
+  "exclude": [
+    "com/yagay/xhongguo/ui/UiTheme.kt",
+    "com/yagay/xhongguo/ui/UiMetrics.kt",
+    "com/yagay/xhongguo/ui/UiPalette.kt",
+    "com/yagay/xhongguo/ui/UiIcon.kt",
+    "com/yagay/xhongguo/ui/UiDialogs.kt",
+    "com/yagay/xhongguo/ui/UiMotion.kt",
+    "com/yagay/xhongguo/ui/SettingsSwitchDrawable.kt",
+    "com/yagay/xhongguo/ui/SettingsSectionRenderer.kt",
+    "com/yagay/xhongguo/ui/UiComponents.kt",
+    "com/yagay/xhongguo/ui/DashboardCards.kt",
+    "com/yagay/xhongguo/ui/SettingsExpansionRenderer.kt",
+    "com/yagay/xhongguo/settings/SettingsWriteDispatcher.kt"
+  ],
+  "patches": [
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "        navigation = BottomNavigationView(this).apply {\n            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED\n            isItemHorizontalTranslationEnabled = false\n            itemIconSize = theme().dp(24)\n            isItemActiveIndicatorEnabled = true\n            elevation = 0f\n            menu.add(0, navigationIds[HOME], HOME, \"首页\").setIcon(R.drawable.ic_nav_home)\n            menu.add(0, navigationIds[FEATURES], FEATURES, \"功能\").setIcon(R.drawable.ic_nav_features)\n            menu.add(0, navigationIds[STATUS], STATUS, \"状态\").setIcon(R.drawable.ic_nav_status)\n            menu.add(0, navigationIds[TOOLS], TOOLS, \"工具\").setIcon(R.drawable.ic_nav_tools)\n            setOnItemSelectedListener { item ->\n                val index = navigationIds.indexOf(item.itemId)\n                if (index < 0) false else {\n                    if (!updatingNavigation && tab != index) showTab(index)\n                    true\n                }\n            }\n            // Material's built-in edge-to-edge padding is not needed in a\n            // decor-fitted window. Use one inset owner, not two.\n            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets -> insets }\n            setPadding(0, 0, 0, 0)\n        }\n",
+      "after": "        navigation = com.yagay.xhongguo.ui.SharedNavigation.create(\n            this,theme(),navigationIds,intArrayOf(R.drawable.ic_nav_home,R.drawable.ic_nav_features,R.drawable.ic_nav_status,R.drawable.ic_nav_tools)\n        ) { index ->\n            if(!updatingNavigation && tab!=index) showTab(index)\n        }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "    private fun renderNavigation() {\n        val t = theme()\n        shell.setBackgroundColor(t.page)\n        body.setBackgroundColor(t.page)\n        val colors = ColorStateList(\n            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),\n            intArrayOf(t.accent, t.secondary))\n        navigation.visibility=if(tab==FEATURES && ::settings.isInitialized && !settings.isRoot)View.GONE else View.VISIBLE\n        navigation.backgroundTintList = ColorStateList.valueOf(t.surface)\n        navigation.itemIconTintList = colors\n        navigation.itemTextColor = colors\n        navigation.itemActiveIndicatorColor = ColorStateList.valueOf(t.accentSoft)\n        navigation.itemRippleColor = ColorStateList.valueOf(t.accentSoft)\n        updatingNavigation = true\n        try {\n            // Keep the menu views and their geometry stable on theme or\n            // preference refresh. Only update selection and colors.\n            val id = navigationIds[tab]\n            if (navigation.selectedItemId != id) navigation.selectedItemId = id\n        } finally {\n            updatingNavigation = false\n        }\n        window.navigationBarColor = t.surface\n        window.isNavigationBarContrastEnforced = false\n    }\n",
+      "after": "    private fun renderNavigation() {\n        val t=theme()\n        shell.setBackgroundColor(t.page)\n        body.setBackgroundColor(t.page)\n        navigation.visibility=if(tab==FEATURES && ::settings.isInitialized && !settings.isRoot)View.GONE else View.VISIBLE\n        updatingNavigation=true\n        try {\n            com.yagay.xhongguo.ui.SharedNavigation.render(navigation,t,navigationIds[tab])\n        } finally {\n            updatingNavigation=false\n        }\n        window.navigationBarColor=t.surface\n        window.isNavigationBarContrastEnforced=false\n    }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "        val stack=theme.metricsStacked\n        val role=model.role\n        val row=components.settingRow(role,nested,stack)\n        val controls=if(stack)theme.row().apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL } else row\n        val labels=components.labels(item.title,bold=role==SettingsRowPolicy.Role.MASTER)\n        val detail=theme.label(\"\",theme.metrics.bodyText,theme.secondary)\n        labels.addView(detail)\n        row.addView(labels,if(stack)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))\n        if(stack)row.addView(controls,LinearLayout.LayoutParams(-1,-2))\n        val status=components.settingValue().apply { if(!stack)maxWidth=theme.dp(140) }\n        controls.addView(status,LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(5) })\n",
+      "after": "        val role=model.role\n        val frame=CommonSettingsRow(theme,item.title,role==SettingsRowPolicy.Role.MASTER,\n            role!=SettingsRowPolicy.Role.MASTER && role!=SettingsRowPolicy.Role.COMPLEX,nested)\n        val row=frame.row\n        val controls=frame.controls\n        val labels=frame.labels\n        val detail=frame.detail\n        val status=frame.status\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSchema.kt",
+      "before": "tokens.all { all.contains(it, ignoreCase = true) }",
+      "after": "com.yagay.common.SettingsTools.matches(query,all)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsModel.kt",
+      "before": "current.filter { it!=next }.toSet() + listOfNotNull(next).filter { it !in current }",
+      "after": "com.yagay.common.SettingsTools.expansionChanges(current,next)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "private val events=LinkedHashMap<String,Entry>()",
+      "after": "private val events=com.yagay.common.EvidenceLedger<Stage>(900)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "    private var dropped=0L\n",
+      "after": ""
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "val events:List<Entry>)",
+      "after": "val events:List<com.yagay.common.EvidenceLedger.Entry<Stage>>)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "dropped,configuration.toMap(),events.values.map { it.copy() }",
+      "after": "events.droppedCount(),configuration.toMap(),events.snapshot()"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "            val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)\n            val key=safeRoute+\"|\"+safeId+\"|\"+stage.name+\"|\"+safe\n            synchronized(lock) {\n                val old=events[key]\n                if(old!=null) { old.count+=amount;old.last=System.currentTimeMillis() }\n                else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe,count=amount)\n                else { dropped+=amount;revision++;scheduleLocked();return }\n                revision++;scheduleLocked()\n            }\n",
+      "after": "            synchronized(lock) {\n                events.record(route,id,stage,detail,amount)\n                revision++;scheduleLocked()\n            }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    private val scrollPositions=mutableMapOf<SettingsCatalog.Page,Int>()\n    private val openGroups=mutableMapOf<SettingsCatalog.Page,String?>()",
+      "after": "    private val positions=com.yagay.common.SettingsPosition()"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "scrollPositions[page]=scroll.scrollY;openGroups[page]=accordion.group",
+      "after": "positions.remember(page.name,scroll.scrollY,accordion.group)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "openGroups[destination]",
+      "after": "positions.group(destination.name)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "scrollPositions[destination] ?: 0",
+      "after": "positions.offset(destination.name)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "scrollPositions[page] ?: 0",
+      "after": "positions.offset(page.name)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "openGroups[dest]=local.getString(\"group\",null)",
+      "after": "positions.setGroup(dest.name,local.getString(\"group\",null))"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "scrollPositions[dest]=y",
+      "after": "positions.setOffset(dest.name,y)"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        history.edit().putString(\"recent\", (listOf(q) + history.getString(\"recent\", \"\").orEmpty().split(\"\\n\"))\n            .filter { it.isNotBlank() }.distinct().take(8).joinToString(\"\\n\")).apply()\n",
+      "after": "        history.edit().putString(\"recent\",com.yagay.common.SettingsTools.recent(q,history.getString(\"recent\",\"\").orEmpty().split(\"\\n\"),8).joinToString(\"\\n\")).apply()\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "pinned.removeAll { com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it) || it in options.map { option -> option.key } }; pinned.addAll(draft)",
+      "after": "val replaced=com.yagay.common.SettingsCollections.replaceFavorites(pinned.filterNot(com.yagay.xhongguo.AdCleanupPolicy::isAdSetting),options.map { it.key },draft)\n                pinned.clear();pinned.addAll(replaced)"
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsBackup.kt",
+      "before": "        val intent = Intent(if (restore) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT).apply {\n            addCategory(Intent.CATEGORY_OPENABLE)\n            type = \"application/json\"\n            if (!restore) putExtra(Intent.EXTRA_TITLE, \"Xhongguo-settings.json\")\n        }\n",
+      "after": "        val intent=com.yagay.common.BackupTransport.intent(restore,\"Xhongguo-settings.json\")\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsBackup.kt",
+      "before": "        activity.contentResolver.openOutputStream(uri, \"w\")?.use {\n            it.write(data.toByteArray(Charsets.UTF_8))\n        } ?: error(\"无法打开备份文件\")\n",
+      "after": "        com.yagay.common.BackupTransport.write(activity,uri,data,MAX_BYTES)\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsBackup.kt",
+      "before": "        val data = activity.contentResolver.openInputStream(uri)?.use { input ->\n            val out = java.io.ByteArrayOutputStream()\n            val buffer = ByteArray(4096)\n            while (true) {\n                val count = input.read(buffer)\n                if (count < 0) break\n                require(out.size() + count <= MAX_BYTES) { \"备份文件过大\" }\n                out.write(buffer, 0, count)\n            }\n            out.toString(\"UTF-8\")\n        } ?: error(\"无法打开备份文件\")\n",
+      "after": "        val data=com.yagay.common.BackupTransport.read(activity,uri,MAX_BYTES)\n"
+    }
+  ]
+}
