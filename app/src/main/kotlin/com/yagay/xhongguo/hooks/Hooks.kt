@@ -3427,7 +3427,7 @@ object Hooks {
         if (act.isDestroyed || act.isFinishing || activeSettingsPanel?.get()?.isShowing == true) return
         val prefs = gPrefs ?: return
         try {
-            val dialog = Dialog(act)
+            val dialog = com.yagay.xhongguo.ui.InAppSettingsPanel(act, prefs)
             dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             val surface = com.yagay.xhongguo.ui.SettingsSurface(act, prefs, { values ->
                 val ok = ModuleSettingsStore.pushBatch(act, values)
@@ -3441,31 +3441,13 @@ object Hooks {
                 else Toast.makeText(act, "请打开 Xhongguo 模块 App", Toast.LENGTH_SHORT).show()
             }, statusNote = { targetCompatLabel(act) })
             activeSettingsPanel = java.lang.ref.WeakReference(dialog)
-            dialog.setContentView(surface.view)
+            dialog.attach(surface.view)
             dialog.setOnDismissListener { activeSettingsPanel = null }
             dialog.setOnKeyListener { _, key, event ->
                 if (key == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
                     if (!surface.back()) dialog.dismiss()
                     true
                 } else false
-            }
-            dialog.setCanceledOnTouchOutside(true)
-            dialog.setOnShowListener {
-                val decor = act.window.decorView
-                var width = decor.width.takeIf { it > 0 } ?: act.resources.displayMetrics.widthPixels
-                var height = decor.height.takeIf { it > 0 } ?: act.resources.displayMetrics.heightPixels
-                if (Build.VERSION.SDK_INT >= 30) {
-                    val metrics = act.windowManager.currentWindowMetrics
-                    val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
-                        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-                    width = (metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(dp(act, 160f))
-                    height = (metrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(dp(act, 160f))
-                }
-                dialog.window?.apply {
-                    setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-                    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                    setLayout(minOf(width, dp(act, 620f)), height)
-                }
             }
             dialog.show()
         } catch (e: Throwable) { LogUtil.error("模块设置面板", e) }

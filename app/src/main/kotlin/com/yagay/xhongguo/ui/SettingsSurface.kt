@@ -178,9 +178,9 @@ internal class SettingsSurface(
     private fun updateHeader() {
         header.removeAllViews()
         val actions=theme.row()
-        if(page==SettingsCatalog.Page.HOME)actions.addView(theme.action("搜索") { showSearch() })
-        if(!standalone && page==SettingsCatalog.Page.HOME)actions.addView(theme.action("关闭",close),LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(4) })
-        header.addView(components.toolbar(if(page==SettingsCatalog.Page.HOME)"功能设置" else page.title,
+        if(page==SettingsCatalog.Page.HOME)actions.addView(if(standalone) theme.action("搜索") { showSearch() } else components.iconButton("search","搜索设置") { showSearch() },LinearLayout.LayoutParams(if(standalone)-2 else theme.dp(48),theme.dp(48)))
+        if(!standalone)actions.addView(components.iconButton("close","关闭设置",close),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
+        header.addView(components.toolbar(if(page==SettingsCatalog.Page.HOME) { if(standalone) "功能设置" else "X红果设置" } else page.title,
             if(page==SettingsCatalog.Page.HOME)null else { { back();Unit } },actions),LinearLayout.LayoutParams(-1,-2))
         onNavigationChanged(isRoot)
     }
@@ -250,10 +250,6 @@ internal class SettingsSurface(
         SettingsSchema.visibleItems.filter { it.key == "master_on" || (it.key in pinned && !com.yagay.xhongguo.AdCleanupPolicy.isAdSetting(it.key) && !com.yagay.xhongguo.PlayerControlPolicy.isSetting(it.key)) }
             .distinctBy { it.key }.forEach { addItem(common, it, false) }
         entry(common, "管理常用功能", "选择固定在首页的功能", "›") { chooseFavorites() }
-        val note = statusNote()
-        if (note.isNotBlank()) content.addView(theme.label(note, 12, theme.secondary).apply {
-            setPadding(theme.dp(10), theme.dp(8), theme.dp(10), 0)
-        })
         for((section,pages) in SettingsGroups.sections) {
             val visible=pages.filter(::availablePage)
             if(visible.isEmpty())continue
@@ -280,7 +276,15 @@ internal class SettingsSurface(
         }
         if (!standalone) {
             title(content,"工具")
-            entry(group(content),"模块工具与运行状态","打开 Xhongguo 独立 App","›",tools)
+            val toolsGroup=group(content)
+            entry(toolsGroup,"模块工具与运行状态","打开 Xhongguo 独立 App","›",tools)
+            val note=statusNote()
+            if(note.isNotBlank()) entry(toolsGroup,"版本兼容状态","查看当前及推荐版本","›") {
+                AlertDialog.Builder(theme.dialogContext()).setTitle("版本兼容状态").setMessage(note).setPositiveButton("关闭",null).showStyled(theme)
+            }
+        } else {
+            val note=statusNote()
+            if(note.isNotBlank()) content.addView(theme.label(note,12,theme.secondary).apply { setPadding(theme.dp(10),theme.dp(8),theme.dp(10),0) })
         }
     }
     private fun countLabel(items: List<SettingsSchema.Item>): String {
@@ -694,6 +698,7 @@ internal class SettingsSurface(
         }
         bar.addView(input, LinearLayout.LayoutParams(0, theme.dp(48), 1f).apply { marginStart=theme.dp(6);marginEnd=theme.dp(6) })
         bar.addView(theme.action("清除") { input.setText("") })
+        if(!standalone)bar.addView(components.iconButton("close","关闭设置",close),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
         view.addView(bar)
         scroll = ScrollView(activity)
         content = theme.column().apply { setPadding(theme.dp(theme.pagePadding), 0, theme.dp(theme.pagePadding), theme.dp(20)) }

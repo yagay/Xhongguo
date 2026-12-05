@@ -16,6 +16,8 @@ internal class UiIcon(context: Context, private val kind: String, tint: Int) : V
         val s = minOf(width, height) * .75f / 24f
         canvas.save(); canvas.translate((width - 24*s)/2, (height - 24*s)/2); canvas.scale(s,s)
         when (kind) {
+            "search" -> { canvas.drawCircle(10.5f,10.5f,6.5f,paint); canvas.drawLine(15.2f,15.2f,21f,21f,paint) }
+            "close" -> { canvas.drawLine(5f,5f,19f,19f,paint); canvas.drawLine(19f,5f,5f,19f,paint) }
             "chevron-down", "chevron-up", "chevron-right" -> {
                 canvas.drawPath(Path().apply {
                     when(kind) {
