@@ -1,0 +1,5 @@
+{
+  "category": "ui",
+  "zh": "视频长按设置优先复用可验证的官方弹出容器，未匹配时保留透明面板兜底。",
+  "en": "Prefer verified native popup containers for long-press settings, with a translucent fallback."
+}
