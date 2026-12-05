@@ -1,0 +1,190 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Handler
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import com.yagay.xhongguo.UpdateChecker
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+
+/** Activity lifecycle/launch routes; one native invocation per callback.
+ * Host-specific UI reconciliation is supplied separately from the event hub. */
+internal object HostActivityHooks {
+    private class Runtime(handler:Handler) {
+        val resumeTasks=EpochTaskGroup(handler)
+        val pauseTasks=EpochTaskGroup(handler)
+        val lifecycle=ActivityLifecycleCore<Activity>()
+    }
+    private val runtimes=WeakIdentityStore<MainHook,Runtime>()
+    fun install(module:MainHook,classLoader:ClassLoader,registrar:NativeHookRegistrar,
+                mainHandler:Handler,settingsEntry:HostSettingsEntryController,
+                current:()->Activity?,foreground:(Activity?)->Unit,
+                entering:(Activity,Boolean)->Unit,entered:(Activity,Boolean)->Unit,
+                pollUpdate:(Activity)->Unit,startPeriodicScan:()->Unit,stopPeriodicScan:()->Unit,
+                refreshPause:(String)->Unit,refreshUi:(Activity)->Unit,
+                blockLaunch:(Intent?)->Boolean):Boolean {
+        var resumeInstalled=false
+        val runtime=runtimes.getOrPut(module) { Runtime(mainHandler) }
+        val resumeTasks=runtime.resumeTasks
+        val pauseTasks=runtime.pauseTasks
+        val lifecycle=runtime.lifecycle
+        try {
+            val c = Class.forName("android.app.Activity", false, classLoader)
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"oc",Hooker { chain ->
+                LogUtil.incr("onCreate")
+                val a = chain.thisObject as? Activity
+
+                try {
+                    if (a != null) {
+
+                        entering(a,true)
+                    }
+                } catch (_: Exception) {}
+                val result = chain.proceed()
+                try { BackgroundSeriesTransitionGuard.onActivityCreated(a) }
+                catch (e: Throwable) {
+                    LogUtil.warn("后台切集守护: onCreate 诊断失败 " + e.message)
+                }
+                try {
+                    if (a != null) {
+                        entered(a,true)
+                    }
+                } catch (_: Exception) {}
+                result
+            })
+            LogUtil.info("  ✓ onCreate")
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onResume"),"or",Hooker { chain ->
+                LogUtil.incr("onResume")
+                val a = chain.thisObject as? Activity
+                val revision=a?.let(lifecycle::resume)
+                foreground(a)
+                resumeTasks.cancel()
+                pauseTasks.cancel()
+                if(a!=null)UiWorkBudget.navigation("activity-resume")
+
+
+                try {
+                    if (a != null) {
+                        UpdateChecker.showUpdateDialogIfNeeded(a)
+                        pollUpdate(a)
+                    }
+                } catch (_: Exception) {}
+                try {
+                    if (a != null) {
+                        entering(a,false)
+                    }
+                } catch (_: Exception) {}
+                val result = chain.proceed()
+                if(a==null || revision==null || !lifecycle.valid(revision,current()) || a.isDestroyed || a.isFinishing)
+                    return@Hooker result
+                try {
+                    if (a != null) {
+                        val preserveBackground =
+                            BackgroundSeriesTransitionGuard.onActivityResumed(a)
+                        PlaybackEventHub.resumed(a,preserveBackground) { lifecycle.valid(revision,current()) }
+                        if(lifecycle.valid(revision,current()))entered(a,false)
+                    }
+                } catch (_: Exception) {}
+                if(!lifecycle.valid(revision,current()))return@Hooker result
+                val owner=java.lang.ref.WeakReference(a)
+                resumeTasks.postDelayed({
+                    val activity=owner.get() ?: return@postDelayed
+                    if(!lifecycle.valid(revision,current()) || current()!==activity || activity.isDestroyed || activity.isFinishing ||
+                        !activity.hasWindowFocus())return@postDelayed
+                    refreshUi(activity)
+                },400L)
+                startPeriodicScan()
+                resumeTasks.postDelayed({ if(lifecycle.valid(revision,current()))LogUtil.diagDump(false) },1200L)
+                result
+            })
+            resumeInstalled=true
+            LogUtil.info("  ✓ onResume")
+            NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
+                val a = chain.thisObject as? Activity
+                val revision=a?.let { lifecycle.pause(it,current()) }
+                PlaybackEventHub.pausing(a) { revision!=null && lifecycle.valid(revision,current()) }
+                if(revision!=null && lifecycle.valid(revision,current())) {
+                    resumeTasks.cancel();pauseTasks.cancel();stopPeriodicScan()
+                }
+                val result=chain.proceed()
+                if(revision!=null && lifecycle.valid(revision,current())) {
+                    val owner=java.lang.ref.WeakReference(a)
+                    pauseTasks.postDelayed({
+                        val activity=owner.get() ?: return@postDelayed
+                        if(lifecycle.valid(revision,current()) && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
+                            FeatureFaultGuard.run("activity-pause-refresh") { refreshPause("activity-onPause") }
+                    },120L)
+                }
+                result
+            })
+            LogUtil.info("  ✓ onPause")
+            try {
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onStop"),"xhSystemMediaActivityStop",Hooker { chain ->
+                        val a=chain.thisObject as? Activity
+                        val revision=a?.let { lifecycle.capture(it,current()) }
+                        val valid={ revision!=null && lifecycle.valid(revision,current()) }
+                        PlaybackEventHub.stopping(a,valid)
+                        val result=chain.proceed()
+                        PlaybackEventHub.stopped(a,valid)
+                        result
+                    })
+                LogUtil.info("  ✓ system media Activity.onStop observer")
+            } catch (e: Throwable) {
+                LogUtil.warn("  system media Activity.onStop Hook failed: " + e.message)
+            }
+            try {
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onUserLeaveHint"),"systemMediaUserLeave",Hooker { chain ->
+                        try {
+                            val activity = chain.thisObject as? Activity
+                            val revision=activity?.let { lifecycle.capture(it,current()) }
+                            PlaybackEventHub.userLeave(activity) { revision!=null && lifecycle.valid(revision,current()) }
+                        } catch (e: Throwable) {
+                            LogUtil.warn("系统媒体后台离开检测异常: " + e.message)
+                        }
+                        chain.proceed()
+                    })
+                LogUtil.info("  ✓ system MediaSession background lifecycle")
+            } catch (e: Throwable) {
+                LogUtil.warn("  system media leave Hook missing: " + e.message)
+            }
+            try {
+                NativeHookRegistrar.install(module,c.getDeclaredMethod("onDestroy"),"inAppMiniActivityDestroy",Hooker { chain ->
+                        (chain.thisObject as? Activity)?.let { activity ->
+                            lifecycle.destroy(activity)
+                            FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
+                            FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }
+                            PlaybackEventHub.destroyed(activity)
+                            if(current()===activity) {
+                                resumeTasks.cancel();pauseTasks.cancel()
+                                foreground(null)
+                            }
+                        }
+                        chain.proceed()
+                    })
+            } catch (e: Throwable) {
+                LogUtil.warn("应用内小窗生命周期清理 Hook 未命中: " + e.message)
+            }
+            // Preserve both platform overload families, share the decision and event path.
+            for((name,id) in listOf("startActivity" to "shoppingStartActivity",
+                    "startActivityForResult" to "shoppingStartForResult"))registrar.methods(c,name,id) { chain->
+                val intent=chain.getArg(0) as? Intent
+                if(blockLaunch(intent)) {
+                    LogUtil.incr("shoppingActivityIntentBlocked")
+                    null
+                } else {
+                    FeatureFaultGuard.run("activity-launch-observation") {
+                        val source=chain.thisObject as? Activity
+                        InAppPlaybackContinuity.beforeLaunch(source,intent)
+                        BackgroundSeriesTransitionGuard.onLaunchRequested(source,intent)
+                    }
+                    chain.proceed()
+                }
+            }
+            LogUtil.info("  ✓ targeted shopping activity launch intercept")
+        } catch (e: Exception) { LogUtil.error("lifecycle", e) }
+
+        return resumeInstalled
+    }
+}

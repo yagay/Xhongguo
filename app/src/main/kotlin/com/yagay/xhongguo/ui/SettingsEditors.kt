@@ -1,0 +1,264 @@
+package com.yagay.xhongguo.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import com.yagay.xhongguo.ModuleSettingsStore
+import com.yagay.xhongguo.TimelinePreferences
+
+/** Parameter editing is independent of navigation and row creation. */
+internal class SettingsEditors(
+    private val activity:Activity,private val prefs:SharedPreferences,
+    private val theme:UiTheme,
+    private val rawEnabled:(String)->Boolean,private val int:(String,Int)->Int,
+    private val floatValue:(String,Float)->Float,
+    private val actionMode:(String)->Int,private val qualityMode:()->Int,private val mode:()->Int,
+    private val write:(Map<String,Any>,()->Unit)->Unit
+) {
+    private fun save(values:Map<String,Any>,onSaved:()->Unit={})=write(values,onSaved)
+    private fun choices(title: String, labels: Array<String>, checked: Int, apply: (Int) -> Unit) {
+        AlertDialog.Builder(theme.dialogContext()).setTitle(title)
+            .setSingleChoiceItems(labels, checked) { dialog, i -> dialog.dismiss(); apply(i) }
+            .setNegativeButton("取消", null).showStyled(theme)
+    }
+    fun edit(item: SettingsSchema.Item) {
+        when (item.kind) {
+            SettingsSchema.Kind.ACTION_VISIBILITY -> choices(item.title,arrayOf("正常显示","仅隐藏数字","全部隐藏"),actionMode(item.key)) { i ->
+                save(com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,i))
+            }
+            SettingsSchema.Kind.QUALITY_MODE -> choices(item.title,com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray(),qualityMode()) {
+                save(com.yagay.xhongguo.QualityModePolicy.values(it))
+            }
+            SettingsSchema.Kind.SPEED_MODE -> {
+                val options=SettingsSchema.speedOptions
+                val selected=if(!rawEnabled("default_speed"))0 else 1+(options.indices.minByOrNull { kotlin.math.abs(options[it]-floatValue("default_speed_value",1f)) } ?: 1)
+                choices(item.title,arrayOf("关闭")+options.map { "${it}×" }.toTypedArray(),selected) { i ->
+                    save(if(i==0)mapOf("default_speed" to false) else mapOf("default_speed" to true,"default_speed_value" to options[i-1]))
+                }
+            }
+            SettingsSchema.Kind.DOWNLOAD_MODE -> editLimits(true)
+            SettingsSchema.Kind.MODE -> choices(item.title,com.yagay.xhongguo.AppPlaybackModePolicy.labels.toTypedArray(),mode()) { i ->
+                save(com.yagay.xhongguo.AppPlaybackModePolicy.values(i))
+            }
+            SettingsSchema.Kind.SPEED -> {
+                val options = SettingsSchema.speedOptions
+                val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - floatValue(item.key, 1f)) } ?: 1
+                choices(item.title, options.map { "${it}×" }.toTypedArray(), selected) { i -> save(mapOf(item.key to options[i])) }
+            }
+            SettingsSchema.Kind.DELAY -> {
+                val options = ModuleSettingsStore.EXTERNAL_RESUME_DELAYS
+                val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - ModuleSettingsStore.externalResumeDelay(prefs)) } ?: 0
+                choices(item.title, options.map { "${it / 1000} 秒" }.toTypedArray(), selected) { i -> save(mapOf(item.key to options[i])) }
+            }
+            SettingsSchema.Kind.PANEL_MODE -> choices(item.title,arrayOf("底部面板","居中面板","全屏设置"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.PANEL_DENSITY -> choices(item.title,arrayOf("跟随模块","标准","紧凑"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.PANEL_PERCENT -> editPanelPercent(item)
+            SettingsSchema.Kind.TIMELINE_PARAMETER -> editTimelineParameter(item)
+            SettingsSchema.Kind.MINI_AUDIO_THEME -> choices(item.title,arrayOf("自动跟随","始终浅色","始终深色"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.MINI_RATIO -> choices(item.title,arrayOf("自动适配","固定 9:16","裁剪填充"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.THEME -> choices(item.title, arrayOf("跟随系统", "浅色", "深色", "纯黑"), int(item.key,0)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.DENSITY -> choices(item.title, arrayOf("标准", "紧凑"), int(item.key,0)) { save(mapOf(item.key to it)) }
+            SettingsSchema.Kind.COLOR -> choosePalette(item.title)
+            SettingsSchema.Kind.CUSTOM_COLOR -> editCustomColor()
+            SettingsSchema.Kind.LIMITS -> editLimits()
+            else -> Unit
+        }
+    }
+    private fun choosePalette(title:String) {
+        val box=UiDialogs.content(theme)
+        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(title).setView(box).setNegativeButton("取消",null).create()
+        for(choice in UiPalette.choices) {
+            val selected=choice.id==theme.paletteId
+            val row=theme.row().apply {
+                minimumHeight=theme.dp(48);background=theme.clickBackground(if(selected)theme.accentSoft else theme.surface)
+                setPadding(theme.dp(8),theme.dp(4),theme.dp(8),theme.dp(4))
+                val rgb=if(choice.id==UiPalette.CUSTOM)theme.customRgb else if(theme.dark)choice.dark else choice.light
+                addView(View(activity).apply { background=theme.shape(0xFF000000.toInt() or UiPalette.readable(rgb,theme.dark),50) },LinearLayout.LayoutParams(theme.dp(28),theme.dp(28)).apply { marginEnd=theme.dp(12) })
+                addView(theme.label(choice.name,15,if(selected)theme.accent else theme.text,selected),LinearLayout.LayoutParams(0,-2,1f))
+                if(selected)addView(theme.label("✓",18,theme.accent,true))
+                isFocusable=true;setOnClickListener {
+                    dialog.dismiss()
+                    if(choice.id==UiPalette.CUSTOM)editCustomColor() else save(mapOf("ui_color" to choice.id))
+                }
+            }
+            box.addView(row)
+        }
+        dialog.show();UiDialogs.style(dialog,theme)
+    }
+    private fun editCustomColor() {
+        val box=UiDialogs.content(theme)
+        val input=EditText(theme.dialogContext()).apply {
+            setSingleLine(true);setText("#%06X".format(theme.customRgb and 0xFFFFFF));setTextColor(theme.text)
+            hint="#287C68";selectAll()
+        }
+        box.addView(theme.label("输入六位 HEX 色值，自动适配浅色及深色对比度。",12,theme.secondary))
+        box.addView(input)
+        val preview=theme.label("颜色预览",14,theme.onAccent,true).apply { gravity=Gravity.CENTER;minimumHeight=theme.dp(48) }
+        box.addView(preview)
+        fun updatePreview() { UiPalette.parse(input.text.toString())?.let { rgb->
+            val c=UiPalette.readable(rgb,theme.dark)
+            preview.background=theme.shape(0xFF000000.toInt() or c,theme.controlRadius)
+            preview.setTextColor(0xFF000000.toInt() or UiPalette.foreground(c))
+        } }
+        input.addTextChangedListener(object:TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){ updatePreview() }
+            override fun afterTextChanged(s:Editable?){}
+        })
+        updatePreview()
+        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle("自定义主题颜色").setView(box)
+            .setNegativeButton("取消",null).setPositiveButton("保存",null).create()
+        dialog.show();UiDialogs.style(dialog,theme)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val rgb=UiPalette.parse(input.text.toString())
+            if(rgb==null)input.error="请输入六位 HEX 色值"
+            else save(mapOf("ui_custom_rgb" to rgb,"ui_color" to UiPalette.CUSTOM)) { if(dialog.isShowing)dialog.dismiss() }
+        }
+    }
+    private fun editPanelPercent(item:SettingsSchema.Item) {
+        val min=if(item.key==com.yagay.xhongguo.PanelPreferences.HEIGHT)30 else 0
+        val max=if(min==30)100 else 80
+        val fallback=com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)
+        val initial=int(item.key,fallback).coerceIn(min,max)
+        val body=UiDialogs.content(theme)
+        val value=theme.label(initial.toString()+"%",18,theme.text,true)
+        val slider=SeekBar(theme.dialogContext()).apply { this.max=max-min;progress=initial-min;contentDescription=item.title }
+        body.addView(value);body.addView(slider)
+        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean){value.text=(p+min).toString()+"%"}
+            override fun onStartTrackingTouch(bar:SeekBar){}
+            override fun onStopTrackingTouch(bar:SeekBar){}
+        })
+        AlertDialog.Builder(theme.dialogContext()).setTitle(item.title).setView(body).setNegativeButton("取消",null)
+            .setNeutralButton("恢复默认"){ _,_->save(mapOf(item.key to fallback)) }
+            .setPositiveButton("保存"){ _,_->save(mapOf(item.key to slider.progress+min)) }.showStyled(theme)
+    }
+    private fun editTimelineParameter(item:SettingsSchema.Item) {
+        val specs=TimelinePreferences.specs
+        val draft=specs.associate { it.key to it.normalize(int(it.key,it.default)) }.toMutableMap()
+        val box=UiDialogs.content(theme)
+        val preview=TimelinePreviewView(theme.context).apply {
+            background=theme.shape(0xff30343a.toInt(),8)
+        }
+        val previewNote=theme.label("",12,theme.secondary).apply {
+            setPadding(theme.dp(10),theme.dp(4),theme.dp(10),theme.dp(4))
+        }
+        var playing=draft["timeline_timing"]!=2
+        fun updatePreview() {
+            val a=TimelinePreferences.read { key,default->draft[key] ?: default }
+            preview.update(a,playing)
+            previewNote.text="模拟原生进度条 · "+TimelinePreferences.spec("timeline_timing").label(a.timing)+
+                " · "+if(TimelinePreferences.visible(a.timing,playing))"时间可见" else "时间隐藏"
+        }
+        val previewSection=SettingsSectionRenderer(theme).create(box,"效果预览","display",false).body
+        previewSection.addView(preview,LinearLayout.LayoutParams(-1,theme.dp(56)).apply {
+            setMargins(theme.dp(8),theme.dp(4),theme.dp(8),0)
+        })
+        val states=theme.row()
+        val play=theme.textAction("播放中") { playing=true;updatePreview() }
+        val pause=theme.textAction("已暂停") { playing=false;updatePreview() }
+        states.addView(play,LinearLayout.LayoutParams(0,-2,1f));states.addView(pause,LinearLayout.LayoutParams(0,-2,1f))
+        previewSection.addView(states);previewSection.addView(previewNote)
+        val resets=mutableListOf<()->Unit>()
+        val readControls=mutableListOf<()->Unit>()
+        val sections=SettingsSectionRenderer(theme)
+        val blocks=specs.groupBy { SettingsModel.timelineSection(it.key) }.keys.associateWith { sections.create(box,it,expanded=false).body }
+        for(spec in specs) {
+            val target=blocks.getValue(SettingsModel.timelineSection(spec.key))
+            val line=theme.row().apply { setPadding(theme.dp(10),0,theme.dp(10),0) }
+            line.addView(theme.label(spec.title,14,theme.text,true),LinearLayout.LayoutParams(0,-2,1f))
+            val value=theme.label(spec.label(draft.getValue(spec.key)),13,theme.secondary)
+            line.addView(value)
+            target.addView(line,LinearLayout.LayoutParams(-1,-2).apply { topMargin=theme.dp(8) })
+            if(spec.labels.isNotEmpty()) {
+                val options=Spinner(theme.dialogContext())
+                options.adapter=ArrayAdapter(theme.dialogContext(),android.R.layout.simple_spinner_item,spec.labels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                options.setSelection(spec.optionValues.indexOf(draft.getValue(spec.key)).coerceAtLeast(0))
+                options.contentDescription=spec.title
+                options.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
+                        draft[spec.key]=spec.optionValues[position]
+                        value.text=spec.label(draft.getValue(spec.key));updatePreview()
+                    }
+                    override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+                }
+                resets.add { options.setSelection(spec.optionValues.indexOf(spec.default).coerceAtLeast(0));value.text=spec.label(spec.default) }
+                readControls.add { draft[spec.key]=spec.optionValues.getOrElse(options.selectedItemPosition) { spec.default } }
+                target.addView(options,LinearLayout.LayoutParams(-1,theme.dp(48)).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
+                continue
+            }
+            val slider=SeekBar(theme.dialogContext()).apply {
+                max=spec.values.last-spec.values.first
+                progress=draft.getValue(spec.key)-spec.values.first
+                progressTintList=ColorStateList.valueOf(theme.accent)
+                thumbTintList=ColorStateList.valueOf(theme.accent)
+                contentDescription=spec.title
+            }
+            resets.add { slider.progress=spec.default-spec.values.first;value.text=spec.label(spec.default) }
+            readControls.add { draft[spec.key]=slider.progress+spec.values.first }
+            slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean) {
+                    draft[spec.key]=p+spec.values.first
+                    value.text=spec.label(draft.getValue(spec.key));updatePreview()
+                }
+                override fun onStartTrackingTouch(bar:SeekBar) {}
+                override fun onStopTrackingTouch(bar:SeekBar) {}
+            })
+            target.addView(slider,LinearLayout.LayoutParams(-1,-2).apply { marginStart=theme.dp(8);marginEnd=theme.dp(8) })
+        }
+        updatePreview()
+        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle("时间样式")
+            .setView(UiDialogs.scrollable(theme,box)).setNegativeButton("取消",null)
+            .setNeutralButton("默认",null).setPositiveButton("保存",null).create()
+        dialog.show();UiDialogs.style(dialog,theme)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            specs.forEach { draft[it.key]=it.default }
+            resets.forEach { it() }
+            playing=true;updatePreview()
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            readControls.forEach { it() }
+            val changes=draft.filter { (key,value)->value!=int(key,TimelinePreferences.spec(key).default) }
+            if(changes.isEmpty())dialog.dismiss()
+            else save(changes) { if(dialog.isShowing)dialog.dismiss() }
+        }
+    }
+    private fun editLimits(combined:Boolean=false) {
+        val box = UiDialogs.content(theme)
+        val active=theme.checkBox().apply { text="启用自定义下载限制";setTextColor(theme.text);isChecked=rawEnabled("download_limit_unlimit") }
+        if(combined)box.addView(active)
+        val fields = listOf("单日最大下载集数", "单日最大下载剧数", "总缓存剧数上限").mapIndexed { i, name ->
+            box.addView(theme.label(name))
+            EditText(theme.dialogContext()).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true)
+                setText(int(SettingsSchema.limitKeys[i], 99999).toString()); box.addView(this)
+            }
+        }
+        val dialog = AlertDialog.Builder(theme.dialogContext()).setTitle("下载限制数值")
+            .setView(box).setNegativeButton("取消", null).setPositiveButton("保存", null).create()
+        dialog.show();UiDialogs.style(dialog,theme)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val values = fields.map { it.text.toString().toIntOrNull() }
+            if (values.any { it == null || it !in 1..999_999_999 }) {
+                fields.forEachIndexed { i, field -> if (values[i] == null || values[i] !in 1..999_999_999) field.error = "请输入有效整数" }
+            } else {
+                val transaction=SettingsSchema.limitKeys.mapIndexed { i,key -> key to values[i]!! }.toMap() +
+                    if(combined)mapOf("download_limit_unlimit" to active.isChecked) else emptyMap<String,Any>()
+                save(transaction) {
+                    if(dialog.isShowing)dialog.dismiss()
+                    Toast.makeText(activity,"请重新启动红果使下载进程读取新设置",Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+}

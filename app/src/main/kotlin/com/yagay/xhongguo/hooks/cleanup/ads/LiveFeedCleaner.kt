@@ -1,0 +1,99 @@
+package com.yagay.xhongguo.hooks
+
+import com.yagay.xhongguo.AdCleanupPolicy.Category
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import java.lang.reflect.Modifier
+
+/** DEX-validated native feed conversion and callback entry points. */
+internal object LiveFeedCleaner {
+    private const val FRAGMENT = LiveFeedRoutes.OWNER
+    private const val MODEL = "com.dragon.read.feed.bookmall.subtab.model.VideoTabSingleLiveModel"
+    private const val ROOM = "com.dragon.read.rpc.model.LiveRoomData"
+    val auditIds = listOf("liveRawData", "liveFirstData", "liveRefreshData", "liveMoreData")
+    private fun filterRoute(chain:io.github.libxposed.api.XposedInterface.Chain,id:String,listArg:Int,
+        selectedArg:Int?,enabled:()->Boolean,isLive:(Any?)->Boolean):Any? {
+        if(!enabled())return chain.proceed()
+        val items=chain.getArg(listArg) as? List<*> ?: return chain.proceed()
+        val selected=selectedArg?.let { chain.getArg(it) as? Int }
+        val result=LiveFeedPolicy.filter(items,selected,isLive)
+        if(result.removed==0)return chain.proceed()
+        // An exclusively live page has no verified pagination fallback.
+        if(result.items.isEmpty()) {
+            AdRuntimeEvidence.record(id+"AllLivePreserved")
+            return chain.proceed()
+        }
+        val args=chain.args.toTypedArray()
+        args[listArg]=result.items
+        if(selectedArg!=null && selected!=null)args[selectedArg]=result.selectedIndex
+        val nativeResult=chain.proceed(args)
+        AdRuntimeEvidence.record(id+"Filtered")
+        FeatureTrace.featureBatched(Category.LIVE.key,Stage.APPLIED,"filtered mixed list passed to native route",id)
+        LogUtil.info("直播清理: route=$id removed="+result.removed+" remaining="+result.items.size)
+        return nativeResult
+    }
+    // Before VideoFeedTabDataTransformer builds a playable single-column card.
+    private fun installRaw(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                           match: LiveFeedRoutes.Match, enabled: () -> Boolean) {
+        try {
+            val raw = Class.forName("com.dragon.read.feed.bookmall.subtab.model.VideoLiveModel", false, loader)
+            require(raw.getDeclaredField("roomData").type.name == ROOM)
+            val method = requireNotNull(resolveRaw(loader,match))
+            if (NativeHookRegistrar(module,audit).exact(method,"liveRawData","xh_liveRawData") { chain ->
+                filterRoute(chain,"liveRawData",0,null,enabled,raw::isInstance)
+            }) LogUtil.info("直播清理: 已注册 liveRawData")
+        } catch (e: Throwable) {
+            LogUtil.warn("直播清理: 转换入口未绑定 " + e.javaClass.simpleName)
+        }
+    }
+
+    fun resolveRaw(loader:ClassLoader,match:LiveFeedRoutes.Match):java.lang.reflect.Method?=runCatching {
+        require(match.role==LiveFeedRoutes.RAW_ROUTE && match.owner.startsWith(LiveFeedRoutes.RAW_OWNER_PREFIX))
+        Class.forName(match.owner,false,loader).declaredMethods.single {
+            it.name==match.method && Modifier.isStatic(it.modifiers) && it.returnType==List::class.java &&
+                it.parameterTypes.toList()==listOf(List::class.java) && !it.isSynthetic && !it.isBridge
+        }.apply { isAccessible=true }
+    }.getOrNull()
+    fun resolve(loader:ClassLoader,match:LiveFeedRoutes.Match):java.lang.reflect.Method?=runCatching {
+        val role=LiveFeedRoutes.roles.single { it.id==match.role }
+        val fragment=Class.forName(FRAGMENT,false,loader)
+        fragment.declaredMethods.single { m->
+            m.name==match.method && m.returnType==Void.TYPE && !Modifier.isStatic(m.modifiers) &&
+                !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic &&
+                m.parameterTypes.map(LiveFeedRoutes::descriptor)==role.descriptors
+        }.apply { isAccessible=true }
+    }.getOrNull()
+    fun installResolved(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
+                        matches:List<LiveFeedRoutes.Match>,enabled:()->Boolean) {
+        matches.filter { it.role==LiveFeedRoutes.RAW_ROUTE }.distinct().singleOrNull()?.let {
+            installRaw(module,loader,audit,it,enabled)
+        }
+        val callbacks=LiveFeedRoutes.unique(matches)
+        if(callbacks.isEmpty())return
+        try {
+            fun load(name: String) = Class.forName(name, false, loader)
+            val model = load(MODEL)
+            require(model.getDeclaredField("roomData").type.name==ROOM &&
+                model.getMethod("getVideoData").let { it.parameterCount==0 && it.returnType.name==NativeHookContract.VIDEO })
+            fun bind(match:LiveFeedRoutes.Match) {
+                val role=LiveFeedRoutes.roles.single { it.id==match.role }
+                val id=role.id;val listArg=role.listArg;val selectedArg=role.selectedArg
+                try {
+                    val method=resolve(loader,match) ?: error("live route signature")
+                    if(audit.hasEquivalent(method.toGenericString(),setOf(id)))return
+                    if(NativeHookRegistrar(module,audit).exact(method,id,"xh_"+id) { chain->
+                        filterRoute(chain,id,listArg,selectedArg,enabled,model::isInstance)
+                    }) LogUtil.info("直播清理: 已注册 $id")
+                } catch (e: Throwable) {
+                    LogUtil.warn("直播清理: $id 未绑定 " + e.javaClass.simpleName)
+                }
+            }
+            callbacks.forEach(::bind)
+        } catch (e: Throwable) {
+            LogUtil.warn("直播清理: 模型或入口未匹配 " + e.javaClass.simpleName)
+        }
+        LogUtil.info("直播清理: 注册 " + auditIds.sumOf(audit::count) + "/" + auditIds.size)
+    }
+}

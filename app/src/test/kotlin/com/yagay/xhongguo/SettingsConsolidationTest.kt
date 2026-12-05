@@ -16,10 +16,41 @@ class SettingsConsolidationTest {
             assertEquals(mapOf(button to true,count to false),SettingsConsolidation.modeValues(button,2))
         }
     }
+    @Test fun authorAvatarAndFollowAreOneReversibleOption() {
+        for(scope in PlayerControlPolicy.Scope.entries) {
+            val card=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.AUTHOR_CARD)
+            val old=PlayerControlPolicy.authorGroups.getValue(card.key)
+            assertEquals(1,SettingsSchema.visibleItems.count { it.key==card.key })
+            assertTrue(SettingsSchema.visibleItems.none { it.key in old })
+            for(alias in old) {
+                assertEquals(card.key,SettingsConsolidation.primary(alias))
+                assertEquals(setOf(card),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==alias })
+            }
+            assertEquals(mapOf(card.key to false)+old.associateWith { false },SettingsConsolidation.booleanValues(card.key,false))
+        }
+    }
     @Test fun mallAliasRemainsCompatibleUntilExplicitEdit() {
         assertTrue(SettingsConsolidation.mallDisabled { it==PlayerControlPolicy.MASTER || it==SettingsConsolidation.mallAlias })
         assertFalse(SettingsConsolidation.mallDisabled { it==SettingsConsolidation.mallAlias })
         assertEquals(mapOf(SettingsConsolidation.MALL to false,SettingsConsolidation.mallAlias to false),SettingsConsolidation.booleanValues(SettingsConsolidation.MALL,false))
+    }
+    @Test fun navigationAndPlayerPresetsAreIndependent() {
+        val nav=PlayerControlPolicy.options.first { it.key in PlayerControlPolicy.navigationKeys }
+        val player=PlayerControlPolicy.options.first { it.key !in PlayerControlPolicy.navigationKeys }
+        assertEquals(setOf(nav),PlayerControlPolicy.selected(true) { it==nav.key || it==player.key })
+        assertEquals(setOf(player),PlayerControlPolicy.selected(false) { it==PlayerControlPolicy.MASTER || it==nav.key || it==player.key })
+        assertTrue(PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==nav.key }.contains(nav))
+        for(name in listOf("clear","playback","reset","progress")) {
+            val changes=SettingsConsolidation.preset(name,PlayerControlPolicy.Scope.HOME)
+            assertTrue(changes.keys.intersect(PlayerControlPolicy.navigationKeys).isEmpty())
+            assertFalse(PlayerControlPolicy.NAVIGATION_MASTER in changes)
+            assertFalse(SettingsKeys.LEGACY_CLEAR_SCREEN in changes)
+            assertFalse(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR in changes)
+            if(name!="progress") {
+                assertTrue(changes.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
+                assertFalse(SettingsKeys.LEGACY_HIDE_PROGRESS in changes)
+            }
+        }
     }
     @Test fun progressPresetAndSinglePageOverride() {
         val home=SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME)

@@ -1,0 +1,5 @@
+# Live feed semantic discovery
+
+The 74767 first, append and refresh callbacks retain their semantic log anchors and calls to the native feed strategy. The DEX worker identifies each role by those anchors and its signature. The 74232 APK supplies comparison evidence for the renamed methods.
+
+The separate `live-raw` role identifies a static list transformer. In `classes17.dex` of 74767 and `classes16.dex` of the 74232 comparison, it checks `VideoLiveModel`, reads `roomData` and `userResearch` from the same receiver, constructs `VideoTabSingleLiveModel` with those values, and appends that exact model to the output. The scan requires that register flow and a unique matching method across the APK inventory. Reflection verifies the discovered method before registration. The raw converter and three callbacks use the shared list filter and preserve an all-live page. No version-gated registration remains for the four live feed routes. Actual rendering, refresh and pagination require device evidence.

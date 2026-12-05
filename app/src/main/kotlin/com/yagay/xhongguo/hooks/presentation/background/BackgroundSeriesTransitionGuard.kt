@@ -1,0 +1,266 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.lang.ref.WeakReference
+import com.yagay.xhongguo.LogUtil
+
+/**
+ * Guard the user's task focus during native feed -> full-series transitions.
+ *
+ * A native ShortSeriesActivity may be created after the user has left Hongguo.
+ * The old SystemMediaBridge assumed every Activity.onResume meant the user had
+ * returned. That is not true when the app itself starts another Activity.
+ *
+ * Only a confirmed *invisible own task* followed by a fresh ShortSeriesActivity
+ * qualifies. Never block the original launch, finish the Activity, restart the
+ * app, or call a media transport method. A normal user-initiated foreground
+ * series launch is left entirely alone.
+ */
+internal object BackgroundSeriesTransitionGuard {
+    private const val FEED =
+        "com.dragon.read.pages.main.MainFragmentActivity"
+    private const val SERIES =
+        "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
+
+    private val main = Handler(Looper.getMainLooper())
+    private var sourceActivity = WeakReference<Activity>(null)
+    private var pendingSeriesActivity = WeakReference<Activity>(null)
+    private var taskBackgrounded = false
+    private var pendingSeriesAt = 0L
+    private val relocationTasks=EpochTaskGroup(main)
+    private var relocationOwner=WeakReference<Activity>(null)
+    private var pendingRelocation = false
+    private var launchTaskId = -1
+    private var launchAt = 0L
+
+    private fun active(): Boolean = SystemMediaBridge.enabled
+
+    private fun taskVisible(activity:Activity)=LifecycleEvidence.taskVisible(activity)
+    private fun processImportance()=LifecycleEvidence.importance()
+    private val probeTasks=EpochTaskGroup(main)
+    private fun cancelProbes()=probeTasks.cancel()
+    private fun cancelRelocation() { relocationTasks.cancel(); relocationOwner.clear() }
+    private fun scheduleProbe(activity:Activity,source:String,delay:Long) {
+        val owner=WeakReference(activity)
+        probeTasks.postDelayed({
+            val a=owner.get()
+            if(a!=null && !a.isDestroyed && !a.isFinishing && !taskBackgrounded)inspectBackground(a,source)
+        },delay)
+    }
+    fun onProcessEvidence(activity:Activity,importance:Int)=
+        onProcessEvidence(activity,LifecycleEvidence.snapshot(activity,importance=importance))
+    fun onProcessEvidence(activity:Activity,evidence:LifecycleEvidence.Snapshot) {
+        if(!active() || taskBackgrounded || activity.javaClass.name!=FEED)return
+        inspectBackground(activity,"shared-process-probe",evidence.visible,evidence.importance,evidence.focused)
+    }
+
+    /**
+     * Never assume onUserLeaveHint or onPause *alone* means the user left:
+     * they are also emitted for normal in-app navigation. But an explicit
+     * AppTask.isVisible == false at that instant IS evidence that the task
+     * was not visible. Capture it immediately, before the official series
+     * Activity's launch can make the task visible again.
+     */
+    private fun inspectBackground(activity:Activity,source:String,
+        visibility:Boolean?=taskVisible(activity),importance:Int=processImportance(),focused:Boolean=activity.hasWindowFocus()) {
+        if(!active())return
+        val confirmedHidden=LifecycleEvidence.Snapshot(visibility,importance,focused).hidden
+        if (confirmedHidden && activity.javaClass.name == FEED) {
+            if (!taskBackgrounded) {
+                cancelRelocation()
+                sourceActivity = WeakReference(activity)
+                taskBackgrounded = true
+                cancelProbes()
+                LogUtil.info("后台切集守护: 已确认刷剧任务在后台" +
+                    " source=" + source + " taskVisible=" + visibility +
+                    " importance=" + importance +
+                    " raceFix=early-invisible-snapshot")
+                LogUtil.incr("systemMediaSeriesTaskBackgroundVerified")
+            }
+        } else if (source == "pause+650ms" || source == "stop+350ms") {
+            if (!taskBackgrounded) {
+                LogUtil.info("后台切集守护: 未确认后台，不拦截 Activity" +
+                    " source=" + source +
+                    " taskVisible=" + visibility +
+                    " importance=" + importance)
+            }
+        }
+    }
+
+    fun onActivityPaused(activity: Activity?) {
+        if (!active() || activity?.javaClass?.name != FEED) return
+        // The 20:31:32 diagnostic showed official series playback began
+        // ~150 ms after onUserLeaveHint, ahead of both delayed probes.
+        // A synchronous "false" is safe; true/unknown is not.
+        cancelProbes()
+        val visible=taskVisible(activity)
+        if(visible==false)inspectBackground(activity,"pause-immediate",visible)
+        if(!taskBackgrounded) {
+            scheduleProbe(activity,"pause+250ms",250L)
+            scheduleProbe(activity,"pause+650ms",650L)
+        }
+    }
+
+    fun onActivityStopped(activity: Activity?) {
+        if (!active() || activity?.javaClass?.name != FEED) return
+        if(!taskBackgrounded)scheduleProbe(activity,"stop+350ms",350L)
+    }
+
+    fun onUserLeaveHint(activity: Activity?) {
+        if (!active() || activity?.javaClass?.name != FEED) return
+        val visible = taskVisible(activity)
+        val importance = processImportance()
+        LogUtil.info("后台切集守护: 刷剧 onUserLeaveHint" +
+            " taskVisible=" + visible +
+            " importance=" + importance +
+            " previouslyBackground=" + taskBackgrounded)
+        if (visible == false) {
+            // TaskInfo reports invisibility before process importance drops:
+            // the UI thread must not wait for the 250/650 ms callbacks.
+            inspectBackground(activity,"user-leave-immediate",visible,importance)
+        }
+    }
+
+    fun onLaunchRequested(activity: Activity?, intent: Intent?) {
+        if (!active() || activity == null || intent == null) return
+        val destination = intent.component?.className
+        if (destination != SERIES) return
+        val visibility = taskVisible(activity)
+        if (!taskBackgrounded && activity.javaClass.name == FEED &&
+            visibility == false) {
+            inspectBackground(activity,"native-series-launch-immediate",visibility)
+        }
+        if (taskBackgrounded && visibility != true && !activity.hasWindowFocus()) {
+            launchTaskId = activity.taskId
+            launchAt = SystemClock.uptimeMillis()
+        }
+        LogUtil.info("后台切集守护: 捕获红果原生全集 Activity 启动" +
+            " caller=" + activity.javaClass.simpleName +
+            " taskVisible=" + visibility +
+            " importance=" + processImportance() +
+            " previouslyBackground=" + taskBackgrounded)
+        LogUtil.incr("systemMediaSeriesBackgroundLaunchObserved")
+    }
+
+    fun onActivityCreated(activity: Activity?) {
+        if (!active() || activity?.javaClass?.name != SERIES ||
+            activity.isFinishing || !taskBackgrounded) return
+        val source = sourceActivity.get() ?: return
+        if (source.taskId != activity.taskId) {
+            // Never move another task. The background latch lasts until an
+            // explicit resume, not until an arbitrary video-length timeout.
+            return
+        }
+        val intent = activity.intent
+        if (intent?.action == Intent.ACTION_VIEW ||
+            intent?.hasCategory(Intent.CATEGORY_BROWSABLE) == true ||
+            intent?.getBooleanExtra("xhongguo_return_to_video", false) == true) {
+            LogUtil.info("后台切集守护: 外部用户打开全集，允许前台")
+            taskBackgrounded = false
+            cancelProbes()
+            cancelRelocation()
+            pendingRelocation=false
+            pendingSeriesActivity.clear()
+            launchTaskId=-1
+            launchAt=0L
+            return
+        }
+        // Require the observed native launch route, not just any new series page.
+        if (launchTaskId != activity.taskId ||
+            SystemClock.uptimeMillis() - launchAt !in 0L..10_000L) {
+            LogUtil.info("后台切集守护: 未匹配后台启动凭证，保留原生导航")
+            return
+        }
+        launchTaskId = -1
+        launchAt = 0L
+        pendingSeriesActivity = WeakReference(activity)
+        pendingSeriesAt = SystemClock.uptimeMillis()
+        pendingRelocation = true
+        LogUtil.info("后台切集守护: 后台创建原生全集 Activity" +
+            " taskVisible=" + taskVisible(activity) +
+            " importance=" + processImportance())
+        LogUtil.incr("systemMediaSeriesBackgroundCreated")
+    }
+
+    /**
+     * Returns true only for the first resume of the just-created background
+     * series activity. The caller uses this to preserve the media bridge's
+     * background state instead of treating it as an explicit user return.
+     */
+    fun onActivityResumed(activity: Activity?): Boolean {
+        if (!active() || activity == null) { cancelRelocation(); return false }
+        cancelRelocation()
+        val sameAutoSeries = pendingRelocation &&
+            pendingSeriesActivity.get() === activity &&
+            SystemClock.uptimeMillis() - pendingSeriesAt in 0L..10_000L
+
+        if (!sameAutoSeries) {
+            cancelProbes()
+            if (taskBackgrounded) {
+                taskBackgrounded = false
+                pendingRelocation = false
+                launchTaskId = -1
+                launchAt = 0L
+                pendingSeriesActivity.clear()
+                LogUtil.info("后台切集守护: 用户正常返回前台" +
+                    " activity=" + activity.javaClass.simpleName +
+                    " taskVisible=" + taskVisible(activity))
+            }
+            return false
+        }
+        pendingRelocation = false
+        val visibility = taskVisible(activity)
+        var moved = false
+        // Even if TaskInfo still reports invisible before the first frame,
+        // move it behind the user's current task. Otherwise the native
+        // ShortSeriesActivity can surface a moment later without another
+        // onResume callback.
+        try {
+            moved = activity.moveTaskToBack(true)
+        } catch (e: Throwable) {
+            LogUtil.warn("后台切集守护: 恢复任务后台失败 " +
+                e.javaClass.simpleName + ": " + e.message)
+        }
+        relocationOwner=WeakReference(activity)
+        LogUtil.info("后台切集守护: 自动全集切换不允许抢前台" +
+            " originalVisible=" + visibility +
+            " moveTaskToBack=" + moved +
+            " importance=" + processImportance())
+        LogUtil.incr("systemMediaSeriesForegroundGuardApplied")
+        // A window can become focused slightly after onResume. One bounded
+        // check covers that race, but must not keep forcing the task back.
+        val owner = WeakReference(activity)
+        for (delayMs in longArrayOf(180L, 900L)) {
+            relocationTasks.postDelayed({
+                val target = owner.get() ?: return@postDelayed
+                if (!active() || target.isDestroyed || target.isFinishing ||
+                    !taskBackgrounded ||
+                    relocationOwner.get()!==target) return@postDelayed
+                if (taskVisible(target) == true && target.hasWindowFocus()) {
+                    val retry = try { target.moveTaskToBack(true) }
+                        catch (_: Throwable) { false }
+                    LogUtil.info("后台切集守护: 原生窗口延迟获得焦点，限次退回后台" +
+                        " delayMs=" + delayMs + " moved=" + retry)
+                    LogUtil.incr("systemMediaSeriesFocusRetry")
+                }
+            }, delayMs)
+        }
+        pendingSeriesActivity.clear()
+        return true
+    }
+
+    fun onDestroyed(activity:Activity) {
+        if(relocationOwner.get()===activity)cancelRelocation()
+        if(pendingSeriesActivity.get()===activity) {
+            pendingSeriesActivity.clear()
+            pendingRelocation=false
+        }
+        if(sourceActivity.get()===activity)sourceActivity.clear()
+    }
+}

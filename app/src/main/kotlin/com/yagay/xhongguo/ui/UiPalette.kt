@@ -40,5 +40,52 @@ internal object UiPalette {
         }
         return c
     }
+    /** Keep a white switch thumb distinguishable even with very light custom accents. */
+    fun switchTrack(rgb:Int):Int {
+        var c=rgb and 0xFFFFFF
+        while(contrast(c,0xFFFFFF)<3.0) {
+            fun lower(n:Int)=maxOf(0,n-8)
+            c=(lower(c shr 16 and 255) shl 16) or (lower(c shr 8 and 255) shl 8) or lower(c and 255)
+        }
+        return 0xFF000000.toInt() or c
+    }
+    /** Full-width accordion surfaces; colors stay independent of the selected palette. */
+    data class ExpandedColors(val header:Int,val body:Int,val title:Int,val summary:Int)
+    fun expandedColors(surface:Int,accent:Int,secondary:Int):ExpandedColors {
+        fun mix(a:Int,b:Int,f:Float):Int {
+            fun channel(shift:Int)=(((a shr shift and 255)*(1-f)+(b shr shift and 255)*f).toInt() shl shift)
+            return channel(16) or channel(8) or channel(0)
+        }
+        fun readableOn(color:Int,background:Int):Int {
+            val target=foreground(background)
+            var c=color and 0xFFFFFF
+            for(step in 0..32) {
+                if(contrast(c,background)>=4.5)return c
+                c=mix(color,target,(step+1).coerceAtMost(32)/32f)
+            }
+            return target
+        }
+        val header=mix(surface,accent,.24f)
+        val body=mix(surface,accent,.10f)
+        return ExpandedColors(header,body,readableOn(accent,header),readableOn(secondary,header))
+    }
+    data class SubsectionColors(val body:Int,val title:Int,val divider:Int)
+    /** Use a neutral tonal step, so even custom black/white accents retain a visible section. */
+    fun subsectionColors(parent:Int,accent:Int,text:Int):SubsectionColors {
+        fun mix(a:Int,b:Int,f:Float):Int {
+            fun channel(s:Int)=(((a shr s and 255)*(1-f)+(b shr s and 255)*f).toInt() shl s)
+            return channel(16) or channel(8) or channel(0)
+        }
+        val body=mix(parent,text,.065f)
+        val title=if(contrast(accent,parent)>=4.5)accent else {
+            var candidate=accent
+            for(i in 1..32) {
+                candidate=mix(accent,text,i/32f)
+                if(contrast(candidate,parent)>=4.5)break
+            }
+            if(contrast(candidate,parent)>=4.5)candidate else foreground(parent)
+        }
+        return SubsectionColors(0xFF000000.toInt() or body,0xFF000000.toInt() or title,0xFF000000.toInt() or mix(body,text,.12f))
+    }
     fun foreground(rgb:Int):Int=if(contrast(rgb,0xFFFFFF)>=contrast(rgb,0))0xFFFFFF else 0
 }

@@ -1,0 +1,5 @@
+{
+  "category": "release",
+  "zh": "正式版发布与 LSPosed 同步分离：已发布的 LSPosed 版可独立补发，无需重新编译。增加固定发布证书、SHA-256、版本与安装包身份验证；中英文模块说明和更新日志统一同步。App 更新弹窗增加完整版本说明入口，原包名与新包名各自更新。",
+  "en": "Separate stable builds from LSPosed synchronization: retry official publication of an existing APK without rebuilding. Pin the release certificate and verify SHA-256, version and APK identity; synchronize bilingual module documentation and release notes. The in-app updater links to the exact release notes and keeps each application ID on its own update channel."
+}

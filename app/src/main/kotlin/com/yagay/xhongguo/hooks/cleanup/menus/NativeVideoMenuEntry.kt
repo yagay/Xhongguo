@@ -1,0 +1,181 @@
+package com.yagay.xhongguo.hooks
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
+import com.yagay.xhongguo.LogUtil
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
+
+/** Native external action validated against the DEX-discovered menu roles. */
+internal class NativeVideoMenuEntry private constructor(
+    private val entry: Any,
+    private val itemType: Class<*>,
+    private val external: Method,
+    private val externalId: Method,
+    private val eventType: Class<*>,
+    private val eventAction: java.lang.reflect.Field,
+    private val actionType: Class<*>,
+    private val actionId: Method,
+    private val f0: Class<*>,
+    private val f1: Class<*>,
+    private val unit: Any,
+    val row: Method
+) {
+    data class Replacement(val items: List<*>, val callback: Any)
+    private val invoke0 = f0.getMethod("invoke")
+    private val invoke1 = f1.getMethod("invoke", Any::class.java)
+    fun isOurItem(value: Any?): Boolean = value != null && itemType.isInstance(value) &&
+        external.invoke(value)?.let { externalId.invoke(it) == ID } == true
+    private fun isOurEvent(value: Any?): Boolean = value != null && value.javaClass == eventType &&
+        eventAction.get(value)?.let { it.javaClass == actionType && actionId.invoke(it) == ID } == true
+    fun append(items: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
+               open: () -> Unit): Replacement? = runCatching {
+        require(f0.isInstance(dismiss) && f1.isInstance(original))
+        val appended = items.filterNot(::isOurItem) + entry
+        val callback = Proxy.newProxyInstance(f1.classLoader,arrayOf(f1)) { proxy, method, args ->
+            when (method.name) {
+                "invoke" -> {
+                    val value = args?.getOrNull(0)
+                    if (isOurEvent(value)) {
+                        if (enabled()) {
+                            LogUtil.incr("nativeVideoMenuSettingsClicked")
+                            runCatching { invoke0.invoke(dismiss) }
+                            Handler(Looper.getMainLooper()).post { open() }
+                        }
+                        unit
+                    } else {
+                        try { invoke1.invoke(original,value) }
+                        catch (e: java.lang.reflect.InvocationTargetException) { throw e.targetException }
+                    }
+                }
+                "equals" -> proxy === args?.getOrNull(0)
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "XhongguoMoreMenuCallback"
+                else -> null
+            }
+        }
+        LogUtil.incr("nativeVideoMenuSettingsAppended")
+        Replacement(appended,callback)
+    }.onFailure { LogUtil.error("原生菜单末尾入口准备失败", unwrap(it)) }.getOrNull()
+
+    companion object {
+        private const val ID = "com.yagay.xhongguo.settings"
+        // fa5.d constructor is an optimized Kotlin default-argument constructor.
+        // classes5.dex: mask bit 0x02 supplies the non-null secondary string ("").
+        private const val VISUAL_DEFAULT_SECONDARY_TEXT = 0x02
+        private val matchKey=NativeContractRegistry.Key("menu-entry",MoreMenuEntryRoles.Match::class.java)
+        private fun loadType(loader:ClassLoader,desc:String):Class<*> = when(desc) {
+            "Z"->java.lang.Boolean.TYPE
+            "I"->Integer.TYPE
+            "J"->java.lang.Long.TYPE
+            else->Class.forName(desc.removePrefix("L").removeSuffix(";").replace('/','.'),false,loader)
+        }
+
+        fun accept(loader:ClassLoader,match:MoreMenuEntryRoles.Match):Boolean = runCatching {
+            require(MoreMenuEntryRoles.Match.decode(match.encode())==match)
+            val m=match.model
+            fun type(desc:String)=loadType(loader,desc)
+            val item=type(m.item);val ext=type(m.external);val visual=type(m.visual);val image=type(m.image)
+            val sourceType=type(m.sourceType);val eventType=type(m.eventType)
+            require(ext.isAssignableFrom(type(m.action)) && sourceType.isAssignableFrom(type(m.source)) &&
+                image.isAssignableFrom(type(match.image.implementation)) && eventType.isAssignableFrom(type(m.actionEvent)))
+            require(item.getDeclaredMethod(m.externalGetter).returnType==ext && ext.getMethod("getId").returnType==String::class.java &&
+                type(m.actionEvent).getMethod("getItemId").returnType==String::class.java &&
+                type(m.event).getDeclaredField(m.eventField).type==eventType)
+            require(visual.getDeclaredField(m.titleField).type==String::class.java &&
+                visual.getDeclaredField(m.secondaryField).type==String::class.java && visual.getDeclaredField(m.imageField).type==image)
+            item.getDeclaredConstructor(*((listOf(m.sourceType)+MoreMenuEntryRoles.itemTail).map(::type)).toTypedArray())
+            type(m.action).getDeclaredConstructor(String::class.java,type(MoreMenuEntryRoles.SLOT),Integer.TYPE,visual,java.lang.Boolean.TYPE)
+            type(m.source).getDeclaredConstructor(ext)
+            visual.getDeclaredConstructor(String::class.java,image,type(MoreMenuEntryRoles.TONE),Integer.TYPE)
+            type(m.event).getDeclaredConstructor(eventType)
+            type(m.actionEvent).getDeclaredConstructor(String::class.java)
+            type(match.image.implementation).getDeclaredConstructor(Bitmap::class.java)
+            val row=type(m.rowOwner).getDeclaredMethod(m.rowMethod,*MoreMenuEntryRoles.rowArgs(m.item,m.image).map(::type).toTypedArray())
+            require(java.lang.reflect.Modifier.isStatic(row.modifiers) && row.returnType==Void.TYPE)
+            NativeContractRegistry.accept(loader,matchKey,match)
+        }.getOrDefault(false)
+        private fun unwrap(error: Throwable): Throwable {
+            var cause = error
+            while (cause is java.lang.reflect.InvocationTargetException && cause.targetException != null)
+                cause = cause.targetException
+            return cause
+        }
+        fun bind(loader: ClassLoader, f0: Class<*>, f1: Class<*>): NativeVideoMenuEntry? {
+            val match=NativeContractRegistry.get(loader,matchKey) ?: return null
+            var stage = "resolve-contract"
+            return runCatching {
+            fun type(desc:String)=loadType(loader,desc)
+            val m=match.model
+            val item=type(m.item)
+            val bool = Boolean::class.javaPrimitiveType!!
+            val int = Int::class.javaPrimitiveType!!
+            val slotType = type(MoreMenuEntryRoles.SLOT)
+            val toneType = type(MoreMenuEntryRoles.TONE)
+            val dislikeType = type(MoreMenuEntryRoles.DISLIKE)
+            val imageType = type(m.image)
+            val imageImpl = type(match.image.implementation)
+            val visualType = type(m.visual)
+            val externalType = type(m.external)
+            val action = type(m.action)
+            val sourceType = type(m.sourceType)
+            val source = type(m.source)
+            val event = type(m.event)
+            val actionEvent = type(m.actionEvent)
+            val eventAction = event.getDeclaredField(m.eventField).apply { isAccessible = true }
+            val eventId = actionEvent.getMethod("getItemId").apply { require(returnType == String::class.java) }
+            val externalMethod = item.getDeclaredMethod(m.externalGetter).apply { require(returnType==externalType); isAccessible=true }
+            val externalId = externalType.getMethod("getId").apply { require(returnType==String::class.java) }
+            require(imageType.isAssignableFrom(imageImpl) && externalType.isAssignableFrom(action) && sourceType.isAssignableFrom(source))
+            stage = "bitmap"
+            val bitmap = Bitmap.createBitmap(48,48,Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color=Color.WHITE; style=Paint.Style.STROKE; strokeWidth=3.5f; strokeCap=Paint.Cap.ROUND
+            }
+            canvas.drawCircle(24f,24f,14f,paint)
+            canvas.drawCircle(24f,24f,5f,paint)
+            for (i in 0..7) {
+                canvas.save(); canvas.rotate(i*45f,24f,24f)
+                canvas.drawLine(24f,6f,24f,11f,paint); canvas.restore()
+            }
+            stage = "image-bitmap"
+            val icon = imageImpl.getDeclaredConstructor(Bitmap::class.java).apply { isAccessible=true }.newInstance(bitmap)
+            stage = "visual-default-mask"
+            val visual = visualType.getDeclaredConstructor(String::class.java,imageType,toneType,int)
+                .apply { isAccessible=true }.newInstance("X红果设置",icon,toneType.getField("DEFAULT").get(null),VISUAL_DEFAULT_SECONDARY_TEXT)
+            // Verify the actual initialized visual fields, not just constructor availability.
+            require(visualType.getDeclaredField(m.titleField).apply { isAccessible = true }.get(visual) == "X红果设置")
+            require(visualType.getDeclaredField(m.secondaryField).apply { isAccessible = true }.get(visual) == "")
+            require(visualType.getDeclaredField(m.imageField).apply { isAccessible = true }.get(visual) === icon)
+            stage = "external-action"
+            val nativeAction = action.getDeclaredConstructor(String::class.java,slotType,int,visualType,bool)
+                .apply { isAccessible=true }.newInstance(ID,slotType.getField("SECONDARY_ACTIONS").get(null),Int.MAX_VALUE,visual,true)
+            stage = "external-source"
+            val nativeSource = source.getDeclaredConstructor(externalType).apply { isAccessible=true }.newInstance(nativeAction)
+            stage = "native-item"
+            val nativeItem = item.getDeclaredConstructor(sourceType,bool,bool,dislikeType,bool,List::class.java,
+                bool,bool,bool,String::class.java,bool).apply { isAccessible=true }
+                .newInstance(nativeSource,true,false,null,false,emptyList<Any>(),false,false,false,"",false)
+            stage = "verify-item-and-event"
+            require(externalId.invoke(externalMethod.invoke(nativeItem)) == ID)
+            val hostUnit = type("Lkotlin/Unit;").getField("INSTANCE").get(null)
+            val row=type(m.rowOwner).getDeclaredMethod(m.rowMethod,*MoreMenuEntryRoles.rowArgs(m.item,m.image).map(::type).toTypedArray())
+            val bound = NativeVideoMenuEntry(nativeItem,item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row)
+            val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(ID)
+            val probeEvent = event.getDeclaredConstructor(type(m.eventType)).apply { isAccessible = true }.newInstance(probeAction)
+            require(bound.isOurItem(nativeItem) && bound.isOurEvent(probeEvent))
+            LogUtil.info("原生菜单设置项创建成功: model="+item.name+" visualMask=2 secondaryText=non-null itemIdVerified=true eventVerified=true")
+            LogUtil.incr("nativeVideoMenuSettingsBound")
+            bound
+            }.onFailure {
+                val cause = unwrap(it)
+                LogUtil.error("原生菜单设置项合同绑定失败: stage=$stage cause=" + cause.javaClass.name + " " + cause.message, cause)
+            }.getOrNull()
+        }
+    }
+}

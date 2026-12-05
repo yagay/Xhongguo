@@ -1,0 +1,4 @@
+# Consolidation IV — registry and display cadence
+Not final acceptance. The typed persisted registry owns allowed boolean/int/float keys, integer ranges/defaults, speed and delay choices, and the app playback mode codec. Cache menu-dependent schema/definitions, keep existing keys and the UI composite presentation. Module settings and backup share the allowlist. Legacy quality compatibility state moves out of Hooks into its own adapter; modern quality remains authoritative.
+Foreground mini controls, audio bar, timeline and media progress use the same optional scheduler with bounded 125ms cadence alignment. Background media is promoted to its independent handler after confirmed process transition. Native transport and rollback remain synchronous.
+Tests cover settings type separation, numeric defaults, mode round trips and bounded cadence. No device measurements or final acceptance claim.

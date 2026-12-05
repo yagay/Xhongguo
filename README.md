@@ -1,179 +1,68 @@
-<div align="center">
+# Xhongguo · X红果
 
-# 红果综合模块
+基于 libxposed API 102 的 Android Xposed / LSPosed 模块，为红果免费短剧提供播放体验优化、界面精简、独立设置和运行诊断。原版包名 `com.yagay.xhongguo`，LSPosed 发行版 `io.github.yagay.xhongguo`。本说明以 **rewrite** 当前代码为准，不将历史实现或已注册 Hook 当作真机已验证功能。
 
-基于 libxposed API 102 开发的 Android Xposed/LSPosed 模块，旨在提升红果短剧类应用的使用体验与界面沉浸感。
+**[下载最新正式版 APK](https://github.com/yagay/Xhongguo-release/releases/latest)** · [所有正式发布](https://github.com/yagay/Xhongguo-release/releases) · [功能使用说明](docs/USER_GUIDE.md) · [源码架构](docs/SOURCE_ARCHITECTURE.md) · [文档索引](docs/README.md)
 
-[![GitHub Repository](https://img.shields.io/badge/GitHub-KEJIYUNB%2Fhongguo-blue?logo=github)](https://github.com/KEJIYUNB/hongguo/)
-[![Download Release](https://img.shields.io/badge/Download-Release-brightgreen?logo=github)](https://github.com/KEJIYUNB/hongguo/releases/latest)
-[![Telegram](https://img.shields.io/badge/Telegram-Kmodify-blue?logo=telegram)](https://t.me/Kmodify)
+交流群：QQ群 **106204749**（模块工具页可点击复制群号）。
 
-👉 **[点击跳转 Release 最新版本下载](https://github.com/KEJIYUNB/hongguo/releases/latest)** 👈  
-💬 **[点击加入 Telegram 交流频道](https://t.me/Kmodify)**
+## 下载与安装
 
-</div>
+- 本仓库为私人源码仓库，公开发布仓库 `yagay/Xhongguo-release` 只存放签名 APK 与更新版本信息，不公开源码。
+- Android 10（API 29）及以上；设备需具备兼容 libxposed API 102 的 Xposed/LSPosed 环境。一般 Hook 需要启用模块并勾选红果国版作用域；外部媒体音频监听另需系统框架作用域，首次启用后重启手机。
+- 安装正式签名 APK → 启用模块及作用域 → 打开 Xhongguo，启用模块总开关及所需功能 → 重启红果并检查运行状态。旧 Debug 签名可能不同，不能直接覆盖；如需更换签名先备份设置。
+- 首页支持自动和手动检查公开正式版，下载后校验 APK 的 SHA-256、包名、版本及签名，再由 Android 系统安装器确认。首次需授权安装未知来源应用；不使用 Root 静默安装。
+- 红果客户端与模块是两个独立 App；模块工具页「下载正式版」跳转官方红果发布渠道，不提供转存红果 APK。
 
----
+## 当前客户端适配
 
-## 1. 项目简介
+| 类型 | 源码现行记录 |
+| --- | --- |
+| 推荐红果国版 | 7.4.7.32（74732），官方发布渠道会滚动更新 |
+| APK 静态分析参考 | 7.4.7.67；不代表所有功能已真机验证 |
+| 目标包名 | `com.phoenix.read` |
+| 其他版本 | 使用独立 AUTO 模式发现当前能力，不套用旧版本混淆映射 |
+| 国际版 | 保留内部兼容标识，当前没有明确支持版本；不作为当前 UI 的适配承诺 |
 
-本项目（<span dir="ltr"><code>com.yagay.xhongguo</code></span>）是一个针对红果短剧客户端的界面精简与体验增强模块。支持通过模块内置设置面板自由自定义多种沉浸式观影体验、手势拦截、自动最高画质及体验优化功能。
+[红果官网](https://hongguoduanju.com/download) · [应用宝官方版](https://sj.qq.com/appdetail/com.phoenix.read) · [适配与诊断说明](docs/COMPATIBILITY.md)
 
----
+## 功能概览
 
-## 2. 当前适配版本
+| 功能页面 | 当前功能 |
+| --- | --- |
+| 播放设置 | 官方默认 / 最高画质 / 流畅优先 / 画质与流畅平衡；默认倍速；原生延迟释放；禁用视频双击、下拉刷新与顶部下滑；音频焦点、外部媒体及通话暂停/恢复 |
+| 后台与小窗 | 系统媒体后台播放；同一原生播放会话的持续音频、迷你播放条、视频小窗；普通暂停/停止保护、比例、主题和小窗失败兜底 |
+| 播放器显示 | 首页/全集独立进度条隐藏、全局隐藏、播放时间、时间样式、当前集数标签、状态栏/手势小白条、禁止红果自动调整亮度 |
+| 界面清理 | 首页刷剧与全集独立控件隐藏、右侧控件压缩间距、暂停恢复、清屏预设、导航、我的快捷入口与侧边菜单、长按/弹幕菜单 |
+| 广告与内容过滤 | 已适配的刷剧信息流广告、剧情插入、暂停、片尾、漫剧插片、推广组件、金币/金宝箱、红包、我的推广与直播过滤 |
+| 其他设置 | 主题、密度、配色、通知栏快捷菜单、长按菜单模块入口、下载限制数值、历史兼容配置 |
+| 首页 / 状态 / 工具 | 运行概况、打开/重启红果、检查更新、逐项状态、Root 检查、配置备份/恢复、官方红果下载、日志导出 |
 
-* **红果免费短剧（国内版 `com.phoenix.read`）**
-  * **`v7.3.5.32`：通用 Hook 模式（官方 APK 静态分析，真机效果需要逐项验证）**
-  * 以后版本：自动尝试通用接口；不套用旧版混淆映射；缺失功能单独报告
-  * 以下历史版本仅保留精确匹配，不作为新 APK 的兜底：
-  * `v7.3.3.18`
-  * `v7.3.2.32`
-  * `v7.3.1.32`
-* **红果短剧（海外版 `com.phoenix.read.oversea.gp`）**
-  * `v7.3.1.32`（旧版精确映射）
-  * 其他版本使用通用 Hook，不回退历史映射
+播放器功能引导气泡（收藏、搜图等）和搜同款热点属于独立的浮层清理选项，保留原按钮与正常操作反馈；不承诺未知自绘浮层全部识别。后台与小窗、普通停止保护等属于条件性或实验性能力。VIP 历史设置不代表会员权益已实现，VIP 图标配置没有独立显示 Hook。
 
-**[通用 Hook 重构说明与全部功能验证矩阵](docs/UNIVERSAL_HOOKS.md)**
+详细的分类、实际开关名称和依赖关系见 [功能使用说明](docs/USER_GUIDE.md) 及 [控件与菜单参考](docs/FEATURE_REFERENCE.md)。
 
----
+## 开发与构建
 
-## 3. 环境
+- 当前开发和签名发布分支：`rewrite`；`main` 是历史分支及手动工作流入口，不代表当前模块实现。
+- JDK 17、Android SDK 36、minSdk 29、targetSdk 34、Gradle 9.0.0、AGP 8.13.0、Kotlin 2.1.0、libxposed 102.0.0；实际直接依赖 Material 1.12.0。
+- **所有修改必须遵守通用 Hook 优先、动态 Hook 匹配**。复用稳定接口和公共发现、验证、注册、诊断、恢复机制；拒绝猜测混淆成员或旧 APK 资源 ID，无法确认时安全降级。
+- `rewrite` 的 Debug 与 Release 工作流只手动触发；普通源码修改不自动编译。Release 从 rewrite 执行，签名、测试及完整性校验通过后发布公开 APK。
 
-- JDK 17
-- Android SDK 36
-- Gradle Wrapper 9.0
-- Android Gradle Plugin 8.13.0
-- Kotlin 2.1.0
-- libxposed API 102
+[AGENTS.md](AGENTS.md) · [强制开发规范](docs/FEATURE_HOOK_CONTRACT_RULES.md) · [构建与发布](docs/BUILD_AND_RELEASE.md) · [公开更新机制](docs/PUBLIC_UPDATES.md)
 
----
+## 支持与验证
 
-## 4. 功能特性
+遇到功能不生效时，在红果中复现后，从模块首页或工具导出诊断 ZIP。关注 `REPORT.txt`、`FEATURES.txt`、`FEATURE_MANIFEST.json` 以及各进程日志；Root 未授权时目标进程日志可能不完整。分享前检查个人信息。运行状态的「已注册 · 效果待验证」不是确认功能已成功。
 
-| 功能分类 | 功能说明 |
-| :--- | :--- |
-| **界面精简** | 隐藏系统状态栏（视频页沉浸显示） |
-| | 隐藏顶部/底部导航栏、作品信息及右侧互动控件 |
-| | 隐藏选集相关控件 |
-| | 隐藏视频播放进度条 |
-| | 隐藏系统手势导航小白条（三键导航不受影响） |
-| | **禁用商城（默认启用）**：隐藏首页底部「商城」Tab，并阻止进入独立商城页面；保留首页、剧场、我的和全集选集 |
-| | **应用内视频小窗（实验性，默认关闭）**：仅在主页面切换底部 Tab 时尝试将已播放的原视频容器移动到可拖动的小窗，不另建播放器。支持关闭和返回首页；不同版本的视频 Surface/生命周期可能导致停止或黑屏。 |
-| | **系统媒体后台播放（实验性，默认关闭）**：在红果原进程内提供 Android MediaSession + MediaStyle（播放/暂停/进度/总时长/拖动跳转）。**刷剧首页与全集**统一使用当前 TTVideoEngine：在滑动切换视频时刷新元数据，仅在确认应用真正进入后台后对当前播放器执行单次生命周期暂停恢复（首页与全集共用，不影响应用内跳转，也不拦截用户主动暂停）；从当前播放器和剧集数据提取剧名、集数；**系统媒体图片仅使用红果官方剧集封面**（优先 `episodesCover`/`smallEpisodesCover`），禁止以 `episodeCover` 视频截图或播放页面 `ImageView` 替代。没有可靠海报时不显示错误图片。无需悬浮图标或第二播放器。后台保活取决于红果原生解码器能否持续运行。 |
-| | 暂停播放时临时恢复显示控件 |
-| **播放与手势** | 自动选择当前视频支持的最高画质 |
-| | 记忆与自定义默认播放倍速（0.75x ~ 3.0x） |
-| | 双击屏幕打开评论区（旧版精确映射可用；通用模式仍需验证实际评论操作接口） |
-| | 禁用下拉手势并折叠下拉刷新提示区域 |
-| | 拦截屏幕顶部区域向下滑动手势 |
-| **内容与账号** | 拦截广告层、金宝箱及悬浮挂件 |
-| | VIP 状态与权益 Hook 解锁 |
-| | VIP 图标及挂件相关显示控制 |
-| **实验性与工具** | OLED 屏幕亮度动作拦截（仅已验证目标 Action 的版本可用；通用模式不猜测混淆 Action） |
-| | 系统通知栏快捷控制菜单（总开关、配置面板、重启应用） |
-| | 自定义下载数量限制（单日集数、单日剧数、总缓存上限） |
-| | 原生设置页模块快捷入口（依赖当前列表 item 结构，通用模式可使用独立模块 App 设置页） |
-| | 视频长按菜单中可添加 Xhongguo 设置入口（取决于原生菜单结构） |
-| | 支持从 Xhongguo 模块 App 的“模块设置”页面直接配置全部功能（与原设置共用配置） |
-| | **诊断 ZIP 导出**：模块主页和设置页均可一键导出；获得 Root 授权后读取红果近 5 个 Hook 日志、目标主进程的相关 logcat、启用状态和功能证据报告 `REPORT.txt`。Root 未授权时报告会标注未获得目标进程日志。 |
+截至 2026-12-03，公开发布 `v1.1.0-release.28` 的签名构建、回归测试、版本清单生成及公开发布均已通过（[工作流](https://github.com/yagay/Xhongguo/actions/runs/46989394999)）。真机效果仍需逐项验证。
 
-### 系统媒体上一集 / 下一集（新版原生导航）
+历史技术来源和阶段记录保留于 Git 历史与 [docs/README.md](docs/README.md)。本模块仅用于个人学习和技术交流，使用时应遵守适用法律及服务规则。
 
-新增独立 `EpisodeNavigator`，根据内层 `ShortSeriesSingleFragment.getDataList()`、当前索引、原生视频 ID 和实际承载视频的 ViewPager / 纵向 RecyclerView 做严格对应。通过原生分页接口切集，而不是调用 TTVideoEngine.play、模拟手势或重建页面。系统 MediaSession 仅在确有已验证的前/后集和可用导航控件时声明跳集操作；Android 13+ 由 PlaybackState 显示按钮，旧媒体通知使用相应的 MediaStyle action。
+## 双包名发行（新构建架构）
 
-点击后的切换为一次性事务：同一时间只处理一个请求，监听现有原生播放事件，只有在目标视频 ID 与页面索引都匹配时才标记确认；8 秒内无法确认会写入诊断日志，绝不循环重试。首页推荐不能证明属于同一全集时不提供上一集/下一集；遇到当前 APK 布局无法验证的情况会安全禁用切集，避免破坏已有播放逻辑。该功能的真机支持仍需在实际红果版本上验证。
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](docs/DUAL_DISTRIBUTION.md)。
 
-### 系统媒体切集 v3 校验更新
+## 统一发布日志
 
-根据 2026-11-20 19:57 诊断，红果 7.3.5.32 的 TTVideoEngine.getVideoID 与 SaasVideoData.vid 可能使用不同标识域。现在改为先匹配播放器 ID；失败时只采用唯一高置信、归属及剧集位置均匹配的原生内层 Fragment。后台使用同一 Activity 预先验证过的 Fragment，操作前再次确认剧集归属和索引。切集成功需观察到新原生播放事件，且目标集播放时间确实前进；不能证明时 8 秒超时并恢复按钮，不自动重复播放。
-
-切集能力诊断额外记录 Pager、RecyclerView、相同适配器数量、匹配组件数。若仍无导航按钮，检查日志 `系统媒体切集: 原生导航视图检测`，不要直接假定媒体控件失效。
-
-### 全集媒体集数（7.3.5.32）
-
-系统媒体卡片优先从已加载的 `SaasVideoData` / `SaasVideoDetailModel` 获取全集剧名、总集数。当前视频 ID 不能直接匹配时，尝试从与全集列表数量一致的 ViewPager 当前页取得集数；无法安全确认当前集数时仍显示已确认的「全 N 集」，不会猜测「第几集」。已解析的总集数在同一全集页面里暂存，防止详情加载回调结束后丢失。诊断日志包括 pager 索引、页数、是否与剧集列表对齐，且不包含剧集 ID。
-
-### 系统媒体一致性约束（首页 / 全集）
-
-首页和全集必须使用同一个 `SystemMediaBridge.resolveCurrentMedia` 解析及发布流程。页面差异只允许存在于数据来源：当前引擎关联的 `PlayEntity`、当前全集 `SaasVideoData` / `SaasVideoDetailModel`、焦点页面可见文字。两种模式共用同一 MediaSession、通知、进度、封面下载、异步防串图和后台暂停恢复。不得再次为某一页面单独添加直接写 MediaSession 的逻辑。
-
-- 原生全集详情优先依据稳定的 `SaasVideoDetailModel` 对象获取，禁止再次硬编码失效的混淆 `uo4.y0.x`；缓存按实际剧集 ID 绑定，退出或切换剧集后不串图。
-- 同一部短剧换集时保留剧名与正式海报，重新计算当前集数和视频时长；更换作品才清除旧媒体资料。
-- 绝不将 `episodeCover` 视频帧或播放器页面截图当作正式海报。未找到官方封面时允许卡片不显示图片，不得显示错误剧集。
-- 每次改动媒体系统必须联合回归：**首页播放 → 首页后台 → 返回首页 → 进入全集 → 换集 → 全集后台 → 返回全集 → 切换另一短剧**。确认播放/暂停、标题、当前集数、总时长、封面和系统媒体卡片。诊断的 `统一媒体信息采集`、`统一媒体元数据已绑定`、`已捕获官方全集详情`、`媒体封面已写入 MediaSession` 用于定位是哪一步缺失。编译成功不代表全部运行场景已通过。
-
-### 故障诊断
-
-1. 在 KernelSU Next 中允许 Xhongguo 使用 Root（仅用于用户主动触发的诊断导出）。
-2. 启用 Xhongguo 和红果的 LSPosed 作用域，启动红果并复现问题，例如播放 → 切后台 → 检查系统媒体卡片。
-3. 返回 Xhongguo 模块主页，选择「导出诊断日志 ZIP」并保存。ZIP 内的 `REPORT.txt` 分别标记开关是否开启、Hook 是否有运行证据、是否遇到错误；仅看到安装日志不代表功能实际成功。
-4. 导出的 Root / logcat 文件可能含设备环境和应用使用信息，分享前请查看。
-
----
-
-## 5. 项目结构
-
-```text
-.
-├── app/
-│   ├── build.gradle                   # App 模块构建脚本
-│   └── src/main/
-│       ├── assets/                    # Xposed / LSPosed 属性配置 (module.prop, xposed_init)
-│       ├── resources/META-INF/xposed/ # libxposed 接口及 Scope 配置文件
-│       └── kotlin/com/yagay/xhongguo/
-│           ├── MainActivity.kt        # 模块主界面 Activity
-│           ├── SettingsActivity.kt    # 模块内独立设置页面
-│           ├── ModuleSettingsStore.kt # 跨进程同步与配置迁移
-│           ├── MainHook.kt            # Xposed Hook 入口类
-│           ├── LogUtil.kt             # 日志记录与统计辅助类
-│           ├── UpdateChecker.kt       # 模块更新检测服务
-│           └── hooks/
-│               ├── Hooks.kt           # 核心 Hook 业务逻辑与设置面板 UI
-│               ├── TargetNames.kt     # 精确版本匹配或完全空白的 AUTO 配置
-│               └── RuntimeCapabilities.kt # 稳定 Hook 接口运行时能力检测
-├── gradle/
-│   ├── libs.versions.toml             # Gradle 依赖版本管理
-│   └── wrapper/                       # Gradle Wrapper 运行时文件
-├── build.gradle                       # 项目根构建配置
-├── gradle.properties                  # Gradle 全局属性配置
-└── settings.gradle                    # 项目 Module 引入配置
-```
-
----
-
-## 6. 免责声明
-
-> **⚠️ 注意与声明**
-> 
-> 本项目**仅供学习以及技术交流**，开发者不对此模块造成的任何后果承担责任。
-
-
-## 7. 在模块 App 中配置
-
-安装 APK、在 LSPosed 中启用并选择红果作用域后，直接打开桌面的 **Xhongguo**，点击 **打开模块设置** 即可修改全部功能。
-设置保存到模块自身的私有配置，通过仅允许红果目标应用 UID 访问的 ContentProvider 同步到 Hook；无需先打开目标 App 的设置面板。旧版保存在红果数据目录中的配置会在第一次运行红果时尝试迁移；部分启动时 Hook 需要完全退出并重启红果才能生效。
-
-### 2026-11-20：EpisodeNavigator v4 诊断修复
-
-20:06 的诊断显示 65 集内层 Fragment 索引准确、可见度为 15，但系统媒体导航器仍返回 `no-matching-native-episode-model`。原因是读媒体信息时采用了活动内缓存的剧集归属，而导航器仍将 `observedForEngine(engine).seriesId` 当作主要依据。v4 优先使用当前 Activity 的已确认剧集 ID、原生 presenter 模型与对应总集数，允许唯一的高可见度 Fragment 在严格索引检查通过时作为切集来源。拒绝时记录具体原因（`导航模型拒绝原因`），避免只出现笼统的 `model=false`。原生导航控件仍需要独立验证；不得把编译通过当成真实切集通过。
-
-### 后台刷剧进入全集：防止任务抢前台
-
-添加独立 BackgroundSeriesTransitionGuard，使用 Android 原生 ActivityManager.AppTask.taskInfo.isVisible 及进程 importance 诊断。
-只有先确认刷剧任务不可见、同一任务又新建官方 ShortSeriesActivity 时，才在原生 onResume 后尝试一次 moveTaskToBack(true)；如果窗口稍后抢焦点，只补做一次受限检查。
-不拦截官方 Activity 启动、不关闭窗口、不模拟播放操作。普通前台进入全集、用户主动切回红果、不同 Task 的跳转不受影响。
-SystemMediaBridge.onActivityResumed() 现在接收后台自动切集标记，此时不会误解除后台播放暂停保护。
-诊断日志关键字：后台切集守护、systemMediaSeriesTaskBackgroundVerified、systemMediaSeriesBackgroundCreated、systemMediaSeriesForegroundGuardApplied。
-若任务可见性无法确认，模块安全跳过，不会将用户正在使用的红果强行送入后台。
-现有 19:40/19:57/20:06 诊断包尚未捕获明确的后台任务抢焦点复现场景；首次装入后需真机复测是否出现界面闪动、媒体暂停或下一集失败。
-
-### 2026-11-20 20:31 后台进入全集时间竞争修复
-
-日志显示刷剧 onUserLeaveHint 时 AppTask.isVisible=false，但进程 importance 仍为 100；150 毫秒内官方全集开始启动，而后台守护原本使用 250/650 毫秒延迟探测，导致判断时任务已经被重新置为可见。现在在 onUserLeaveHint、onPause 和原生全集 Activity 启动请求处，只要任务明确报告不可见就即时锁存；如果确认为同一个后台任务的原生全集创建，首次 onResume 会调用 moveTaskToBack(true)，再在 180/900 毫秒进行有限的窗口焦点复核，避免重新弹出。前台正常进入全集、外部 ACTION_VIEW/通知返回入口不采取处理，原生播放器及 EpisodeNavigator 不变。日志指纹 raceFix=early-invisible-snapshot，可用来验证新逻辑是否命中。
-
-### 我的页面精简与广告隐藏
-
-新增 MineUiCleaner：在红果主界面检测「福利、订单、消息」三个标签共同所在的紧凑行，仅把整行设置为 GONE（不删除首页底栏、账号信息、收藏或历史）；隐藏前保留原始可见性，关闭开关时可恢复。
-在已确认的「我的」页面范围内额外隐藏带明确广告文字或原生广告资源名称的独立卡片，避免误将视频、账号及系统设置节点识别成广告。
-已适配的广告 Hook（暂停广告、片尾广告、广告图标、金宝箱和悬浮挂件）继续启用；两个设置「隐藏我的快捷入口」及「隐藏广告与挂件」均默认开启，受模块总开关控制。未知动态广告不承诺全部覆盖；若仍残留，使用诊断日志定位其具体原生组件。
+正式版从上一公开稳定版对应源码 tag 汇总 `docs/changes/*.json` 的新增双语条目；`CHANGELOG.md` 与 Release 正文、两套更新 JSON、LSPosed 同步内容统一生成。完整 Git 提交记录仅进入私有 Actions artifact `Xhongguo-private-release-history`。App 显示版本说明并提供对应版本完整日志链接。公开说明禁止泄露私人源码或内部诊断，旧版 32 KiB 更新清单上限保留。详见 [发布日志维护](docs/RELEASE_CHANGELOG.md)。

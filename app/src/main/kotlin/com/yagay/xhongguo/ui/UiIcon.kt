@@ -6,18 +6,19 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
 
-internal class UiIcon(context: Context, private val kind: String, tint: Int) : View(context) {
+internal class UiIcon(context: Context, private val kind: String, tint: Int, private val visualDp:Int?=null) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint; style = Paint.Style.STROKE; strokeWidth = 1.8f
         strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val s = minOf(width, height) * .75f / 24f
+        val size=minOf(width.toFloat(),height.toFloat(),visualDp?.let { it*resources.displayMetrics.density } ?: (minOf(width,height)*.75f))
+        val s=size/24f
         canvas.save(); canvas.translate((width - 24*s)/2, (height - 24*s)/2); canvas.scale(s,s)
         when (kind) {
-            "search" -> { canvas.drawCircle(10.5f,10.5f,6.5f,paint); canvas.drawLine(15.2f,15.2f,21f,21f,paint) }
-            "close" -> { canvas.drawLine(5f,5f,19f,19f,paint); canvas.drawLine(19f,5f,5f,19f,paint) }
+            "search" -> { canvas.drawCircle(10.5f,10.5f,6.5f,paint);canvas.drawLine(15.2f,15.2f,21f,21f,paint) }
+            "close" -> { canvas.drawLine(5f,5f,19f,19f,paint);canvas.drawLine(19f,5f,5f,19f,paint) }
             "chevron-down", "chevron-up", "chevron-right" -> {
                 canvas.drawPath(Path().apply {
                     when(kind) {

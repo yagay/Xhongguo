@@ -21,6 +21,22 @@ class UiDesignSystemTest {
         assertNull(UiPalette.parse("#xyzxyz"))
         assertEquals(0x287C68,UiPalette.parse("#287C68"))
     }
+    @Test fun expandedRegionsUseDistinctColorsAndReadableHeaders() {
+        val accents=UiPalette.choices.flatMap { listOf(it.light,it.dark) }+listOf(0,0xFFFFFF,0x00FF00,0xFF0000)
+        for(surface in listOf(0x15191F,0x111317,0xFFFFFF)) {
+            val dark=surface!=0xFFFFFF
+            val secondary=if(dark)0xA9B2BF else 0x596574
+            for(rgb in accents) {
+                val palette=UiPalette.expandedColors(surface,UiPalette.readable(rgb,dark),secondary)
+                assertNotEquals(surface,palette.header)
+                assertNotEquals(surface,palette.body)
+                assertNotEquals(palette.header,palette.body)
+                assertTrue(UiPalette.contrast(palette.title,palette.header)>=4.5)
+                assertTrue(UiPalette.contrast(palette.summary,palette.header)>=4.5)
+                assertTrue(UiPalette.contrast(if(dark)0xF4F6FA else 0x19212B,palette.body)>=4.5)
+            }
+        }
+    }
     @Test fun paletteContrastInLightAndDark() {
         for(rgb in UiPalette.choices.flatMap { listOf(it.light,it.dark) }+listOf(0,0xFFFFFF)) {
             for(dark in listOf(false,true)) {

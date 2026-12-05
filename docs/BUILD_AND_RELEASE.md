@@ -1,0 +1,56 @@
+# 构建与发布
+
+## 环境和分支
+
+当前开发与发布分支 `rewrite`，默认分支 `main` 保留历史代码和手动 Release 工作流入口。不要将 main 当作当前源码。JDK 17 / Android SDK 36 / Gradle Wrapper 9.0.0 / AGP 8.13.0 / Kotlin 2.1.0。minSdk 29，targetSdk 34；Material 实际依赖 1.12.0，libxposed API 102.0.0。版本以 Gradle 文件为准。
+
+## 本地测试
+
+```sh
+python3 tools/verify_universal_mapping.py
+python3 tools/verify_module_identity.py
+python3 tools/verify_hook_policy.py
+python3 -m unittest discover -s tools -p test_update_manifest.py -v
+./gradlew :app:testOriginalDebugUnitTest :app:testLsposedDebugUnitTest :app:assembleOriginalDebug :app:assembleLsposedDebug
+```
+
+Hook policy 默认比较 HEAD 与父提交；可通过 HOOK_POLICY_BASE 指定有效基线。源码门禁是有限静态规则，不代替合同审核和真机验收。不要将签名材料提交到仓库。
+
+## GitHub Actions（rewrite）
+
+普通提交不触发 rewrite 编译，两个工作流均为手动 workflow_dispatch。Debug： [Debug APK](https://github.com/yagay/Xhongguo/actions/workflows/debug.yml)，选择 rewrite，构建及运行回归测试。Debug 产物位于对应运行的 Artifacts，通常使用测试签名，不能承诺覆盖正式签名版。
+
+Release： [Signed Release APK](https://github.com/yagay/Xhongguo/actions/workflows/release.yml)，Run workflow → rewrite。只允许 rewrite 发布。默认分支必须存在相同的手动工作流入口，避免 Run workflow 消失。
+
+### 发布步骤
+
+1. 通用 Hook 门禁、版本清单解析测试、公开仓库访问检查。
+2. 读取原有签名 Secrets 并校验签名文件，不输出密钥。
+3. Release 单元测试和构建，校验 APK 签名、LSPosed 入口及资源。
+4. 从真实 APK 元数据与签名证书生成 latest.json，校验包名、版本、大小、SHA-256；兼容新版 V2 Signer 与旧版 Signer #1 输出。
+5. 私人 CI 保留 Artifacts；公开仓库先草稿上传 APK 与清单，再发布正式 Release；旧任务不能将 latest 回退，已发布资产不可被该流程覆盖。
+6. 可选镜像至私人 Releases，失败不阻断已经完成的公开发布。
+
+所需私库 Actions Secrets：KEYSTORE_BASE64、KEYSTORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD、RELEASE_PUBLISH_TOKEN。发布 Token 仅授权公开仓库 Contents: Read and write；不要发到聊天或写入 APK。
+
+## 版本与下载
+
+正式版 `1.1.0-release.<run number>`，versionCode = 100000000 + Release run number；Debug `1.1.0-test.<run number>` 使用原测试编号 20261128 + run number。以实际 versionCode 比较，不混用两个工作流序列。正式版安装后普通 Debug 可能属于降级；签名不符不能覆盖。更改版本系列时同步 UpdatePolicy、生成器和回归测试。
+
+公开 [最新正式版](https://github.com/yagay/Xhongguo-release/releases/latest) 提供 Xhongguo-release.apk、latest.json。GitHub 自动生成的源码压缩包仅包含公开发布仓库的文件，不包含私人源码。
+
+## 验收
+
+最新已确认发布：v1.1.0-release.28 / [CI 46989394999](https://github.com/yagay/Xhongguo/actions/runs/46989394999)。构建和公开发布成功，真机升级仍须验证。发生错误先检查失败步骤：Token 访问、依赖网络、编译、签名、清单解析、公开上传；修复后启动新的 Run workflow 使用新提交，不重试旧源码。
+
+## 双包名发行（新构建架构）
+
+rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（io.github.yagay.xhongguo）。原版公开 APK / latest.json 不改名；LSPosed 版使用 Xhongguo-lsposed-release.apk / latest-lsposed.json。两版不可同时对同一宿主启用；配置可通过备份迁移。实际 CI 和真机结果单独确认。[双包名发行说明](DUAL_DISTRIBUTION.md)。
+
+## 统一发布日志
+
+正式版从上一公开稳定版对应源码 tag 汇总 `docs/changes/*.json` 的新增双语条目；`CHANGELOG.md` 与 Release 正文、两套更新 JSON、LSPosed 同步内容统一生成。完整 Git 提交记录仅进入私有 Actions artifact `Xhongguo-private-release-history`。App 显示版本说明并提供对应版本完整日志链接。公开说明禁止泄露私人源码或内部诊断，旧版 32 KiB 更新清单上限保留。详见 [发布日志维护](RELEASE_CHANGELOG.md)。
+
+## 设置文件命名与迁移
+
+原版使用 `xhongguo_settings`，LSPosed 版使用 `xhongguo_settings_lsposed`。模块自身及宿主镜像统一走 `ModuleSettingsStore.prefs`。首次访问时按对应发行版迁移旧文件；新文件非空时优先保留新数据。迁移持久化及独立标记成功后清理旧文件；恢复默认设置不会重新导入旧文件。包名、Provider、设置键、备份 schema 和升级通道不变。源码与实际设备迁移分别验证。

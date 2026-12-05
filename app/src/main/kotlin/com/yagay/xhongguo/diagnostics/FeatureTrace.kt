@@ -1,0 +1,168 @@
+package com.yagay.xhongguo
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Process
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Bounded local ledger. Details are code-defined roles and signatures only;
+ * no title, account, URL, payload, raw video ID or exception message. */
+internal object FeatureTrace {
+    enum class Stage { CONFIG, DISCOVERY, REGISTERED, MISSING, TRIGGERED, MATCHED, APPLIED, BLOCKED, ERROR, RESTORED, ISOLATED, RECOVERED, OBSERVED }
+    private data class Entry(val route:String,val feature:String,val stage:Stage,val detail:String,var count:Long=1,var last:Long=System.currentTimeMillis())
+    private val lock=Any()
+    private val events=LinkedHashMap<String,Entry>()
+    private val configuration=linkedMapOf<String,Any>()
+    private val executor=Executors.newSingleThreadScheduledExecutor { r->Thread(r,"xh-feature-ledger").apply { isDaemon=true } }
+    private var identity=""
+    private var target=""
+    private var fingerprint=""
+    private var revision=0L
+    private var scheduled=false
+    private var dropped=0L
+    private fun clean(s:String,n:Int)=s.take(n).replace('\r',' ').replace('\n',' ').replace('\t',' ')
+    fun initialize(ctx:Context,prefs:SharedPreferences) {
+        runCatching {
+            val pi=ctx.packageManager.getPackageInfo(ctx.packageName,0)
+            val next=ctx.packageName+":"+pi.versionName+":"+pi.longVersionCode+":"+pi.lastUpdateTime+":"+BuildConfig.BUILD_REVISION
+            val values=prefs.all
+            val keys=FeatureTraceCatalog.features().flatMap { it.defaults.entries }.associate { it.key to it.value }
+            val config=keys.mapValues { (key,default)->values[key]?.takeIf { it is Boolean || it is Number } ?: default }
+            synchronized(lock) {
+                if(identity!=next || configuration!=config) {
+                    identity=next;target=ctx.packageName
+                    configuration.clear();configuration.putAll(config)
+                    revision++;scheduleLocked()
+                }
+            }
+        }
+    }
+    fun fingerprint(value:String) { synchronized(lock) { if(value!=fingerprint) { fingerprint=clean(value,128);revision++;scheduleLocked() } } }
+    private data class CounterKey(val route:String,val feature:String,val stage:Stage,val detail:String)
+    private val counters=java.util.concurrent.ConcurrentHashMap<CounterKey,java.util.concurrent.atomic.AtomicLong>()
+    private val drainStarted=java.util.concurrent.atomic.AtomicBoolean()
+    /** Register once at binding; hot calls only increment a counter. The
+     * ledger retains exact counts, aggregated off the UI thread. */
+    private fun startDrain() {
+        if(drainStarted.compareAndSet(false,true))executor.scheduleWithFixedDelay({
+            runCatching {
+                for((key,value) in counters) {
+                    val n=value.getAndSet(0L)
+                    if(n>0L)record(key.route,key.feature,key.stage,key.detail,n)
+                }
+            }
+        },1,1,TimeUnit.SECONDS)
+    }
+    fun counter(route:String,stage:Stage,detail:String=""):java.util.concurrent.atomic.AtomicLong {
+        startDrain()
+        return counters.computeIfAbsent(CounterKey(route,"",stage,detail)) { java.util.concurrent.atomic.AtomicLong() }
+    }
+    fun featureBatched(id:String,stage:Stage,detail:String="",route:String=id) {
+        startDrain()
+        val key=CounterKey(route,id,stage,detail)
+        val existing=counters[key]
+        if(existing!=null)existing.incrementAndGet()
+        else if(counters.size<1200)counters.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
+        else record(route,id,stage,detail)
+    }
+    fun route(route:String,stage:Stage,detail:String="")=record(route,"",stage,detail)
+    fun feature(id:String,stage:Stage,detail:String="",route:String=id)=record(route,id,stage,detail)
+    private fun record(route:String,id:String,stage:Stage,detail:String,amount:Long=1L) {
+        try {
+            val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)
+            val key=safeRoute+"|"+safeId+"|"+stage.name+"|"+safe
+            synchronized(lock) {
+                val old=events[key]
+                if(old!=null) { old.count+=amount;old.last=System.currentTimeMillis() }
+                else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe,count=amount)
+                else { dropped+=amount;revision++;scheduleLocked();return }
+                revision++;scheduleLocked()
+            }
+        }catch(_:Exception) {}
+    }
+    private fun scheduleLocked() {
+        if(scheduled)return
+        scheduled=true
+        executor.schedule({ flush() },3,TimeUnit.SECONDS)
+    }
+    private fun flush() {
+        data class Ledger(val revision:Long,val identity:String,val target:String,val fingerprint:String,
+            val dropped:Long,val configuration:Map<String,Any>,val events:List<Entry>)
+        // Only bounded value copies while holding the event lock. JSON
+        // allocation/encoding and file I/O run outside it.
+        val ledger=synchronized(lock) {
+            Ledger(revision,identity,target,fingerprint,dropped,configuration.toMap(),events.values.map { it.copy() })
+        }
+        val doc=JSONObject().put("schema",1).put("identity",ledger.identity).put("package",ledger.target)
+            .put("pid",Process.myPid()).put("generated",System.currentTimeMillis()).put("dexInventoryFingerprint",ledger.fingerprint)
+            .put("dropped",ledger.dropped).put("settings",JSONObject(ledger.configuration))
+        val arr=JSONArray()
+        for(e in ledger.events)arr.put(JSONObject().put("route",e.route).put("feature",e.feature)
+            .put("stage",e.stage.name).put("detail",e.detail).put("count",e.count).put("last",e.last))
+        doc.put("events",arr)
+        val snap=ledger.revision to doc.toString()
+        val path=LogUtil.getFilePath()
+        if(path!="(未初始化)")runCatching {
+            val dest=File(path.removeSuffix(".log")+".xhfeatures")
+            val tmp=File(dest.path+".tmp")
+            tmp.writeText(snap.second,Charsets.UTF_8)
+            if(!tmp.renameTo(dest)) { tmp.delete();error("feature snapshot rename failed") }
+            dest.parentFile?.listFiles()?.filter { it.name.endsWith(".xhfeatures") &&
+                System.currentTimeMillis()-it.lastModified()>86400000L }?.forEach { it.delete() }
+        }
+        synchronized(lock) { scheduled=false;if(revision!=snap.first)scheduleLocked() }
+    }
+    fun manifest():String {
+        val arr=JSONArray()
+        for(f in FeatureTraceCatalog.features())arr.put(JSONObject().put("id",f.id).put("title",f.title)
+            .put("category",f.category).put("parents",JSONArray(f.parents)).put("defaults",JSONObject(f.defaults))
+            .put("contract",f.contract).put("anchors",JSONArray(FeatureTraceCatalog.anchors(f.contract))))
+        return JSONObject().put("schema",1).put("features",arr).toString(2)
+    }
+    fun report(ctx:Context,snapshots:Map<String,String>):String=buildString {
+        appendLine("全功能诊断 v1 — 注册、触发、执行分离；未观测不等于失败")
+        val prefs=ModuleSettingsStore.prefs(ctx);val values=prefs.all
+        val parsed=snapshots.mapNotNull { (name,json)->runCatching { name to JSONObject(json) }.getOrNull() }
+        val latest=parsed.filter { (_,doc)->
+            runCatching {
+                val pkg=doc.optString("package")
+                val pi=ctx.packageManager.getPackageInfo(pkg,0)
+                val expected=pkg+":"+pi.versionName+":"+pi.longVersionCode+":"+pi.lastUpdateTime+":"+BuildConfig.BUILD_REVISION
+                doc.optString("identity")==expected
+            }.getOrDefault(false)
+        }.groupBy { it.second.optString("package") }.values.mapNotNull { g->g.maxByOrNull { it.second.optLong("generated") } }
+        if(parsed.size!=latest.size)appendLine("其余进程或历史版本快照保留于 ZIP，不合并为当前功能效果。")
+        for((name,doc) in latest)appendLine("会话 "+name+" "+doc.optString("identity")+" DEX="+doc.optString("dexInventoryFingerprint")+" dropped="+doc.optLong("dropped"))
+        if(latest.isEmpty())appendLine("没有可读的结构化目标进程快照；检查作用域、Root 和复现步骤。")
+        for(f in FeatureTraceCatalog.features()) {
+            val config=f.defaults.map { (k,v)->"$k="+(values[k]?:v) }.joinToString()
+            val parentOff=f.parents.any { !prefs.getBoolean(it,ModuleSettingsStore.defaultBoolean(it)) }
+            appendLine(f.id+" | "+f.title+" | "+f.contract+" | "+config+" | parentOff="+parentOff)
+            for((_,doc) in latest) {
+                val arr=doc.optJSONArray("events") ?: JSONArray()
+                val matched=ArrayList<JSONObject>()
+                for(i in 0 until arr.length()) {
+                    val e=arr.optJSONObject(i) ?: continue
+                    if(e.optString("feature")==f.id || e.optString("feature").isBlank() && f.id in FeatureTraceCatalog.routeFeatures(e.optString("route")))matched.add(e)
+                }
+                val stages=matched.groupBy { it.optString("stage") }.mapValues { it.value.sumOf { e->e.optLong("count") } }
+                appendLine("  "+doc.optString("package")+" "+(if(stages.isEmpty())"尚无专属证据" else stages.toString()))
+                val targetSettings=doc.optJSONObject("settings")
+                if(targetSettings!=null)appendLine("    target="+f.defaults.keys.joinToString { k->k+"="+targetSettings.opt(k) })
+                matched.takeLast(5).forEach { e->appendLine("    "+e.optString("route")+" "+e.optString("stage")+" "+e.optString("detail")) }
+            }
+        }
+        appendLine("未映射路由（原始 ID 保留，便于补齐覆盖）")
+        for((_,doc) in latest) {
+            val arr=doc.optJSONArray("events") ?: JSONArray();val unmapped=linkedSetOf<String>()
+            for(i in 0 until arr.length()) {
+                val e=arr.optJSONObject(i) ?: continue;val r=e.optString("route")
+                if(e.optString("feature").isBlank() && FeatureTraceCatalog.routeFeatures(r).isEmpty())unmapped.add(r)
+            }
+            appendLine(doc.optString("package")+": "+unmapped.joinToString())
+        }
+    }
+}

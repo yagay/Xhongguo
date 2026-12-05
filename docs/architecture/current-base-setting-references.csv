@@ -1,0 +1,76 @@
+﻿setting_key,source_references,status,boundary
+master_on,"FeatureDiagnostics.kt:73 | MainActivity.kt:245,264,267 | DashboardRefreshPolicy.kt:11 | hooks/Hooks.kt:150,191,228,252,310 | hooks/TimelineController.kt:91 | hooks/SeriesEpisodeLabel.kt:40 | hooks/RuntimeSettingsDelta.kt:27,33,36 | hooks/RuntimeFeatureSettings.kt:37 | hooks/PlaybackRuntimeConfig.kt:38 | hooks/RuntimeSettingsReconciliation.kt:22 | ui/SettingsSurface.kt:281,441 | ui/SettingsSchema.kt:20",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+status_bar,hooks/RuntimeSettingsDelta.kt:39 | hooks/RuntimeFeatureSettings.kt:38 | hooks/RuntimeCapabilities.kt:37 | ui/SettingsSchema.kt:48,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+control_hide,"FeatureDiagnostics.kt:45 | PlayerControlPolicy.kt:69 | SettingsConsolidation.kt:9,51,53 | hooks/RuntimeSettingsDelta.kt:44 | hooks/RuntimeFeatureSettings.kt:39 | hooks/RuntimeCapabilities.kt:41 | ui/SettingsSurface.kt:97 | ui/SettingsSchema.kt:50,123",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+player_bar,"FeatureDiagnostics.kt:48 | PlayerControlPolicy.kt:69 | SettingsConsolidation.kt:9,51,53 | hooks/RuntimeSettingsDelta.kt:44 | hooks/RuntimeFeatureSettings.kt:41 | hooks/RuntimeCapabilities.kt:41 | ui/SettingsSurface.kt:97 | ui/SettingsSchema.kt:51,124",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+ad_block,SettingsConsolidation.kt:10 | hooks/RuntimeSettingsDelta.kt:45,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+pull_refresh,hooks/RuntimeSettingsDelta.kt:44 | hooks/NativeFeedRefresh.kt:38 | hooks/RuntimeFeatureSettings.kt:46 | hooks/RuntimeCapabilities.kt:60 | ui/SettingsSchema.kt:46,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+top_zone,hooks/RuntimeSettingsDelta.kt:39 | hooks/RuntimeFeatureSettings.kt:47 | hooks/RuntimeCapabilities.kt:36 | ui/SettingsSchema.kt:47,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+nav_bar_off,FeatureDiagnostics.kt:63 | hooks/RuntimeSettingsDelta.kt:39 | hooks/RuntimeFeatureSettings.kt:48 | hooks/RuntimeCapabilities.kt:38 | ui/SettingsSchema.kt:49,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+progress_off,"FeatureDiagnostics.kt:51 | PlayerControlPolicy.kt:69 | SettingsConsolidation.kt:9,41,48,53 | hooks/TimelineController.kt:89 | hooks/RuntimeSettingsDelta.kt:14,44 | hooks/RuntimeFeatureSettings.kt:49 | hooks/RuntimeCapabilities.kt:41 | ui/SettingsSurface.kt:80,85,97,362 | ui/SettingsSchema.kt:52,125",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+restore_controls_pause,"FeatureDiagnostics.kt:66 | PlayerControlPolicy.kt:69 | hooks/Hooks.kt:191 | hooks/TimelineController.kt:94 | hooks/RuntimeSettingsDelta.kt:14,44 | hooks/RuntimeFeatureSettings.kt:50 | hooks/RuntimeCapabilities.kt:43 | ui/SettingsSurface.kt:97 | ui/SettingsGroups.kt:19 | ui/SettingsSchema.kt:53",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+vip_unlock,hooks/RuntimeFeatureSettings.kt:43 | hooks/RuntimeCapabilities.kt:52 | ui/SettingsSchema.kt:69,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+vip_icon,"hooks/RuntimeFeatureSettings.kt:44 | ui/SettingsSchema.kt:70,112",已隐藏未实现选项,引用仅用于导航；不能证明完整执行或当前 APK 效果
+max_quality,FeatureDiagnostics.kt:34 | QualityModePolicy.kt:10 | hooks/Hooks.kt:217 | hooks/RuntimeSettingsDelta.kt:19 | hooks/RuntimeFeatureSettings.kt:51 | hooks/RuntimeCapabilities.kt:62 | ui/SettingsSurface.kt:579 | ui/SettingsSchema.kt:36,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+default_speed,"FeatureDiagnostics.kt:38 | SettingsConsolidation.kt:23 | hooks/RuntimeSettingsDelta.kt:42 | hooks/RuntimeFeatureSettings.kt:52 | hooks/RuntimeCapabilities.kt:64 | ui/SettingsSurface.kt:468,541,599,601 | ui/SettingsSchema.kt:38,119,137",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+double_tap_comment,FeatureDiagnostics.kt:42 | hooks/RuntimeFeatureSettings.kt:57 | hooks/RuntimeCapabilities.kt:58 | ui/SettingsSchema.kt:45,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+oled_protect,hooks/RuntimeFeatureSettings.kt:57 | hooks/RuntimeCapabilities.kt:59 | ui/SettingsSchema.kt:78,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+quality_smooth,QualityModePolicy.kt:10 | hooks/RuntimeSettingsEngine.kt:49 | ui/SettingsSurface.kt:580,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+quality_balanced,QualityModePolicy.kt:10 | hooks/RuntimeSettingsEngine.kt:49 | ui/SettingsSurface.kt:580,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+native_swipe_delayed_release,hooks/NativeSwipePerformanceController.kt:17 | hooks/RuntimeSettingsDelta.kt:20 | hooks/RuntimeCapabilities.kt:69 | ui/SettingsSchema.kt:37,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+notification_menu,hooks/RuntimeSettingsDelta.kt:40 | hooks/RuntimeFeatureSettings.kt:53 | hooks/RuntimeCapabilities.kt:54 | ui/SettingsSchema.kt:76,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+download_limit_unlimit,"SettingsConsolidation.kt:24 | hooks/Hooks.kt:69 | hooks/NativeDownloadConfig.kt:81 | hooks/RuntimeFeatureSettings.kt:54 | hooks/RuntimeCapabilities.kt:67 | ui/SettingsSurface.kt:469,542,715,733 | ui/SettingsSchema.kt:80,120,140",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+video_longpress_settings,"FeatureDiagnostics.kt:26 | hooks/VideoMenuCleaner.kt:115 | hooks/RuntimeFeatureSettings.kt:40 | hooks/RuntimeCapabilities.kt:39,46 | ui/SettingsSchema.kt:77",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+disable_shopping_mall,"FeatureDiagnostics.kt:30 | SettingsConsolidation.kt:5 | hooks/RuntimeSettingsDelta.kt:45 | hooks/RuntimeCapabilities.kt:44 | ui/SettingsSchema.kt:55,121",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+in_app_mini_player,FeatureDiagnostics.kt:21 | MainActivity.kt:337 | hooks/RuntimeSettingsDelta.kt:33 | hooks/PlaybackRuntimeConfig.kt:37 | hooks/RuntimeCapabilities.kt:99 | ui/SettingsSurface.kt:583,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+system_media_playback,"FeatureDiagnostics.kt:16 | hooks/RuntimeSettingsDelta.kt:13,16,33 | hooks/PlaybackRuntimeConfig.kt:38 | hooks/VideoShopMediaOwners.kt:73 | hooks/NativePlaybackSession.kt:164 | hooks/RuntimeCapabilities.kt:72 | ui/SettingsSurface.kt:68 | ui/SettingsSchema.kt:21",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+in_app_continuous_playback,MainActivity.kt:337 | hooks/RuntimeSettingsDelta.kt:33 | hooks/PlaybackRuntimeConfig.kt:37 | hooks/RuntimeCapabilities.kt:98 | ui/SettingsSurface.kt:582,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+in_app_audio_bar,hooks/RuntimeSettingsDelta.kt:33 | hooks/PlaybackRuntimeConfig.kt:37 | ui/SettingsSurface.kt:583,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+continuity_protect_unknown_pause,hooks/PlaybackRuntimeConfig.kt:39 | ui/SettingsSurface.kt:96 | ui/SettingsSchema.kt:23,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+continuity_protect_unknown_stop,hooks/PlaybackRuntimeConfig.kt:39 | ui/SettingsSurface.kt:96 | ui/SettingsSchema.kt:24,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mini_fallback_bar,hooks/PlaybackRuntimeConfig.kt:39 | ui/SettingsSchema.kt:25,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_focus_pause,FeatureDiagnostics.kt:153 | hooks/RuntimeSettingsEngine.kt:60 | hooks/RuntimeCapabilities.kt:57 | ui/SettingsSchema.kt:33,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_call_pause,FeatureDiagnostics.kt:153 | hooks/RuntimeSettingsEngine.kt:61 | hooks/RuntimeCapabilities.kt:56 | ui/SettingsSchema.kt:31,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_focus_auto_resume,FeatureDiagnostics.kt:154 | hooks/RuntimeSettingsEngine.kt:62 | ui/SettingsSchema.kt:34,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_call_auto_resume,FeatureDiagnostics.kt:154 | hooks/RuntimeSettingsEngine.kt:63 | ui/SettingsSchema.kt:32,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_focus_pause_duck,FeatureDiagnostics.kt:154 | hooks/RuntimeSettingsEngine.kt:64 | ui/SettingsSchema.kt:35,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_external_pause,FeatureDiagnostics.kt:153 | hooks/RuntimeSettingsEngine.kt:65 | hooks/RuntimeCapabilities.kt:74 | ui/SettingsSchema.kt:28,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_external_auto_resume,FeatureDiagnostics.kt:154 | hooks/RuntimeSettingsEngine.kt:66 | ui/SettingsSchema.kt:29,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+hide_mine_shortcuts,"FeatureDiagnostics.kt:54 | MineMenuPolicy.kt:72 | hooks/RuntimeSettingsDelta.kt:18,45 | hooks/RuntimeFeatureSettings.kt:45 | hooks/RuntimeCapabilities.kt:50 | ui/SettingsSchema.kt:56",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+hide_mine_drawer,"FeatureDiagnostics.kt:57 | MineMenuPolicy.kt:73 | hooks/RuntimeSettingsEngine.kt:43 | hooks/RuntimeSettingsDelta.kt:18,45 | hooks/RuntimeCapabilities.kt:49 | ui/SettingsSchema.kt:62",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+hide_all_ads,"FeatureDiagnostics.kt:60 | AdCleanupPolicy.kt:7 | hooks/RuntimeSettingsDelta.kt:17,18,45 | hooks/RuntimeFeatureSettings.kt:42 | hooks/RuntimeCapabilities.kt:53",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+official_playback_probe,"FeatureDiagnostics.kt:203 | hooks/RuntimeCapabilities.kt:55 | hooks/OfficialPlaybackProbe.kt:42,54 | ui/SettingsSchema.kt:79",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_benefits,MineMenuPolicy.kt:5 | ui/SettingsSchema.kt:57,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_orders,MineMenuPolicy.kt:5 | ui/SettingsSchema.kt:58,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_messages,MineMenuPolicy.kt:5 | ui/SettingsSchema.kt:59,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_games,MineMenuPolicy.kt:5 | ui/SettingsSchema.kt:60,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_following,"MineMenuPolicy.kt:5 | ui/SettingsSchema.kt:61,104",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_creator,MineMenuPolicy.kt:17 | ui/SettingsSchema.kt:63,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_wallet,MineMenuPolicy.kt:17 | ui/SettingsSchema.kt:64,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_membership,MineMenuPolicy.kt:17 | ui/SettingsSchema.kt:65,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mine_hide_game_center,"MineMenuPolicy.kt:17 | ui/SettingsSchema.kt:66,107",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+auto_hide_unsupported,SettingsConsolidation.kt:10,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+show_unsupported,SettingsConsolidation.kt:10,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+show_experimental,SettingsConsolidation.kt:10,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_enabled,"hooks/TimelineController.kt:74,91 | hooks/NativeTimelineContract.kt:25,95,98,100 | ui/SettingsSchema.kt:41",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_home,hooks/TimelineController.kt:92 | ui/SettingsSchema.kt:43,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_series,hooks/TimelineController.kt:92 | ui/SettingsSchema.kt:44,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+series_current_episode_label,"hooks/SeriesEpisodeLabel.kt:35,40,177 | hooks/RuntimeSettingsDelta.kt:15,45 | ui/SettingsSchema.kt:40",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+audio_external_resume_delay_ms,ui/SettingsSchema.kt:30,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+ui_theme,DashboardRefreshPolicy.kt:6 | ui/UiTheme.kt:20 | ui/SettingsSchema.kt:72,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+ui_density,DashboardRefreshPolicy.kt:6 | ui/UiTheme.kt:21 | ui/SettingsSchema.kt:73,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+ui_color,"DashboardRefreshPolicy.kt:6 | ui/SettingsSurface.kt:643,677 | ui/UiTheme.kt:34 | ui/SettingsSchema.kt:74",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+ui_custom_rgb,DashboardRefreshPolicy.kt:6 | ui/SettingsSurface.kt:677 | ui/UiTheme.kt:35 | ui/SettingsSchema.kt:75,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mini_window_ratio,hooks/PlaybackRuntimeConfig.kt:38 | ui/SettingsSchema.kt:27,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+mini_audio_bar_theme,hooks/Hooks.kt:210 | hooks/InAppAudioBar.kt:326 | ui/SettingsSchema.kt:26,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+default_speed_value,"SettingsConsolidation.kt:18,23 | hooks/RuntimeSettingsDelta.kt:42 | hooks/RuntimeFeatureSettings.kt:56 | ui/SettingsSurface.kt:468,599,601 | ui/SettingsSchema.kt:39,138",静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+download_limit_one_day_episode,hooks/Hooks.kt:70 | hooks/RuntimeFeatureSettings.kt:58,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+download_limit_one_day_series,hooks/Hooks.kt:71 | hooks/RuntimeFeatureSettings.kt:59,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+download_limit_total_series,hooks/Hooks.kt:72 | hooks/RuntimeFeatureSettings.kt:60,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_horizontal,TimelinePreferences.kt:12,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_font,TimelinePreferences.kt:13,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_weight,TimelinePreferences.kt:14,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_color,TimelinePreferences.kt:15,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_opacity,TimelinePreferences.kt:16,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_background,TimelinePreferences.kt:17,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果
+timeline_timing,TimelinePreferences.kt:18,静态键引用,引用仅用于导航；不能证明完整执行或当前 APK 效果

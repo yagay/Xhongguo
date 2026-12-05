@@ -1,0 +1,134 @@
+package com.yagay.xhongguo.hooks
+
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import com.yagay.xhongguo.VideoMenuPolicy
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Verified native menu capture and optional external settings action. */
+internal object VideoMenuCleaner {
+    @Volatile private var selected = emptySet<String>()
+    @Volatile private var lastNativeEntryAt = 0L
+    @Volatile private var nativeCaptureBound=false
+    fun nativeCaptureInstalled()=nativeCaptureBound
+    fun hasNativeEntrySince(gestureStart: Long): Boolean =
+        gestureStart > 0L && lastNativeEntryAt >= gestureStart
+    fun configure(ids: Set<String>) { selected = ids.toSet() }
+    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
+                settingsEnabled: () -> Boolean, openSettings: () -> Unit): Boolean {
+        if(pkg!=TargetNames.CN_PACKAGE)return false
+        return try {
+            val contract=MoreMenuContract.resolve(loader) ?: run { FeatureTrace.route("video-menu-cleaner",Stage.MISSING,"MorePanelScreenKt capture contract");return false }
+            val model=contract.model
+            val ctor=contract.capture
+            val f0=contract.f0
+            val f1=contract.f1
+            var settings:NativeVideoMenuEntry?=null
+            var lastBindAttempt = -1000L
+            val rendered = AtomicBoolean(false)
+            val firstHit = AtomicBoolean(false)
+            var lastSignature = ""
+            fun bindSettings():NativeVideoMenuEntry? {
+                val entry=NativeVideoMenuEntry.bind(loader,f0,f1) ?: return null
+                val row=entry.row
+                val registered=audit.attempt("video-menu-settings-row-observer",row.toGenericString()) {
+                    NativeHookRegistrar.install(module,row,"xh_video_menu_settings_row",Hooker { chain ->
+                        val ours=runCatching { entry.isOurItem(chain.getArg(0)) }.getOrDefault(false)
+                        val result=chain.proceed()
+                        if(ours) {
+                            LogUtil.incr("nativeVideoMenuSettingsRendered")
+                            if(rendered.compareAndSet(false,true))
+                                LogUtil.info("原生菜单设置项已进入官方行渲染器: "+row.declaringClass.name+"."+row.name)
+                        }
+                        result
+                    })
+                }
+                return entry.takeIf { registered }
+            }
+            fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
+                val selection = selected
+                FeatureTrace.route("video-menu-cleaner",Stage.TRIGGERED,route)
+                val requested = settingsEnabled()
+                if (requested && settings == null &&
+                    android.os.SystemClock.uptimeMillis() - lastBindAttempt >= 1000L) {
+                    lastBindAttempt = android.os.SystemClock.uptimeMillis()
+                    settings = bindSettings()
+                }
+                val addSettings = settings != null && requested
+                if (firstHit.compareAndSet(false, true))
+                    LogUtil.info("播放器原生菜单命中: route=$route settingsEnabled=$requested entryBound=" + (settings != null))
+                if ((selection.isEmpty() && !addSettings) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
+                var entryPrepared = false
+                var preparedRemoved=emptyList<String>()
+                val replacement = FeatureFaultGuard.prepare("video-menu-model") {
+                    val original = chain.getArg(3)
+                    if (original == null || original.javaClass != model) null else {
+                        val fields=contract.orderedFields() ?: return@prepare null
+                        val removed = mutableListOf<String>()
+                        val observed = mutableSetOf<String>()
+                        val lists = fields.map { field ->
+                            val source = field.get(original) as? List<*> ?: error("not a list: " + field.name)
+                            val filtered=NativeMenuFilter.filter(source,
+                                { entry->entry?.let(contract::id) },{ id->VideoMenuPolicy.hide(id,selection) }) { entry,id->
+                                observed.add(id)
+                                if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry?.javaClass?.name.orEmpty(),"video-menu-cleaner")
+                            }
+                            removed.addAll(filtered.removed)
+                            filtered.items
+                        }
+                        val updated = lists.toMutableList()
+                        val settingsArgs = if (addSettings)
+                            settings?.append(updated[3], chain.getArg(7), chain.getArg(12), settingsEnabled, openSettings)
+                        else null
+                        if (settingsArgs != null) updated[3] = settingsArgs.items
+                        if (removed.isEmpty() && settingsArgs == null) null else {
+                            val filteredModel=contract.replacement(original,updated,fields) ?: error("菜单模型字段顺序未验证")
+                            require(chain.args.size == count)
+                            val args = chain.args.toTypedArray()
+                            args[3] = filteredModel
+                            if (settingsArgs != null) args[12] = settingsArgs.callback
+                            entryPrepared = settingsArgs != null
+                            preparedRemoved=removed.toList()
+                            val sig = route + ":" + observed.sorted().joinToString(",") + ":" +
+                                removed.sorted().joinToString(",") + ":" + entryPrepared + ":" + updated.map { it.size }
+                            synchronized(this) {
+                                if (sig != lastSignature) {
+                                    lastSignature = sig
+                                    LogUtil.info("播放器菜单清理: route=$route observed=$observed removed=$removed settings=$entryPrepared groups=" + updated.map { it.size })
+                                }
+                            }
+                            args
+                        }
+                    }
+                }
+                if (replacement == null) return chain.proceed()
+                val result = chain.proceed(replacement)
+                for(id in preparedRemoved)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.APPLIED,"native menu model dispatched","video-menu-cleaner")
+                if (entryPrepared) {
+                    FeatureTrace.feature("video_longpress_settings",Stage.APPLIED,"native menu model dispatched","video-menu-settings")
+                    lastNativeEntryAt = android.os.SystemClock.uptimeMillis()
+                    LogUtil.incr("nativeVideoMenuSettingsDispatched")
+                }
+                if (selection.isNotEmpty()) LogUtil.incr("videoMenuPresentationFiltered")
+                return result
+            }
+
+            // APK classes5.dex MorePanelScreenKt.a @0x31a constructs this content lambda
+            // before CompositionLocalProvider renders it. This route was hit on device.
+            // The public composable signature differs from the capture constructor.
+            val captureInstalled = audit.attempt("video-menu-cleaner", ctor.toGenericString()) {
+                NativeHookRegistrar.install(module,ctor,"xh_video_menu_presentation",Hooker { chain -> intercept(chain, "capture", ctor.parameterCount) })
+            }
+            nativeCaptureBound=captureInstalled
+            if (captureInstalled) LogUtil.info("播放器菜单: 动态合同已注册 model="+model.name)
+            captureInstalled
+        } catch (e: Throwable) {
+            LogUtil.error("播放器菜单清理: APK 合同绑定失败", e)
+            false
+        }
+    }
+}

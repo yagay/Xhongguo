@@ -1,0 +1,218 @@
+package com.yagay.xhongguo.hooks
+
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+
+/** Native wrapper discovery across APK versions, read-only. The semantic
+ * PlayerHandlerExt anchor gives interface and concrete types without invoking
+ * its getters. Never create a player or move a Surface based on this shape. */
+internal object NativeHostContractResolver {
+    private const val HANDLER="com.dragon.read.component.shortvideo.impl.v2.view.adapter.PlayerHandlerExt"
+    data class Contract(val wrapper:Class<*>,val engine:Field,val host:Field,
+        val holder:Field,val bind:Method,val nativeView:Method,
+        val wrapperInterface:Class<*>,val interfaceBind:Method) {
+        fun engineRead(fallback:Method?=null)=NativeHostRead(engine,fallback)
+        fun hostRead(fallback:Method?=null)=NativeHostRead(host,fallback)
+    }
+    // Small process-local cache avoids repeating discovery after GC. The
+    // native hook registration already keeps these host classes alive.
+    private val key=NativeContractRegistry.Key("host",Contract::class.java)
+    @Synchronized fun resolve(loader:ClassLoader):Contract? {
+        NativeContractRegistry.get(loader,key)?.let { return it }
+        val contract=runCatching {
+            val handler=Class.forName(HANDLER,false,loader)
+            val engine=Class.forName(NativeHookContract.ENGINE,false,loader)
+            fun wrapperInterface(t:Class<*>):Boolean {
+                if(!t.isInterface)return false
+                val methods=ClassMemberIndex.publicMethods(t)
+                fun method(name:String,result:Class<*>)=methods.any { it.name==name &&
+                    it.returnType==result && it.parameterCount==0 && !Modifier.isStatic(it.modifiers) }
+                return method("pause",Void.TYPE) && method("resume",Void.TYPE) &&
+                    method("isPlaying",Boolean::class.javaPrimitiveType!!) &&
+                    method("getDuration",Integer.TYPE) &&
+                    methods.any { it.returnType==engine && it.parameterCount==0 &&
+                        !Modifier.isStatic(it.modifiers) } &&
+                    methods.any { it.name=="getSurfaceHolder" && it.parameterCount==0 && it.returnType.isInterface }
+            }
+            val iface=ClassMemberIndex.fields(handler).filterNot { Modifier.isStatic(it.modifiers) }
+                .map { it.type }.distinct().filter(::wrapperInterface).single()
+            val interfaceMethods=ClassMemberIndex.publicMethods(iface)
+            val holder=interfaceMethods.single { it.name=="getSurfaceHolder" && it.parameterCount==0 }.returnType
+            val impl=ClassMemberIndex.declaredMethods(handler).filter { m->m.parameterCount==0 && m.returnType!=iface &&
+                iface.isAssignableFrom(m.returnType) && !m.returnType.isInterface &&
+                !Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic }.map { it.returnType }.distinct().single()
+            val ef=ContractResolver.typedField(impl,engine) ?: error("engine field ambiguous")
+            val hf=ContractResolver.typedField(impl,FrameLayout::class.java) ?: error("host field ambiguous")
+            val sf=ContractResolver.typedField(impl,holder) ?: error("holder field ambiguous")
+            val bool=Boolean::class.javaPrimitiveType!!
+            val params=listOf(FrameLayout::class.java,holder,bool,bool,bool,java.lang.Integer::class.java)
+            val signature=interfaceMethods.single { it.returnType==Void.TYPE && it.parameterTypes.toList()==params }
+            val bind=impl.getDeclaredMethod(signature.name,*params.toTypedArray()).apply {
+                require(returnType==Void.TYPE && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers))
+                isAccessible=true
+            }
+            val view=holder.getMethod("getView").apply { require(returnType==View::class.java && parameterCount==0) }
+            require(holder.getMethod("isSurfaceAvailable").returnType==bool &&
+                holder.getMethod("setVideoSize",Integer.TYPE,Integer.TYPE).returnType==Void.TYPE)
+            Contract(impl,ef,hf,sf,bind,view,iface,signature.apply { isAccessible=true })
+        }.getOrNull()
+        return contract?.let { NativeContractRegistry.put(loader,key,it) }
+    }
+    fun engineRead(loader:ClassLoader,fallback:Method?=null)=
+        resolve(loader)?.engineRead(fallback) ?: NativeHostRead(null,fallback)
+    fun hostRead(loader:ClassLoader,fallback:Method?=null)=
+        resolve(loader)?.hostRead(fallback) ?: NativeHostRead(null,fallback)
+    private data class Observed(val wrapper:WeakReference<Any>,val identity:RenderBaselineIdentity,
+        val host:WeakReference<FrameLayout>,val renderer:WeakReference<View>,
+        val revision:NativeHostBindRevision.Ticket?)
+    // Preloading can bind several wrappers before the actual video renders.
+    // Keep weak records per decoder instead of a global last-bound wrapper.
+    private val observed=WeakIdentityStore<Any,Observed>()
+    private val revisions=NativeHostBindRevision()
+    private val main=android.os.Handler(Looper.getMainLooper())
+    private fun rendererWithin(c:Contract,wrapper:Any,host:FrameLayout):View? {
+        val holder=c.holder.get(wrapper) ?: return null
+        val renderer=c.nativeView.invoke(holder) as? View ?: return null
+        var parent:View?=renderer
+        repeat(80) {
+            if(parent===host)return renderer
+            parent=parent?.parent as? View ?: return null
+        }
+        return null
+    }
+    private fun renderIdentity(wrapper:Any,engine:Any)=RenderBaselineIdentity(wrapper,engine,
+        NativePlaybackSession.videoId(engine),NativePlaybackSession.identity(engine)?.generation)
+
+    private fun remember(c:Contract,wrapper:Any,expected:Any?=null,expectedHost:FrameLayout?=null,
+                         revision:NativeHostBindRevision.Ticket?=revisions.stamp(wrapper)):Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper() || !revisions.settled(wrapper,revision))return false
+        val engine=c.engine.get(wrapper) ?: return false
+        if(expected!=null && expected!==engine)return false
+        if(!NativePlaybackSession.isEngine(engine))return false
+        val host=c.host.get(wrapper) as? FrameLayout ?: return false
+        if(expectedHost!=null && expectedHost!==host)return false
+        val renderer=rendererWithin(c,wrapper,host) ?: return false
+        if(c.engine.get(wrapper)!==engine || c.host.get(wrapper)!==host || !revisions.settled(wrapper,revision))return false
+        val video=NativePlaybackSession.videoId(engine)
+        val generation=NativePlaybackSession.identity(engine)?.generation
+        val old=observed[engine]
+        if(old==null || old.revision!==revision || old.host.get()!==host || old.renderer.get()!==renderer ||
+            !old.identity.matchesDeferred(wrapper,engine,video,generation)) {
+            observed[engine]=Observed(WeakReference(wrapper),RenderBaselineIdentity(wrapper,engine,video,generation),
+                WeakReference(host),WeakReference(renderer),revision)
+            LogUtil.incr("dynamicNativeHostObserved")
+            LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
+        }
+        return true
+    }
+    /** Only return an actually observed and still bound native wrapper.
+     * Never construct a player or invoke a lazy getter to recover one. */
+    fun observedWrapper(engine:Any):Any? {
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        val record=observed[engine] ?: return null
+        val wrapper=record.wrapper.get() ?: return null
+        if(!revisions.settled(wrapper,record.revision))return null
+        if(!record.identity.matches(wrapper,engine,NativePlaybackSession.videoId(engine),
+            NativePlaybackSession.identity(engine)?.generation))return null
+        val host=record.host.get() ?: return null
+        val renderer=record.renderer.get() ?: return null
+        val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
+        return runCatching {
+            wrapper.takeIf { c.engine.get(it)===engine && c.host.get(it)===host &&
+                rendererWithin(c,it,host)===renderer && c.engine.get(it)===engine && c.host.get(it)===host &&
+                revisions.settled(it,record.revision) }
+        }.getOrNull()
+    }
+    fun existingHost(value:Any?,engine:Any):FrameLayout? {
+        if(value==null || Looper.myLooper()!=Looper.getMainLooper())return null
+        val c=resolve(value.javaClass.classLoader ?: return null) ?: return null
+        if(!c.wrapper.isInstance(value))return null
+        return runCatching {
+            if(c.engine.get(value)!==engine)null else c.host.get(value) as? FrameLayout
+        }.getOrNull()
+    }
+    fun existingEngine(value:Any):Any? {
+        val loader=value.javaClass.classLoader ?: return null
+        val c=resolve(loader) ?: return null
+        if(!c.wrapper.isInstance(value))return null
+        return runCatching { c.engine.get(value) }.getOrNull()
+    }
+    // Shared with the metadata hook only when the same native signature was
+    // successfully registered. Host observation does not depend on model fields.
+    fun observeRender(wrapper:Any,engine:Any) {
+        val c=resolve(wrapper.javaClass.classLoader ?: return) ?: return
+        if(!c.wrapper.isInstance(wrapper))return
+        if(Looper.myLooper()==Looper.getMainLooper()) {
+            FeatureFaultGuard.run("dynamic-native-host-render") { remember(c,wrapper,engine) }
+            return
+        }
+        val identity=renderIdentity(wrapper,engine)
+        val host=runCatching { c.host.get(wrapper) as? FrameLayout }.getOrNull() ?: return
+        val revision=revisions.stamp(wrapper)
+        val hostRef=WeakReference(host)
+        val wrapperRef=WeakReference(wrapper)
+        val engineRef=WeakReference(engine)
+        main.post {
+            FeatureFaultGuard.run("dynamic-native-host-render") {
+                val w=wrapperRef.get() ?: return@run
+                val e=engineRef.get() ?: return@run
+                val h=hostRef.get() ?: return@run
+                if(revisions.settled(w,revision) && identity.matchesDeferred(w,e,NativePlaybackSession.videoId(e),NativePlaybackSession.identity(e)?.generation))
+                    remember(c,w,e,h,revision)
+            }
+        }
+    }
+    fun installDiscoveredNormalObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        // Read-only wrapper evidence and mutable display parameters are distinct
+        // observers in the same physical observer pipeline. Both must publish.
+        val c=resolve(loader) ?: return
+        val roles=NativeRenderAttachContract.verified(loader) ?: return
+        if(roles.attach.declaringClass!=c.wrapper)return
+        audit.observers.observe(module,roles.attach,"dynamic-normal-host-observe") { chain->
+            val wrapper=chain.thisObject
+            val host=chain.getArg(0) as? FrameLayout
+            val mode=chain.getArg(1) as? Int
+            if(wrapper==null || host==null || mode==null)null else {
+                val revision=revisions.begin(wrapper)
+                ({
+                    if(revisions.commit(wrapper,revision) && Looper.myLooper()==Looper.getMainLooper() && roles.mode.getInt(wrapper)==mode &&
+                        remember(c,wrapper,expectedHost=host,revision=revision))
+                        FeatureTrace.route("dynamic-normal-host-observe",FeatureTrace.Stage.OBSERVED,"native renderer attached to verified host")
+                })
+            }
+        }
+    }
+    fun installObserver(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val c=resolve(loader) ?: return
+        audit.observers.observe(module,c.bind,"dynamic-native-host-observe") { chain->
+            val wrapper=chain.thisObject
+            val host=chain.getArg(0) as? FrameLayout
+            if(wrapper==null || host==null)null else {
+                val revision=revisions.begin(wrapper)
+                ({
+                    if(revisions.commit(wrapper,revision) && Looper.myLooper()==Looper.getMainLooper())remember(c,wrapper,expectedHost=host,revision=revision)
+                    Unit
+                })
+            }
+        }
+        runCatching {
+            val render=c.wrapper.getDeclaredMethod("onRenderStart",c.engine.type)
+            require(render.returnType==Void.TYPE && !Modifier.isStatic(render.modifiers))
+            audit.observers.observe(module,render,"dynamic-native-host-render") { chain->
+                val w=chain.thisObject;val engine=chain.getArg(0)
+                if(w==null || engine==null)null else ({ observeRender(w,engine) })
+            }
+        }.onFailure { LogUtil.warn("原生首帧宿主观察未绑定 "+it.javaClass.simpleName) }
+        LogUtil.info("原生宿主动态签名: "+c.bind.toGenericString()+"；仅观察实际宿主绑定，未启用未验证的 Surface 迁移")
+    }
+}

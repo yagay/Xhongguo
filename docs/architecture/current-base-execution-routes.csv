@@ -1,0 +1,76 @@
+﻿setting_key,configuration_group,execution_group,disable_restore_boundary,status
+master_on,RuntimeFeatureSettings.read / RuntimeSettingsEngine.configure,Hooks.reconcileRuntimeGroup,runtime master gate; configuration and reversible cleanup,静态执行组索引；非逐方法功能证明
+status_bar,RuntimeFeatureSettings.read / Hooks.applyHostBars,HostSystemBars / Window state,restore original system bars,静态执行组索引；非逐方法功能证明
+control_hide,RuntimeFeatureSettings.read / RuntimeSettingsDelta.CLEANUP,LegacyUiController / PlayerUiRuleEngine / PlayerControlCleaner,visibility ledger; pause restore,静态执行组索引；非逐方法功能证明
+player_bar,RuntimeFeatureSettings.read / RuntimeSettingsDelta.CLEANUP,LegacyUiController / PlayerUiRuleEngine / PlayerControlCleaner,visibility ledger; pause restore,静态执行组索引；非逐方法功能证明
+ad_block,SettingsConsolidation.retired,retired preferences,retained persisted keys only,历史配置保留，非当前独立功能
+pull_refresh,RuntimeFeatureSettings.read,NativeFeedRefresh / HostTouchHooks,conditional interception; original dispatch when disabled,静态执行组索引；非逐方法功能证明
+top_zone,RuntimeFeatureSettings.read,HostTouchHooks,touch-sequence cancellation,静态执行组索引；非逐方法功能证明
+nav_bar_off,RuntimeFeatureSettings.read / Hooks.applyHostBars,HostSystemBars / Window state,restore original system bars,静态执行组索引；非逐方法功能证明
+progress_off,RuntimeFeatureSettings.read / RuntimeSettingsDelta.CLEANUP,LegacyUiController / PlayerUiRuleEngine / PlayerControlCleaner,visibility ledger; pause restore,静态执行组索引；非逐方法功能证明
+restore_controls_pause,RuntimeFeatureSettings.read / RuntimeSettingsDelta.CLEANUP,LegacyUiController / PlayerUiRuleEngine / PlayerControlCleaner,visibility ledger; pause restore,静态执行组索引；非逐方法功能证明
+vip_unlock,RuntimeFeatureSettings.read,existing-feature ports in Hooks,existing behavior only; no added entitlement route,静态执行组索引；非逐方法功能证明
+vip_icon,RuntimeFeatureSettings.read,no independent executor,hidden option; not counted as complete,无独立执行者，已隐藏
+max_quality,RuntimeSettingsEngine.configure QUALITY,NativePlaybackQuality,policy revision and original call when disabled,静态执行组索引；非逐方法功能证明
+default_speed,RuntimeFeatureSettings.read / RuntimeSettingsDelta.SPEED,PlayerSpeedController,native speed application and settings gating,静态执行组索引；非逐方法功能证明
+double_tap_comment,RuntimeFeatureSettings.read,Hooks.installDoubleTap / DEX popup gesture discovery,original native action when disabled,静态执行组索引；非逐方法功能证明
+oled_protect,RuntimeFeatureSettings.read,NativeOledActions,conditional list filtering,静态执行组索引；非逐方法功能证明
+quality_smooth,RuntimeSettingsEngine.configure QUALITY,NativePlaybackQuality,policy revision and original call when disabled,静态执行组索引；非逐方法功能证明
+quality_balanced,RuntimeSettingsEngine.configure QUALITY,NativePlaybackQuality,policy revision and original call when disabled,静态执行组索引；非逐方法功能证明
+native_swipe_delayed_release,RuntimeSettingsEngine.configure SWIPE,NativeSwipePerformanceController,native release contract / conditional config,静态执行组索引；非逐方法功能证明
+notification_menu,RuntimeFeatureSettings.read / RuntimeSettingsDelta.NOTIFICATION,Hooks.createNotification,notification reconciliation,静态执行组索引；非逐方法功能证明
+download_limit_unlimit,RuntimeFeatureSettings.read / Hooks.downloadLimitsNow,NativeDownloadConfig.installAb / installDiscovered,conditional configuration route; no runtime evidence,静态执行组索引；非逐方法功能证明
+video_longpress_settings,RuntimeFeatureSettings.read,VideoMenuCleaner / HostSettingsEntryController,conditional native entry injection,静态执行组索引；非逐方法功能证明
+disable_shopping_mall,RuntimeFeatureSettings.read / SettingsConsolidation.mallDisabled,LegacyUiController / LegacyBottomNavigationCleaner,restore shopping tab visibility,静态执行组索引；非逐方法功能证明
+in_app_mini_player,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+system_media_playback,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+in_app_continuous_playback,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+in_app_audio_bar,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+continuity_protect_unknown_pause,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+continuity_protect_unknown_stop,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+mini_fallback_bar,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+audio_focus_pause,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+audio_call_pause,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+audio_focus_auto_resume,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+audio_call_auto_resume,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+audio_focus_pause_duck,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+audio_external_pause,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+audio_external_auto_resume,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+hide_mine_shortcuts,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+hide_mine_drawer,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+hide_all_ads,RuntimeSettingsEngine.configure AD / AdCleanupSettings,NativeAdCleaner / NativeAdLayerViews / FeedAdCleaner / LiveFeedCleaner,category gating; reversible view claims,静态执行组索引；非逐方法功能证明
+official_playback_probe,RuntimeSettingsValues / diagnostic configuration,OfficialPlaybackCoverage,conditional diagnostic observation,静态执行组索引；非逐方法功能证明
+mine_hide_benefits,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_orders,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_messages,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_games,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_following,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_creator,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_wallet,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_membership,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+mine_hide_game_center,RuntimeSettingsEngine.configure MINE / MineMenuPolicy,MineUiCleaner / NativeMineMenu,restoreRows / restoreAll; native model refresh,静态执行组索引；非逐方法功能证明
+auto_hide_unsupported,SettingsConsolidation.retired,retired preferences,retained persisted keys only,历史配置保留，非当前独立功能
+show_unsupported,SettingsConsolidation.retired,retired preferences,retained persisted keys only,历史配置保留，非当前独立功能
+show_experimental,SettingsConsolidation.retired,retired preferences,retained persisted keys only,历史配置保留，非当前独立功能
+timeline_enabled,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_home,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_series,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+series_current_episode_label,RuntimeSettingsEngine.configure EPISODE_LABEL,SeriesEpisodeLabel,label reconciliation,静态执行组索引；非逐方法功能证明
+audio_external_resume_delay_ms,RuntimeSettingsEngine.configureAudioFocus,AudioFocusCoordinator / PlaybackGate / RecoveryCommandReservation,interruption cancellation and per-attempt verification,静态执行组索引；非逐方法功能证明
+ui_theme,SettingsRegistry / UI preference readers,module settings UI theme,module UI only; no host Hook needed,静态执行组索引；非逐方法功能证明
+ui_density,SettingsRegistry / UI preference readers,module settings UI theme,module UI only; no host Hook needed,静态执行组索引；非逐方法功能证明
+ui_color,SettingsRegistry / UI preference readers,module settings UI theme,module UI only; no host Hook needed,静态执行组索引；非逐方法功能证明
+ui_custom_rgb,SettingsRegistry / UI preference readers,module settings UI theme,module UI only; no host Hook needed,静态执行组索引；非逐方法功能证明
+mini_window_ratio,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+mini_audio_bar_theme,RuntimeSettingsEngine.configure PRESENTATION / PlaybackRuntimeConfig,InAppPlaybackContinuity / VideoPresentationCoordinator / InAppMiniPlayer / InAppAudioBar / SystemMediaBridge,"native ownership, display release, audio bar and media release",静态执行组索引；非逐方法功能证明
+default_speed_value,RuntimeFeatureSettings.read / RuntimeSettingsDelta.SPEED,PlayerSpeedController,native speed application and settings gating,静态执行组索引；非逐方法功能证明
+download_limit_one_day_episode,RuntimeFeatureSettings.read / Hooks.downloadLimitsNow,NativeDownloadConfig.installAb / installDiscovered,conditional configuration route; no runtime evidence,静态执行组索引；非逐方法功能证明
+download_limit_one_day_series,RuntimeFeatureSettings.read / Hooks.downloadLimitsNow,NativeDownloadConfig.installAb / installDiscovered,conditional configuration route; no runtime evidence,静态执行组索引；非逐方法功能证明
+download_limit_total_series,RuntimeFeatureSettings.read / Hooks.downloadLimitsNow,NativeDownloadConfig.installAb / installDiscovered,conditional configuration route; no runtime evidence,静态执行组索引；非逐方法功能证明
+timeline_horizontal,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_font,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_weight,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_color,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_opacity,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_background,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明
+timeline_timing,RuntimeSettingsEngine.configure TIMELINE / TimelinePreferences,PlayerTimelineOverlay / NativeTimelineContract,conditional drawing / original timeline restoration,静态执行组索引；非逐方法功能证明

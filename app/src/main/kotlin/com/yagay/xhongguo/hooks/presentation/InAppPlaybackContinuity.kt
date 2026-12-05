@@ -1,0 +1,895 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.MainHook
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedInterface.Hooker
+import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+import java.lang.reflect.Field
+
+/**
+ * Keep one verified native playback session alive during in-app navigation.
+ * Never swallow stop/release, move video views, or force foreground launches.
+ * The native series manager handles actual series exits separately.
+ */
+internal object InAppPlaybackContinuity {
+    private val main = Handler(Looper.getMainLooper())
+    private val retiredTasks=EpochTaskGroup(main)
+    private val wrapperTasks=EpochTaskGroup(main)
+    private val restoreTasks=EpochTaskGroup(main)
+    private data class SurfaceRetirement(val engine:WeakReference<Any>,val generation:Long,val videoId:String?,val lease:ReversibleSurfaceLease,val binding:Contract?)
+    private val surfaceRestores=SurfaceRestorationCore<SurfaceRetirement>()
+    @Volatile var enabled = false
+        private set
+    private data class Contract(val engine: NativeHostRead, val set: Method, val flag: Field,
+        val mayBind:(Any)->Boolean={true})
+    @Volatile private var contract: Contract? = null
+    @Volatile private var dynamicPauseBound=false
+    fun refreshDiscoveredSurfaceContract(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
+        if(!dynamicPauseBound)safely("dynamic-continuity-retry") {
+            installDynamicPause(module,loader,audit,version)
+        }
+        if(!onMain() || held!=null)return
+        val previous=contract
+        if(!dynamicPauseBound)return
+        val host=NativeHostContractResolver.resolve(loader) ?: return
+        val flag=NativeSurfaceFlagContract.resolveForContinuity(loader)?.takeIf { it.owner==host.wrapper } ?: return
+        if(previous!=null && (previous.set!=flag.setter || previous.flag!=flag.flag))return
+        if(!drainSurfaceRestores())return
+        contract=Contract(previous?.engine ?: host.engineRead(),flag.setter,flag.flag,flag::canRoundTrip)
+    }
+    private var wrapperRef = WeakReference<Any>(null)
+    private var foreground = WeakReference<Activity>(null)
+    private data class Hold(val engine: Any, val owner: Activity, val reason: String,
+        val began: Long, val generation:Long, val videoId:String?, val surface:ReversibleSurfaceLease=ReversibleSurfaceLease(),
+        var surfaceBinding:Contract?=null) {
+        val wrapper get()=surface.wrapper
+    }
+    @Volatile private var held: Hold? = null
+    private var playerNavigationUntil = 0L
+    private var internalUntil = 0L
+    private var userLeaving = false
+    private var invisibleDepth = 0
+    private val navigationEvidence=ContinuityNavigationEvidence<Activity>()
+    private fun clearDetail()=navigationEvidence.clearDetail()
+    private fun returnSeriesPresentation(owner:Activity) {
+        if(!InAppMiniPlayer.displayEnabled ||
+            !(PageMiniPresentation.hasPresentation(owner) || InAppAudioBar.hasPage(owner)))return
+        PageMiniPresentation.returnedToPlayer(owner)
+        InAppAudioBar.returnedToPlayer(owner)
+        clearDetail()
+        if(held?.owner===owner && held?.reason?.startsWith("continuity-series")==true)
+            clear("outer-series-selected")
+        LogUtil.incr("seriesMiniReturnToPlayer")
+        log("全集外层 pager 返回正常播放页，已取消小窗挂载")
+    }
+    private var lastPauseTraceAt = 0L
+    private data class Retired(
+        val engine: WeakReference<Any>, val owner: WeakReference<Activity>,
+        val successor: WeakReference<Any>, val successorOwner: WeakReference<Activity>,
+        val videoId: String?, val successorGeneration:Long
+    )
+    @Volatile private var retired: Retired? = null
+    fun isHandoffPause(candidate:Any?):Boolean=NativeTransitionContext.matches(candidate)
+    // J2 is the official feed-to-series business transition, not a generic
+    // lifecycle event. q() is scoped to the current adapter only.
+    private data class NativeEntry(val adapter: Any, val engine: Any?, var shared: Boolean = false)
+    private val nativeEntry = ThreadLocal<NativeEntry?>()
+    private val nativeBusinessPause = ThreadLocal<Boolean>()
+    fun isNativeBusinessPause() = nativeBusinessPause.get() == true
+    private fun pauseForLaunch(old: Any, wrapper: Any?, reason: String) {
+        if (!NativePlaybackSession.playing(old) || NativeSeriesMiniBridge.ownsEngine(old)) return
+        safely("native-launch-pause") {
+            if(PlaybackTransport.pauseRetired(old,wrapper,videoId=NativePlaybackSession.videoId(old))) {
+                LogUtil.incr("continuityNativeLaunchPause")
+                log("不同剧集启动前暂停原会话 reason=$reason engine="+System.identityHashCode(old))
+            }
+        }
+    }
+    private fun knownSeriesId(owner: Activity?, engine: Any): String? {
+        return MediaMetadataRepository.seriesId(owner,engine)
+    }
+
+    @Volatile private var nativeEntryReady=false
+    fun entryBindingReady()=nativeEntryReady
+    private var nativeEntryBinding:NativeEntryContract.Binding?=null
+    /** Independent of optional visibility hooks. No static singleton reads. */
+    @Synchronized fun installNativeEntry(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
+                           publish: (Any,String,Activity?) -> Unit) {
+        if(pkg!=TargetNames.CN_PACKAGE)return
+        val resolved=NativeEntryContract.resolve(loader) ?: return
+        val registered=nativeEntryBinding
+        if(registered!=null && !registered.samePhysical(resolved)) {
+            com.yagay.xhongguo.FeatureTrace.route("continuity-native-entry-contract",com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"conflicting registered contract")
+            return
+        }
+        if(nativeEntryReady)return
+        val binding=registered ?: resolved
+        nativeEntryBinding=binding
+        try {
+            val access=binding.access
+            val adapter=access.adapter
+            val getHandler=access.getHandler
+            val adapterContext=access.context
+            fun activityOf(obj: Any?): Activity? {
+                var ctx = runCatching { adapterContext.get(obj) as? Context }.getOrNull()
+                repeat(8) {
+                    val value = ctx
+                    if (value is Activity) return value
+                    if (value !is android.content.ContextWrapper) return null
+                    val baseContext = value.baseContext
+                    if (baseContext === value) return null
+                    ctx = baseContext
+                }
+                return null
+            }
+            val wrapperField=access.activeWrapper
+            val getEngine=binding.engine
+            val entry=binding.open
+            val pause=binding.pause
+            val cache=binding.cache
+            val restore=binding.restore
+            fun actual(obj: Any?): Any? = runCatching {
+                if (obj == null || !adapter.isInstance(obj)) null
+                else wrapperField.get(getHandler.invoke(obj))?.let { getEngine.invoke(it) }
+            }.getOrNull()
+            fun hook(m: Method,name: String,block: (XposedInterface.Chain)->Any?) =
+                audit.attempt(name,m.toGenericString()) {
+                    NativeHookRegistrar.install(module,m,name,Hooker { chain -> block(chain) })
+                }
+            val e = hook(entry,"continuity-native-series-entry") { chain ->
+                val obj = chain.thisObject
+                if (!nativeEntryReady || !enabled || !onMain() || obj == null) chain.proceed()
+                else {
+                    val previous = nativeEntry.get()
+                    val scope = NativeEntry(obj,actual(obj))
+                    UiWorkBudget.beginSeriesHandoff(actual(obj),activityOf(obj))
+                    nativeEntry.set(scope)
+                    try {
+                        // Let the native implementation decide whether to cache
+                        // the current VID, including its SurfaceView transition.
+                        chain.proceed()
+                    } finally {
+                        log("原生全集入口结束 shared=" + scope.shared)
+                        if (previous == null) nativeEntry.remove() else nativeEntry.set(previous)
+                    }
+                }
+            }
+            val q = hook(pause,"continuity-native-adapter-pause") { chain ->
+                val scope = nativeEntry.get()
+                val selected = nativeEntryReady && enabled && scope != null && scope.adapter === chain.thisObject
+                if (!selected) chain.proceed()
+                else {
+                    val old = actual(chain.thisObject)
+                    if (held?.engine === old) clear("native-adapter-pause")
+                    if (navigationEvidence.drawerEngine() === old) clearDrawer()
+                    val previousBusiness=nativeBusinessPause.get()
+                    nativeBusinessPause.set(true)
+                    try {
+                        NativeTransitionContext.withOldEngine(old) {
+                            LogUtil.incr("continuityNativeAdapterPause")
+                            log("放行原生全集入口主动暂停 shared="+scope?.shared)
+                            chain.proceed()
+                        }
+                    } finally {
+                        if(previousBusiness==null)nativeBusinessPause.remove() else nativeBusinessPause.set(previousBusiness)
+                    }
+                }
+            }
+            val z = hook(cache,"continuity-native-share-cache") { chain ->
+                val scope = nativeEntry.get()
+                val selected = nativeEntryReady && enabled && scope != null && scope.adapter === chain.thisObject &&
+                    chain.getArg(1) == "share_current_player"
+                val result = chain.proceed()
+                if (selected && scope != null) {
+                    scope.shared = true
+                    LogUtil.incr("continuityNativeShareCache")
+                    log("原生共享缓存路径已执行，保留原共享实例")
+                }
+                result
+            }
+            val y = hook(restore,"continuity-native-share-restore") { chain ->
+                val result = chain.proceed()
+                if (nativeEntryReady && PlaybackCoordinator.continuityRequested() && result == true && onMain()) {
+                    val obj = chain.thisObject
+                    val candidate = actual(obj)
+                    val owner = activityOf(obj)
+                    LogUtil.incr("continuityNativeShareRestored")
+                    val transferred = candidate != null && owner != null &&
+                        NativePlaybackSession.confirmSharedOwner(candidate,owner,publish)
+                    if(transferred && candidate!=null && owner!=null)UiWorkBudget.seriesAdopted(candidate,owner)
+                    if (transferred && obj != null && candidate != null) safely("shared-wrapper") {
+                        val actualWrapper = wrapperField.get(getHandler.invoke(obj))
+                        if (actualWrapper != null && getEngine.invoke(actualWrapper) === candidate)
+                            wrapperRef = WeakReference(actualWrapper)
+                    }
+                    log("原生共享恢复 engine=" + candidate?.let { System.identityHashCode(it) } +
+                        " owner=" + owner?.javaClass?.simpleName + " adopted=$transferred")
+                }
+                result
+            }
+            nativeEntryReady = e && q && z && y
+            log("官方刷剧进入全集交接合同 version=$version ready=$nativeEntryReady")
+        } catch (e: Throwable) { LogUtil.error("官方刷剧进入全集交接合同绑定失败",e) }
+    }
+
+    /** A new engine has actually started, not merely been allocated/preloaded.
+     * Pause the exact previous engine, even if navigation already cleared its Hold.
+     * Snapshot must already point at the successor so old callbacks cannot take ownership. */
+    fun onConfirmedReplacement(previous: Any?, previousOwner: Activity?, next: Any,
+                               nextOwner: Activity?, previousVideoId: String?) {
+        if (!PlaybackCoordinator.continuityRequested() || !onMain() || previous == null || previous === next ||
+            !NativePlaybackSession.isEngine(previous) || NativeSeriesMiniBridge.ownsEngine(previous)) return
+        if (held?.engine === previous) clear("confirmed-player-replacement")
+        if (navigationEvidence.drawerEngine() === previous) clearDrawer()
+        val record = Retired(WeakReference(previous),WeakReference(previousOwner),
+            WeakReference(next),WeakReference(nextOwner),previousVideoId,NativePlaybackSession.generation())
+        retiredTasks.cancel()
+        retired = record
+        fun pausePrevious() {
+            if (!PlaybackCoordinator.continuityRequested() || retired !== record || NativePlaybackSession.engine() !== next ||
+                NativePlaybackSession.generation()!=record.successorGeneration ||
+                NativeSeriesMiniBridge.ownsEngine(previous) || !NativePlaybackSession.playing(previous)) return
+            // Do not turn a legitimately reused engine back off when its video changed.
+            if (record.videoId != null && NativePlaybackSession.videoId(previous) != record.videoId) return
+            safely("player-handoff-pause") {
+                if(PlaybackTransport.pauseRetired(previous,successor=next,videoId=record.videoId)) {
+                    LogUtil.incr("continuityOldEnginePause")
+                    log("新播放器已接管，暂停旧实例 old="+System.identityHashCode(previous)+
+                        " new="+System.identityHashCode(next))
+                }
+            }
+        }
+        pausePrevious()
+        // One bounded confirmation/retry for asynchronous native pause. Never
+        // keep pausing an engine after ownership changed again.
+        retiredTasks.postDelayed({
+            if (retired !== record || NativePlaybackSession.engine() !== next ||
+                NativePlaybackSession.generation()!=record.successorGeneration) return@postDelayed
+            if (NativePlaybackSession.playing(previous)) pausePrevious()
+            log("播放器交接确认 oldState=" + NativePlaybackSession.state(previous) +
+                " newState=" + NativePlaybackSession.state(next))
+        },250L)
+    }
+
+    /** Prevent a retired page's delayed resume from reviving its same video
+     * over the currently confirmed different page. Allow native reuse for
+     * a different video and normal navigation back to its original owner. */
+    fun blocksRetiredStart(candidate: Any?, activity: Activity?): Boolean {
+        val r = retired ?: return false
+        if (!PlaybackCoordinator.continuityRequested() || !onMain() || candidate == null || r.engine.get() !== candidate ||
+            activity == null || r.owner.get() == null || r.owner.get() === activity ||
+            r.successorOwner.get() !== activity || r.successor.get() !== NativePlaybackSession.currentFor(activity) ||
+            r.successorGeneration!=NativePlaybackSession.generation() || r.videoId == null || NativePlaybackSession.videoId(candidate) != r.videoId ||
+            NativeSeriesMiniBridge.ownsEngine(candidate)) return false
+        LogUtil.incr("continuityRetiredStartBlocked")
+        log("阻止已交接的旧页面延迟恢复播放 engine=" + System.identityHashCode(candidate))
+        return true
+    }
+    private fun clearDrawer()=navigationEvidence.clearDrawer()
+    private fun openDrawer(owner:Activity,engine:Any?) {
+        val at=SystemClock.uptimeMillis()
+        navigationEvidence.openDrawer(owner,engine,at)
+        internalUntil=at+2500L
+    }
+
+    private fun onMain() = Looper.myLooper() == Looper.getMainLooper()
+    private fun log(message: String) = LogUtil.info("持续播放 V2: $message")
+    private fun playerPage(a: Activity?) =
+        NativeBusinessResolver.page(a, NativePlaybackSession.engine()) != NativeBusinessResolver.Page.UNKNOWN
+    private fun valid(a: Activity?) = a != null && !a.isFinishing && !a.isDestroyed
+    private fun currentEngine(a: Activity?) = NativePlaybackSession.currentFor(a)
+        ?: a?.let { SystemMediaBridge.currentMiniEngine(it) }
+    private fun safely(reason: String, block: () -> Unit) {
+        try { block() } catch (e: Throwable) { LogUtil.error("持续播放 V2: $reason",e) }
+    }
+
+    fun configure(context: Context, requested: Boolean) {
+        if (enabled && !requested) {
+            clear("disabled")
+            clearDetail()
+            retiredTasks.cancel()
+            retired = null
+            clearDrawer()
+            wrapperRef.clear()
+            internalUntil = 0L
+            playerNavigationUntil = 0L
+        }
+        if(enabled!=requested)log("应用内持续播放配置 enabled=$requested")
+        enabled = requested
+    }
+
+    private fun bindWrapper(h: Hold, w: Any?) {
+        val c = h.surfaceBinding ?: contract ?: return
+        if (w == null || h.wrapper === w || c.engine.invoke(w) !== h.engine || !onMain()) return
+        if(!drainSurfaceRestores())return
+        if(!c.mayBind(w)) {
+            com.yagay.xhongguo.FeatureTrace.route("continuity-surface-contract",
+                com.yagay.xhongguo.FeatureTrace.Stage.BLOCKED,"live flag baseline diverged")
+            return
+        }
+        // Restore an old wrapper before replacing its reversible lease.
+        // If ownership changed or release has occurred, never write its flag.
+        h.surfaceBinding=c
+        val applied=h.surface.bind(w,{ target->c.flag.getBoolean(target) },
+            { target,value->c.set.invoke(target,value) },
+            { target->surfaceOwned(h,c,target) })
+        if(applied) {
+            LogUtil.incr("continuityWithoutSurface")
+            log("已开启原生无 Surface 播放 reason=" + h.reason)
+        }
+    }
+    private fun surfaceOwned(h:Hold,c:Contract,w:Any):Boolean =
+        surfaceOwned(h.engine,h.generation,h.videoId,c,w)
+    private fun surfaceOwned(engine:Any,generation:Long,videoId:String?,c:Contract,w:Any):Boolean =
+        c.engine.invoke(w)===engine && NativeMetadataAccess.call(engine,"isReleased")!=true &&
+            !NativeSeriesMiniBridge.ownsEngine(engine) &&
+            (videoId==null || NativePlaybackSession.videoId(engine)==videoId) &&
+            (NativePlaybackSession.engine()!==engine || NativePlaybackSession.generation()==generation)
+
+    private fun drainSurfaceRestores():Boolean {
+        if(!onMain())return false
+        return surfaceRestores.drain { record ->
+            val c=record.binding
+            val engine=record.engine.get()
+            if(c==null && engine!=null && record.lease.wrapper!=null)return@drain false
+            val result=runCatching {
+                record.lease.restore({ target,value->requireNotNull(c).set.invoke(target,value) },
+                    { target->c!=null && engine!=null &&
+                        surfaceOwned(engine,record.generation,record.videoId,c,target) })
+            }
+            if(result.isFailure) {
+                com.yagay.xhongguo.FeatureTrace.route("continuity-surface-restore",
+                    com.yagay.xhongguo.FeatureTrace.Stage.ERROR,result.exceptionOrNull()?.javaClass?.simpleName ?: "unknown")
+            }
+            result.isSuccess
+        }
+    }
+    private fun retireSurface(h:Hold) {
+        if(h.wrapper==null)return
+        val record=SurfaceRetirement(WeakReference(h.engine),h.generation,h.videoId,h.surface,h.surfaceBinding)
+        val work=Runnable {
+            surfaceRestores.offer(record)
+            if(drainSurfaceRestores())return@Runnable
+            restoreTasks.cancel()
+            for(delay in longArrayOf(120L,350L,1000L))restoreTasks.postDelayed({
+                if(drainSurfaceRestores())restoreTasks.cancel()
+            },delay)
+        }
+        if(onMain())work.run() else main.post(work)
+    }
+    private fun clear(reason: String) {
+        wrapperTasks.cancel()
+        if(reason!="native-pause" && reason!="audio-interruption")PlayerVisibilityController.cancel()
+        if(reason!="native-pause" && reason!="audio-interruption")
+            InAppAudioBar.clearPage(reason)
+        val h = held ?: return
+        held = null
+        if (reason != "native-pause" && reason != "audio-interruption")
+            PageMiniPresentation.hide(reason,h.engine)
+        retireSurface(h)
+        log("结束导航保护 reason=$reason previous=" + h.reason)
+    }
+    private fun begin(a: Activity, reason: String) {
+        if (!enabled || !onMain() || nativeEntry.get() != null || isNativeBusinessPause() ||
+            !valid(a) || userLeaving ||
+            AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback()) return
+        val e = currentEngine(a) ?: return
+        if(NativeBusinessResolver.page(a,e)==NativeBusinessResolver.Page.UNKNOWN)return
+        if (!NativePlaybackSession.confirmedPlaying(e) || NativeSeriesMiniBridge.ownsEngine(e)) return
+        val explicit=reason.startsWith("tab:") || reason.startsWith("activity:") ||
+            reason.contains("drawer") || reason.startsWith("continuity-series")
+        if(SystemClock.uptimeMillis()<playerNavigationUntil) {
+            if(!explicit || NativePlaybackSession.currentFor(a)!==e) return
+            playerNavigationUntil=0L
+        }
+        val old = held
+        if (old?.engine === e && old.owner === a && old.generation==NativePlaybackSession.generation()) {
+            observePresentation(old)
+            return
+        }
+        clear("replace-hold")
+        FeatureFaultGuard.run("media-before-navigation") { MediaMetadataRepository.beforeNavigation(a,e) }
+        val h = Hold(e,a,reason,SystemClock.uptimeMillis(),NativePlaybackSession.generation(),NativePlaybackSession.videoId(e))
+        held = h
+        safely("initial-wrapper") {
+            val observed=NativeHostContractResolver.observedWrapper(e)
+            bindWrapper(h,observed ?: wrapperRef.get())
+        }
+        LogUtil.incr("inAppContinuityNavigation")
+        log("已确认原生播放会话 reason=$reason")
+        observePresentation(h)
+    }
+    /** Pause arbitration may establish an audio/surface lease but never
+     * directly selects a presentation. Only verified visibility does. */
+    private fun observePresentation(h:Hold) {
+        if(held!==h || h.generation!=NativePlaybackSession.generation())return
+        if(!InAppMiniPlayer.displayEnabled && !InAppAudioBar.enabled)return
+        PlayerVisibilityController.watch(h.owner,h.engine,{ foreground.get() ?: h.owner },
+            { enabled && !userLeaving && held===h && h.generation==NativePlaybackSession.generation() },
+            { state->
+                if(held!==h || h.generation!=NativePlaybackSession.generation())return@watch
+                if(state==PlayerVisibilityPolicy.State.NORMAL) {
+                    // First restore the native page, then release the
+                    // scoped no-Surface lease. This also works after a user pause.
+                    PageMiniPresentation.returnedToPlayer(h.owner)
+                    InAppAudioBar.returnedToPlayer(h.owner)
+                    if(held===h)clear("visibility-normal")
+                } else if(state==PlayerVisibilityPolicy.State.HIDDEN && held===h &&
+                    NativePlaybackSession.confirmedPlaying(h.engine)) {
+                    PageMiniPresentation.navigationStarted(h.owner)
+                    presentHidden(h)
+                }
+            })
+    }
+    private fun presentHidden(h: Hold,attempt:Int=0) {
+        if(held!==h || h.generation!=NativePlaybackSession.generation())return
+        val target=foreground.get() ?: h.owner
+        if(PlayerVisibilityController.resolve(h.owner,target,h.engine)!=PlayerVisibilityPolicy.State.HIDDEN)return
+        // Audio presentation needs only the confirmed engine, not a video
+        // Surface transfer contract. Keep those two capabilities independent.
+        if(InAppAudioBar.enabled) {
+            InAppAudioBar.requestPage(h.owner,h.engine,h.reason)
+            return
+        }
+        if (!InAppMiniPlayer.displayEnabled) return
+        val wrapper=h.wrapper ?: NativeHostContractResolver.observedWrapper(h.engine)
+        if(wrapper==null) {
+            // Tab touch can arrive before the first confirmed wrapper/frame.
+            // Don't lock this navigation into audio-only on the first miss.
+            if(attempt<4) {
+                wrapperTasks.cancel()
+                wrapperTasks.postDelayed({
+                if(held===h && enabled && !userLeaving && NativePlaybackSession.engine()===h.engine &&
+                    h.generation==NativePlaybackSession.generation())presentHidden(h,attempt+1)
+                },180L)
+            } else InAppAudioBar.fallback(h.owner,h.engine,h.reason)
+            return
+        }
+        wrapperTasks.cancel()
+        safely("late-wrapper") { bindWrapper(h,wrapper) }
+        PageMiniPresentation.schedule(h.owner,h.engine,wrapper,
+            { foreground.get() ?: h.owner },
+            { held === h && enabled && !userLeaving && NativePlaybackSession.engine() === h.engine &&
+                h.generation==NativePlaybackSession.generation() },
+            h.reason)
+    }
+    fun onDisplayModeChanged() {
+        if (!InAppMiniPlayer.displayEnabled) PageMiniPresentation.hide("audio-mode")
+        held?.let { observePresentation(it) }
+    }
+    fun beforeTab(a: Activity, tab: String) {
+        if (!enabled) return
+        if (tab == "首页") {
+            PlayerVisibilityController.feedNavigation(a)
+            clearDrawer()
+            // Native selection/visible-host evidence, not touch alone,
+            // returns page-owned video. Manager takeover remains explicit.
+            held?.let { observePresentation(it) }
+            NativeSeriesMiniBridge.onExplicitHome(a)
+        }
+        else {
+            // Touch is only a hint: actual native feed invisibility or
+            // host visibility must confirm a change before mounting.
+            PlayerVisibilityController.feedNavigation(a)
+            internalUntil = SystemClock.uptimeMillis() + 2500L
+            begin(a,"tab:$tab")
+        }
+    }
+    fun beforeLaunch(a: Activity?, intent: Intent?) {
+        if (!enabled || a == null || intent == null) return
+        val target = intent.component ?: runCatching { intent.resolveActivity(a.packageManager) }.getOrNull() ?: return
+        if (target.packageName != a.packageName || intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0) return
+        UiWorkBudget.navigation("activity-launch")
+        val type = runCatching { Class.forName(target.className,false,a.classLoader) }.getOrNull()
+        if (NativeBusinessResolver.knownPage(type) != NativeBusinessResolver.Page.UNKNOWN ||
+            target.className in setOf(NativeHookContract.MAIN,NativeHookContract.SERIES)) {
+            val previous = held
+            val scope = nativeEntry.get()
+            VideoPresentationCoordinator.retireDisplays("native-player-launch")
+            clearDrawer()
+            clearDetail()
+            clear("native-player-launch")
+            playerNavigationUntil = SystemClock.uptimeMillis() + 5000L
+            // J2 already decides same-VID reuse and calls q itself. Never
+            // interfere with a shared player. For other explicit series
+            // routes, only pre-pause a held session if IDs prove different.
+            if (scope == null && previous != null && onMain() &&
+                NativeBusinessResolver.knownPage(type) == NativeBusinessResolver.Page.SERIES &&
+                NativePlaybackSession.engine() === previous.engine) {
+                val targetId = runCatching { intent.getStringExtra("short_series_id") }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
+                val oldId = runCatching { knownSeriesId(previous.owner,previous.engine) }.getOrNull()
+                if (targetId != null && oldId != null && targetId != oldId) {
+                    pauseForLaunch(previous.engine,previous.wrapper,"different-series-id")
+                } else log("非 J2 全集入口身份未证明不同；保留原生共享及确认后接管兜底")
+            }
+            return
+        }
+        internalUntil = SystemClock.uptimeMillis() + 2500L
+        begin(a,"activity:" + target.className.substringAfterLast('.'))
+    }
+    fun beforeActivityPause(a: Activity?) {
+        if (a == null || !enabled || userLeaving) return
+        if (SystemClock.uptimeMillis() <= internalUntil) begin(a,"internal-activity-pause")
+    }
+    fun onUserLeave(a: Activity?) {
+        // Home/Recents/external navigation are governed by the existing
+        // background mode. Explicit in-app Activity transitions remain armed.
+        if (SystemClock.uptimeMillis() <= internalUntil) return
+        userLeaving = true
+        clearDrawer()
+        clear("external-user-leave")
+    }
+    fun onResumed(a: Activity?) {
+        if (a == null) return
+        drainSurfaceRestores()
+        foreground = WeakReference(a)
+        if (retired?.owner?.get() === a) { retiredTasks.cancel(); retired = null }
+        userLeaving = false
+        if (!enabled) return
+        if(NativePlaybackSession.confirmedPlaying(NativePlaybackSession.currentFor(a)))
+            playerNavigationUntil=0L
+        PageMiniPresentation.onResumed(a)
+        InAppAudioBar.onPageResumed(a)
+        PlayerVisibilityController.wake()
+        val h = held ?: return
+        if (a !== h.owner && playerPage(a)) clear("another-player-page")
+        else observePresentation(h)
+    }
+    fun onDestroyed(a: Activity?) {
+        if(a!=null)VideoPresentationCoordinator.retirePageDisplays(a)
+        if (foreground.get() === a) foreground.clear()
+        if (navigationEvidence.drawerOwner() === a) clearDrawer()
+        if (held?.owner === a) { clearDetail(); clear("owner-destroyed") }
+    }
+    fun cancelAudioRecovery() { clearDetail(); clearDrawer(); clear("audio-interruption") }
+
+    /** Transfer internal navigation protection to the existing background
+     * backend. Never resume here: it owns its single recovery budget. */
+    fun onProcessBackground(backgroundEnabled: Boolean) {
+        PlayerVisibilityController.cancel()
+        VideoPresentationCoordinator.retireDisplays("background",hideAudio=true)
+        userLeaving = true
+        internalUntil = 0L
+        clearDrawer()
+        val h = held
+        if (backgroundEnabled) {
+            // Keep the verified no-surface lease until foreground return;
+            // internal pause arbitration is disabled while backgrounded.
+            return
+        }
+        clear("background-disabled")
+        val manager = NativeSeriesMiniBridge.managerEngine()
+        if (enabled && NativeSeriesMiniBridge.audioOwned(manager)) {
+            if(manager!=null && NativePlaybackSession.playing(manager))
+                PlaybackTransport.send(manager,false,PlaybackTransport.Reason.BACKGROUND)
+        } else if(enabled) {
+            val current=NativePlaybackSession.engine()
+            if(current!=null)pauseForLaunch(current,h?.takeIf { it.engine===current }?.wrapper,"background-disabled")
+        }
+    }
+    fun onProcessForeground() {
+        userLeaving = false
+        clear("foreground-return")
+    }
+    fun observeEngine(engine: Any?, action: String, activity: Activity?) {
+        if (!enabled || engine == null) return
+        PageMiniPresentation.onEngine(engine,action,activity)
+        PlayerVisibilityController.engineEvent(engine,action)
+        if (action == "play" && activity != null && NativePlaybackSession.currentFor(activity) === engine) {
+            playerNavigationUntil = 0L
+            userLeaving = false
+            // Establish the logical session on real playback/ownership transfer.
+            // The W flag remains a scoped surface lease, not always-on playback.
+            val old = held
+            if (old != null && (old.engine !== engine || old.owner !== activity || old.generation!=NativePlaybackSession.generation())) clear("session-owner-changed")
+            log("已确认持续播放会话 owner=" + activity.javaClass.simpleName +
+                " generation=" + NativePlaybackSession.generation())
+        }
+        if ((action == "play" || action == "start") && navigationEvidence.drawerEngine() !== engine) clearDrawer()
+        if (navigationEvidence.drawerEngine() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))) clearDrawer()
+        if (navigationEvidence.detailEngine() != null && ((action == "play" && navigationEvidence.detailEngine() !== engine) ||
+                (navigationEvidence.detailEngine() === engine && (action == "pause" || action == "stop" || action.startsWith("release"))))) clearDetail()
+        val h = held ?: return
+        if ((action == "play" || action == "start") && engine !== h.engine) clear("new-engine")
+        if (engine === h.engine && (action == "pause" || action == "stop" || action.startsWith("release")))
+            clear("native-$action")
+    }
+
+    /** The outer detail pager settles asynchronously after onInvisible.
+     * Require the already armed series hold and both business/outer-pager
+     * frames; the inner episode ViewPager2 must remain free to pause/release. */
+    private fun seriesDetailPagerPause(candidate:Any?,stack:Array<StackTraceElement>):Boolean {
+        val h=held ?: return false
+        if(candidate==null || h.engine!==candidate ||
+            NativePlaybackSession.currentFor(h.owner)!==candidate ||
+            NativeBusinessResolver.knownPage(h.owner.javaClass)!=NativeBusinessResolver.Page.SERIES ||
+            !h.reason.startsWith("continuity-series")) return false
+        val loader=h.owner.javaClass.classLoader ?: return false
+        val listener=NativeSeriesPageContract.discoveredListener(loader) ?: return false
+        val pause=listener.detailPause ?: return false
+        val fragment=stack.indexOfFirst {
+            it.className==pause.declaringClass.name && it.methodName==pause.name
+        }
+        val outer=stack.indexOfFirst {
+            it.className==listener.idle.declaringClass.name && it.methodName==listener.idle.name
+        }
+        return fragment>=0 && outer>fragment && stack.drop(outer+1).any {
+            it.className=="androidx.viewpager.widget.ViewPager" &&
+                it.methodName=="dispatchOnScrollStateChanged"
+        }
+    }
+    internal fun lifecycleStack(candidate:Any?,operation:PlaybackStopPolicy.Operation=PlaybackStopPolicy.Operation.PAUSE,
+                                stack:Array<StackTraceElement> = Thread.currentThread().stackTrace): Boolean {
+        if (stack.any { it.methodName in setOf("onAudioFocusChange","onCompletion","onError","release","playNext") ||
+            (operation==PlaybackStopPolicy.Operation.PAUSE && it.methodName=="stop") ||
+            (it.className == NativeHookContract.SERIES && it.methodName in setOf("finish","onCreate","onResume")) }) return false
+        if(seriesDetailPagerPause(candidate,stack)) {
+            LogUtil.incr("continuitySeriesDetailPager")
+            log("全集详情外层 ViewPager 延迟暂停纳入统一保护")
+            return true
+        }
+        return invisibleDepth > 0 || stack.any {
+            (it.className.startsWith("com.dragon.read.") || it.className.startsWith("androidx.") ||
+                it.className.startsWith("com.ss.android.videoshop.")) &&
+                (it.methodName in setOf("onPause","onStop","onHiddenChanged","onInvisible","onContextInvisible",
+                    "setUserVisibleHint","onTabUnselected","onLifeCycleOnPause","onLifeCycleOnStop",
+                    "onWindowVisibilityChanged","onVisibilityChanged"))
+        }
+    }
+    fun canProtectCurrent(candidate:Any?,confirmed:Boolean=NativePlaybackSession.confirmedPlaying(candidate)):Boolean {
+        if(!enabled || !onMain() || candidate==null || userLeaving ||
+            !confirmed ||
+            SystemClock.uptimeMillis()<playerNavigationUntil) return false
+        if(NativeSeriesMiniBridge.audioOwned(candidate))return true
+        return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
+    }
+    fun keepLifecyclePause(candidate:Any?,decision:PauseDecisionContext):Boolean {
+        val allowUnclassified=decision.permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION
+        if(!decision.permission.protect || decision.generation!=NativePlaybackSession.generation() ||
+            !enabled || !onMain() || nativeEntry.get()!=null || isNativeBusinessPause() || isHandoffPause(candidate) ||
+            candidate==null || AudioFocusCoordinator.interrupted() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
+            PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive() ||
+            (!allowUnclassified && !decision.evidence.lifecycle))return false
+        // Revalidate live engine identity, not the already evaluated stack.
+        if(!canProtectCurrent(candidate))return false
+        if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
+        val owner = NativePlaybackSession.owner() ?: return false
+        if (!valid(owner) || NativeSeriesMiniBridge.ownsEngine(candidate)) return false
+        // No page-specific arm is required: verified current session plus
+        // native lifecycle evidence is sufficient. Explicit pause and exit
+        // still go through native business/ownership gates.
+        if (held?.engine !== candidate || held?.owner !== owner || held?.generation!=decision.generation)
+            begin(owner,"confirmed-session-lifecycle")
+        val h = held
+        // The UI hold is best effort; a confirmed current session is the
+        // playback authority, even when the original fragment is invisible.
+        if (h?.engine !== candidate || h.owner !== owner || h.generation!=decision.generation) {
+            if(!allowUnclassified)return false
+            LogUtil.incr("continuityDefaultWithoutPresentation")
+            return true
+        }
+        LogUtil.incr("inAppContinuityLifecyclePause")
+        log("保留已确认会话的页面生命周期播放 reason=" + h.reason)
+        return true
+    }
+
+    /** Diagnostic only: an unclassified native pause must still be honored.
+     * This captures obfuscated business frames without a repeated log flood. */
+    fun observeUnclassifiedPause(candidate: Any?,call:PauseCallEvidence?=null) {
+        if (!enabled || candidate == null || candidate !== NativePlaybackSession.engine()) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPauseTraceAt < 750L) return
+        lastPauseTraceAt = now
+        val trace = (call?.stack ?: Thread.currentThread().stackTrace).filter {
+            !it.className.startsWith("java.") && !it.className.startsWith("android.os.") &&
+                !it.className.startsWith("com.yagay.")
+        }.take(24).joinToString(" <- ") { it.className + "." + it.methodName }
+        log("原生暂停放行 drawer=" + (navigationEvidence.drawerEngine() === candidate) +
+            " hold=" + (held?.engine === candidate) + " stack=" + trace)
+    }
+
+    private var mainDrawerInstalling:MainDrawerContract.Binding?=null
+    @Volatile private var mainDrawerReady:MainDrawerContract.Binding?=null
+
+    /** Scope playback arbitration to the native callback that owns the drawer resume flag. */
+    @Synchronized fun installDiscoveredMainDrawer(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val c=MainDrawerContract.resolve(loader) ?: return
+        val pending=mainDrawerInstalling
+        if(mainDrawerReady!=null || (pending!=null && pending!=c))return
+        mainDrawerInstalling=c
+        val owner=c.activity
+        val resumeFlag=c.resume
+        val opened=c.opened
+        val closed=c.closed
+        val openBound=audit.attempt("continuity-main-drawer-open",opened.toGenericString()) {
+            NativeHookRegistrar.install(module,opened,"xh_continuity_main_drawer_open",Hooker { chain ->
+                    val obj=chain.thisObject
+                    val a=runCatching { owner.get(obj) as? Activity }.getOrNull()
+                    val e=currentEngine(a)
+                    val eligible=mainDrawerReady==c && enabled && onMain() && a!=null && e!=null &&
+                        NativeBusinessResolver.knownPage(a.javaClass)==NativeBusinessResolver.Page.FEED &&
+                        NativePlaybackSession.currentFor(a)===e && NativePlaybackSession.confirmedPlaying(e) &&
+                        !userLeaving && !AudioFocusCoordinator.blocksPauseProtection() &&
+                        PlaybackCoordinator.permitsAutomaticPlayback()
+                    if(!eligible || a==null || e==null || obj==null)chain.proceed()
+                    else {
+                        openDrawer(a,e)
+                        safely("modern-main-drawer-begin") { begin(a,"native-main-drawer") }
+                        val scoped=held?.engine===e && held?.owner===a
+                        if(scoped)invisibleDepth++
+                        try {
+                            val result=chain.proceed()
+                            if(scoped && NativePlaybackSession.currentFor(a)===e &&
+                                NativePlaybackSession.playing(e))safely("modern-main-drawer-resume-flag") {
+                                // No pause occurred: prevent the native close callback
+                                // from accidentally resuming a subsequent user pause.
+                                resumeFlag.setBoolean(obj,false)
+                                LogUtil.incr("continuityActualDrawerProtected")
+                                log("原生主侧栏播放保护成功 engine="+System.identityHashCode(e))
+                            }
+                            result
+                        }finally { if(scoped)invisibleDepth-- }
+                    }
+                })
+        }
+        val closeBound=audit.attempt("continuity-main-drawer-close",closed.toGenericString()) {
+            NativeHookRegistrar.install(module,closed,"xh_continuity_main_drawer_close",Hooker { chain ->
+                    val a=runCatching { owner.get(chain.thisObject) as? Activity }.getOrNull()
+                    val selected=mainDrawerReady==c && onMain() && a!=null && navigationEvidence.drawerOwner()===a
+                    try { chain.proceed() }finally {
+                        if(selected && a!=null) {
+                            clearDrawer()
+                            PlayerVisibilityController.wake()
+                        }
+                    }
+                })
+        }
+        if(openBound && closeBound)mainDrawerReady=c
+        log("原生主侧栏动态合同 open=$openBound close=$closeBound")
+    }
+
+    /** Newer APKs: use the discovered concrete wrapper and its existing engine
+     * field. No guessed boolean setter, lazy getter, or Surface reparenting. */
+    @Synchronized private fun installDynamicPause(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,version:String?) {
+        if(dynamicPauseBound)return
+        val c=NativeHostContractResolver.resolve(loader)
+        if(c==null) {
+            log("新版持续播放: version=$version 原生包装器未验证，保留通用引擎生命周期保护")
+            return
+        }
+        val pause=runCatching {
+            c.wrapper.getMethod("pause").apply {
+                require(returnType==Void.TYPE && parameterCount==0 &&
+                    !java.lang.reflect.Modifier.isStatic(modifiers) &&
+                    !java.lang.reflect.Modifier.isAbstract(modifiers) && !isBridge && !isSynthetic)
+            }
+        }.getOrNull()
+        if(pause==null) {
+            log("新版持续播放: 未验证 pause()，保留通用引擎生命周期保护")
+            return
+        }
+        val surfaceContract=NativeSurfaceFlagContract.resolveForContinuity(loader)?.takeIf { it.owner==c.wrapper }?.let {
+            Contract(c.engineRead(),it.setter,it.flag,it::canRoundTrip)
+        }
+        val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
+            NativeHookRegistrar.install(module,pause,"xh_continuity_dynamic_wrapper_pause",Hooker { chain ->
+                    val obj=chain.thisObject
+                    val engine=if(enabled && onMain() && obj!=null && c.wrapper.isInstance(obj))
+                        runCatching { c.engine.get(obj) }.getOrNull() else null
+                    if(engine!=null && NativePlaybackSession.engine()===engine && obj!=null)
+                        wrapperRef=WeakReference(obj)
+                    val protect=engine!=null && NativePlaybackSession.engine()===engine &&
+                        FeatureFaultGuard.test("continuity-dynamic-wrapper-pause") {
+                            PlaybackCoordinator.protectPause(obj,PlaybackCoordinator.PauseLayer.WRAPPER,engine)
+                        }
+                    if(protect) {
+                        LogUtil.incr("continuityWrapperPause")
+                        held?.takeIf { it.engine===engine }?.let {
+                            safely("dynamic-wrapper-lease") { bindWrapper(it,obj) }
+                            observePresentation(it)
+                        }
+                        null
+                    }else chain.proceed()
+                })
+        }
+        dynamicPauseBound=bound
+        if(bound && surfaceContract!=null)contract=surfaceContract
+        log("新版持续播放: version=$version wrapper="+c.wrapper.name+" pauseHook=$bound surfaceLease="+(contract!=null))
+        installDiscoveredVisibility(module,loader,audit)
+    }
+
+    @Synchronized fun installDiscoveredVisibility(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        fun visibility(m:Method,route:String,opening:Boolean,drawer:Boolean=false,feed:Boolean=false) {
+            audit.attempt(route,m.toGenericString()) {
+                NativeHookRegistrar.install(module,m,route,Hooker { chain ->
+                        val a=NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
+                        val can=enabled && onMain() && a!=null && !userLeaving &&
+                            NativePlaybackSession.currentFor(a)!=null
+                        if(!can || a==null)chain.proceed()
+                        else if(opening) {
+                            UiWorkBudget.navigation(route)
+                            safely(route) {
+                                if(drawer) {
+                                    openDrawer(a,currentEngine(a))
+                                }
+                                begin(a,if(drawer)"feed-drawer" else route)
+                            }
+                            val scoped=held?.owner===a
+                            if(scoped)invisibleDepth++
+                            try { chain.proceed() } finally {
+                                if(scoped)invisibleDepth--
+                                if(feed && !drawer)PlayerVisibilityController.feedSelected(a,false)
+                                PlayerVisibilityController.wake()
+                            }
+                        }else {
+                            val result=chain.proceed()
+                            if(drawer)clearDrawer()
+                            else if(!feed)clearDetail()
+                            if(feed && !drawer)PlayerVisibilityController.feedSelected(a,true)
+                            PlayerVisibilityController.wake()
+                            result
+                        }
+                    })
+            }
+        }
+        FeedContinuityContract.resolve(loader)?.let { feed->
+            visibility(feed.hidden,"continuity-feed-invisible",true,feed=true)
+            visibility(feed.visible,"continuity-feed-visible",false,feed=true)
+            visibility(feed.drawerOpen,"continuity-feed-drawer-open",true,drawer=true,feed=true)
+            visibility(feed.drawerClose,"continuity-feed-drawer-close",false,drawer=true,feed=true)
+        }
+        runCatching {
+            val series=Class.forName(NativeHookContract.FRAGMENT,false,loader)
+            val hidden=NativeMethodRole.concrete(series,"onInvisible",Void.TYPE)
+            val visible=NativeMethodRole.concrete(series,"onVisible",Void.TYPE)
+            visibility(hidden,"continuity-series-invisible",true)
+            visibility(visible,"continuity-series-visible",false)
+        }.onFailure { LogUtil.warn("全集页可见性观察不可用 "+it.javaClass.simpleName) }
+        // The actual outer pager selected callback updates the page key and
+        // is independent of the inner episode pager/fragment visibility.
+        runCatching {
+            val listener=requireNotNull(NativeSeriesPageContract.resolveListener(loader))
+            val pages=listener.pages
+            val parent=listener.presenter
+            fun ownerOf(presenter:Any):Activity?=NativeSeriesPageContract.activityOf(pages,presenter)
+            val method=listener.selected
+            audit.attempt("visibility-outer-series-selected",method.toGenericString()) {
+                NativeHookRegistrar.install(module,method,"xh_visibility_outer_series_selected",Hooker { chain ->
+                        if(onMain())safely("outer-page-return-before") {
+                            val presenter=parent.get(chain.thisObject) ?: return@safely
+                            val index=chain.getArg(0) as? Int ?: return@safely
+                            if(NativeSeriesPageContract.selected(pages,presenter,index)!="page_series")return@safely
+                            val owner=ownerOf(presenter) ?: return@safely
+                            returnSeriesPresentation(owner)
+                        }
+                        val result=chain.proceed()
+                        if(onMain())safely("outer-page-selected") {
+                            UiWorkBudget.navigation("series-outer-page")
+                            val actual=parent.get(chain.thisObject)?.let(::ownerOf)
+                            if(actual!=null)when(PageMiniPresentation.selectedPage(actual)) {
+                                "page_series_detail" -> begin(actual,"continuity-series-selected")
+                                "page_series" -> returnSeriesPresentation(actual)
+                            }
+                            PlayerVisibilityController.wake()
+                        }
+                        result
+                    })
+            }
+        }.onFailure { LogUtil.warn("全集外层页可见性观察不可用 "+it.javaClass.simpleName) }
+    }
+
+    fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
+                front: () -> Activity?) {
+        if (pkg != TargetNames.CN_PACKAGE) return
+        safely("dynamic-continuity-install") { installDynamicPause(module,loader,audit,version) }
+    }
+}

@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "统一模块与宿主镜像的配置文件命名为 Xhongguo，按两个发行版独立执行一次性设置迁移；保留原有包名、配置键和备份格式，加入全仓库命名防回归检查。迁移需真机验证。",
+  "en": "Standardize module and host-mirror preference filenames under Xhongguo, with one-time migration isolated by distribution. Preserve application IDs, setting keys and backup format; add a repository-wide naming regression check. Device migration still requires validation."
+}

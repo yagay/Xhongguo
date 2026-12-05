@@ -1,5 +1,8 @@
 package com.yagay.xhongguo.ui
 
+import com.yagay.xhongguo.SettingsKeys
+import com.yagay.xhongguo.SettingsFeaturePolicy
+
 import com.yagay.xhongguo.SettingsCatalog
 import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.VideoMenuPolicy
@@ -7,48 +10,54 @@ import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.TimelinePreferences
-import com.yagay.xhongguo.PanelPreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
-        val page get() = SettingsCatalog.page(key)
-        val parents get() = SettingsCatalog.definition(key).parentKeys
+        private val definition get()=com.yagay.xhongguo.SettingsRegistry.descriptor(key,true)?.catalog ?: SettingsCatalog.definition(key)
+        val page get()=definition.page
+        val parents get()=definition.parentKeys
     }
     private val baseItems = listOf(
-        Item("master_on", "模块总开关", "控制模块功能", "常用"),
+        Item("master_on", "模块总开关", "控制红果内的功能；保留已保存的各项配置", "常用"),
         Item("system_media_playback", "系统媒体后台播放", "通过系统媒体卡片控制原播放器", "后台播放", note = "实验功能 · 原生生命周期可能限制播放"),
         Item("app_playback_mode", "应用内播放模式", "同一播放会话：纯音频、迷你播放条或视频小窗", "应用内播放", Kind.MODE, "小窗 后台 保活"),
+        Item("continuity_protect_unknown_pause", "默认持续播放", "未明确获准的普通暂停请求默认保护当前会话；关闭后使用原有页面识别策略", "应用内播放", aliases="停止许可 暂停保护 通用兼容"),
+        Item("continuity_protect_unknown_stop", "保护普通停止请求", "实验功能：保护当前会话的非明确 stop 请求；资源释放、错误与切集始终放行", "应用内播放", aliases="stop 停止保护"),
+        Item("mini_fallback_bar","小窗失败时显示迷你播放条","视频宿主不可用时保持原会话，关闭则仅保留音频","应用内播放"),
+        Item("mini_audio_bar_theme", "迷你播放条主题", "自动跟随红果主题、始终浅色或始终深色；仅影响迷你播放条", "应用内播放", Kind.MINI_AUDIO_THEME, "夜间模式 黑暗模式 颜色"),
         Item("mini_window_ratio", "小窗显示比例", "自动适配、固定 9:16 或裁剪填充（固定宿主支持裁剪）", "应用内播放", Kind.MINI_RATIO, "黑边 比例 裁剪 填充"),
         Item("audio_external_pause", "其他应用播放时暂停", "检测实际媒体音频", "其他应用音频", note = "需要系统框架作用域；首次启用后重启手机"),
-        Item("audio_external_auto_resume", "停止后自动恢复", "仅恢复被中断的原视频", "其他应用音频"),
-        Item("audio_external_resume_delay_ms", "恢复延迟", "其他应用停止后等待", "其他应用音频", Kind.DELAY),
+        Item("audio_external_auto_resume", "其他应用停止播放后恢复", "仅恢复被外部媒体中断的原视频", "其他应用音频"),
+        Item("audio_external_resume_delay_ms", "外部音频结束后的恢复延迟", "外部媒体停止后等待再恢复短剧", "其他应用音频", Kind.DELAY),
         Item("audio_call_pause", "通话时暂停", "检测铃声与通话", "通话"),
         Item("audio_call_auto_resume", "通话结束自动恢复", "同一视频才恢复", "通话"),
         Item("audio_focus_pause", "丢失焦点时暂停", "其他应用抢占音频焦点", "音频焦点"),
         Item("audio_focus_auto_resume", "恢复焦点后播放", "仅临时焦点中断", "音频焦点"),
-        Item("audio_focus_pause_duck", "降低音量请求时暂停", "普通提示音默认不暂停", "音频焦点"),
-        Item("max_quality", "自动最高画质", "选择当前视频支持的最高画质", "播放"),
+        Item("audio_focus_pause_duck", "音频闪避时暂停播放", "系统请求降低音量时改为暂停", "音频焦点"),
+        Item(SettingsKeys.MAX_QUALITY, "播放画质策略", "官方默认、全链路最高画质、流畅优先或复用原生预准备画质", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
+        Item("native_swipe_delayed_release", "原生延迟释放播放器", "仅在前台滑动中启用官方待释放机制，降低切集主线程压力；可能短时增加资源占用", "播放", aliases = "滑动 卡顿 预解码 延迟释放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),
-        Item("series_current_episode_label", "选集入口显示当前集数", "将全集底部的选集替换为第几集，保留完结状态、总集数和原点击功能", "播放器界面", aliases = "全集播放 底部选集 当前集数"),
-        Item("timeline_enabled", "播放时间显示", "左侧当前时间、中间进度条、右侧总时长；拖动时预览", "播放时间"),
+        Item("series_current_episode_label", "选集入口显示当前集数", "将底部“选集/合集”改为“第12集”等当前集数，保留总集数和点击功能", "播放器界面", aliases = "全集播放 底部选集 当前集数"),
+        Item("timeline_enabled", "播放时间显示", "当前时间 / 总时长；保留原生进度条，自动横向避让", "播放时间"),
         *TimelinePreferences.specs.map { Item(it.key,it.title,it.summary,"播放时间",Kind.TIMELINE_PARAMETER) }.toTypedArray(),
-        Item("timeline_home", "首页刷剧", "在首页视频进度条显示时间", "播放时间"),
-        Item("timeline_series", "全集播放", "在全集视频进度条显示时间", "播放时间"),
-        Item("double_tap_comment", "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
-        Item("pull_refresh", "禁用下拉刷新", "关闭刷新手势与提示", "手势"),
+        Item("timeline_home", "首页刷剧显示时间", "在首页视频进度条显示时间", "播放时间"),
+        Item("timeline_series", "全集及合集显示时间", "在全集或独立合集播放页显示时间", "播放时间"),
+        Item(SettingsKeys.DISABLE_DOUBLE_TAP, "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
+        Item("pull_refresh", "禁用首页下拉刷新", "关闭刷新手势与提示", "手势", aliases="禁用下拉刷新"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),
-        Item("nav_bar_off", "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
-        Item("control_hide", "原有整组清屏", "保留原有清屏行为；启用时独立清理暂让位", "原有清屏模式"),
-        Item("player_bar", "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
-        Item("progress_off", "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
-        Item("restore_controls_pause", "暂停后恢复控件", "暂停时恢复，继续播放时按规则隐藏", "原有清屏模式"),
-        Item(PlayerControlPolicy.MASTER, "独立控件清理", "按页面单独选择；旧整组清屏优先，默认关闭", "独立清理"),
-        Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "首页"),
+        Item(SettingsKeys.HIDE_SYSTEM_NAVIGATION, "隐藏底部小白条", "仅手势导航有效", "沉浸显示"),
+        Item(SettingsKeys.LEGACY_CLEAR_SCREEN, "原有整组清屏", "保留原有清屏行为；启用时独立清理暂让位", "原有清屏模式"),
+        Item(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "隐藏选集相关控件", "原有联播页面整组隐藏", "原有清屏模式"),
+        Item(SettingsKeys.LEGACY_HIDE_PROGRESS, "全局隐藏视频进度条", "原有进度条清理；独立模式可按页面选择", "原有清屏模式"),
+        Item("restore_controls_pause", "暂停时临时恢复控件", "暂停时恢复适用控件；搜同款热点等独立过滤不恢复", "原有清屏模式"),
+        Item(PlayerControlPolicy.MASTER, "独立控件清理", "按播放页面单独选择；不改变底部导航，旧版清屏规则单独管理", "独立清理"),
+        Item(PlayerControlPolicy.NAVIGATION_MASTER,"自定义底部导航隐藏","独立控制首页、剧场、我的入口与消息红点；商城开关单独生效","底部导航"),
+        Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "底部导航"),
         Item("hide_mine_shortcuts", "隐藏我的快捷入口", "逐项选择隐藏内容；修改后重启红果", "我的 · 快捷入口"),
         Item("mine_hide_benefits", "隐藏福利", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_orders", "隐藏订单", "隐藏对应快捷入口", "我的 · 快捷入口"),
@@ -62,32 +71,67 @@ internal object SettingsSchema {
         Item("mine_hide_game_center", "隐藏游戏中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         *com.yagay.xhongguo.DanmakuMenuPolicy.options.map { (key,title) -> Item(key,title,"仅控制点击弹幕后出现的操作菜单，不隐藏弹幕","播放器 · 弹幕菜单",note="7.4.2.32 原生合同，效果待验证") }.toTypedArray(),
         Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
-        Item("vip_unlock", "解锁 VIP", "main 原有功能，默认关闭；最新版客户端效果待验证", "账号与会员", note = "历史兼容功能"),
+        Item("vip_unlock", "VIP 历史兼容设置", "历史配置；当前版本效果尚未确认", "账号与会员", note = "历史兼容功能"),
         Item("vip_icon", "显示 VIP 图标", "保留 main 原有配置；原版未实现独立图标 Hook", "账号与会员", note = "仅保存设置，暂无独立显示效果"),
         Item(AdCleanupPolicy.MASTER, "广告清理总开关", "统一管理已适配广告；关闭后保留各分类选择，建议重启红果", "广告清理"),
         Item("ui_theme", "主题", "浅色、深色、纯黑或跟随系统", "外观", Kind.THEME),
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),
         Item("ui_color", "主题颜色", "预设配色、系统取色或自定义颜色", "外观", Kind.COLOR),
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
-        Item("notification_menu", "通知栏快捷菜单", "需要红果通知权限", "快捷入口"),
-        Item("video_longpress_settings", "视频长按菜单入口", "在原生菜单列表末尾添加X红果设置", "快捷入口"),
-        Item(PanelPreferences.MODE,"面板显示方式","底部、居中或全屏","快捷入口",Kind.PANEL_MODE),
-        Item(PanelPreferences.HEIGHT,"默认面板高度","30%～100%；全屏模式固定100%","快捷入口",Kind.PANEL_PERCENT),
-        Item(PanelPreferences.DIM,"背景遮罩","0%～80%","快捷入口",Kind.PANEL_PERCENT),
-        Item(PanelPreferences.DENSITY,"面板界面密度","仅影响红果内设置","快捷入口",Kind.PANEL_DENSITY),
-        Item(PanelPreferences.DRAG,"允许拖动调整高度","拖动顶部横条；全屏模式除外","快捷入口"),
-        Item(PanelPreferences.REMEMBER,"记住上次面板高度","关闭后每次使用默认高度","快捷入口"),
-        Item(PanelPreferences.OUTSIDE,"点击外部关闭","点击面板外部关闭","快捷入口"),
-        Item(PanelPreferences.POSITION,"记住上次浏览位置","恢复上次分类及滚动位置","快捷入口"),
-        Item(PanelPreferences.STATUS,"显示功能兼容状态","显示版本兼容入口","快捷入口"),
-        Item("oled_protect", "OLED 亮度保护", "实验性亮度拦截", "实验", note = "最新 APK 待适配"),
+        Item("notification_menu", "通知栏快捷菜单", "提供启停模块、打开设置及重启红果操作；需要红果通知权限", "模块入口",aliases="快捷入口"),
+        Item("video_longpress_settings", "视频长按菜单入口", "在原生视频长按菜单末尾添加模块设置入口", "模块入口",aliases="快捷入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.MODE,"面板显示方式","底部、居中或全屏","模块入口",Kind.PANEL_MODE),
+        Item(com.yagay.xhongguo.PanelPreferences.HEIGHT,"默认面板高度","30%～100%；全屏模式固定100%","模块入口",Kind.PANEL_PERCENT),
+        Item(com.yagay.xhongguo.PanelPreferences.DIM,"背景遮罩","0%～80%","模块入口",Kind.PANEL_PERCENT),
+        Item(com.yagay.xhongguo.PanelPreferences.DENSITY,"面板界面密度","仅影响红果内设置","模块入口",Kind.PANEL_DENSITY),
+        Item(com.yagay.xhongguo.PanelPreferences.DRAG,"允许拖动调整高度","拖动顶部横条；全屏模式除外","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.REMEMBER,"记住上次面板高度","关闭后每次使用默认高度","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.OUTSIDE,"点击外部关闭","点击面板以外的区域关闭","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.POSITION,"记住上次浏览位置","恢复上次分类及滚动位置","模块入口"),
+        Item(com.yagay.xhongguo.PanelPreferences.STATUS,"显示功能兼容状态","在工具区显示版本兼容入口","模块入口"),
+        Item("oled_protect", "禁止红果自动调整亮度", "拦截已识别的官方亮度指令，不是防烧屏功能", "显示与亮度", note = "识别到原生亮度动作时生效，默认关闭"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
-    val items: List<Item> get() = baseItems.flatMap { item ->
+    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val items:List<Item>,val visible:List<Item>)
+    @Volatile private var snapshot:Snapshot?=null
+    @Synchronized private fun snapshot():Snapshot {
+        val shortcuts=MineMenuPolicy.shortcuts
+        val drawer=MineMenuPolicy.drawer
+        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer }?.let { return it }
+        val all=buildItems()
+        return Snapshot(shortcuts,drawer,all,buildVisible(all)).also { snapshot=it }
+    }
+    val items:List<Item> get()=snapshot().items
+    val visibleItems:List<Item> get()=snapshot().visible
+    /** Keep the former title searchable without changing persisted keys. */
+    private val displayNames=mapOf(
+        "system_media_playback" to "后台播放与系统媒体控制",
+        "app_playback_mode" to "应用内持续播放模式",
+        "continuity_protect_unknown_pause" to "保护切换页面时的播放",
+        "continuity_protect_unknown_stop" to "拦截非必要停止请求",
+        "mini_fallback_bar" to "小窗不可用时切换为播放条",
+        "native_swipe_delayed_release" to "滑动时延迟释放播放器",
+        SettingsKeys.MAX_QUALITY to "播放画质策略",
+        "series_current_episode_label" to "选集/合集入口显示当前集数",
+        "timeline_enabled" to "显示播放时间与总时长",
+        "top_zone" to "禁用红果顶部区域下滑",
+        SettingsKeys.HIDE_SYSTEM_NAVIGATION to "隐藏底部手势提示条",
+        "hide_mine_shortcuts" to "我的快捷入口清理",
+        "hide_mine_drawer" to "我的侧边菜单清理",
+        "video_longpress_settings" to "长按菜单添加 X红果设置",
+        "notification_menu" to "通知栏模块快捷操作",
+        "download_limit_unlimit" to "自定义下载数量上限",
+        PlayerControlPolicy.MASTER to "播放器控件清理总开关",
+        AdCleanupPolicy.MASTER to "广告与内容过滤总开关"
+    )
+    private fun renamed(item:Item):Item = displayNames[item.key]?.let { title->
+        item.copy(title=title,aliases=listOf(item.aliases,item.title,SettingsFeaturePolicy.previousTitle(item.key)).filter { it.isNotBlank() }.joinToString(" "))
+    } ?: item
+    private fun buildItems():List<Item> = baseItems.flatMap { item ->
         if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
-            Item(option.key, "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
+            Item(option.key, if(option.key in SettingsCatalog.progressKeys) "隐藏"+option.scope.title+"进度条" else "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
         } else if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
             Item(category.key, "隐藏" + category.label, category.description, "广告清理")
         } + listOf(
@@ -102,46 +146,54 @@ internal object SettingsSchema {
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
-    }.distinctBy { it.key }
-    val visibleItems: List<Item> get() = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases }
+    }.distinctBy { it.key }.map(::renamed)
+    private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" }
         .map { item ->
             when {
                 item.key in com.yagay.xhongguo.SettingsConsolidation.pairs -> item.copy(
-                    title=item.title.removePrefix("隐藏").removeSuffix("按钮及其数字"),
+                    title=item.title.removePrefix("隐藏").removeSuffix("按钮及其数字")+"显示方式",
                     summary="正常显示、仅隐藏数字或全部隐藏；数字合并渲染时不强拆",
                     kind=Kind.ACTION_VISIBILITY,aliases="隐藏 按钮 数量 数字")
                 item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
-                item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="启用状态和三个限制数值")
-                item.key=="disable_shopping_mall" -> item.copy(summary="统一隐藏商城入口并阻止商城页面跳转",aliases="底部导航 隐藏商城")
+                item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="修改客户端本地下载数量配置；不代表服务端权限变化")
+                item.key=="disable_shopping_mall" -> item.copy(summary="隐藏商城入口并阻止商城跳转；独立于导航总开关",aliases="底部导航 隐藏商城 首页功能")
+                item.key==AdCleanupPolicy.Category.LIVE.key -> item.copy(title="过滤刷剧列表中的直播",summary="仅过滤已适配的刷剧直播数据；纯直播页保守放行",aliases="内容过滤 直播 隐藏刷剧直播")
                 item.key==com.yagay.xhongguo.SettingsConsolidation.timer -> item.copy(aliases="定时关闭选项",summary="同时管理两种定时关闭菜单入口；原有任一选中即显示已选择")
-                item.key=="control_hide" -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
-                item.key=="player_bar" -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
-                item.key=="progress_off" -> item.copy(title="旧版全局进度条兼容",summary="保留旧版进度条识别；编辑单页进度条可改为独立选择")
-                item.key=="vip_icon" -> item.copy(title="VIP 图标（未实现）")
+                item.key==SettingsKeys.LEGACY_CLEAR_SCREEN -> item.copy(title="旧版整组清屏兼容",summary="保留原生整组隐藏，与独立清理同时生效")
+                item.key==SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> item.copy(title="旧版全集工具栏兼容",summary="保留原生全集工具栏隐藏，与独立清理同时生效")
+                item.key==SettingsKeys.LEGACY_HIDE_PROGRESS -> item.copy(title="隐藏所有视频进度条（兼容）",summary="保留旧版全局进度条隐藏；编辑单页进度条可改为独立选择")
                 else -> item
             }
         }
-    val speedOptions = floatArrayOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
-    val limitKeys = listOf("download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series")
+    val speedOptions=com.yagay.xhongguo.SettingsRegistry.speedOptions.toFloatArray()
+    val limitKeys=com.yagay.xhongguo.SettingsRegistry.downloadKeys
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {
-        Kind.SWITCH -> mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
+        Kind.SWITCH -> if(item.key in PlayerControlPolicy.authorGroups || item.key==com.yagay.xhongguo.SettingsConsolidation.MALL || item.key==com.yagay.xhongguo.SettingsConsolidation.timer)
+            com.yagay.xhongguo.SettingsConsolidation.booleanValues(item.key,SettingsCatalog.definition(item.key).defaultEnabled)
+            else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
         Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)
-        Kind.SPEED_MODE -> mapOf("default_speed" to false,"default_speed_value" to 1f)
-        Kind.DOWNLOAD_MODE -> limitKeys.associateWith { 99999 } + mapOf("download_limit_unlimit" to false)
-        Kind.MODE -> mapOf("in_app_continuous_playback" to false, "in_app_mini_player" to false, "in_app_audio_bar" to false)
-        Kind.SPEED -> mapOf(item.key to 1f)
-        Kind.DELAY -> mapOf(item.key to 1000)
-        Kind.TIMELINE_PARAMETER -> mapOf(item.key to TimelinePreferences.spec(item.key).default)
-        Kind.PANEL_MODE,Kind.PANEL_PERCENT,Kind.PANEL_DENSITY -> mapOf(item.key to PanelPreferences.defaultInt(item.key))
-        Kind.COLOR -> mapOf(item.key to UiPalette.DEFAULT)
-        Kind.CUSTOM_COLOR -> mapOf(item.key to UiPalette.DEFAULT_RGB)
-        Kind.LIMITS -> limitKeys.associateWith { 99999 }
-        else -> mapOf(item.key to 0)
+        Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
+        Kind.SPEED_MODE -> mapOf("default_speed" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("default_speed"),
+            "default_speed_value" to com.yagay.xhongguo.SettingsRegistry.defaultFloat("default_speed_value"))
+        Kind.DOWNLOAD_MODE -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt) +
+            mapOf("download_limit_unlimit" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("download_limit_unlimit"))
+        Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.values(0)
+        Kind.SPEED -> mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultFloat(item.key))
+        Kind.DELAY,Kind.TIMELINE_PARAMETER,Kind.COLOR,Kind.CUSTOM_COLOR ->
+            mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key))
+        Kind.LIMITS -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt)
+        else -> mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key))
+    }
+    /** Reset composite rows once, never let obsolete aliases override their canonical defaults. */
+    fun resetValues(items:List<Item>):Map<String,Any> {
+        val byKey=visibleItems.associateBy { it.key }
+        return items.mapNotNull { byKey[com.yagay.xhongguo.SettingsConsolidation.primary(it.key)] }
+            .distinctBy { it.key }.flatMap { defaults(it).entries }.associate { it.key to it.value }
     }
     fun search(query: String): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         return visibleItems.filter { item ->
-            val all = "${item.title} ${item.summary} ${item.page.title} ${item.group} ${SettingsGroups.groupName(item)} ${item.aliases} ${item.key}"
+            val all = "${item.title} ${item.summary} ${SettingsGroups.path(item)} ${SettingsCatalog.parent(item.page).title} ${item.group} ${item.aliases} ${SettingsFeaturePolicy.previousTitle(item.key)} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }
     }

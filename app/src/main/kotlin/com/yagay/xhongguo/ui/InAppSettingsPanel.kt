@@ -1,7 +1,6 @@
 package com.yagay.xhongguo.ui
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.SharedPreferences
@@ -14,13 +13,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.SeekBar
-import android.widget.ScrollView
 import android.widget.TextView
 import com.yagay.xhongguo.PanelPreferences
 import kotlin.math.abs
@@ -47,7 +41,7 @@ internal class InAppSettingsPanel(
     private val grip = View(activity)
     private val indicator = TextView(activity)
     private var lastPageColor: Int? = null
-    private fun theme()=UiTheme(activity,modulePrefs,true)
+    private fun theme()=UiTheme(activity,modulePrefs,panel=true)
     private fun dp(v:Int)=theme().dp(v)
 
     fun attach(content: View) {

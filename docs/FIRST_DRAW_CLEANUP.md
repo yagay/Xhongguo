@@ -1,0 +1,7 @@
+# First-draw cleanup
+
+Native model filters remain primary for already-supported sidebar, shortcut and video-menu contracts. Native visibility setters can claim dedicated verified roles before the original setter; native region initialization, addView, canonical text/description binds and RecyclerView reuse feed a one-shot window-local pre-draw coordinator. It reuses PlayerControlCleaner, existing reversible visibility ownership and right-control packing. No separate guessed layout IDs.
+
+The pre-draw pass is limited to 900 page nodes or up to four verified regions of 180 nodes; right-only changes use the existing right-region matcher. A bounded layout retry may cancel one draw when a new measure is required. Old delayed reconciliation remains responsible for late/unknown contracts and oversized or unconfirmed regions. Known settings/owner/playback revisions protect mutations; recycled holder claims are retired locally. No video state change, global overlay, permanent drawing callback, or arbitrary alpha mask is introduced.
+
+Runtime logs distinguish first-visible native claims, first-draw passes and slow first-draw passes. Validate on the actual supported official APK: cold launch, home/series transition, feed swipe, page return, pause reveal, settings changes, toolbar/right control packing, Mine and long-press popup, and restore. Build success alone does not establish absence of flicker or frame drops.

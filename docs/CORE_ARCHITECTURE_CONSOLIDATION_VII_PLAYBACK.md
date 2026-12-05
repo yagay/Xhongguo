@@ -1,0 +1,3 @@
+# VII — authoritative session reads
+The pending native decoder, page and video identity now use one pending request record. Page and official audio-manager commits use the same generation rule. Confirmed-playing checks reject a reused decoder whose live VID differs.
+Mini, audio bar and system media use the same confirmed read validator; keep demand-specific refresh cadence and legacy system-media fallback. System media remains a publication projection; never publish metadata from an unconfirmed replacement. Existing metadata and control routes and counters stay. Device checks for manager handoff, reused decoder, same-series next and artwork remain required. This does not remove native-specific ownership adapters.

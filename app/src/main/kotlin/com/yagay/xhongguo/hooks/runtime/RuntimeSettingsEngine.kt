@@ -1,0 +1,119 @@
+package com.yagay.xhongguo.hooks
+
+import android.content.Context
+import com.yagay.xhongguo.ModuleSettingsStore
+import com.yagay.xhongguo.FeatureTrace
+
+/** One subscription dispatcher for settings-driven native effects. */
+internal object RuntimeSettingsEngine {
+    private sealed interface Route {
+        data class Feature(val value:RuntimeSettingsDelta.Feature):Route
+        data class Playback(val value:PlaybackRuntimeConfig.Port):Route
+        data class Reconcile(val value:RuntimeSettingsDelta.Group):Route
+    }
+    private val reconciliation=RuntimeSettingsReconciliation()
+    private var seeded=false
+    private val order=buildList<Route> {
+        for(feature in RuntimeSettingsDelta.Feature.entries) {
+            if(feature==RuntimeSettingsDelta.Feature.PRESENTATION)
+                PlaybackRuntimeConfig.Port.entries.forEach { add(Route.Playback(it)) }
+            else add(Route.Feature(feature))
+        }
+        reconciliation.order.forEach { add(Route.Reconcile(it)) }
+    }
+    private val execution=SettingsExecutionCore(order,mapOf<Route,Set<Route>>(
+        Route.Feature(RuntimeSettingsDelta.Feature.MINE) to setOf(Route.Feature(RuntimeSettingsDelta.Feature.AD)),
+        Route.Playback(PlaybackRuntimeConfig.Port.PAGE_DISPLAY) to setOf(Route.Playback(PlaybackRuntimeConfig.Port.CONTINUITY)),
+        Route.Playback(PlaybackRuntimeConfig.Port.MANAGER_DISPLAY) to setOf(Route.Playback(PlaybackRuntimeConfig.Port.CONTINUITY)),
+        Route.Reconcile(RuntimeSettingsDelta.Group.CLEANUP) to setOf(
+            Route.Feature(RuntimeSettingsDelta.Feature.CONTROLS),Route.Feature(RuntimeSettingsDelta.Feature.AD),
+            Route.Feature(RuntimeSettingsDelta.Feature.MINE),Route.Feature(RuntimeSettingsDelta.Feature.TIMELINE)),
+        Route.Reconcile(RuntimeSettingsDelta.Group.QUALITY) to setOf(Route.Feature(RuntimeSettingsDelta.Feature.QUALITY))
+    ))
+    fun hasPending()=execution.hasPending()
+    fun apply(ctx:Context,prefs:RuntimeSettingsValues,settings:RuntimeFeatureSettings,
+              snapshot:Map<String,*>,configured:Set<RuntimeSettingsDelta.Feature>,full:Boolean,
+              reconcileInitial:Boolean,reconcile:(RuntimeSettingsDelta.Group,Map<String,*>?,Set<String>)->Unit) {
+        val requested=linkedSetOf<Route>()
+        for(feature in configured) {
+            if(feature==RuntimeSettingsDelta.Feature.PRESENTATION)
+                PlaybackRuntimeConfig.prepare(PlaybackRuntimeConfig.read(prefs),full).forEach { requested.add(Route.Playback(it)) }
+            else requested.add(Route.Feature(feature))
+        }
+        val first=!seeded
+        if(first) { reconciliation.seed(snapshot);seeded=true }
+        val force=first && reconcileInitial
+        if(!first || reconcileInitial)
+            reconciliation.requested(snapshot,force).forEach { requested.add(Route.Reconcile(it)) }
+        val playback=PlaybackRuntimeConfig.current()
+        execution.apply(requested,{ route->
+            when(route) {
+                is Route.Feature->configureFeature(ctx,prefs,settings,route.value)
+                is Route.Playback->PlaybackRuntimeConfig.applyPort(ctx,playback,route.value)
+                is Route.Reconcile->reconciliation.execute(route.value,snapshot,force,reconcile)
+            }
+        },{ route,error->
+            val id=when(route) {
+                is Route.Feature->"runtime-settings:"+route.value.name
+                is Route.Playback->"playback-config:"+route.value.name
+                is Route.Reconcile->"runtime-reconcile:"+route.value.name
+            }
+            FeatureTrace.route(id,FeatureTrace.Stage.ERROR,error.javaClass.simpleName)
+        })
+    }
+    private fun configureFeature(ctx:Context,prefs:RuntimeSettingsValues,settings:RuntimeFeatureSettings,
+                                 feature:RuntimeSettingsDelta.Feature) {
+        when(feature) {
+            RuntimeSettingsDelta.Feature.CONTROLS -> {
+            val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected(prefs.navigationEnabled()) { prefs.getBoolean(it,false) }
+                .filterNot { it.item==com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV }.toSet() else emptySet()
+            SameProductHotspots.configure(settings.master,selection)
+            PlayerGuideCleaner.configure(settings.master,selection)
+            PlayerControlCleaner.configure(selection.filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,
+                com.yagay.xhongguo.PlayerControlPolicy.Item.GUIDE_BUBBLES) }.toSet())
+        }
+        RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
+        RuntimeSettingsDelta.Feature.VIDEO_MENU ->
+            VideoMenuCleaner.configure(if(settings.master)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
+        RuntimeSettingsDelta.Feature.PRESENTATION -> Unit // expanded into playback ports
+        RuntimeSettingsDelta.Feature.TIMELINE ->
+            PlayerTimelineOverlay.configure(prefs)
+        RuntimeSettingsDelta.Feature.EPISODE_LABEL ->SeriesEpisodeLabel.configure(prefs)
+        RuntimeSettingsDelta.Feature.AUDIO ->configureAudioFocus(ctx,prefs,settings.master)
+        // Dedicated default-on cleanup for the requested build. Keep the old
+        // ad_block provider key for compatibility, but use one new UI toggle.
+        RuntimeSettingsDelta.Feature.AD -> {
+            AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key,default->prefs.getBoolean(key,default) })
+            NativeAdLayerViews.applySettings { category -> AdCleanupSettings.enabled(settings.master,settings.ads,category) }
+        }
+        RuntimeSettingsDelta.Feature.MINE -> {
+            val shortcutSelection = if (settings.master)
+                com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
+                    val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) settings.ads else settings.mineShortcuts
+                    parentEnabled && prefs.getBoolean(key)
+                }.values.toSet() else emptySet()
+            val drawerSelection = if (settings.master && prefs.getBoolean("hide_mine_drawer"))
+                com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
+            NativeMineMenu.bindContext(ctx.applicationContext)
+            MineUiCleaner.configure(shortcutSelection, drawerSelection, AdCleanupSettings.enabled(settings.master,settings.ads,com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
+        }
+        RuntimeSettingsDelta.Feature.QUALITY ->
+            NativePlaybackQuality.configure(settings.master,settings.maxQuality,prefs.getBoolean("quality_smooth"),prefs.getBoolean("quality_balanced"))
+        RuntimeSettingsDelta.Feature.SWIPE ->
+            NativeSwipePerformanceController.configure(settings.master,prefs.getBoolean(NativeSwipePerformanceController.KEY))
+            }
+    }
+
+    private fun configureAudioFocus(ctx:Context,p:RuntimeSettingsValues,master:Boolean) {
+        AudioFocusCoordinator.configure(ctx, master,
+            p.getBoolean("audio_focus_pause"),
+            p.getBoolean("audio_call_pause"),
+            p.getBoolean("audio_focus_auto_resume"),
+            p.getBoolean("audio_call_auto_resume"),
+            p.getBoolean("audio_focus_pause_duck"),
+            p.getBoolean("audio_external_pause"),
+            p.getBoolean("audio_external_auto_resume"),
+            p.normalizedInt(ModuleSettingsStore.EXTERNAL_RESUME_DELAY))
+    }
+
+}

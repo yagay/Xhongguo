@@ -7,41 +7,21 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-targets = (ROOT / "app/src/main/kotlin/com/yagay/xhongguo/hooks/TargetNames.kt").read_text()
-hooks = (ROOT / "app/src/main/kotlin/com/yagay/xhongguo/hooks/Hooks.kt").read_text()
-capabilities = (ROOT / "app/src/main/kotlin/com/yagay/xhongguo/hooks/RuntimeCapabilities.kt").read_text()
+SOURCE = ROOT / "app/src/main/kotlin/com/yagay/xhongguo"
 
-auto = re.search(
-    r"private val AUTO_TEMPLATE\s*=\s*Names\((.*?)\n    \)",
-    targets,
-    re.DOTALL,
-)
-assert auto is not None, "No independent universal template"
-auto_text = auto.group(1)
-old_profile_fields = [
-    "shortHolder", "holderBaseS1", "shortStateMethod", "shortMaskMethod",
-    "shortControlsMethod", "shortConfigMethod", "shortLayoutResetMethod",
-    "shortLandscapeMethod", "shortMaskField", "shortNativeClearField",
-    "shortCleanManagerField", "homeFragmentMaskMethod", "homeFragmentMaskField",
-    "seriesFragmentRefreshMethod", "seriesPagerGetter", "seriesHolderGetter",
-    "fixedToolbarShowMethod", "customizeToolbarShowMethod",
-    "customizeToolbarApplyMethod", "toolbarBase", "progressBar", "hideView1",
-    "hideView2", "oledBright", "oledBrightAction", "topZoneTouch",
-    "playbackState", "adVideoEndShowMethod", "pauseAdEntryClass",
-    "pauseAdEntryMethod", "resolutionController", "resolutionEngineField",
-    "rightViewAgency", "rightViewAgencyEventMethod", "kmpVipModel",
-]
-for field in old_profile_fields:
-    assert re.search(r"\b" + field + r'\s*=\s*""', auto_text), (
-        f"Universal profile must not inherit old {field}"
-    )
-for field in (
-    "seriesLayoutFields", "doubleTapHandlers", "resolutionModelMethods",
-    "kmpAcctService", "hideIdNames", "progressIdNames",
-):
-    assert re.search(r"\b" + field + r"\s*=\s*emptyList\(\)", auto_text), (
-        f"Universal list must start empty: {field}"
-    )
+def source(name):
+    matches = sorted(SOURCE.rglob(name))
+    assert len(matches) == 1, f"Expected exactly one {name}, found {matches}"
+    return matches[0].read_text(encoding="utf-8")
+
+targets = source("TargetNames.kt")
+hooks = source("Hooks.kt")
+capabilities = source("RuntimeCapabilities.kt")
+
+profile = re.search(r"data class Names\(([^)]*)\)", targets)
+assert profile is not None, "No independent target identity"
+assert set(re.findall(r"val\s+(\w+)\s*:", profile.group(1))) == {"profileId", "packageName", "versionName"}, "Profile must contain identity only"
+assert 'private val AUTO_TEMPLATE = Names("AUTO", CN_PACKAGE, "")' in targets
 selector = targets.split("fun namesFor(", 1)[1].split("fun isSupported(", 1)[0]
 assert "return AUTO_TEMPLATE.copy(" in selector
 assert "return byVersion ?:" not in selector

@@ -27,12 +27,18 @@ class SettingsSchemaTest {
         assertEquals(PlayerControlPolicy.Scope.entries.toSet(), speed.map { it.scope }.toSet())
         assertTrue(speed.all { !SettingsCatalog.definition(it.key).defaultEnabled })
         val keys = SettingsSchema.items.filter { it.page == SettingsCatalog.Page.CONTROLS }.map { it.key }
-        assertTrue(keys.containsAll(PlayerControlPolicy.keys))
-        assertTrue(keys.containsAll(listOf("control_hide","player_bar","progress_off","restore_controls_pause")))
+        val navigation=PlayerControlPolicy.keys.filter(SettingsCatalog::isNavigationKey).toSet()
+        assertTrue(keys.containsAll(PlayerControlPolicy.keys-navigation-SettingsCatalog.progressKeys))
+        assertTrue(SettingsCatalog.progressKeys.all { SettingsCatalog.page(it)==SettingsCatalog.Page.DISPLAY })
+        assertTrue(keys.none { it in navigation })
+        assertTrue(navigation.all { SettingsCatalog.page(it)==SettingsCatalog.Page.CONTENT })
+        assertTrue(keys.contains("restore_controls_pause"))
+        assertTrue(listOf("control_hide","player_bar").all { SettingsCatalog.page(it)==SettingsCatalog.Page.CONTROLS })
+        assertEquals(SettingsCatalog.Page.DISPLAY,SettingsCatalog.page("progress_off"))
         assertEquals(keys.size, keys.distinct().size)
         for (key in PlayerControlPolicy.keys) {
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
-            assertEquals(listOf(PlayerControlPolicy.MASTER), SettingsCatalog.definition(key).parentKeys)
+            assertEquals(listOf(if(key in navigation)PlayerControlPolicy.NAVIGATION_MASTER else PlayerControlPolicy.MASTER), SettingsCatalog.definition(key).parentKeys)
         }
         val only = options.first()
         assertEquals(setOf(only), PlayerControlPolicy.selected { it == PlayerControlPolicy.MASTER || it == only.key })
@@ -41,7 +47,7 @@ class SettingsSchemaTest {
     @Test fun mainLegacyAccountOptionsAreVisibleAndOptIn() {
         for (key in listOf("vip_unlock", "vip_icon")) {
             assertEquals(1, SettingsSchema.items.count { it.key == key })
-            assertEquals(SettingsCatalog.Page.CONTENT, SettingsCatalog.page(key))
+            assertEquals(SettingsCatalog.Page.MODULE, SettingsCatalog.page(key))
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
         }
     }
@@ -77,7 +83,8 @@ class SettingsSchemaTest {
     }
     @Test fun accordionCoversAllSettingsAndDoesNotDuplicateRows() {
         val items = SettingsSchema.items
-        for (page in SettingsCatalog.categories) {
+        assertTrue(items.all { it.page==SettingsCatalog.Page.HOME || it.page in SettingsCatalog.allPages })
+        for (page in SettingsCatalog.allPages) {
             val expected=items.filter { it.page==page }.map { it.key }.toSet()
             val direct=items.filter { it.page==page && SettingsGroups.direct(it) }.map { it.key }
             val groups=if (page==SettingsCatalog.Page.CONTROLS)
@@ -87,7 +94,7 @@ class SettingsSchemaTest {
             assertEquals(expected,actual.toSet())
             assertEquals(actual.size,actual.distinct().size)
         }
-        assertEquals(4,SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items).size)
+        assertEquals(3,SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items).size)
     }
     @Test fun accordionOpensOnlyOneSiblingAndBackCollapses() {
         val state=AccordionState()
@@ -105,11 +112,23 @@ class SettingsSchemaTest {
         assertEquals(SettingsCatalog.Page.HOME,state.page)
         assertFalse(state.back())
     }
+    @Test fun childPagesReturnToTheirParentAndSmallPagesAreDirect() {
+        val state=AccordionState()
+        state.open(SettingsCatalog.Page.CONTROLS)
+        assertTrue(state.back())
+        assertEquals(SettingsCatalog.Page.CONTENT,state.page)
+        val playback=SettingsGroups.groups(SettingsCatalog.Page.PLAYER,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(setOf("基本播放","音频中断与恢复","手势操作"),playback.map { it.title }.toSet())
+        assertTrue(playback.all { SettingsGroups.collapsible(SettingsCatalog.Page.PLAYER,it) })
+        val background=SettingsGroups.groups(SettingsCatalog.Page.BACKGROUND,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(setOf("系统后台播放","应用内持续播放","小窗与播放条"),background.map { it.title }.toSet())
+    }
     @Test fun copyScopeOnlyChangesSharedDestinationKeys() {
         val values=SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }
         assertTrue(values.isNotEmpty())
         assertTrue(values.keys.all { it.startsWith("player_control_series_") })
-        assertTrue(values.values.all { it })
+        assertTrue(values.filterKeys { it !in SettingsConsolidation.aliases }.values.all { it })
+        assertTrue(values.filterKeys { it in SettingsConsolidation.aliases }.values.none { it })
         assertTrue(PlayerControlPolicy.MASTER !in values)
     }
     @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {
@@ -118,6 +137,49 @@ class SettingsSchemaTest {
         assertEquals(SettingsCatalog.Page.PLAYER,item.page)
         assertEquals(mapOf("double_tap_comment" to false),SettingsSchema.defaults(item))
         assertTrue(SettingsSchema.search("双击 点赞").any { it.key == item.key })
+    }
+    @Test fun menuAndDisplaySettingsHaveDedicatedCategories() {
+        assertTrue((VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+DanmakuMenuPolicy.keys).all { SettingsCatalog.page(it)==SettingsCatalog.Page.MENUS })
+        assertTrue((TimelinePreferences.keys+setOf("timeline_enabled","timeline_home","timeline_series","series_current_episode_label")).all { SettingsCatalog.page(it)==SettingsCatalog.Page.DISPLAY })
+        val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(2,menu.size)
+        assertEquals(menu.size,menu.map { it.id }.toSet().size)
+        assertTrue(menu.all { it.icon.isNotBlank() })
+        assertTrue(SettingsSchema.search("原生延迟释放播放器").any { it.key=="native_swipe_delayed_release" })
+    }
+    @Test fun sixRootsAndPositionGroupsCoverVisibleSettings() {
+        assertEquals(listOf(SettingsCatalog.Page.PLAYER,SettingsCatalog.Page.BACKGROUND,SettingsCatalog.Page.DISPLAY,
+            SettingsCatalog.Page.CONTENT,SettingsCatalog.Page.ADS,SettingsCatalog.Page.MODULE),SettingsCatalog.categories)
+        assertTrue(SettingsSchema.visibleItems.none { it.page==SettingsCatalog.Page.UNCLASSIFIED || SettingsGroups.groupName(it)=="未分类" })
+        for(scope in SettingsGroups.scopes) {
+            val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,SettingsSchema.visibleItems)
+            assertEquals(listOf("顶部区域","右侧区域","作品信息区域","底部区域"),
+                groups.filter { it.title in setOf("顶部区域","右侧区域","作品信息区域","底部区域") }.map { it.title })
+        }
+        val display=SettingsGroups.groups(SettingsCatalog.Page.DISPLAY,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        val progress=display.single { it.title=="进度条隐藏" }
+        val timeline=display.single { it.title=="播放时间" }
+        val style=display.single { it.title=="时间样式" }
+        assertTrue(progress.items.map { it.key }.containsAll(SettingsCatalog.progressKeys+"progress_off"))
+        assertEquals(setOf("timeline_enabled","timeline_home","timeline_series"),timeline.items.map { it.key }.toSet())
+        assertEquals(TimelinePreferences.keys,style.items.map { it.key }.toSet())
+        assertEquals(5,display.size)
+        assertTrue(display.single { it.title=="集数显示" }.items.any { it.key=="series_current_episode_label" })
+        assertTrue(SettingsSchema.visibleItems.filter { it.key in SettingsCatalog.progressKeys }.all { it.title.contains("进度条") && SettingsGroups.scope(it)==null })
+        assertTrue(SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
+        val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
+        assertEquals(VideoMenuPolicy.MASTER,menu.first().items.first().key)
+        assertEquals(DanmakuMenuPolicy.DISABLE,menu.last().items.first().key)
+    }
+    @Test fun playbackModeAndFavoritesFollowActualSettingTypes() {
+        for(mode in 0..3) {
+            assertEquals(mode==3,SettingsGroups.modeRelevant("mini_window_ratio",mode,false))
+            assertEquals(mode!=0,SettingsGroups.modeRelevant("continuity_protect_unknown_pause",mode,false))
+            assertEquals(mode==2,SettingsGroups.modeRelevant("mini_audio_bar_theme",mode,false))
+        }
+        assertTrue(SettingsGroups.modeRelevant("mini_audio_bar_theme",3,true))
+        assertTrue(SettingsGroups.favorite(SettingsSchema.visibleItems.single { it.key=="app_playback_mode" }))
+        assertTrue(SettingsGroups.favorite(SettingsSchema.visibleItems.single { it.key==SettingsKeys.MAX_QUALITY }))
     }
     @Test fun searchUsesMultipleTermsAndAliases() {
         assertTrue(SettingsSchema.search("小窗 保活").any { it.key == "app_playback_mode" })
