@@ -110,6 +110,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("timeline.") || route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
         route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series",SettingsKeys.LEGACY_HIDE_PROGRESS)
         route=="series-episode-label"->setOf("series_current_episode_label")
+        route=="runtime-config-bootstrap" || route=="startup:runtime-config-bootstrap"->setOf("master_on")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf(SettingsKeys.DISABLE_DOUBLE_TAP)
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys

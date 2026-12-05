@@ -68,6 +68,7 @@ internal object SettingsBackup {
             val key=item.key
             return when(item.kind) {
                 com.yagay.xhongguo.ui.SettingsSchema.Kind.MODE -> AppPlaybackModePolicy.labels[AppPlaybackModePolicy.read(b("in_app_continuous_playback"),b("in_app_audio_bar"),b("in_app_mini_player"))]
+                com.yagay.xhongguo.ui.SettingsSchema.Kind.DOUBLE_TAP_MODE -> VideoGesturePolicy.labels[VideoGesturePolicy.read(b(SettingsKeys.DISABLE_DOUBLE_TAP),b(VideoGesturePolicy.REVEAL))]
                 com.yagay.xhongguo.ui.SettingsSchema.Kind.QUALITY_MODE -> QualityModePolicy.labels[QualityModePolicy.read(true,b(SettingsKeys.MAX_QUALITY),b(SettingsKeys.QUALITY_SMOOTH),b(SettingsKeys.QUALITY_BALANCED))]
                 com.yagay.xhongguo.ui.SettingsSchema.Kind.ACTION_VISIBILITY -> listOf("正常显示","仅隐藏数字","全部隐藏")[SettingsConsolidation.mode(b(key),b(SettingsConsolidation.pairs.getValue(key)))]
                 com.yagay.xhongguo.ui.SettingsSchema.Kind.SPEED_MODE -> if(b("default_speed"))"${v.getFloat("default_speed_value")}×" else "关闭"

@@ -58,3 +58,7 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 长按菜单容器修改须运行 `NativeMenuBoundsTest`，并真机检查原生容器挂载、关闭/返回、搜索、切集、窗口失效与透明面板降级；Debug 构建通过不代表原生容器已命中。
 
 双击行为和控件临时显示改动运行 `VideoGesturePolicyTest`、`DexGestureDiscoveryTest`、`SettingsSchemaTest`；真机检查官方双击点赞、禁用、单次切换、原生长按菜单动作、退出/切换页面及独立广告过滤。回调消费统计不等于确认点赞已被阻止。
+
+### Framework configuration regression
+
+Debug/Release 新增 libxposed service 102.0.1 依赖；两发行身份使用各自框架模块命名空间和已有本地设置文件。`RemoteConfigPolicyTest` 验证未配置、类型异常、完整空恢复、配置回滚保护、动态键和备份元数据隔离。真机检查：升级保留配置、服务连接、关闭模块界面、杀掉模块进程后红果冷启动、首次双击、跨进程下载、永久设置、断连重连和旧框架兼容。状态仅按需导出，不将旧证据误报为实时。

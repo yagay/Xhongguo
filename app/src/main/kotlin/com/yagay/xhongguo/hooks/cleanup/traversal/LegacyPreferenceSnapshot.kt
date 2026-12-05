@@ -32,6 +32,7 @@ internal object LegacyPreferenceSnapshot {
                         val value:Any?=when(parser.name) {
                             "boolean"->raw?.toBooleanStrictOrNull()
                             "int"->raw?.toIntOrNull()
+                            "long"->raw?.toLongOrNull()
                             else->null
                         }
                         if(key!=null && value!=null)result[key]=value

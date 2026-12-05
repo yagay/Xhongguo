@@ -1,0 +1,5 @@
+{
+  "category": "performance",
+  "zh": "运行配置优先使用 LSPosed 框架快照和本地缓存，保留永久设置写入与旧框架兼容；日常诊断和菜单识别改为本地记录、按需同步。",
+  "en": "Prefer framework configuration snapshots with a local cache, retain durable settings writes and legacy compatibility, and export runtime evidence and discovered menu metadata on demand."
+}

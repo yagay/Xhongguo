@@ -9,12 +9,14 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 
-/** One module-owned settings file, shared with the hooked target via an allowlisted provider. */
+/** Durable module settings plus a versioned framework replica. The allowlisted
+ * provider remains the permanent-write and migration bridge. */
 object ModuleSettingsStore {
     const val PREF_FILE = ModuleIdentity.PREF_FILE
     // Pure settings metadata is also used by JVM regression tests. Resolve
     // Android framework objects only when the provider is actually accessed.
     val URI: Uri by lazy { Uri.parse("content://${ModuleIdentity.SETTINGS_AUTHORITY}/config") }
+    val DIAGNOSTIC_REQUEST_URI:Uri get()=URI.buildUpon().appendPath("request_evidence").build()
     val BOOLEANS:Set<String> get()=SettingsRegistry.booleanKeys
     // Same default for module UI, target Hook and diagnostic export.
     fun defaultBoolean(key: String): Boolean = SettingsRegistry.defaultBoolean(key)
@@ -47,25 +49,31 @@ object ModuleSettingsStore {
             else->error("unsupported settings value")
         }
     }
-    private fun commit(prefs:SharedPreferences,plan:SettingsTransaction.Plan,restored:Boolean=false):Boolean {
-        if(plan.writes.isEmpty() && plan.removals.isEmpty() && !restored)return true
+    private fun commit(prefs:SharedPreferences,plan:SettingsTransaction.Plan,restored:Boolean=false,revision:Long?=null):Boolean {
+        if(plan.writes.isEmpty() && plan.removals.isEmpty() && !restored && revision==null)return true
         val edit=prefs.edit()
         plan.removals.forEach(edit::remove)
         plan.writes.forEach { (key,value)->writeValue(edit,key,value) }
         if(restored)edit.putBoolean("_backup_restored",true)
+        if(revision!=null)edit.putLong(RemoteConfigPolicy.REVISION,revision)
         return edit.commit()
     }
     internal fun transaction(ctx:Context,values:Map<String,*>,mode:SettingsTransaction.Mode,
                              strictSpeed:Boolean=true):Boolean=synchronized(transactionLock) {
+        ModuleRemoteConfig.prepareLocked(ctx)
         val prefs=prefs(ctx)
         val current=prefs.all
         if(mode==SettingsTransaction.Mode.LEGACY && current.isNotEmpty())return@synchronized false
         val plan=SettingsTransaction.plan(current,values,mode,strictSpeed) ?: return@synchronized false
         if(mode==SettingsTransaction.Mode.LEGACY && plan.writes.isEmpty())return@synchronized false
-        val ok=commit(prefs,plan,mode==SettingsTransaction.Mode.RESTORE)
+        val rev=RemoteConfigPolicy.nextRevision(current[RemoteConfigPolicy.REVISION] as? Long ?: 0L,ModuleRemoteConfig.publishedRevision())
+        val ok=commit(prefs,plan,mode==SettingsTransaction.Mode.RESTORE,rev)
         if(ok) {
             MineMenuPolicy.remember(prefs.all.keys)
-            notifyChanged(ctx)
+            // A valid local commit must remain usable even when framework IPC
+            // is unavailable; live targets receive the compatibility notice.
+            ModuleRemoteConfig.publishLocked(ctx,prefs)
+            runCatching { notifyChanged(ctx) }.onFailure { LogUtil.warn("设置变更通知暂不可用") }
         }
         ok
     }
@@ -81,6 +89,11 @@ object ModuleSettingsStore {
             is Float->putFloat(key,value)
         }
     }
+    /** Permanent writes only. Acknowledge the module commit and mirror the
+     * authoritative revision before applying effects in the target. */
+    fun saveFromTarget(ctx:Context,local:SharedPreferences,values:Map<String,Any>):Boolean =
+        pushBatch(ctx,values) && pullIntoTarget(ctx,local)
+
     fun pushBatch(ctx: Context, values: Map<String, Any>): Boolean {
         val plan=SettingsTransaction.plan(emptyMap<String,Any>(),values,SettingsTransaction.Mode.UPDATE,freezeNavigation=false) ?: return false
         val data=bundle(plan.writes)
@@ -114,16 +127,43 @@ object ModuleSettingsStore {
         } catch (_: Throwable) { false }
     }
 
+    /** Apply only a validated whole snapshot. An older framework replica cannot
+     * overwrite a newer target cache after an offline module-side write. */
+    internal fun applyRemote(local:SharedPreferences,snapshot:RemoteConfigPolicy.Snapshot):Boolean=synchronized(transactionLock) {
+        val current=local.all
+        val existing=current[RemoteConfigPolicy.REVISION] as? Long ?: 0L
+        if(!RemoteConfigPolicy.usable(snapshot,existing))return@synchronized false
+        val plan=SettingsTransaction.mirror(current,snapshot.values) ?: return@synchronized false
+        val ok=commit(local,plan,revision=if(existing==snapshot.revision)null else snapshot.revision)
+        if(ok)MineMenuPolicy.remember(local.all.keys)
+        ok
+    }
+    /** Module-side migration: preserve a valid remote snapshot if local storage is pristine. */
+    internal fun adoptRemoteIfEmpty(local:SharedPreferences,snapshot:RemoteConfigPolicy.Snapshot):Boolean {
+        if(local.all.isNotEmpty())return false
+        return applyRemote(local,snapshot)
+    }
     /** Mirror to target-local prefs so legacy XML readers observe the same settings. */
     fun pullIntoTarget(ctx: Context, local: SharedPreferences): Boolean {
         val data = try {
             ctx.contentResolver.call(URI, "snapshot", null, null)
         } catch (_: Throwable) { null } ?: return false
         if (!data.getBoolean("_configured", false)) return false
-        val plan=SettingsTransaction.mirror(local.all,bundleValues(data)) ?: return false
-        val ok=commit(local,plan)
-        if(ok)MineMenuPolicy.remember(data.keySet())
-        return ok
+        val values=bundleValues(data)
+        val revision=data.getLong(RemoteConfigPolicy.REVISION,0L)
+        return synchronized(transactionLock) {
+            if(revision>0L) {
+                val snapshot=RemoteConfigPolicy.decode(values+mapOf(RemoteConfigPolicy.SCHEMA to RemoteConfigPolicy.VERSION))
+                    ?: return@synchronized false
+                applyRemote(local,snapshot)
+            } else {
+                if((local.all[RemoteConfigPolicy.REVISION] as? Long ?: 0L)>0L)return@synchronized false
+                val plan=SettingsTransaction.mirror(local.all,values) ?: return@synchronized false
+                val ok=commit(local,plan)
+                if(ok)MineMenuPolicy.remember(local.all.keys)
+                ok
+            }
+        }
     }
 }
 
@@ -152,13 +192,7 @@ class ModuleSettingsProvider : ContentProvider() {
                 val keys = labels.map(MineMenuPolicy::shortcutKey).filter(MineMenuPolicy::isShortcutKey)
                     .distinct().filterNot(prefs::contains)
                     .take((100 - prefs.all.keys.count(MineMenuPolicy::isShortcutKey)).coerceAtLeast(0))
-                val editor = prefs.edit()
-                keys.forEach { editor.putBoolean(it, false) }
-                val ok = keys.isEmpty() || editor.commit()
-                if (ok && keys.isNotEmpty()) {
-                    MineMenuPolicy.remember(prefs.all.keys)
-                    ModuleSettingsStore.notifyChanged(ctx)
-                }
+                val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,keys.associateWith { false },SettingsTransaction.Mode.UPDATE)
                 Bundle().apply { putBoolean("ok", ok) }
             }
             "mine_drawer_discovery" -> {
@@ -167,19 +201,14 @@ class ModuleSettingsProvider : ContentProvider() {
                     .filter { it.removePrefix("mine_drawer_item:") !in MineMenuPolicy.legacyDrawer.values }
                     .distinct().filterNot(prefs::contains)
                     .take((500 - prefs.all.keys.count(MineMenuPolicy::isDynamicKey)).coerceAtLeast(0))
-                val editor = prefs.edit()
-                keys.forEach { editor.putBoolean(it, false) }
-                val ok = keys.isEmpty() || editor.commit()
-                if (ok && keys.isNotEmpty()) {
-                    MineMenuPolicy.remember(prefs.all.keys)
-                    ModuleSettingsStore.notifyChanged(ctx)
-                }
+                val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,keys.associateWith { false },SettingsTransaction.Mode.UPDATE)
                 Bundle().apply { putBoolean("ok", ok) }
             }
             "snapshot" -> {
                 val current=prefs.all
                 ModuleSettingsStore.bundle(SettingsTransaction.snapshot(current)).apply {
                     putBoolean("_configured",current.isNotEmpty())
+                    putLong(RemoteConfigPolicy.REVISION,current[RemoteConfigPolicy.REVISION] as? Long ?: 0L)
                 }
             }
             "set_batch" -> {
