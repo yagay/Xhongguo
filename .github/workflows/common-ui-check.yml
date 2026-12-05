@@ -1,0 +1,50 @@
+name: Common UI compatibility (test)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test]
+    paths:
+      - 'common-ui-upstream'
+      - 'common-ui.lock'
+      - '.gitmodules'
+      - 'common-ui-adapter/**'
+      - 'gradle/common-ui.gradle'
+      - '.github/workflows/common-ui-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        ui: [legacy, common]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 36
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --install "platforms;android-36"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify and build both UI paths independently
+        env:
+          UI: ${{ matrix.ui }}
+        run: |
+          if [ "$UI" = common ]; then FLAG=true; else FLAG=false; fi
+          bash ./gradlew -PuseSharedUi="$FLAG" :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xhongguo-${{ matrix.ui }}-ui-debug
+          path: app/build/outputs/apk/original/debug/*.apk
+          if-no-files-found: error

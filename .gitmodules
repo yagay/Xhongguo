@@ -1,0 +1,3 @@
+[submodule "common-ui-upstream"]
+	path = common-ui-upstream
+	url = https://github.com/yagay/YDouyin.git
