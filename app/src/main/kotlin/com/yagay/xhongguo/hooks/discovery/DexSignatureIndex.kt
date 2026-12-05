@@ -126,7 +126,7 @@ internal object DexSignatureIndex {
         private val methodIndex by lazy {
             val heads=IntArray(protos) { -1 }
             val next=IntArray(methods) { -1 }
-            val watched=findStrings(listOf("onDoubleTap","setPlaySpeed","selectVideoInfoToPlay")).toSet()
+            val watched=findStrings(listOf("onDoubleTap","onDoubleTapEvent","setPlaySpeed","selectVideoInfoToPlay")).toSet()
             val names=HashMap<Int,MutableList<Int>>()
             for(i in methods-1 downTo 0) {
                 val off=methodOff+8*i
@@ -2595,7 +2595,7 @@ internal object DexSignatureIndex {
         }
         val swipeEvidence=query("swipe-release") { listOf(reader.swipeReleaseEvidence()) }
             .singleOrNull() ?: SwipeReleaseRoles.Evidence(emptyList(),emptyList())
-        return Inventory(query("gesture") { reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512) },
+        return Inventory(query("gesture") { (reader.search("onDoubleTap","Z",listOf("Landroid/view/MotionEvent;"),512)+reader.search("onDoubleTapEvent","Z",listOf("Landroid/view/MotionEvent;"),512)).distinctBy { it.name } },
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },

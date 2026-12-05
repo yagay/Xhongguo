@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v30"
+    private const val CACHE_SCHEMA="native-contract-roles-v31"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -105,7 +105,7 @@ internal object DexContractDiscovery {
         val same=prefs.getString("fingerprint",null)==id
         val completed=if(same)prefs.getStringSet("complete_roles",emptySet()).orEmpty() else emptySet()
         val invalid=linkedSetOf<String>()
-        fun validate(names:Collection<String>)=names.sorted().mapNotNull { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
+        fun validate(names:Collection<String>)=names.sorted().flatMap { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
         fun values(role:String):Set<String> = if(role in completed)prefs.getStringSet(DexRoleCache.storageKey(role),emptySet()).orEmpty() else emptySet()
         fun encoded(role:String):String?=if(role in completed)prefs.getString(DexRoleCache.storageKey(role),null) else null
         fun <T:Any> cached(raw:String?,role:String,decode:(String)->T?,validate:(T)->Boolean):T? {
@@ -115,7 +115,7 @@ internal object DexContractDiscovery {
         }
         val ownersCached=values("gesture")
         var verified=validate(ownersCached)
-        if(verified.size!=ownersCached.size)invalid.add("gesture")
+        if(verified.map { it.declaringClass.name }.toSet()!=ownersCached)invalid.add("gesture")
         val popupCached=encoded("popup")
         var popup=cached(popupCached,"popup",DexSignatureIndex.Popup::decode) { DanmakuMenuCleaner.validate(loader,it) }
         val qualityCached=encoded("selector")
@@ -311,7 +311,7 @@ internal object DexContractDiscovery {
         }
         if("gesture" in requested) {
             verified=if("gesture" in failed)emptyList() else validate(owners.values())
-            complete("gesture",base!=null && verified.size==owners.size(),if(owners.size()==0)0 else 1,verified.isNotEmpty())
+            complete("gesture",base!=null && verified.map { it.declaringClass.name }.distinct().size==owners.size(),if(owners.size()==0)0 else 1,verified.isNotEmpty())
         }
         if("popup" in requested) {
             popup=resolveUnique("popup",popups) { DanmakuMenuCleaner.validate(loader,it) }

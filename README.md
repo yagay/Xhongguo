@@ -68,3 +68,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 正式版从上一公开稳定版对应源码 tag 汇总 `docs/changes/*.json` 的新增双语条目；`CHANGELOG.md` 与 Release 正文、两套更新 JSON、LSPosed 同步内容统一生成。完整 Git 提交记录仅进入私有 Actions artifact `Xhongguo-private-release-history`。App 显示版本说明并提供对应版本完整日志链接。公开说明禁止泄露私人源码或内部诊断，旧版 32 KiB 更新清单上限保留。详见 [发布日志维护](docs/RELEASE_CHANGELOG.md)。
 
 视频长按设置入口优先复用可验证的官方弹出容器；未匹配时使用独立的透明设置面板。原生容器的大小、遮罩和关闭行为由红果管理，需真机验证。
+
+双击视频行为可选择官方默认点赞、禁用双击或临时显示/隐藏被清理的播放控件；支持在官方长按菜单加入同一操作。临时状态不写入清理配置。

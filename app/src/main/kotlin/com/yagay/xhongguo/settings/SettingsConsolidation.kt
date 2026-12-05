@@ -15,7 +15,7 @@ internal object SettingsConsolidation {
             PlayerControlPolicy.Option(scope,button).key to PlayerControlPolicy.Option(scope,count).key
         }
     }.toMap()
-    val aliases = pairs.values.toSet()+PlayerControlPolicy.authorAliases+setOf(mallAlias,timerAlias,"default_speed_value","download_limit_values")
+    val aliases = pairs.values.toSet()+PlayerControlPolicy.authorAliases+setOf(mallAlias,timerAlias,"default_speed_value","download_limit_values",VideoGesturePolicy.REVEAL)
     fun primary(key:String) = pairs.entries.firstOrNull { it.value==key }?.key
         ?: PlayerControlPolicy.authorGroups.entries.firstOrNull { key in it.value }?.key ?: when(key) {
         mallAlias -> MALL

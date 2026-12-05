@@ -48,7 +48,7 @@ internal object PlayerControlCleaner {
     private val logged = mutableSetOf<String>()
     private var scanRevision=0L
     fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
-    fun active(): Boolean = selection.isNotEmpty() || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
+    fun active(): Boolean = (!ControlRevealController.revealed() && selection.isNotEmpty()) || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
     private val earlyClasses=listOf(RIGHT,HEADER,BOTTOM,INFO_PANEL,PUGC_INFO,SERIES_TITLE_BAR,SPEED_ENTRY,
         HOT_COMMENT,CATALOG,NAV,PUBLISH_DANMAKU)
     private val earlyLabels=setOf("合集","关注","漫剧","真人剧","推荐","首页","剧场","商城","我的",
@@ -57,7 +57,7 @@ internal object PlayerControlCleaner {
     /** Identify only a native region or an existing exact semantic marker;
      * never schedule a page walk for every arbitrary View/TextView setter. */
     fun firstDrawCandidate(view:View):Boolean {
-        if(selection.isEmpty())return false
+        if(ControlRevealController.revealed() || selection.isEmpty())return false
         if(saved.containsKey(view))return true
         if(exactEarlyRegion(view)!=null)return true
         val text=if(view is TextView)view.text.toString().trim() else ""
@@ -94,7 +94,7 @@ internal object PlayerControlCleaner {
     /** The setter fast path is deliberately restricted to dedicated native
      * classes. Compound controls still use the same region recognizer as scan. */
     fun claimFirstVisible(activity:Activity,view:View,stillCurrent:()->Boolean):Int? {
-        if(selection.isEmpty() || !stillCurrent() || !view.isAttachedToWindow ||
+        if(ControlRevealController.revealed() || selection.isEmpty() || !stillCurrent() || !view.isAttachedToWindow ||
             view.rootView!==activity.window.peekDecorView())return null
         val scope=when(NativeBusinessResolver.knownPage(activity.javaClass)) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
@@ -253,7 +253,7 @@ internal object PlayerControlCleaner {
     /** A partial pass is legal only for exact native right roots inside the
      * current confirmed player page. No sweep of claims on other regions. */
     fun scanRight(activity:Activity?,dirty:List<View>,stillCurrent:()->Boolean={true},early:Boolean=false,legacyOwns:(View)->Boolean):Boolean {
-        if(activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper())return false
+        if(ControlRevealController.revealed() || activity==null || dirty.isEmpty() || Looper.myLooper()!=Looper.getMainLooper())return false
         val environment=PageEnvironment.capture(activity)
         if(!early && (!environment.focused || environment.engine==null))return false
         val scope=when(if(early)NativeBusinessResolver.knownPage(activity.javaClass) else environment.page) {
@@ -295,7 +295,7 @@ internal object PlayerControlCleaner {
         }
         val selected=selection
         val chosen = selected.filter { it.scope == scope }.map { it.item }.toSet()
-        if (!allowed || scope == null || chosen.isEmpty() || activity == null ||
+        if (ControlRevealController.revealed() || !allowed || scope == null || chosen.isEmpty() || activity == null ||
             activity.isDestroyed || activity.isFinishing) { if(!early)restore(); return }
         val decor = activity.window.decorView
         val revision=++scanRevision

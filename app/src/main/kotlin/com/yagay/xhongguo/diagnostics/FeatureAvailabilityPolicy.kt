@@ -38,5 +38,5 @@ internal object FeatureAvailabilityPolicy {
             return Evidence(State.PARTIAL, "各客户端支持情况不同或仍需验证")
         return Evidence(State.UNKNOWN, "等待目标进程报告")
     }
-    fun key(key: String): String = AdCleanupPolicy.parent(key) ?: MineMenuPolicy.parent(key) ?: dependencies[key] ?: key
+    fun key(key: String): String = if(key==VideoGesturePolicy.REVEAL)SettingsKeys.DISABLE_DOUBLE_TAP else AdCleanupPolicy.parent(key) ?: MineMenuPolicy.parent(key) ?: dependencies[key] ?: key
 }

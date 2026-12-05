@@ -45,6 +45,7 @@ internal object RuntimeCapabilities {
         val menu=audit.count("video-menu-cleaner")
         all["video_longpress_settings"]=evidence(if(longPressHooks>0)partial else unknown,
             "长按菜单合同="+menu+"；设置入口仍需原生点击验证")
+        all[com.yagay.xhongguo.VideoGesturePolicy.MENU]=evidence(if(longPressHooks>0)partial else unknown,"原生菜单合同="+menu+"；控件临时显示入口及点击需验证")
         val nativeDrawer = audit.count("mine-native-drawer")
         all["hide_mine_drawer"] = evidence(if (nativeDrawer > 0 || viewHooks>0) partial else unknown, "原生菜单列表 Hook=$nativeDrawer；模型匹配及界面兜底=$viewHooks")
         all["hide_mine_shortcuts"] = mineShortcutEvidence(audit)

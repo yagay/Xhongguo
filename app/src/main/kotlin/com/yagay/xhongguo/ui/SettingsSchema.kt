@@ -13,7 +13,7 @@ import com.yagay.xhongguo.TimelinePreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, ACTION_VISIBILITY, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY, DOUBLE_TAP_MODE }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         private val definition get()=com.yagay.xhongguo.SettingsRegistry.descriptor(key,true)?.catalog ?: SettingsCatalog.definition(key)
@@ -46,7 +46,8 @@ internal object SettingsSchema {
         *TimelinePreferences.specs.map { Item(it.key,it.title,it.summary,"播放时间",Kind.TIMELINE_PARAMETER) }.toTypedArray(),
         Item("timeline_home", "首页刷剧显示时间", "在首页视频进度条显示时间", "播放时间"),
         Item("timeline_series", "全集及合集显示时间", "在全集或独立合集播放页显示时间", "播放时间"),
-        Item(SettingsKeys.DISABLE_DOUBLE_TAP, "禁用视频双击", "开启后双击不执行点赞或其他动作；关闭恢复官方行为", "手势", aliases = "双击 点赞 评论 禁用手势"),
+        Item(SettingsKeys.DISABLE_DOUBLE_TAP,"双击视频行为","官方默认点赞、禁用双击或切换显示／隐藏控件","手势",Kind.DOUBLE_TAP_MODE,"双击 点赞 控件 临时恢复"),
+        Item(com.yagay.xhongguo.VideoGesturePolicy.MENU,"官方长按菜单入口","加入显示／隐藏控件；不增加独立悬浮图标","手势"),
         Item("pull_refresh", "禁用首页下拉刷新", "关闭刷新手势与提示", "手势", aliases="禁用下拉刷新"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),
         Item("status_bar", "隐藏状态栏", "沉浸显示", "沉浸显示"),
@@ -173,6 +174,7 @@ internal object SettingsSchema {
             else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
         Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)
         Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
+        Kind.DOUBLE_TAP_MODE -> com.yagay.xhongguo.VideoGesturePolicy.values(0)
         Kind.SPEED_MODE -> mapOf("default_speed" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("default_speed"),
             "default_speed_value" to com.yagay.xhongguo.SettingsRegistry.defaultFloat("default_speed_value"))
         Kind.DOWNLOAD_MODE -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt) +
