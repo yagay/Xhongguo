@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 0d32ea1a89a449a85cc5af6250c2976bc5c179bb。
+common-ui-upstream 固定指向 YDouyin 的 8ec7350a9af7753cc17a044b37d173d58a2a5e45。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -38,3 +38,6 @@ common-ui-upstream 固定指向 YDouyin 的 0d32ea1a89a449a85cc5af6250c2976bc5c1
 
 ## 第九阶段：注册与熔断基础
 可选路径的 NativeHookRegistrar 委托公共 RegistrationGate，保留同一 member + physicalId 的去重、注册中保护和失败后释放预约。只读观察器、修改型拦截器、证据审计和原始注册器均保留；未接入 YDouyin 的自动解注册和重扫策略。FailureFuse 已供 YDouyin 使用，Xhongguo 的原有错误隔离尚未迁移。
+
+## 第十阶段：延迟任务生命周期与修复许可
+公共路径的 EpochTaskGroup 使用 CallbackEpoch 统一取消代际与替换任务修订号；原有 Handler token、任务移除、锁及调用端生命周期检查保持不变。YDouyin 的注册器使用同一代际机制与 RepairPermit，保持每个逻辑注册最多一次修复、解除旧句柄后再安装。Xhongguo 未接入自动修复执行器，原始源码保留。

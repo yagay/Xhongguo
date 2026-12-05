@@ -228,6 +228,46 @@
       "file": "com/yagay/xhongguo/hooks/hook/NativeHookRegistrar.kt",
       "before": "            } finally { state.pending.remove(key) }",
       "after": "            } finally { state.gate.abort(key) }"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "    private val generation=java.util.concurrent.atomic.AtomicLong()\n    private val scheduleRevision=java.util.concurrent.atomic.AtomicLong()",
+      "after": "    private val generation=com.yagay.hook.CallbackEpoch()\n    private val scheduleRevision=com.yagay.hook.CallbackEpoch()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "generation.incrementAndGet()",
+      "after": "generation.advance()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "fun epoch():Long=generation.get()",
+      "after": "fun epoch():Long=generation.current()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "fun valid(epoch:Long):Boolean=generation.get()==epoch",
+      "after": "fun valid(epoch:Long):Boolean=generation.valid(epoch)"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "scheduleRevision.incrementAndGet()",
+      "after": "scheduleRevision.advance()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "val ticket=generation.get()",
+      "after": "val ticket=generation.current()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "val revision=scheduleRevision.get()",
+      "after": "val revision=scheduleRevision.current()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+      "before": "scheduleRevision.get()==revision",
+      "after": "scheduleRevision.valid(revision)"
     }
   ]
 }
