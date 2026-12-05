@@ -148,6 +148,21 @@
       "file": "com/yagay/xhongguo/ui/InAppSettingsPanel.kt",
       "before": "                            val target=startHeight+delta*(if(beforeMode==1)2 else 1)\n                            percent=(target*100f/available).roundToInt().coerceIn(30,100)\n",
       "after": "                            percent=com.yagay.common.PanelGeometry.dragPercent(available,startHeight,delta,beforeMode==1,30,100,percent)\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsEditors.kt",
+      "before": "        AlertDialog.Builder(theme.dialogContext()).setTitle(title)\n            .setSingleChoiceItems(labels, checked) { dialog, i -> dialog.dismiss(); apply(i) }\n            .setNegativeButton(\"取消\", null).showStyled(theme)\n",
+      "after": "        CommonSettingsEditors.choices(theme,title,labels,checked,apply)\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsEditors.kt",
+      "before": "    private fun editPanelPercent(item:SettingsSchema.Item) {\n        val min=if(item.key==com.yagay.xhongguo.PanelPreferences.HEIGHT)30 else 0\n        val max=if(min==30)100 else 80\n        val fallback=com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)\n        val initial=int(item.key,fallback).coerceIn(min,max)\n        val body=UiDialogs.content(theme)\n        val value=theme.label(initial.toString()+\"%\",18,theme.text,true)\n        val slider=SeekBar(theme.dialogContext()).apply { this.max=max-min;progress=initial-min;contentDescription=item.title }\n        body.addView(value);body.addView(slider)\n        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {\n            override fun onProgressChanged(bar:SeekBar,p:Int,fromUser:Boolean){value.text=(p+min).toString()+\"%\"}\n            override fun onStartTrackingTouch(bar:SeekBar){}\n            override fun onStopTrackingTouch(bar:SeekBar){}\n        })\n        AlertDialog.Builder(theme.dialogContext()).setTitle(item.title).setView(body).setNegativeButton(\"取消\",null)\n            .setNeutralButton(\"恢复默认\"){ _,_->save(mapOf(item.key to fallback)) }\n            .setPositiveButton(\"保存\"){ _,_->save(mapOf(item.key to slider.progress+min)) }.showStyled(theme)\n    }\n",
+      "after": "    private fun editPanelPercent(item:SettingsSchema.Item) {\n        val min=if(item.key==com.yagay.xhongguo.PanelPreferences.HEIGHT)30 else 0\n        val max=if(min==30)100 else 80\n        val fallback=com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)\n        CommonSettingsEditors.percent(theme,item.title,min,max,int(item.key,fallback),fallback) {\n            save(mapOf(item.key to it))\n        }\n    }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsEditors.kt",
+      "before": "            EditText(theme.dialogContext()).apply {\n                inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine(true)\n                setText(int(SettingsSchema.limitKeys[i], 99999).toString()); box.addView(this)\n            }\n",
+      "after": "            CommonSettingsEditors.input(theme,int(SettingsSchema.limitKeys[i],99999).toString(),\"\",true).also { box.addView(it) }\n"
     }
   ]
 }

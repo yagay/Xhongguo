@@ -10,6 +10,8 @@ on:
       - '.gitmodules'
       - 'common-ui-adapter/**'
       - 'gradle/common-ui.gradle'
+      - 'gradle/libs.versions.toml'
+      - 'app/build.gradle'
       - '.github/workflows/common-ui-check.yml'
 
 permissions:
