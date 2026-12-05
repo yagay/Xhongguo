@@ -11,7 +11,8 @@
     "com/yagay/xhongguo/ui/UiComponents.kt",
     "com/yagay/xhongguo/ui/DashboardCards.kt",
     "com/yagay/xhongguo/ui/SettingsExpansionRenderer.kt",
-    "com/yagay/xhongguo/settings/SettingsWriteDispatcher.kt"
+    "com/yagay/xhongguo/settings/SettingsWriteDispatcher.kt",
+    "com/yagay/xhongguo/hooks/core/WeakIdentityStore.kt"
   ],
   "patches": [
     {
@@ -268,6 +269,11 @@
       "file": "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
       "before": "scheduleRevision.get()==revision",
       "after": "scheduleRevision.valid(revision)"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/ReversibleFieldPolicy.kt",
+      "before": "fun <T> baseline(current:T,original:T,applied:T):T = if(current==applied)original else current",
+      "after": "fun <T> baseline(current:T,original:T,applied:T):T = com.yagay.hook.ReversibleValue.baseline(current,original,applied)"
     }
   ]
 }

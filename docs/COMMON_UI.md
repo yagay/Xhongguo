@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 8ec7350a9af7753cc17a044b37d173d58a2a5e45。
+common-ui-upstream 固定指向 YDouyin 的 04ee470ec9a539b6e3a47db47cac35e7a6d7e79c。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -41,3 +41,6 @@ common-ui-upstream 固定指向 YDouyin 的 8ec7350a9af7753cc17a044b37d173d58a2a
 
 ## 第十阶段：延迟任务生命周期与修复许可
 公共路径的 EpochTaskGroup 使用 CallbackEpoch 统一取消代际与替换任务修订号；原有 Handler token、任务移除、锁及调用端生命周期检查保持不变。YDouyin 的注册器使用同一代际机制与 RepairPermit，保持每个逻辑注册最多一次修复、解除旧句柄后再安装。Xhongguo 未接入自动修复执行器，原始源码保留。
+
+## 第十一阶段：可逆控件状态与弱引用
+公共路径使用 common-hook 的 WeakIdentityStore 与 ReversibleValue；VisibilityLedger、OwnedPropertyLedger、宿主控件匹配、多 owner 仲裁、重试和生命周期保持原逻辑。通过生成树 typealias 保持源码兼容，原始 WeakIdentityStore 不删除。YDouyin FeedAppearance 使用同一弱身份容器与可逆值检查。仅比较标量无法区分宿主恰好写入相同数值的情况，仍需真机验证。
