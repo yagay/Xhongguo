@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 622b9f533c120af93b33917ca1a238d44ae09b08。
+common-ui-upstream 固定指向 YDouyin 的 d94daf2cc7c005df95b36badd0f2a6f35b711f83。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -53,3 +53,6 @@ common-ui-upstream 固定指向 YDouyin 的 622b9f533c120af93b33917ca1a238d44ae0
 
 ## 第十四阶段：APK 指纹与缓存身份
 可选公共路径使用 ApkInventory 读取 base/split APK ZIP 中央目录，统一版本号、更新时间、文件信息、DEX 名称、大小与 CRC 的 SHA-256 指纹。保持红果 32 MiB 单 DEX、768 MiB 总量、128 条目限制、角色依赖校验、现有缓存格式与扫描策略。新指纹会一次性使旧缓存失效；无法可靠读取清单时不复用旧缓存。CRC 和文件元数据不是 APK 签名验证。原始 DexContractDiscovery 保留。
+
+## 第十五阶段：候选与解析结果
+公共路径的 DexCandidatePool 使用 DiscoveryEvidence.Pool 管理跨 split 候选去重、容量溢出与不可恢复的当前轮失效；DexRoleCache 保留原有 Outcome 名称和缓存格式，通过公共判定区分 MATCHED、NO_MATCH、AMBIGUOUS、DEFERRED、ERROR。保留各角色结构验证、DEX 解析器、依赖与重试调度。YDouyin 使用相同结果分类但保持 DexKit 原始候选计数，避免把重复结果误判为唯一。原始源码不删除。
