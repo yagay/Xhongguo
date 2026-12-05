@@ -2,6 +2,7 @@ package com.yagay.xhongguo.hooks
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import io.github.libxposed.api.XposedInterface
@@ -12,7 +13,8 @@ import java.lang.ref.WeakReference
 
 /** V4: native preload and both playback preparation paths share one
  * validated resolution policy. Observe the actual prepared VideoInfo;
- * never replace a stream object or force a running decoder to switch. */
+ * keep native stream selection; strict highest mode has a bounded SDK
+ * reconciliation path for a confirmed online playing session. */
 internal object NativePlaybackQuality {
     const val OFFICIAL=0
     const val HIGHEST=1
@@ -169,11 +171,21 @@ internal object NativePlaybackQuality {
     private var lastVideoId:String?=null
     fun configure(master:Boolean,highest:Boolean,smooth:Boolean,balanced:Boolean=false) {
         val next=com.yagay.xhongguo.QualityModePolicy.read(master,highest,smooth,balanced)
-        policyState.update(next,VideoStreamRepository::reset)
+        if(policyState.update(next,VideoStreamRepository::reset)) cancelCorrection()
     }
     fun installed()=modelHooks>0
     fun modelBindingCount()=modelHooks
     private data class Offline(val service:Method,val resolution:Method)
+    @Volatile private var sdkOffline:Offline?=null
+    private val fallbackReasons=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun skip(reason:String) {
+        if(fallbackReasons.add(reason))LogUtil.info("画质SDK备用: skip=$reason")
+    }
+    private fun online(offline:Offline?,model:Any):Boolean=runCatching {
+        if(offline==null || !offline.resolution.parameterTypes[0].isInstance(model))return@runCatching false
+        val service=offline.service.invoke(null) ?: return@runCatching false
+        offline.resolution.invoke(service,model)==null
+    }.getOrDefault(false)
     private fun offlineContract(loader:ClassLoader):Offline?=runCatching {
         val type=Class.forName("com.dragon.read.component.seriessdk.download.api.ISeriesOfflinePlayService",false,loader)
         val model=Class.forName("com.ss.ttvideoengine.model.VideoModel",false,loader)
@@ -196,6 +208,7 @@ internal object NativePlaybackQuality {
         val engine=runCatching { Class.forName(NativeHookContract.ENGINE,false,loader) }.getOrNull() ?: return 0
         val contract=PlaybackSdkContract.quality(engine) ?: return 0
         val offline=offlineContract(loader)
+        sdkOffline=offline
         val methods=engine.declaredMethods.filter {
             it.name=="setVideoModel" && it.returnType==Void.TYPE && it.parameterCount==1 &&
                 it.parameterTypes[0].name in setOf("com.ss.ttvideoengine.model.IVideoModel","com.ss.ttvideoengine.model.VideoModel") &&
@@ -210,14 +223,20 @@ internal object NativePlaybackQuality {
                         val native=nativeScope.get()
                         // Never apply a second quality operation after a verified
                         // prepare transaction, or alter an already prepared stream.
-                        if(native!=null && native.revision===revision && native.engine===candidate && native.model===chain.getArg(0))
+                        if(native!=null && native.revision===revision && native.engine===candidate && native.model===chain.getArg(0)) {
+                            skip("native-prepare-owns-transaction")
                             return@Hooker chain.proceed()
+                        }
                         // Registration is not execution evidence. Outside a
                         // verified native transaction, skip fallback only if
                         // this exact model already has a selected prepared stream.
                         val suppliedBefore=chain.getArg(0)
-                        if(suppliedBefore!=null && readDecision(suppliedBefore,revision.epoch)?.prepared!=null)
+                        // Prepared is only sufficient when it is already the source maximum.
+                        val prepared=suppliedBefore?.let { readDecision(it,revision.epoch)?.prepared }
+                        if(prepared!=null && runCatching { PlaybackSdkContract.highestResolution(suppliedBefore!!,contract)===prepared }.getOrDefault(false)) {
+                            skip("already-prepared-highest")
                             return@Hooker chain.proceed()
+                        }
                         val depth=bindingDepth.get()
                         val prior=depth[candidate] ?: 0
                         depth[candidate]=prior+1
@@ -225,22 +244,18 @@ internal object NativePlaybackQuality {
                             val result=chain.proceed()
                             if(prior==0 && policyState.valid(revision)) {
                                 FeatureFaultGuard.run("quality-sdk-model-binding") {
-                                    val supplied=chain.getArg(0) ?: return@run
-                                    val model=contract.model.invoke(candidate) ?: return@run
-                                    if(model!==supplied)return@run
+                                    val supplied=chain.getArg(0) ?: run { skip("missing-supplied-model");return@run }
+                                    val model=contract.model.invoke(candidate) ?: run { skip("missing-bound-model");return@run }
+                                    if(model!==supplied){skip("model-identity-mismatch");return@run}
                                     // Do not reconfigure an already running active decoder.
-                                    if(NativePlaybackSession.engine()===candidate && NativePlaybackSession.playing(candidate))return@run
+                                    if(NativePlaybackSession.engine()===candidate && NativePlaybackSession.playing(candidate)){skip("active-engine-await-verification");return@run}
                                     // If a native offline contract is present but
                                     // cannot confirm online playback, fail open.
-                                    if(offline!=null) {
-                                        if(!offline.resolution.parameterTypes[0].isInstance(model))return@run
-                                        val service=offline.service.invoke(null) ?: return@run
-                                        if(offline.resolution.invoke(service,model)!=null)return@run
-                                    }
-                                    val highest=PlaybackSdkContract.highestResolution(model,contract) ?: return@run
+                                    if(!online(offline,model)){skip("offline-or-unverified");return@run}
+                                    val highest=PlaybackSdkContract.highestResolution(model,contract) ?: run { skip("no-supported-resolution");return@run }
                                     if(!contract.config.parameterTypes[0].isInstance(highest))return@run
                                     val current=contract.current.invoke(candidate)
-                                    if(current===highest)return@run
+                                    if(current===highest){skip("already-highest");return@run}
                                     // No cached resolution from another video/engine, and
                                     // no later forced configResolution when playback starts.
                                     if(!policyState.valid(revision) || contract.model.invoke(candidate)!==model)return@run
@@ -262,6 +277,7 @@ internal object NativePlaybackQuality {
     }
     @Synchronized fun reset() {
         lastEngine.clear();lastModel.clear();lastCurrent=null;lastGeneration=-1L;lastVideoId=null
+        cancelCorrection()
     }
     private data class Contract(val play:Method,val preload:Method,val allowed:Method,
         val offline:Method,val service:Method,val cache:Method?,val modelSupported:Method,
@@ -397,7 +413,7 @@ internal object NativePlaybackQuality {
         LogUtil.info("画质选择合同: native selectors owner="+selector.owner+" play=$a preload=$b cache="+(c.cache!=null))
         return bound
     }
-    /** Observe actual SDK state only; no configResolution/play/seek calls. */
+    /** Read actual SDK state; strict highest schedules reconciliation on the main thread. */
     @Synchronized fun observe(engine:Any?):Boolean {
         if(mode==OFFICIAL || engine==null || NativePlaybackSession.engine()!==engine)return false
         val revision=policyRevision()
@@ -416,10 +432,132 @@ internal object NativePlaybackQuality {
                 LogUtil.info("画质V4: actual=$current sourceHighest=$highest policy=$mode generation=$gen preload="+planned?.preload+" prepared="+planned?.prepared+" streamSize="+planned?.geometry)
                 if(current===highest)LogUtil.incr("maxQualityVerified")
             }
-            current===highest
+            val reached=current===highest
+            if(revision.mode==HIGHEST && !reached &&
+                ResolutionPolicy.rank((current as? Enum<*>)?.name)>0 &&
+                ResolutionPolicy.rank((current as? Enum<*>)?.name)<ResolutionPolicy.rank((highest as? Enum<*>)?.name))
+                scheduleCorrection(engine,model,identity,revision)
+            reached
         }.getOrDefault(false)
     }
-    fun onReleased(engine:Any)=VideoStreamRepository.released(engine)
+
+    // A single outstanding verification ticket. Identity and policy changes
+    // invalidate every delayed action. No play/pause/seek or stream replacement.
+    private class Correction(engine:Any,model:Any,val generation:Long,val videoId:String?,
+        val revision:QualityPolicyCore.Revision,val budget:QualityCorrectionBudget) {
+        val engine=WeakReference(engine)
+        val model=WeakReference(model)
+        var pending=false
+        var closed=false
+    }
+    private val correctionLock=Any()
+    private var correction:Correction?=null
+    private fun cancelCorrection(engine:Any?=null) {
+        synchronized(correctionLock) {
+            if(engine==null || correction?.engine?.get()===engine) {
+                correction?.closed=true;correction=null
+            }
+        }
+    }
+    private fun scheduleCorrection(engine:Any,model:Any,identity:NativePlaybackSession.Identity,revision:QualityPolicyCore.Revision) {
+        if(identity.videoId.isNullOrBlank() || !policyValid(revision) || revision.mode!=HIGHEST)return
+        synchronized(correctionLock) {
+            val old=correction
+            val sameSession=old!=null && old.engine.get()===engine && old.generation==identity.generation &&
+                old.videoId==identity.videoId && old.revision===revision
+            val ticket=if(sameSession && old!!.model.get()===model) old!! else {
+                val budget=if(sameSession)old!!.budget else QualityCorrectionBudget()
+                old?.closed=true
+                Correction(engine,model,identity.generation,identity.videoId,revision,budget).also { correction=it }
+            }
+            enqueueCorrection(ticket,250L)
+        }
+    }
+    // Caller holds correctionLock. One queued task per identity.
+    private fun enqueueCorrection(ticket:Correction,delay:Long) {
+        if(ticket.pending || ticket.closed || ticket.budget.exhausted())return
+        ticket.pending=true
+        main.postDelayed({ reconcile(ticket) },delay)
+    }
+    private fun live(ticket:Correction,engine:Any,model:Any,contract:PlaybackSdkContract.Quality):Boolean {
+        if(!synchronized(correctionLock) { correction===ticket && !ticket.closed })return false
+        return policyValid(ticket.revision) && ticket.revision.mode==HIGHEST &&
+            NativePlaybackSession.matches(engine,engine,ticket.videoId,ticket.generation) &&
+            NativePlaybackSession.confirmedPlaying(engine) && contract.model.invoke(engine)===model
+    }
+    private fun reconcile(ticket:Correction) {
+        synchronized(correctionLock) {
+            if(correction!==ticket || ticket.closed)return
+            ticket.pending=false
+        }
+        val engine=ticket.engine.get() ?: return
+        val model=ticket.model.get() ?: return
+        FeatureFaultGuard.run("quality-strict-reconcile") {
+            val contract=PlaybackSdkContract.quality(engine.javaClass) ?: return@run
+            if(!live(ticket,engine,model,contract))return@run
+            val current=contract.current.invoke(engine)
+            val highest=PlaybackSdkContract.highestResolution(model,contract)
+            val currentRank=ResolutionPolicy.rank((current as? Enum<*>)?.name)
+            val highestRank=ResolutionPolicy.rank((highest as? Enum<*>)?.name)
+            if(currentRank<=0 || highestRank<=0 || highest==null)return@run
+            if(current===highest || currentRank>=highestRank) {
+                LogUtil.info("画质闭环: SDK确认 current=$current target=$highest generation="+ticket.generation)
+                observe(engine)
+                return@run
+            }
+            if(!online(sdkOffline,model)) {
+                synchronized(correctionLock) { ticket.closed=true }
+                LogUtil.info("画质闭环: skip=offline-or-unverified generation="+ticket.generation)
+                return@run
+            }
+            if(!contract.config.parameterTypes[0].isInstance(highest) || !live(ticket,engine,model,contract))return@run
+            val now=SystemClock.elapsedRealtime()
+            val decision=synchronized(correctionLock) {
+                if(correction!==ticket || ticket.closed)return@run
+                ticket.budget.next(now)
+            }
+            when(decision) {
+                QualityCorrectionBudget.Decision.EXHAUSTED -> {
+                    LogUtil.info("画质闭环: reached retry limit current=$current target=$highest generation="+ticket.generation)
+                    return@run
+                }
+                QualityCorrectionBudget.Decision.WAIT -> {
+                    synchronized(correctionLock) { if(correction===ticket)enqueueCorrection(ticket,ticket.budget.waitMs(now)) }
+                    return@run
+                }
+                QualityCorrectionBudget.Decision.REQUEST -> {
+                    if(!live(ticket,engine,model,contract))return@run
+                    val result=runCatching { contract.config.invoke(engine,highest) }
+                    LogUtil.info("画质闭环: request current=$current target=$highest generation="+ticket.generation+
+                        " attempt="+ticket.budget.attempts+" ok="+result.isSuccess+
+                        (result.exceptionOrNull()?.let { " error="+it.javaClass.simpleName } ?: ""))
+                    LogUtil.incr("maxQualityRequested")
+                    // Verification always runs even after the final request.
+                    synchronized(correctionLock) {
+                        if(correction===ticket && !ticket.closed && !ticket.pending) {
+                            ticket.pending=true
+                            main.postDelayed({ reconcile(ticket) },500L)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fun onPlaying(engine:Any) {
+        val expected=NativePlaybackSession.identity(engine) ?: return
+        val revision=policyRevision()
+        if(revision.mode!=HIGHEST)return
+        // First PLAY can precede the SDK reporting a concrete resolution.
+        // Bounded readiness probes, all fenced by the original identity.
+        for(delay in longArrayOf(0L,350L,1100L))main.postDelayed({
+            if(policyValid(revision) && PlaybackDisplaySnapshot.valid(expected) &&
+                NativePlaybackSession.confirmedPlaying(engine))observe(engine)
+        },delay)
+    }
+    fun onReleased(engine:Any) {
+        cancelCorrection(engine)
+        VideoStreamRepository.released(engine)
+    }
     fun onRender(engine:Any) {
         val revision=policyRevision()
         val identity=NativePlaybackSession.identity(engine) ?: return
