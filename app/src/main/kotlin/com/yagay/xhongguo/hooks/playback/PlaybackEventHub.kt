@@ -39,6 +39,7 @@ internal object PlaybackEventHub {
             if(e.kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
         },
         port("quality-release",{it.kind==PlaybackEventKind.RELEASE}) { NativePlaybackQuality.onReleased(it.engine) },
+        port("quality-confirmed-play",{it.kind==PlaybackEventKind.PLAY}) { NativePlaybackQuality.onPlaying(it.engine) },
         port("render-release",{it.kind==PlaybackEventKind.RELEASE}) { NativeVideoHostBridge.cancelVerification(it.engine) },
         port("media-session-capture") { MediaMetadataRepository.onPlaybackEvent(it) },
         port("episode-confirmation",{it.kind==PlaybackEventKind.PLAY}) { EpisodeNavigator.onPlaybackEvent(it) },
