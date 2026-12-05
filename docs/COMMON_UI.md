@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 cf258b81548385de6c0bd4c941fcd3a20af31a64。
+common-ui-upstream 固定指向 YDouyin 的 734388531c83de161b41a6d46c2acb3902a47907。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -47,3 +47,6 @@ common-ui-upstream 固定指向 YDouyin 的 cf258b81548385de6c0bd4c941fcd3a20af3
 
 ## 第十二阶段：有界控件树遍历
 公共路径的 UiTraversalEngine 使用 BoundedTree 的 BFS 与祖先查找，保留扫描内子节点缓存、标签更新、阶段失效与各功能裁剪规则。YDouyin 菜单使用同一库的 DFS，保留 600 节点、18 层、单文本可点击祖先限制。原始红果源码保留。增量扫描调度及资源名称索引仍由各项目负责，性能待真机验证。
+
+## 第十三阶段：增量扫描与任务调度
+公共路径将 CoalescedWorkQueue 转接到 DeadlineQueue 的 EARLIEST 策略，保持最早截止时间与最新任务，保留各功能原有扫描频率及主线程约束。DirtyRootQueue、ResourceNameIndex 通过生成树 typealias 使用公共实现，原始文件不删除。YDouyin PlaybackPulse 使用 LATEST 策略；菜单布局事件每帧最多一个待执行扫描，初次立即扫描，窗口退出取消。YDouyin 尚未迁移增量根队列或资源名索引。
