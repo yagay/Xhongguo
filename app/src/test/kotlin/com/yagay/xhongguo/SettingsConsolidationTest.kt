@@ -16,6 +16,14 @@ class SettingsConsolidationTest {
             assertEquals(mapOf(button to true,count to false),SettingsConsolidation.modeValues(button,2))
         }
     }
+    @Test fun gestureAliasIsDeclaredButOnlyCompositeRowIsVisible() {
+        val key=VideoGesturePolicy.REVEAL
+        val alias=SettingsSchema.items.single { it.key==key }
+        assertTrue(SettingsSchema.visibleItems.none { it.key==key })
+        assertEquals(SettingsKeys.DISABLE_DOUBLE_TAP,SettingsConsolidation.primary(key))
+        assertEquals(VideoGesturePolicy.values(VideoGesturePolicy.OFFICIAL),SettingsSchema.resetValues(listOf(alias)))
+        assertTrue(SettingsRegistry.validValue(key,true))
+    }
     @Test fun authorAvatarAndFollowAreOneReversibleOption() {
         for(scope in PlayerControlPolicy.Scope.entries) {
             val card=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.AUTHOR_CARD)
