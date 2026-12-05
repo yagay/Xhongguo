@@ -42,6 +42,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
     fun rawEnabled(key:String)=if(key==PlayerControlPolicy.NAVIGATION_MASTER)revision.navigationEnabled() else revision.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
     fun enabled(key: String): Boolean = when(key) {
         in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::rawEnabled)
+        in PlayerControlPolicy.actionAliases -> PlayerControlPolicy.actionHidden(key,::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(revision.navigationEnabled(),::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
         com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),

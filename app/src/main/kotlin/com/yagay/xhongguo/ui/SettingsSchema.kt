@@ -153,10 +153,9 @@ internal object SettingsSchema {
     private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" }
         .map { item ->
             when {
-                item.key in com.yagay.xhongguo.SettingsConsolidation.pairs -> item.copy(
-                    title=item.title.removePrefix("隐藏").removeSuffix("按钮及其数字")+"显示方式",
-                    summary="正常显示、仅隐藏数字或全部隐藏；数字合并渲染时不强拆",
-                    kind=Kind.ACTION_VISIBILITY,aliases="隐藏 按钮 数量 数字")
+                item.key in PlayerControlPolicy.actionAliases -> item.copy(
+                    summary="同时隐藏按钮和数字；关闭恢复官方控件",
+                    kind=Kind.SWITCH,aliases="隐藏 按钮 数量 数字 图标")
                 item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
                 item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="修改客户端本地下载数量配置；不代表服务端权限变化")
                 item.key=="disable_shopping_mall" -> item.copy(summary="隐藏商城入口并阻止商城跳转；独立于导航总开关",aliases="底部导航 隐藏商城 首页功能")
@@ -171,7 +170,7 @@ internal object SettingsSchema {
     val speedOptions=com.yagay.xhongguo.SettingsRegistry.speedOptions.toFloatArray()
     val limitKeys=com.yagay.xhongguo.SettingsRegistry.downloadKeys
     fun defaults(item: Item): Map<String, Any> = when (item.kind) {
-        Kind.SWITCH -> if(item.key in PlayerControlPolicy.authorGroups || item.key==com.yagay.xhongguo.SettingsConsolidation.MALL || item.key==com.yagay.xhongguo.SettingsConsolidation.timer)
+        Kind.SWITCH -> if(item.key in PlayerControlPolicy.actionAliases || item.key in PlayerControlPolicy.authorGroups || item.key==com.yagay.xhongguo.SettingsConsolidation.MALL || item.key==com.yagay.xhongguo.SettingsConsolidation.timer)
             com.yagay.xhongguo.SettingsConsolidation.booleanValues(item.key,SettingsCatalog.definition(item.key).defaultEnabled)
             else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
         Kind.ACTION_VISIBILITY -> com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,0)

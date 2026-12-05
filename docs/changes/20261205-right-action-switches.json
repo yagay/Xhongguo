@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "点赞、评论、收藏改为与分享一致的整组隐藏开关，旧数字配置兼容；增强原生右侧操作区域匹配并修复框架服务依赖版本。",
+  "en": "Simplify like, comment and collect to whole-action hide switches, preserve legacy count preferences, improve native action matching and correct the framework service dependency."
+}

@@ -7,13 +7,20 @@ import com.yagay.xhongguo.ui.SettingsSchema
 class SettingsConsolidationTest {
     @Test fun compositeVisibilityKeepsLegacyKeys() {
         val visible=SettingsSchema.visibleItems
-        assertEquals(6,visible.count { it.kind==SettingsSchema.Kind.ACTION_VISIBILITY })
+        assertEquals(0,visible.count { it.kind==SettingsSchema.Kind.ACTION_VISIBILITY })
+        assertEquals(6,visible.count { it.key in PlayerControlPolicy.actionAliases && it.kind==SettingsSchema.Kind.SWITCH })
         assertTrue(visible.none { it.key in SettingsConsolidation.aliases })
         assertTrue(SettingsSchema.items.map { it.key }.containsAll(SettingsConsolidation.aliases))
         for((button,count) in SettingsConsolidation.pairs) {
             assertEquals(2,SettingsConsolidation.mode(true,true))
-            assertEquals(mapOf(button to false,count to true),SettingsConsolidation.modeValues(button,1))
-            assertEquals(mapOf(button to true,count to false),SettingsConsolidation.modeValues(button,2))
+            assertEquals(2,SettingsConsolidation.mode(false,true))
+            assertEquals(mapOf(button to true,count to false),SettingsConsolidation.booleanValues(button,true))
+            assertEquals(mapOf(button to false,count to false),SettingsConsolidation.booleanValues(button,false))
+            val option=PlayerControlPolicy.options.single { it.key==button }
+            assertEquals(setOf(option),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==count })
+            assertEquals(setOf(option),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==button || it==count })
+            assertEquals(mapOf(button to false,count to false),SettingsSchema.defaults(visible.single { it.key==button }))
+            assertFalse(visible.any { it.key==count })
         }
     }
     @Test fun gestureAliasIsDeclaredButOnlyCompositeRowIsVisible() {

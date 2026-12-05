@@ -86,6 +86,7 @@ internal object SettingsBackup {
                     SettingsConsolidation.MALL -> SettingsConsolidation.mallDisabled(v.navigationEnabled(),::b)
                     SettingsConsolidation.timer -> b(key)||b(SettingsConsolidation.timerAlias)
                     in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::b)
+                    in PlayerControlPolicy.actionAliases -> PlayerControlPolicy.actionHidden(key,::b)
                     else -> b(key)
                 })
                 else -> v.getInt(key).toString()

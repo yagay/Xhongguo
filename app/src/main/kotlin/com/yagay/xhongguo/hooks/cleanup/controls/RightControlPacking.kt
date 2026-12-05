@@ -135,6 +135,11 @@ internal object RightControlPacking {
     }
     /** Expose only the containment predicate needed by the author-group cleaner. */
     fun isPackingGroup(root:View,candidate:View):Boolean = nativeGroups(root).any { it===candidate }
+    /** Direct children of a verified reciprocal native interaction chain.
+     * Used to claim a complete icon + count branch only after role validation. */
+    fun actionSlots(root:View):List<View> = nativeGroups(root).flatMap { group->
+        runCatching { chain(group).orEmpty() }.getOrDefault(emptyList())
+    }.distinct()
     /** Promote only a single-action branch, never a wrapper containing another visible action. */
     fun slotFor(right:View,target:View):View {
         for(group in nativeGroups(right)) {
