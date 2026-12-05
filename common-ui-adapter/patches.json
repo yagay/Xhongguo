@@ -128,6 +128,26 @@
       "file": "com/yagay/xhongguo/diagnostics/ModuleDiagnostics.kt",
       "before": "        output.use { target ->\n            ZipOutputStream(target).use { zip ->\n                for ((name, text) in files) {\n                    zip.putNextEntry(ZipEntry(name))\n                    zip.write(text.toByteArray(Charsets.UTF_8))\n                    zip.closeEntry()\n                }\n            }\n        }\n",
       "after": "        output.use { target -> com.yagay.common.ReportZip.writeTree(target, files) }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        val input = EditText(theme.dialogContext()).apply {\n            hint = \"搜索设置\"; setSingleLine(true); textSize = 16f; setText(value); setSelection(text.length)\n            setTextColor(theme.text); setHintTextColor(theme.secondary)\n            background=theme.outlinedClick(theme.surface,theme.controlOutline,theme.controlRadius)\n            setPadding(theme.dp(12),0,theme.dp(12),0)\n        }\n",
+      "after": "        val input = CommonSearchField.create(theme, \"搜索设置\", value)\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        input.addTextChangedListener(object : TextWatcher {\n            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}\n            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { results(s?.toString().orEmpty()) }\n            override fun afterTextChanged(s: Editable?) {}\n        })\n",
+      "after": "        CommonSearchField.observe(input, ::results)\n        CommonSearchField.onSubmit(input) { recordQuery(input.text.toString()) }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/InAppSettingsPanel.kt",
+      "before": "        val height=if(mode==2 || imeVisible) available else\n            (available*percent/100f).roundToInt().coerceIn(minOf(dp(200),available),available)\n",
+      "after": "        val height=com.yagay.common.PanelGeometry.height(available,percent,dp(200),mode==2 || imeVisible)\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/InAppSettingsPanel.kt",
+      "before": "                            val target=startHeight+delta*(if(beforeMode==1)2 else 1)\n                            percent=(target*100f/available).roundToInt().coerceIn(30,100)\n",
+      "after": "                            percent=com.yagay.common.PanelGeometry.dragPercent(available,startHeight,delta,beforeMode==1,30,100,percent)\n"
     }
   ]
 }
