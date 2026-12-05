@@ -285,7 +285,7 @@
     {
       "file": "com/yagay/xhongguo/hooks/cleanup/traversal/UiTraversalEngine.kt",
       "before": "            var node=start\n            var remaining=limit\n            while(node!=null && remaining-->0) {\n                if(match(node))return node\n                node=node.parent as? View\n            }\n            return null\n",
-      "after": "            return com.yagay.hook.BoundedTree.ancestor(start,limit,{ it.parent as? View },{ match(it) })\n"
+      "after": "            return com.yagay.hook.BoundedTree.ancestor<View>(start,limit,{ it.parent as? View },{ match(it) })\n"
     },
     {
       "file": "com/yagay/xhongguo/hooks/runtime/RuntimeWorkScheduler.kt",
