@@ -25,6 +25,8 @@ def main():
     source=upstream/"common-ui/src/main/kotlin"
     if not (source/"com/yagay/xhongguo/ui/SharedNavigation.kt").is_file():
         raise SystemExit("Initialize common-ui-upstream with git submodule update --init")
+    if not (upstream/"common-hook/src/main/kotlin/com/yagay/hook/ResolutionCore.kt").is_file():
+        raise SystemExit("Shared Hook source missing from pinned revision")
     spec=json.loads((root/"common-ui-adapter/patches.json").read_text(encoding="utf-8"))
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="common-ui-",dir=out.parent) as temp:
@@ -32,7 +34,7 @@ def main():
         shutil.copytree(root/"app/src/main/kotlin",stage)
         for name in spec["exclude"]:
             (stage/name).unlink()
-        for src in (source,root/"common-ui-adapter/src/main/kotlin"):
+        for src in (source,upstream/"common-hook/src/main/kotlin",root/"common-ui-adapter/src/main/kotlin"):
             for file in src.rglob("*.kt"):
                 dest=stage/file.relative_to(src)
                 if dest.exists():

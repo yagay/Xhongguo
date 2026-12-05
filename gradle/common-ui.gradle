@@ -4,6 +4,7 @@ def root = rootProject.projectDir
 def prepare = tasks.register('prepareCommonUi', Exec) {
     inputs.dir file('src/main/kotlin')
     inputs.dir rootProject.file('common-ui-upstream/common-ui/src/main/kotlin')
+    inputs.dir rootProject.file('common-ui-upstream/common-hook/src/main/kotlin')
     inputs.dir rootProject.file('common-ui-adapter')
     inputs.file rootProject.file('common-ui.lock')
     inputs.file rootProject.file('tools/prepare_common_ui.py')

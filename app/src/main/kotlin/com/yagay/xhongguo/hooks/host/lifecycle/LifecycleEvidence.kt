@@ -12,7 +12,7 @@ internal object LifecycleEvidence {
     }
     fun taskVisible(activity:Activity):Boolean?=runCatching {
         val manager=activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        manager?.appTasks?.firstOrNull { it.taskInfo.taskId==activity.taskId }?.taskInfo?.isVisible
+        manager?.appTasks?.firstOrNull { it.taskInfo?.taskId==activity.taskId }?.taskInfo?.isVisible
     }.getOrNull()
     data class Snapshot(val visible:Boolean?,val importance:Int,val focused:Boolean) {
         val hidden get()=taskHidden(visible,importance,focused)

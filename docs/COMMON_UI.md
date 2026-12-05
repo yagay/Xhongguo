@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 b06dbe2b2e091e417a159a99c0f97a6eb64a20e2。
+common-ui-upstream 固定指向 YDouyin 的 10528c53064de6e01817d5eec8576731711f766a。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -32,3 +32,6 @@ common-ui-upstream 固定指向 YDouyin 的 b06dbe2b2e091e417a159a99c0f97a6eb64a
 
 ## 第七阶段：设置页面基础渲染
 公共路径共享滚动容器、分组收藏选择器、恢复默认确认及防止程序刷新触发保存的 BindingRefresh。原始 SettingsSurface.kt 不修改。为满足 libxposed 102.0.0 的 AAR metadata，test 使用 AGP 9.2.1、Gradle 9.4.1、compile SDK 37.0，保留 targetSdk 34 与 minSdk 29；迁移到 AGP 内置 Kotlin。编译与真机效果待验证。
+
+## 第八阶段：独立 Hook 公共基础
+可选公共路径从 common-hook 加载有界反射解析缓存和角色依赖失效计算，不改变红果 DEX 查询、具体 Hook 策略或缓存格式。原始 ContractResolver 与 DexRoleCache 保留。另对两条构建路径共有的 LifecycleEvidence 做 API 37 可空任务信息兼容修复；公共 UI 的布局类型错误由上游修复。未进行真机验证。

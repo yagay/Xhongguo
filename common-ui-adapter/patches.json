@@ -198,6 +198,16 @@
       "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
       "before": "    fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = \"恢复默认设置\") {\n        AlertDialog.Builder(theme.dialogContext()).setTitle(heading)\n            .setMessage(\"将恢复所选设置的默认值，不清除账号、收藏或视频缓存。\")\n            .setNegativeButton(\"取消\", null).setPositiveButton(\"恢复\") { _, _ ->\n                set(SettingsSchema.resetValues(items.filter { standalone || it.key !in PanelPreferences.keys }).filter { (key,value)->value!=true || allowed(key) })\n            }.showStyled(theme)\n    }\n",
       "after": "    fun confirmReset(items: List<SettingsSchema.Item> = SettingsSchema.items, heading: String = \"恢复默认设置\") {\n        CommonSettingsPage.confirm(theme,heading,\"将恢复所选设置的默认值，不清除账号、收藏或视频缓存。\",\"恢复\") {\n            set(SettingsSchema.resetValues(items.filter { standalone || it.key !in PanelPreferences.keys }).filter { (key,value)->value!=true || allowed(key) })\n        }\n    }\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/ContractResolver.kt",
+      "before": "    private val cache=object:LinkedHashMap<Key,Any?>(96,.75f,true) {\n        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Key,Any?>)=size>384\n    }\n    @Synchronized private fun resolve(key:Key,find:()->Any?):Any? {\n        if(cache.containsKey(key))return cache[key]\n        return runCatching(find).getOrNull().also { cache[key]=it }\n    }",
+      "after": "    private val cache=com.yagay.hook.ResolutionCache<Key,Any>(384)\n    private fun resolve(key:Key,find:()->Any?):Any?=cache.resolve(key,find)"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexRoleCache.kt",
+      "before": "        var result=(completed intersect roles)-invalid\n        while(true) {\n            val next=result.filterTo(linkedSetOf()) { role->descriptor(role).dependencies.all { it in result } }\n            if(next==result)return next\n            result=next\n        }",
+      "after": "        return com.yagay.hook.RoleDependencies.reusable(completed,invalid,descriptors.mapValues { it.value.dependencies })"
     }
   ]
 }
