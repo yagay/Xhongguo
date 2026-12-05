@@ -208,6 +208,26 @@
       "file": "com/yagay/xhongguo/hooks/discovery/DexRoleCache.kt",
       "before": "        var result=(completed intersect roles)-invalid\n        while(true) {\n            val next=result.filterTo(linkedSetOf()) { role->descriptor(role).dependencies.all { it in result } }\n            if(next==result)return next\n            result=next\n        }",
       "after": "        return com.yagay.hook.RoleDependencies.reusable(completed,invalid,descriptors.mapValues { it.value.dependencies })"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/hook/NativeHookRegistrar.kt",
+      "before": "            val installed=linkedMapOf<Executable,MutableSet<String>>()\n            val pending=linkedSetOf<Pair<Executable,String>>()",
+      "after": "            val gate=com.yagay.hook.RegistrationGate<Pair<Executable,String>>()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/hook/NativeHookRegistrar.kt",
+      "before": "            val registered=state.installed.getOrPut(member) { linkedSetOf() }\n            if(physicalId in registered)return\n            val key=member to physicalId\n            check(state.pending.add(key)) { \"Hook registration still in flight: $physicalId\" }",
+      "after": "            val key=member to physicalId\n            when(state.gate.begin(key)) {\n                com.yagay.hook.RegistrationGate.Result.ALREADY_INSTALLED->return\n                com.yagay.hook.RegistrationGate.Result.IN_FLIGHT->error(\"Hook registration still in flight: $physicalId\")\n                com.yagay.hook.RegistrationGate.Result.RESERVED->Unit\n            }"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/hook/NativeHookRegistrar.kt",
+      "before": "                registered.add(physicalId)",
+      "after": "                state.gate.commit(key)"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/hook/NativeHookRegistrar.kt",
+      "before": "            } finally { state.pending.remove(key) }",
+      "after": "            } finally { state.gate.abort(key) }"
     }
   ]
 }

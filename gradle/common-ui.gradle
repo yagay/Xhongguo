@@ -5,6 +5,7 @@ def prepare = tasks.register('prepareCommonUi', Exec) {
     inputs.dir file('src/main/kotlin')
     inputs.dir rootProject.file('common-ui-upstream/common-ui/src/main/kotlin')
     inputs.dir rootProject.file('common-ui-upstream/common-hook/src/main/kotlin')
+    inputs.dir rootProject.file('common-ui-upstream/common-hook/src/main/java')
     inputs.dir rootProject.file('common-ui-adapter')
     inputs.file rootProject.file('common-ui.lock')
     inputs.file rootProject.file('tools/prepare_common_ui.py')
@@ -13,7 +14,7 @@ def prepare = tasks.register('prepareCommonUi', Exec) {
         '--root', root.absolutePath, '--output', target.get().asFile.absolutePath
 }
 android.sourceSets.named('main') { kotlin.setSrcDirs([target.get().asFile]) }
-android.sourceSets.named('main') { java.setSrcDirs(['src/main/java']) }
+android.sourceSets.named('main') { java.setSrcDirs(['src/main/java',rootProject.file('common-ui-upstream/common-hook/src/main/java')]) }
 tasks.configureEach {
     if (name.startsWith('compile') && name.endsWith('Kotlin')) dependsOn prepare
 }

@@ -27,6 +27,8 @@ def main():
         raise SystemExit("Initialize common-ui-upstream with git submodule update --init")
     if not (upstream/"common-hook/src/main/kotlin/com/yagay/hook/ResolutionCore.kt").is_file():
         raise SystemExit("Shared Hook source missing from pinned revision")
+    if not (upstream/"common-hook/src/main/java/com/yagay/hook/RegistrationGate.java").is_file():
+        raise SystemExit("Shared Hook registration source missing")
     spec=json.loads((root/"common-ui-adapter/patches.json").read_text(encoding="utf-8"))
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="common-ui-",dir=out.parent) as temp:
