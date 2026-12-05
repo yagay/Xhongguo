@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 d94daf2cc7c005df95b36badd0f2a6f35b711f83。
+common-ui-upstream 固定指向 YDouyin 的 45c18e2420e1f6c5ed570862212a58d89c328a90。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -56,3 +56,6 @@ common-ui-upstream 固定指向 YDouyin 的 d94daf2cc7c005df95b36badd0f2a6f35b71
 
 ## 第十五阶段：候选与解析结果
 公共路径的 DexCandidatePool 使用 DiscoveryEvidence.Pool 管理跨 split 候选去重、容量溢出与不可恢复的当前轮失效；DexRoleCache 保留原有 Outcome 名称和缓存格式，通过公共判定区分 MATCHED、NO_MATCH、AMBIGUOUS、DEFERRED、ERROR。保留各角色结构验证、DEX 解析器、依赖与重试调度。YDouyin 使用相同结果分类但保持 DexKit 原始候选计数，避免把重复结果误判为唯一。原始源码不删除。
+
+## 第十六阶段：统一诊断证据判定
+公共路径 FeatureTrace.report 使用 EvidenceAssessment 区分发现、匹配、注册、触发及实际效果记录。只有直接 feature ID 对应的 APPLIED 可以显示 EFFECT_RECORDED，公共路由证据不能证明单个功能生效；异常、隔离、恢复和阻塞单独列为历史观察。原 JSON schema、ZIP 格式、最新版本过滤和原始源码保持。YDouyin 增加当前 guard 判定及修复排队和重新注册日志；未新增所有功能的 APPLIED 埋点，仍需验证。

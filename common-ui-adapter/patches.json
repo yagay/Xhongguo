@@ -306,6 +306,11 @@
       "file": "com/yagay/xhongguo/hooks/discovery/DexRoleCache.kt",
       "before": "fun outcome(failed:Boolean,valid:Boolean,candidates:Int,matched:Boolean):Outcome=when {\n        failed->Outcome.ERROR\n        !valid->Outcome.DEFERRED\n        candidates==0->Outcome.NO_MATCH\n        candidates>1->Outcome.AMBIGUOUS\n        matched->Outcome.MATCHED\n        else->Outcome.DEFERRED\n    }",
       "after": "fun outcome(failed:Boolean,valid:Boolean,candidates:Int,matched:Boolean):Outcome=\n        Outcome.valueOf(com.yagay.hook.DiscoveryEvidence.outcome(failed,valid,candidates,matched).name)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "                appendLine(\"  \"+doc.optString(\"package\")+\" \"+(if(stages.isEmpty())\"尚无专属证据\" else stages.toString()))",
+      "after": "                appendLine(\"  \"+doc.optString(\"package\")+\" \"+(if(stages.isEmpty())\"尚无专属证据\" else stages.toString()))\n                fun count(stage:String):Long=stages[stage] ?: 0L\n                val directApplied=matched.filter { it.optString(\"feature\")==f.id && it.optString(\"stage\")==\"APPLIED\" }.sumOf { it.optLong(\"count\") }\n                val assessment=com.yagay.hook.EvidenceAssessment.assess(\n                    count(\"DISCOVERY\"),count(\"MATCHED\"),count(\"REGISTERED\"),count(\"TRIGGERED\"),\n                    directApplied,count(\"MISSING\"),count(\"ERROR\"),count(\"ISOLATED\"),count(\"RECOVERED\"),count(\"BLOCKED\"))\n                appendLine(\"    evidence=\"+com.yagay.hook.EvidenceAssessment.describe(assessment)+\" directApplied=\"+directApplied+\" (historical observations; shared routes do not establish feature effect)\")"
     }
   ]
 }
