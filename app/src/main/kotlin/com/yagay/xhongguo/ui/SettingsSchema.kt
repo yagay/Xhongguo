@@ -47,6 +47,8 @@ internal object SettingsSchema {
         Item("timeline_home", "首页刷剧显示时间", "在首页视频进度条显示时间", "播放时间"),
         Item("timeline_series", "全集及合集显示时间", "在全集或独立合集播放页显示时间", "播放时间"),
         Item(SettingsKeys.DISABLE_DOUBLE_TAP,"双击视频行为","官方默认点赞、禁用双击或切换显示／隐藏控件","手势",Kind.DOUBLE_TAP_MODE,"双击 点赞 控件 临时恢复"),
+        // Stored compatibility field: rendered only through the composite double-tap row.
+        Item(com.yagay.xhongguo.VideoGesturePolicy.REVEAL,"双击临时恢复控件","双击行为的内部配置键","手势"),
         Item(com.yagay.xhongguo.VideoGesturePolicy.MENU,"官方长按菜单入口","加入显示／隐藏控件；不增加独立悬浮图标","手势"),
         Item("pull_refresh", "禁用首页下拉刷新", "关闭刷新手势与提示", "手势", aliases="禁用下拉刷新"),
         Item("top_zone", "拦截顶部下滑", "拦截顶部区域下滑手势", "手势"),

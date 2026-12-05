@@ -20,6 +20,7 @@ internal object SettingsConsolidation {
         ?: PlayerControlPolicy.authorGroups.entries.firstOrNull { key in it.value }?.key ?: when(key) {
         mallAlias -> MALL
         timerAlias -> timer
+        VideoGesturePolicy.REVEAL -> SettingsKeys.DISABLE_DOUBLE_TAP
         "default_speed_value" -> "default_speed"
         "download_limit_values" -> "download_limit_unlimit"
         else -> key
