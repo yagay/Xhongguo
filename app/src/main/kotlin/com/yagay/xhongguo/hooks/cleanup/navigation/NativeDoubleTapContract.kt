@@ -12,12 +12,17 @@ internal object NativeDoubleTapContract {
     private const val SIMPLE="android.view.GestureDetector\$SimpleOnGestureListener"
     private const val ADAPTER_PREFIX="com.dragon.read.component.shortvideo.impl.v2.view.adapter."
     private const val FULLSCREEN_PREFIX="com.dragon.read.component.shortvideo.impl.fullscreen."
-    fun gestureBase(loader:ClassLoader):Class<*>?=runCatching {
+    fun registrationMethods(loader:ClassLoader):List<Method> = runCatching {
         val layout=Class.forName(GESTURE_LAYOUT,false,loader)
-        layout.declaredMethods.filter { it.returnType==Void.TYPE && it.parameterCount==1 &&
+        val setters=layout.declaredMethods.filter { !Modifier.isStatic(it.modifiers) &&
+            !Modifier.isAbstract(it.modifiers) && it.returnType==Void.TYPE && it.parameterCount==1 &&
             it.parameterTypes[0].superclass?.name==SIMPLE }
-            .map { it.parameterTypes[0] }.distinct().singleOrNull()
-    }.getOrNull()
+        if(setters.map { it.parameterTypes[0] }.distinct().size==1)setters else emptyList()
+    }.getOrDefault(emptyList())
+    fun gestureBase(loader:ClassLoader):Class<*>?=
+        registrationMethods(loader).map { it.parameterTypes[0] }.distinct().singleOrNull()
+    fun runtimeCandidate(shape: DexSignatureIndex.Shape,base:String?):Boolean =
+        shape.name==base || shape.parent==SIMPLE || (base!=null && shape.parent==base)
     private const val CENTER_CONFIG="com.dragon.read.component.shortvideo.api.config.ssconfig.CenterAnimationResConfigsWrap"
     private fun centerShape(shape:DexSignatureIndex.Shape)=shape.parent=="android.widget.FrameLayout" &&
         shape.fields.count { it==CENTER_CONFIG }==1 && shape.fields.any { it=="android.widget.ImageView" }
