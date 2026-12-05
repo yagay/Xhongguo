@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 d6facf09d75614a587a81296cf0fd5e0eb1a42d2。
+common-ui-upstream 固定指向 YDouyin 的 174713fca94f309f4d09580e7578097cd72e7e16。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -20,3 +20,6 @@ common-ui-upstream 固定指向 YDouyin 的 d6facf09d75614a587a81296cf0fd5e0eb1a
 
 ## 第三阶段
 公共构建共用页面位置、收藏更新、搜索历史和 SAF 备份文件读写（64 KiB 上限）。双方备份 schema、校验、存储、恢复语义保持独立。转接使用 Python 3 生成临时源码；旧 UI 构建不加载可选 Gradle 脚本。任何源码锚点或固定版本不匹配都明确失败，不覆盖原始源码。
+
+## 第四阶段：诊断 ZIP 写入
+公共构建委托 ReportZip.writeTree，保留原来的目录结构、文件名和 UTF-8 内容。所有诊断采集、权限、脱敏与报告生成逻辑仍归 Xhongguo，原始 ModuleDiagnostics.kt 不修改。写入前拒绝绝对路径、路径穿越及文件/目录冲突。

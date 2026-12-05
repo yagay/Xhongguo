@@ -123,6 +123,11 @@
       "file": "com/yagay/xhongguo/settings/SettingsBackup.kt",
       "before": "        val data = activity.contentResolver.openInputStream(uri)?.use { input ->\n            val out = java.io.ByteArrayOutputStream()\n            val buffer = ByteArray(4096)\n            while (true) {\n                val count = input.read(buffer)\n                if (count < 0) break\n                require(out.size() + count <= MAX_BYTES) { \"备份文件过大\" }\n                out.write(buffer, 0, count)\n            }\n            out.toString(\"UTF-8\")\n        } ?: error(\"无法打开备份文件\")\n",
       "after": "        val data=com.yagay.common.BackupTransport.read(activity,uri,MAX_BYTES)\n"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/ModuleDiagnostics.kt",
+      "before": "        output.use { target ->\n            ZipOutputStream(target).use { zip ->\n                for ((name, text) in files) {\n                    zip.putNextEntry(ZipEntry(name))\n                    zip.write(text.toByteArray(Charsets.UTF_8))\n                    zip.closeEntry()\n                }\n            }\n        }\n",
+      "after": "        output.use { target -> com.yagay.common.ReportZip.writeTree(target, files) }\n"
     }
   ]
 }
