@@ -1,0 +1,5 @@
+{
+  "category": "ui",
+  "zh": "红果内设置面板支持高度、显示模式、遮罩和密度配置，配置项仅在独立 App 中管理；透明兜底面板在显示前完成窗口初始化。",
+  "en": "Add configurable height, display mode, dimming and density for the in-app settings panel; manage options in the standalone app and initialize the translucent fallback before showing it."
+}
