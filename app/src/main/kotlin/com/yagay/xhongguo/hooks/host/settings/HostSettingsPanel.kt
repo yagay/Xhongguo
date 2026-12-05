@@ -16,11 +16,11 @@ internal object HostSettingsPanel {
     fun show(act:Activity,prefs:SharedPreferences,statusNote:()->String,onSaved:()->Unit) {
         if (act.isDestroyed || act.isFinishing || showing()) return
         val request=NativeSettingsMenuHost.request()
+        NativeMineMenu.flushDiscovered()
         fun surface(close:()->Unit,afterSaved:()->Unit):SettingsSurface =
             SettingsSurface(act,prefs,{ values ->
                 val context=act.applicationContext
-                val ok=ModuleSettingsStore.pushBatch(context,values)
-                (ok && ModuleSettingsStore.pullIntoTarget(context,prefs)).also { saved ->
+                ModuleSettingsStore.saveFromTarget(context,prefs,values).also { saved ->
                     if(saved)act.runOnUiThread { afterSaved();onSaved() }
                 }
             },close,false,{

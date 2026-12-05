@@ -84,9 +84,9 @@ object Hooks {
 
 
     /**
-     * Settings from the module app are authoritative. Import legacy target prefs
-     * on first use, mirror back to the target XML for the download-process reader,
-     * and refresh runtime fields when the app resumes or the provider changes.
+     * Framework snapshots initialize runtime features; the target-local cache
+     * preserves legacy readers and is retained if a source becomes unavailable.
+     * Permanent writes use the existing allowlisted bridge.
      */
     private var hookInitializationObserved = false
     private var nativeContractObserved = false
@@ -215,15 +215,13 @@ object Hooks {
 
     private fun savePref(key:String,value:Boolean,context:Context?=appCtx ?: gCurrentActivity?.applicationContext) {
         val ctx=context ?: return
-        val editor=gPrefs?.edit() ?: return
-        ModuleSettingsStore.writeBoolean(editor,key,value)
-        if(key==DOWNLOAD_LIMIT_PREF || key=="master_on") {
-            if(!editor.commit()) { LogUtil.warn("设置保存失败 key="+key);return }
-        } else editor.apply()
-        if(!ModuleSettingsStore.pushFromTarget(ctx,key,value))
-            LogUtil.warn("设置同步: 模块 Provider 暂不可用 key="+key)
-        if(android.os.Looper.myLooper()==mainHandler.looper)applyMirroredSettings(ctx)
-        else mainHandler.post { applyMirroredSettings(ctx) }
+        val prefs=gPrefs ?: return
+        com.yagay.xhongguo.SettingsWriteDispatcher.submit({
+            ModuleSettingsStore.saveFromTarget(ctx,prefs,mapOf(key to value))
+        }) { ok->
+            if(ok)applyMirroredSettings(ctx)
+            else LogUtil.warn("永久设置保存失败，保留原配置 key="+key)
+        }
     }
 
     private val speedController=PlayerSpeedController(
@@ -240,7 +238,7 @@ object Hooks {
     }
     private fun downloadLimitsNow():NativeDownloadConfig.Limits? {
         val settings=runtimeSettings
-        val values=LegacyPreferenceSnapshot.read(legacySettingsFile())
+        val values=settingsMirror.latestValues(LegacyPreferenceSnapshot.read(legacySettingsFile()))
         if((values["master_on"] as? Boolean ?: settings.master)!=true ||
             (values[DOWNLOAD_LIMIT_PREF] as? Boolean ?: settings.downloadUnlimited)!=true)return null
         fun clean(key:String,default:Int)=(values[key] as? Int ?: default).coerceIn(1,999_999_999)
@@ -462,6 +460,16 @@ object Hooks {
             else LogUtil.warn("应用内小窗：未找到首页导航点击控件")
         }
         gPkg = pkg
+        // Framework preferences are readable before a host Application exists.
+        // Do not wait for the module app provider or the DEX discovery worker.
+        val framework=runCatching { module.getRemotePreferences(com.yagay.xhongguo.RemoteConfigPolicy.GROUP) }
+            .onFailure { LogUtil.warn("框架配置不可用: "+it.javaClass.simpleName) }.getOrNull()
+        settingsMirror.bindFramework(framework)
+        settingsMirror.frameworkSnapshot()?.let {
+            runtimeSettings=RuntimeFeatureSettings.read(it.values)
+            ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
+            LogUtil.info("运行配置: 冷启动框架快照 revision="+it.revision)
+        }
         systemBars.invalidateNavigation()
 
         try {
@@ -533,6 +541,21 @@ object Hooks {
             }) { nativeMenuBindings=1;syncMenuBindings() }
         NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,bindingAudit,{ gCurrentActivity },startup,sharedNative)
         val registrar=NativeHookRegistrar(module,bindingAudit)
+        // Application creation is earlier than Activity creation and also
+        // covers download/service-only processes. Use a stable framework
+        // lifecycle method; never invoke Application.onCreate twice.
+        startup.port("runtime-config-bootstrap",{ bindingAudit.count("runtime-config-bootstrap")>0 }) {
+            val method=android.app.Instrumentation::class.java.getDeclaredMethod(
+                "callApplicationOnCreate",android.app.Application::class.java)
+            registrar.exact(method,"runtime-config-bootstrap","xhRuntimeConfigApplication") { chain->
+                val app=chain.getArg(0) as? android.app.Application
+                if(app!=null && app.packageName==pkg)FeatureFaultGuard.run("runtime-config-bootstrap") {
+                    appCtx=app.applicationContext ?: app
+                    initPrefs(appCtx!!)
+                }
+                chain.proceed()
+            }
+        }
         // Initial registration and late DEX discovery use the same complete snapshot.
         fun currentAvailability()=RuntimeCapabilities.featureEvidence(runtimeCapabilities,TargetNames.isUniversal(gNames),
             doubleTapBindingReady,oledBindingReady,maxQualityBindingCount,speedBindingReady,

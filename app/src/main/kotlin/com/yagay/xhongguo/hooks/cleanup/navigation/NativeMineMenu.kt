@@ -31,6 +31,8 @@ internal object NativeMineMenu {
     }
     private val reportedLabels=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val reportedShortcuts=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun discoveryPrefs(ctx:android.content.Context)=ctx.getSharedPreferences(
+        com.yagay.xhongguo.ModuleIdentity.PREF_FILE+"_menu_discovery",android.content.Context.MODE_PRIVATE)
     internal fun discover(labels:Set<String>)=discoverLabels(labels,true)
     private fun discoverShortcuts(labels:Set<String>)=discoverLabels(labels,false)
     private fun discoverLabels(labels:Set<String>,drawerMode:Boolean) {
@@ -42,13 +44,41 @@ internal object NativeMineMenu {
         }.filter { reported.add(it) }
         if(fresh.isEmpty())return
         discoveryWorker.execute {
+            val key=if(drawerMode)"drawer" else "shortcuts"
+            val limit=if(drawerMode)500 else 100
             val ok=runCatching {
-                val method=if(drawerMode)"mine_drawer_discovery" else "mine_shortcut_discovery"
-                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI,method,null,
-                    android.os.Bundle().apply { putStringArrayList("labels",ArrayList(fresh)) })?.getBoolean("ok")==true
+                val cache=discoveryPrefs(ctx)
+                val existing=cache.getStringSet(key,emptySet()).orEmpty()
+                val merged=(existing+fresh).take(limit).toSet()
+                cache.edit().putStringSet(key,merged).commit()
             }.getOrDefault(false)
             if(!ok)reported.removeAll(fresh.toSet())
-            else LogUtil.info("我的页面精简: 已识别菜单 "+fresh.sorted().joinToString(","))
+            else LogUtil.info("我的页面精简: 本地记录新菜单 count="+fresh.size)
+        }
+    }
+    /** New labels are metadata, not configuration. Export only on explicit
+     * settings/dashboard access; normal navigation never starts module IPC. */
+    fun flushDiscovered() {
+        val ctx=context ?: return
+        discoveryWorker.execute {
+            val cache=discoveryPrefs(ctx)
+            for((key,method) in listOf("drawer" to "mine_drawer_discovery","shortcuts" to "mine_shortcut_discovery")) {
+                val labels=cache.getStringSet(key,emptySet()).orEmpty().toList()
+                val remaining=labels.filter { label->
+                    val setting=if(key=="drawer")MineMenuPolicy.dynamicKey(label) else MineMenuPolicy.shortcutKey(label)
+                    !com.yagay.xhongguo.ModuleSettingsStore.prefs(ctx).contains(setting)
+                }
+                val confirmed=labels.toSet()-remaining.toSet()
+                var sent=confirmed
+                for(batch in remaining.chunked(if(key=="drawer")200 else 100)) {
+                    val ok=runCatching {
+                        ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI,method,null,
+                            android.os.Bundle().apply { putStringArrayList("labels",ArrayList(batch)) })?.getBoolean("ok")==true
+                    }.getOrDefault(false)
+                    if(ok)sent=sent+batch
+                }
+                if(sent.isNotEmpty())cache.edit().putStringSet(key,labels.toSet()-sent).commit()
+            }
         }
     }
     fun bindContext(ctx: android.content.Context) {

@@ -91,7 +91,30 @@ internal class SettingsSurface(
     private fun availablePage(target: SettingsCatalog.Page) = visibleItems().any { SettingsCatalog.contains(target,it.page) }
     private var forcedVisibleKey:String?=null
     private fun relevant(item:SettingsSchema.Item)=stateModel.relevant(item,forcedVisibleKey)
-    init { com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys); render() }
+    // The standalone Activity already owns a preference observer. Injected
+    // panels need their own attachment-scoped observer for framework updates
+    // and newly discovered menu keys, with one refresh per transaction.
+    private val externalRefresh=Runnable {
+        if(view.isAttachedToWindow && !activity.isDestroyed && !activity.isFinishing)refresh()
+    }
+    private val externalPrefsListener=SharedPreferences.OnSharedPreferenceChangeListener { _,_->
+        view.removeCallbacks(externalRefresh)
+        view.postDelayed(externalRefresh,80L)
+    }
+    init {
+        com.yagay.xhongguo.MineMenuPolicy.remember(prefs.all.keys)
+        render()
+        if(!standalone)view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) {
+                prefs.registerOnSharedPreferenceChangeListener(externalPrefsListener)
+                v.post(externalRefresh)
+            }
+            override fun onViewDetachedFromWindow(v:View) {
+                prefs.unregisterOnSharedPreferenceChangeListener(externalPrefsListener)
+                v.removeCallbacks(externalRefresh)
+            }
+        })
+    }
     private fun refreshBindings() {
         updating = true
         try { bindings.toList().forEach { it() };boundSaving=saving } finally { updating = false }

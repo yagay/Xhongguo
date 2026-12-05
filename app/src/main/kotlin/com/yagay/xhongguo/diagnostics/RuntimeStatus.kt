@@ -11,7 +11,8 @@ internal object RuntimeStatus {
         "native_contract", "native_transport")
     private val last = HashMap<String, Long>()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("runtime_evidence_v1", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(if(ctx.packageName==ModuleIdentity.PACKAGE)
+        "runtime_evidence_v1" else ModuleIdentity.PREF_FILE+"_runtime_evidence_v1", Context.MODE_PRIVATE)
     val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("runtime").build()
     @Suppress("DEPRECATION")
     private fun identity(ctx: Context, pkg: String): String? = runCatching {
@@ -28,16 +29,42 @@ internal object RuntimeStatus {
             last[key] = now
         }
         val app = ctx.applicationContext ?: ctx
+        val wall=System.currentTimeMillis()
         executor.execute {
-            // Identity lookup involves PackageManager IPC; do it only on the
-            // rate-limited worker rather than every native playback callback.
             val id=identity(app,app.packageName)
-            val ok=id!=null && runCatching {
-                app.contentResolver.call(ModuleSettingsStore.URI, "runtime_status", null,
-                    Bundle().apply { putString("key", key); putString("package", app.packageName); putString("identity", id) })?.getBoolean("ok") == true
-            }.getOrDefault(false)
-            if(!ok)synchronized(last) { if(last[key]==now)last.remove(key) }
+            if(id!=null)runCatching {
+                prefs(app).edit().putLong("${app.packageName}:$key",now)
+                    .putLong("${app.packageName}:$key:wall",wall)
+                    .putString("${app.packageName}:$key:identity",id).commit()
+            }
         }
+    }
+    /** Only a user-opened management screen requests a transfer to its provider. */
+    fun flush(ctx:Context) {
+        if(Application.getProcessName()!=ctx.packageName)return
+        val app=ctx.applicationContext ?: ctx
+        executor.execute {
+            val pkg=app.packageName
+            val id=identity(app,pkg) ?: return@execute
+            val stored=prefs(app)
+            for(key in keys) {
+                if(stored.getString("$pkg:$key:identity",null)!=id)continue
+                val elapsed=stored.getLong("$pkg:$key",-1L)
+                val wall=stored.getLong("$pkg:$key:wall",0L)
+                if(!validObservation(elapsed,wall))continue
+                runCatching {
+                    app.contentResolver.call(ModuleSettingsStore.URI,"runtime_status",null,Bundle().apply {
+                        putString("key",key);putString("package",pkg);putString("identity",id)
+                        putLong("observed_elapsed",elapsed);putLong("observed_wall",wall)
+                    })
+                }
+            }
+        }
+    }
+    private fun validObservation(at:Long,wall:Long):Boolean {
+        val age=SystemClock.elapsedRealtime()-at
+        return at>=0L && age>=0L && wall>0L &&
+            kotlin.math.abs(System.currentTimeMillis()-wall-age)<=120_000L
     }
     fun accept(ctx: Context, data: Bundle?): Bundle {
         val key = data?.getString("key").orEmpty()
@@ -47,9 +74,15 @@ internal object RuntimeStatus {
             pkg in callers
         if (ok) {
             val id = identity(ctx, pkg) ?: return Bundle().apply { putBoolean("ok", false) }
-            if (data?.getString("identity") != id) return Bundle().apply { putBoolean("ok", false) }
-            prefs(ctx).edit().putLong("$pkg:$key", SystemClock.elapsedRealtime())
-                .putLong("$pkg:$key:wall", System.currentTimeMillis())
+            if (data==null || data.getString("identity") != id) return Bundle().apply { putBoolean("ok", false) }
+            val at=data.getLong("observed_elapsed",SystemClock.elapsedRealtime())
+            val wall=data.getLong("observed_wall",System.currentTimeMillis())
+            if(!validObservation(at,wall))return Bundle().apply { putBoolean("ok",false) }
+            val existing=prefs(ctx)
+            if(existing.getString("$pkg:$key:identity",null)==id &&
+                existing.getLong("$pkg:$key",-1L)>at)return Bundle().apply { putBoolean("ok",true) }
+            existing.edit().putLong("$pkg:$key", at)
+                .putLong("$pkg:$key:wall", wall)
                 .putString("$pkg:$key:identity", id).apply()
             ctx.contentResolver.notifyChange(URI, null)
         }

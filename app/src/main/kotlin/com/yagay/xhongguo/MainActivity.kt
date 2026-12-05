@@ -147,9 +147,12 @@ open class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        ModuleRemoteConfig.refresh(applicationContext)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         contentResolver.registerContentObserver(FeatureAvailabilityRegistry.URI, false, availabilityObserver)
         contentResolver.registerContentObserver(RuntimeStatus.URI, false, runtimeObserver)
+        // Request evidence from already-running target processes; do not start them.
+        contentResolver.notifyChange(ModuleSettingsStore.DIAGNOSTIC_REQUEST_URI,null)
         if(::settings.isInitialized) {
             settings.refresh()
             if(tab!=FEATURES)showTab(tab)

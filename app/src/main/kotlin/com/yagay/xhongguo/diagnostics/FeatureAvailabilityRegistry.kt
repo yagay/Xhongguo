@@ -15,7 +15,7 @@ internal object FeatureAvailabilityRegistry {
     val packages = listOf(TargetNames.CN_PACKAGE)
     val features = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
         "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "native_swipe_delayed_release", "default_speed",
-        "double_tap_comment", "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
+        "double_tap_comment", VideoGesturePolicy.MENU, "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
         "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock",
@@ -28,7 +28,10 @@ internal object FeatureAvailabilityRegistry {
     private var revision=0L
     private var queuedRevision=-1L
     private var queuedIdentity:String?=null
-    private fun storage(ctx: Context) = ctx.getSharedPreferences("feature_availability_v1", Context.MODE_PRIVATE)
+    private var localRevision=-1L
+    private var localIdentity:String?=null
+    private fun storage(ctx: Context) = ctx.getSharedPreferences(if(ctx.packageName==ModuleIdentity.PACKAGE)
+        "feature_availability_v1" else ModuleIdentity.PREF_FILE+"_feature_availability_v1", Context.MODE_PRIVATE)
     @Suppress("DEPRECATION")
     private fun info(ctx: Context, pkg: String): PackageInfo? =
         runCatching { ctx.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
@@ -98,16 +101,29 @@ internal object FeatureAvailabilityRegistry {
         }
         report(ctx)
     }
-    fun report(ctx: Context?) {
+    fun report(ctx: Context?,force:Boolean=false) {
         if(ctx==null || ctx.packageName !in packages || Application.getProcessName()!=ctx.packageName)return
         val pi=info(ctx,ctx.packageName) ?: return
         val identity=fingerprint(pi)
         val app=ctx.applicationContext ?: ctx
         synchronized(this) {
-            if(live.isEmpty() || (queuedIdentity==identity && queuedRevision==revision))return
+            reportIdentity=identity
+            // Persist in the target process, without starting the module app.
+            if(live.isNotEmpty() && (localIdentity!=identity || localRevision!=revision)) {
+                val localValues=live
+                val localTicket=revision
+                localRevision=localTicket;localIdentity=identity
+                executor.execute {
+                    val ok=runCatching { persistLocal(app,app.packageName,identity,localValues) }.getOrDefault(false)
+                    if(!ok)synchronized(this@FeatureAvailabilityRegistry) {
+                        if(localRevision==localTicket && localIdentity==identity)localRevision=-1L
+                    }
+                }
+            }
+            // The standalone dashboard requests a transfer only on access.
+            if(live.isEmpty() || !force)return
             val values=live
             val ticket=revision
-            reportIdentity=identity
             queuedRevision=ticket;queuedIdentity=identity
             // Submit while holding the publication lock so older snapshots cannot overtake newer ones.
             executor.execute {
@@ -123,6 +139,16 @@ internal object FeatureAvailabilityRegistry {
                 }
             }
         }
+    }
+    private fun persistLocal(ctx:Context,pkg:String,id:String,values:Map<String,Evidence>):Boolean {
+        val edit=storage(ctx).edit().putString("$pkg:identity",id)
+        for(key in features) {
+            val value=values[key]
+            if(value==null || value.state==State.LOCAL) {
+                edit.remove("$pkg:$key:state");edit.remove("$pkg:$key:reason")
+            } else edit.putString("$pkg:$key:state",value.state.name).putString("$pkg:$key:reason",value.reason.take(240))
+        }
+        return edit.commit()
     }
     fun accept(ctx: Context, data: Bundle?): Bundle {
         val pkg = data?.getString("package").orEmpty()
