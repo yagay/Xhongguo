@@ -8,7 +8,7 @@
   `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
-common-ui-upstream 固定指向 YDouyin 的 734388531c83de161b41a6d46c2acb3902a47907。
+common-ui-upstream 固定指向 YDouyin 的 622b9f533c120af93b33917ca1a238d44ae09b08。
 共享构建在 build/generated/commonUi 生成临时源代码树，替换通用组件并通过薄适配器连接原设置策略。
 原来的 MainActivity、UiTheme、UiComponents 等文件都保留原样。
 设置业务渲染器、运行状态、日志、Hook 仍由 Xhongguo 管理。
@@ -50,3 +50,6 @@ common-ui-upstream 固定指向 YDouyin 的 734388531c83de161b41a6d46c2acb3902a4
 
 ## 第十三阶段：增量扫描与任务调度
 公共路径将 CoalescedWorkQueue 转接到 DeadlineQueue 的 EARLIEST 策略，保持最早截止时间与最新任务，保留各功能原有扫描频率及主线程约束。DirtyRootQueue、ResourceNameIndex 通过生成树 typealias 使用公共实现，原始文件不删除。YDouyin PlaybackPulse 使用 LATEST 策略；菜单布局事件每帧最多一个待执行扫描，初次立即扫描，窗口退出取消。YDouyin 尚未迁移增量根队列或资源名索引。
+
+## 第十四阶段：APK 指纹与缓存身份
+可选公共路径使用 ApkInventory 读取 base/split APK ZIP 中央目录，统一版本号、更新时间、文件信息、DEX 名称、大小与 CRC 的 SHA-256 指纹。保持红果 32 MiB 单 DEX、768 MiB 总量、128 条目限制、角色依赖校验、现有缓存格式与扫描策略。新指纹会一次性使旧缓存失效；无法可靠读取清单时不复用旧缓存。CRC 和文件元数据不是 APK 签名验证。原始 DexContractDiscovery 保留。
