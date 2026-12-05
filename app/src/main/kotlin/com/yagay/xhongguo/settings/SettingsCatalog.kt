@@ -63,7 +63,7 @@ internal object SettingsCatalog {
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.PLAYER
         SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value" -> Page.PLAYER
-        SettingsKeys.DISABLE_DOUBLE_TAP, "top_zone", "pull_refresh" -> Page.PLAYER
+        SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "top_zone", "pull_refresh" -> Page.PLAYER
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,
         "status_bar", SettingsKeys.HIDE_SYSTEM_NAVIGATION, "series_current_episode_label", "oled_protect" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block" -> Page.CONTENT
@@ -74,7 +74,7 @@ internal object SettingsCatalog {
     data class Definition(val key: String, val page: Page, val order: Int,
         val defaultEnabled: Boolean, val parentKeys: List<String>, val restartRequired: Boolean)
 
-    private val defaultOn = setOf("video_longpress_settings", "disable_shopping_mall",
+    private val defaultOn = setOf(VideoGesturePolicy.MENU,"video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "continuity_protect_unknown_pause", "mini_fallback_bar")
     private var definitions=mutableMapOf<String,Definition>()
@@ -143,6 +143,7 @@ internal object SettingsCatalog {
         "default_speed" -> 20
         "default_speed_value" -> 21
         SettingsKeys.DISABLE_DOUBLE_TAP -> 30
+        VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU -> 31
         "pull_refresh" -> 40
         "top_zone" -> 41
         else -> 100

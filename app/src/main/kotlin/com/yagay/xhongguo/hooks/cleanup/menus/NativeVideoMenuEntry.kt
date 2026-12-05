@@ -23,15 +23,17 @@ internal class NativeVideoMenuEntry private constructor(
     private val f0: Class<*>,
     private val f1: Class<*>,
     private val unit: Any,
-    val row: Method
+    val row: Method,
+    private val entryId:String,
+    private val settingsAction:Boolean
 ) {
     data class Replacement(val items: List<*>, val callback: Any)
     private val invoke0 = f0.getMethod("invoke")
     private val invoke1 = f1.getMethod("invoke", Any::class.java)
     fun isOurItem(value: Any?): Boolean = value != null && itemType.isInstance(value) &&
-        external.invoke(value)?.let { externalId.invoke(it) == ID } == true
+        external.invoke(value)?.let { externalId.invoke(it) == entryId } == true
     private fun isOurEvent(value: Any?): Boolean = value != null && value.javaClass == eventType &&
-        eventAction.get(value)?.let { it.javaClass == actionType && actionId.invoke(it) == ID } == true
+        eventAction.get(value)?.let { it.javaClass == actionType && actionId.invoke(it) == entryId } == true
     fun append(items: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
                open: () -> Unit): Replacement? = runCatching {
         require(f0.isInstance(dismiss) && f1.isInstance(original))
@@ -42,10 +44,11 @@ internal class NativeVideoMenuEntry private constructor(
                     val value = args?.getOrNull(0)
                     if (isOurEvent(value)) {
                         if (enabled()) {
-                            LogUtil.incr("nativeVideoMenuSettingsClicked")
+                            LogUtil.incr(if(settingsAction)"nativeVideoMenuSettingsClicked" else "nativeVideoMenuRevealClicked")
                             // Keep the official menu alive until native content mounting is attempted.
                             Handler(Looper.getMainLooper()).post {
-                                NativeSettingsMenuHost.open({ invoke0.invoke(dismiss);Unit }) { open() }
+                                if(settingsAction)NativeSettingsMenuHost.open({ invoke0.invoke(dismiss);Unit }) { open() }
+                                else { runCatching { invoke0.invoke(dismiss) };open() }
                             }
                         }
                         unit
@@ -60,7 +63,7 @@ internal class NativeVideoMenuEntry private constructor(
                 else -> null
             }
         }
-        LogUtil.incr("nativeVideoMenuSettingsAppended")
+        LogUtil.incr(if(settingsAction)"nativeVideoMenuSettingsAppended" else "nativeVideoMenuRevealAppended")
         Replacement(appended,callback)
     }.onFailure { LogUtil.error("原生菜单末尾入口准备失败", unwrap(it)) }.getOrNull()
 
@@ -107,8 +110,10 @@ internal class NativeVideoMenuEntry private constructor(
                 cause = cause.targetException
             return cause
         }
-        fun bind(loader: ClassLoader, f0: Class<*>, f1: Class<*>): NativeVideoMenuEntry? {
+        fun bind(loader: ClassLoader, f0: Class<*>, f1: Class<*>, reveal:Boolean=false): NativeVideoMenuEntry? {
             val match=NativeContractRegistry.get(loader,matchKey) ?: return null
+            val id=if(reveal)"com.yagay.xhongguo.reveal_controls" else ID
+            val title=if(reveal)"显示／隐藏控件" else "X红果设置"
             var stage = "resolve-contract"
             return runCatching {
             fun type(desc:String)=loadType(loader,desc)
@@ -139,24 +144,29 @@ internal class NativeVideoMenuEntry private constructor(
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color=Color.WHITE; style=Paint.Style.STROKE; strokeWidth=3.5f; strokeCap=Paint.Cap.ROUND
             }
+            if(reveal) {
+                val eye=android.graphics.Path().apply { moveTo(5f,24f);quadTo(24f,4f,43f,24f);quadTo(24f,44f,5f,24f);close() }
+                canvas.drawPath(eye,paint);canvas.drawCircle(24f,24f,5f,paint)
+            } else {
             canvas.drawCircle(24f,24f,14f,paint)
             canvas.drawCircle(24f,24f,5f,paint)
             for (i in 0..7) {
                 canvas.save(); canvas.rotate(i*45f,24f,24f)
                 canvas.drawLine(24f,6f,24f,11f,paint); canvas.restore()
             }
+            }
             stage = "image-bitmap"
             val icon = imageImpl.getDeclaredConstructor(Bitmap::class.java).apply { isAccessible=true }.newInstance(bitmap)
             stage = "visual-default-mask"
             val visual = visualType.getDeclaredConstructor(String::class.java,imageType,toneType,int)
-                .apply { isAccessible=true }.newInstance("X红果设置",icon,toneType.getField("DEFAULT").get(null),VISUAL_DEFAULT_SECONDARY_TEXT)
+                .apply { isAccessible=true }.newInstance(title,icon,toneType.getField("DEFAULT").get(null),VISUAL_DEFAULT_SECONDARY_TEXT)
             // Verify the actual initialized visual fields, not just constructor availability.
-            require(visualType.getDeclaredField(m.titleField).apply { isAccessible = true }.get(visual) == "X红果设置")
+            require(visualType.getDeclaredField(m.titleField).apply { isAccessible = true }.get(visual) == title)
             require(visualType.getDeclaredField(m.secondaryField).apply { isAccessible = true }.get(visual) == "")
             require(visualType.getDeclaredField(m.imageField).apply { isAccessible = true }.get(visual) === icon)
             stage = "external-action"
             val nativeAction = action.getDeclaredConstructor(String::class.java,slotType,int,visualType,bool)
-                .apply { isAccessible=true }.newInstance(ID,slotType.getField("SECONDARY_ACTIONS").get(null),Int.MAX_VALUE,visual,true)
+                .apply { isAccessible=true }.newInstance(id,slotType.getField("SECONDARY_ACTIONS").get(null),(if(reveal)Int.MAX_VALUE-1 else Int.MAX_VALUE),visual,true)
             stage = "external-source"
             val nativeSource = source.getDeclaredConstructor(externalType).apply { isAccessible=true }.newInstance(nativeAction)
             stage = "native-item"
@@ -164,15 +174,15 @@ internal class NativeVideoMenuEntry private constructor(
                 bool,bool,bool,String::class.java,bool).apply { isAccessible=true }
                 .newInstance(nativeSource,true,false,null,false,emptyList<Any>(),false,false,false,"",false)
             stage = "verify-item-and-event"
-            require(externalId.invoke(externalMethod.invoke(nativeItem)) == ID)
+            require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
             val hostUnit = type("Lkotlin/Unit;").getField("INSTANCE").get(null)
             val row=type(m.rowOwner).getDeclaredMethod(m.rowMethod,*MoreMenuEntryRoles.rowArgs(m.item,m.image).map(::type).toTypedArray())
-            val bound = NativeVideoMenuEntry(nativeItem,item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row)
-            val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(ID)
+            val bound = NativeVideoMenuEntry(nativeItem,item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row,id,!reveal)
+            val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(id)
             val probeEvent = event.getDeclaredConstructor(type(m.eventType)).apply { isAccessible = true }.newInstance(probeAction)
             require(bound.isOurItem(nativeItem) && bound.isOurEvent(probeEvent))
             LogUtil.info("原生菜单设置项创建成功: model="+item.name+" visualMask=2 secondaryText=non-null itemIdVerified=true eventVerified=true")
-            LogUtil.incr("nativeVideoMenuSettingsBound")
+            LogUtil.incr(if(reveal)"nativeVideoMenuRevealBound" else "nativeVideoMenuSettingsBound")
             bound
             }.onFailure {
                 val cause = unwrap(it)

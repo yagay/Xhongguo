@@ -44,12 +44,12 @@ internal class LegacyUiController(
     private val gPkg get()=pkg()
     private val gCurrentActivity get()=current()
     private val gMasterOn get()=settings().master
-    private val gControlOn get()=settings().controls
+    private val gControlOn get()=settings().controls && !ControlRevealController.revealed()
     private val gDisableShoppingMall get()=settings().shoppingMall
-    private val gPlayerOn get()=settings().player
+    private val gPlayerOn get()=settings().player && !ControlRevealController.revealed()
     private val gAdOn get()=settings().ads
     private val gRefreshOff get()=settings().refresh
-    private val gProgressOff get()=settings().progress
+    private val gProgressOff get()=settings().progress && !ControlRevealController.revealed()
     private val gRestoreControlsOnPause get()=settings().restorePause
     private var gNextMineUiScanAt=0L
     private fun keepNativeNavigation()=nativeNavigation()
@@ -153,7 +153,7 @@ internal class LegacyUiController(
     }
     private fun activeLegacyMask():Int {
         val s=settings()
-        return UiRuleActivation.mask(s.master,gVideoPaused,s.restorePause,s.controls,s.player,s.progress,s.refresh)
+        return UiRuleActivation.mask(s.master,gVideoPaused,s.restorePause,gControlOn,gPlayerOn,gProgressOff,s.refresh)
     }
     private fun captureHotViewRevision(view:View):()->Boolean {
         val owner=gCurrentActivity
@@ -167,8 +167,9 @@ internal class LegacyUiController(
         val config=settings()
         val playback=NativePlaybackSession.generation()
         val pauseRevision=pauseState.current()
+        val revealRevision=ControlRevealController.revision()
         return { gCurrentActivity===owner && settings()===config && NativePlaybackSession.generation()==playback &&
-            pauseState.current()===pauseRevision }
+            pauseState.current()===pauseRevision && ControlRevealController.revision()==revealRevision }
     }
     private fun scanLegacyRules(root:View?,mask:Int,limit:Int=Int.MAX_VALUE,stillCurrent:()->Boolean=captureUiRevision())=
         uiRules.scan(root,mask,limit,stillCurrent)
@@ -523,11 +524,25 @@ internal class LegacyUiController(
                 { v -> legacyViews.owns(v) || isKnownShoppingTabView(v) },stillCurrent)
         }
     }
+    fun toggleControlReveal() {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val owner=gCurrentActivity ?: return
+        if(!gMasterOn || owner.isFinishing || owner.isDestroyed ||
+            NativePlaybackSession.currentFor(owner)==null || PageEnvironment.capture(owner).page==NativeBusinessResolver.Page.UNKNOWN)return
+        val show=ControlRevealController.toggle(owner)
+        if(show)restoreAllControls()
+        else reconcilePauseRestore()
+        requestFullScan()
+        firstDraw.request(full=true)
+        LogUtil.info("播放控件临时显示: "+show)
+        LogUtil.incr(if(show)"controlRevealShown" else "controlRevealHidden")
+    }
     fun startPeriodicScan() {
         firstDraw.request(full=true)
         uiScanScheduler.start(gCurrentActivity)
     }
     fun stopPeriodicScan() {
+        ControlRevealController.clear()
         uiScanScheduler.stop()
         firstDraw.cancel()
         pendingPauseProbe=null

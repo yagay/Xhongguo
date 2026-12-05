@@ -1,0 +1,5 @@
+{
+  "category": "feature",
+  "zh": "增加三种双击视频行为与官方长按菜单临时显示／隐藏控件入口，扩展原生双击事件识别并保留原清理配置。",
+  "en": "Add three video double-tap modes and a native long-press control visibility action, extending gesture discovery while preserving cleanup preferences."
+}

@@ -95,3 +95,7 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 ### Native settings menu handoff
 
 `NativeSettingsMenuHost` 接收经过验证的菜单点击，在独立原生弹出窗口中查找唯一匹配的已测量容器。`HostSettingsPanel` 统一创建 `SettingsSurface`，原生挂载和透明兜底共用配置存储。关闭沿用官方回调，失效时恢复原视图，不修改播放器 Surface。
+
+### Video control reveal
+
+`VideoGesturePolicy` 编解码双击行为，`VideoDoubleTapDispatch` 消费已验证的 `onDoubleTap`/`onDoubleTapEvent` 回调并去重，`ControlRevealController` 持有 Activity 生命周期内的临时状态。`LegacyUiController` 和 `PlayerControlCleaner` 共同释放并恢复原生控件清理；原生菜单动作走同一控制器，动态 Compose 合同或已验证的旧式垂直菜单承载入口。没有新的播放器、手势全局拦截或悬浮按钮。

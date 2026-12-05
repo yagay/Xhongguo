@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "最高画质模式增加实际画质检查与有限次数的 SDK 纠正，保留原生预加载策略。",
+  "en": "Add actual-quality checks and bounded SDK reconciliation in strict highest-quality mode while retaining native preload selection."
+}

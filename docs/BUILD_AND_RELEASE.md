@@ -56,3 +56,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 原版使用 `xhongguo_settings`，LSPosed 版使用 `xhongguo_settings_lsposed`。模块自身及宿主镜像统一走 `ModuleSettingsStore.prefs`。首次访问时按对应发行版迁移旧文件；新文件非空时优先保留新数据。迁移持久化及独立标记成功后清理旧文件；恢复默认设置不会重新导入旧文件。包名、Provider、设置键、备份 schema 和升级通道不变。源码与实际设备迁移分别验证。
 
 长按菜单容器修改须运行 `NativeMenuBoundsTest`，并真机检查原生容器挂载、关闭/返回、搜索、切集、窗口失效与透明面板降级；Debug 构建通过不代表原生容器已命中。
+
+双击行为和控件临时显示改动运行 `VideoGesturePolicyTest`、`DexGestureDiscoveryTest`、`SettingsSchemaTest`；真机检查官方双击点赞、禁用、单次切换、原生长按菜单动作、退出/切换页面及独立广告过滤。回调消费统计不等于确认点赞已被阻止。

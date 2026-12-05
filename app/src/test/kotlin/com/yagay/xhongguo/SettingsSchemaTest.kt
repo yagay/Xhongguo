@@ -133,9 +133,11 @@ class SettingsSchemaTest {
     }
     @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {
         val item = SettingsSchema.items.single { it.key == "double_tap_comment" }
-        assertEquals("禁用视频双击",item.title)
+        assertEquals("双击视频行为",item.title)
         assertEquals(SettingsCatalog.Page.PLAYER,item.page)
-        assertEquals(mapOf("double_tap_comment" to false),SettingsSchema.defaults(item))
+        assertEquals(VideoGesturePolicy.values(0),SettingsSchema.defaults(item))
+        assertEquals(SettingsSchema.Kind.DOUBLE_TAP_MODE,item.kind)
+        assertTrue(SettingsSchema.visibleItems.any { it.key==VideoGesturePolicy.MENU })
         assertTrue(SettingsSchema.search("双击 点赞").any { it.key == item.key })
     }
     @Test fun menuAndDisplaySettingsHaveDedicatedCategories() {

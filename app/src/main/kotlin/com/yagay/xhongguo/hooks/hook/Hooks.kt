@@ -62,7 +62,7 @@ object Hooks {
 
     private val gDefaultSpeedOn get()=runtimeSettings.defaultSpeedOn
     private val gDefaultSpeed get()=runtimeSettings.speed
-    private val gDisableDoubleTapOn get()=runtimeSettings.doubleTap && doubleTapBindingReady
+    private val gDisableDoubleTapOn get()=(runtimeSettings.doubleTap || runtimeSettings.doubleTapReveal) && doubleTapBindingReady
 
     private val gOledProtectOn get()=runtimeSettings.oled && oledBindingReady
 
@@ -150,6 +150,7 @@ object Hooks {
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
+        ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
         val configured=RuntimeSettingsDelta.configure(changed,full)
         RuntimeSettingsEngine.apply(ctx,values,runtimeSettings,snapshot.values,configured,full,!mirror) { group,before,delta->
             reconcileRuntimeGroup(ctx,group,before,delta)
@@ -563,7 +564,9 @@ object Hooks {
             val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"disableVideoDoubleTap_"+installedDoubleTaps.size,Hooker { chain->
                         if(gMasterOn && gDisableDoubleTapOn) {
-                            LogUtil.incr("videoDoubleTapConsumed");true
+                            val event=chain.getArg(0) as? android.view.MotionEvent
+                            VideoDoubleTapDispatch.consume(method,event,runtimeSettings.doubleTapReveal)
+                            true
                         } else chain.proceed()
                     })
             }

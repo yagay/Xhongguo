@@ -8,6 +8,7 @@ class DexGestureDiscoveryTest {
         val parent="android.view.GestureDetector\$SimpleOnGestureListener"
         assertTrue(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("yz4.h",parent,listOf(anchor)),"yz4.j"))
         assertTrue(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("l55.h",parent,listOf(anchor)),"l55.j"))
+        assertTrue(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("yz4.j",parent,emptyList()),"yz4.j"))
         val adapter="com.dragon.read.component.shortvideo.impl.v2.view.adapter.a"
         assertTrue(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("k15.m0","yz4.j",listOf(adapter)),"yz4.j"))
         assertTrue(NativeDoubleTapContract.matchesShape(DexSignatureIndex.Shape("y65.o0","l55.j",listOf(adapter)),"l55.j"))
