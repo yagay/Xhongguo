@@ -802,6 +802,48 @@
       "before": "fun allowedHost(host:String)=host==\"github.com\" || host==\"release-assets.githubusercontent.com\" ||\n        host==\"objects.githubusercontent.com\" || host==\"github-releases.githubusercontent.com\"",
       "after": "fun allowedHost(host:String)=com.yagay.common.CommonReleaseValidation.githubHost(host)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/cleanup/controls/RightControlPacking.kt",
+      "before": "        val byId=lp.keys.associateBy { it.id }\n        fun parentId(id:Int)=id==0 || (group.id>0 && id==group.id)\n        val head=lp.keys.singleOrNull {\n            val p=lp.getValue(it); val f=fs.getValue(it)\n            parentId(f.topToTop.getInt(p)) && f.bottomToTop.getInt(p) in byId\n        } ?: return null\n        val ordered = ArrayList<View>()\n        var current = head\n        while (true) {\n            if (current in ordered) return null\n            ordered.add(current)\n            val p = lp.getValue(current); val f = fs.getValue(current)\n            val nextId = f.bottomToTop.getInt(p)\n            if (nextId <= 0) {\n                if (!parentId(f.bottomToBottom.getInt(p))) return null\n                break\n            }\n            val next = byId[nextId] ?: return null\n            if (fs.getValue(next).topToBottom.getInt(lp.getValue(next)) != current.id) return null\n            current = next\n        }\n        return ordered.takeIf { it.size>=2 }",
+      "after": "        val byId=lp.keys.associateBy { it.id }\n        val nodes=lp.map { (view,params)->\n            val f=fs.getValue(view)\n            com.yagay.hook.CommonVerticalChain.Node(view.id,f.topToTop.getInt(params),f.topToBottom.getInt(params),\n                f.bottomToTop.getInt(params),f.bottomToBottom.getInt(params))\n        }\n        return com.yagay.hook.CommonVerticalChain.order(group.id,nodes)?.map(byId::getValue)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/UiWorkBudget.kt",
+      "before": "private var optionalUntil=0L",
+      "after": "private val optionalBudget=com.yagay.hook.CommonOptionalBudget()",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/UiWorkBudget.kt",
+      "before": "fun optionalDelay():Long=maxOf(delay(),(optionalUntil-SystemClock.uptimeMillis()).coerceAtLeast(0L))",
+      "after": "fun optionalDelay():Long=optionalBudget.delay(SystemClock.uptimeMillis(),delay())",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/UiWorkBudget.kt",
+      "before": "if(Looper.myLooper()==Looper.getMainLooper())optionalUntil=SystemClock.uptimeMillis()+((refreshPeriodNs*3/2)/1_000_000L).coerceIn(12L,24L)",
+      "after": "if(Looper.myLooper()==Looper.getMainLooper())optionalBudget.finish(SystemClock.uptimeMillis(),refreshPeriodNs)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/app/UpdateChecker.kt",
+      "before": "    private fun connection(initial:String):HttpURLConnection {\n        var url=URL(initial)\n        repeat(6) {\n            if(url.protocol!=\"https\" || !UpdatePolicy.allowedHost(url.host.lowercase(java.util.Locale.ROOT)) ||\n                url.userInfo!=null || url.port !in setOf(-1,443))throw IOException(\"不允许的下载来源\")\n            val c=(url.openConnection() as HttpURLConnection).apply {\n                instanceFollowRedirects=false;connectTimeout=12000;readTimeout=30000\n                setRequestProperty(\"User-Agent\",\"Xhongguo-updater\")\n                setRequestProperty(\"Accept-Encoding\",\"identity\")\n            }\n            val status=try { c.responseCode } catch(e:Exception) { c.disconnect();throw e }\n            if(status in 300..399) {\n                val loc=c.getHeaderField(\"Location\")\n                c.disconnect()\n                if(loc.isNullOrBlank())throw IOException(\"重定向无效\")\n                url=URL(url,loc)\n            } else return c\n        }\n        throw IOException(\"重定向过多\")\n    }\n",
+      "after": "    private fun connection(initial:String):HttpURLConnection =\n        com.yagay.common.CommonUpdateTransport.connection(initial,\"Xhongguo-updater\",UpdatePolicy::allowedHost)\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/app/UpdateChecker.kt",
+      "before": "        if(file.length()!=e.size)throw IOException(\"文件大小不匹配\")\n        val digest=MessageDigest.getInstance(\"SHA-256\")\n        file.inputStream().use { input->\n            val buf=ByteArray(65536)\n            while(true) { val n=input.read(buf);if(n<0)break;digest.update(buf,0,n) }\n        }\n        if(hex(digest.digest())!=e.sha256)throw IOException(\"SHA-256 不匹配\")\n",
+      "after": "        com.yagay.common.CommonUpdateTransport.verifyDigest(file,e.size,e.sha256)\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/app/UpdateChecker.kt",
+      "before": "                            val buf=ByteArray(65536);var total=0L;var last=-1\n                            while(true) {\n                                if(cancelled.get())throw IOException(\"下载取消\")\n                                val n=input.read(buf);if(n<0)break\n                                total+=n;if(total>e.size)throw IOException(\"文件超出发布大小\")\n                                out.write(buf,0,n)\n                                val pct=(total*100/e.size).toInt()\n                                if(pct!=last) { last=pct;main.post { if(alive(a) && d.isShowing)progress.progress=pct } }\n                            }",
+      "after": "                            com.yagay.common.CommonUpdateTransport.copyExact(input,out,e.size,cancelled::get){pct->\n                                main.post { if(alive(a) && d.isShowing)progress.progress=pct }\n                            }",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
