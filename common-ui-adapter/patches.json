@@ -874,6 +874,18 @@
       "before": "restoreManagerHost(c,w,actual,lease.host,baseline.snapshot,::stillOwnsHost)",
       "after": "restoreManagerHost(c,w,actual,lease.host,snapshot,::stillOwnsHost)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexCandidatePool.kt",
+      "before": "package com.yagay.xhongguo.hooks\n\n/** Bounded candidate aggregation across all split DEX files. A role with\n * incomplete evidence cannot publish candidates from only part of the APK. */\ninternal class DexCandidatePool<T:Any>(val id:String,private val limit:Int,\n    private val extract:(DexSignatureIndex.Inventory)->Iterable<T>) {\n    private val candidates=com.yagay.hook.DiscoveryEvidence.Pool<T>(limit)\n    fun values():Set<T> = candidates.values()\n    fun collect(inventory:DexSignatureIndex.Inventory,failed:MutableSet<String>) {\n        if(id in failed) { candidates.invalidate();return }\n        if(!candidates.collect(extract(inventory)))failed.add(id)\n    }\n    fun size()=candidates.size()\n    fun unique(failed:Set<String>,validate:(T)->Boolean):T? =\n        if(id in failed)null else candidates.unique()?.takeIf(validate)\n}\n",
+      "after": "package com.yagay.xhongguo.hooks\n\n/** Inventory types and role names stay with the host. Candidate bounds are shared. */\ninternal class DexCandidatePool<T:Any>(val id:String,limit:Int,extract:(DexSignatureIndex.Inventory)->Iterable<T>) {\n    private val core=com.yagay.hook.CommonCandidatePool(id,limit,extract)\n    fun values():Set<T> = core.values()\n    fun collect(inventory:DexSignatureIndex.Inventory,failed:MutableSet<String>)=core.collect(inventory,failed)\n    fun size()=core.size()\n    fun unique(failed:Set<String>,validate:(T)->Boolean):T?=core.unique(failed,validate)\n}\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/RuntimeWorkScheduler.kt",
+      "before": "    fun delay(now:Long,requested:Long):Long {\n        if(requested<400L)return requested.coerceAtLeast(0L)\n        val due=now+requested\n        val remainder=due%125L\n        return requested+if(remainder==0L)0L else 125L-remainder\n    }",
+      "after": "    fun delay(now:Long,requested:Long):Long=com.yagay.hook.CommonDisplayCadence.delay(now,requested)",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
@@ -917,6 +929,13 @@
     "com/yagay/xhongguo/hooks/quality/QualityBindingCore.kt",
     "com/yagay/xhongguo/hooks/quality/QualityHookGate.kt",
     "com/yagay/xhongguo/hooks/quality/QualityPolicyCore.kt",
-    "com/yagay/xhongguo/hooks/timeline/TimelineLayoutEngine.kt"
+    "com/yagay/xhongguo/hooks/timeline/TimelineLayoutEngine.kt",
+    "com/yagay/xhongguo/hooks/discovery/DexTypeDescriptor.kt",
+    "com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt",
+    "com/yagay/xhongguo/hooks/media/RecentPublication.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/ExtraOutputClaims.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/NativeHostRead.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/RenderVerificationController.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/VideoRenderPolicy.kt"
   ]
 }
