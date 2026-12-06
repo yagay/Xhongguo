@@ -1,2 +1,4 @@
 # Independent common 0.2.3
 The existing panel preference keys and saved height are retained. Independent mode delegates panel content to CommonSettingsPanel, root stop to a current-user package allowlist, root checks and diagnostic capture to bounded common helpers, and scan-local caching to ScanLocalIndex. Host text reading, menu discovery and feature mutations stay local. The original source and legacy mode are untouched. Device UI/root permissions require verification.
+
+0.2.4 uses indexed-child caching without fresh list allocation for unchanged edges, preserves caller scan limits, reuses known-key replacement diff planning, and delegates APK package/version/signer checks to the common validator. Existing release manifest policy, backup value presentation, and native host behavior are unchanged.
