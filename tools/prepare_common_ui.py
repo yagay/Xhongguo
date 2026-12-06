@@ -22,6 +22,17 @@ def main():
     actual=subprocess.check_output(["git","-C",str(upstream),"rev-parse","HEAD"],text=True).strip()
     if actual!=pinned:
         raise SystemExit("Shared UI revision differs from common-ui.lock")
+    version_lock=json.loads((root/"common-ui.version.json").read_text(encoding="utf-8"))
+    upstream_version=json.loads((upstream/"common-version.json").read_text(encoding="utf-8"))
+    for key in ("version","apiMajor","sourceLayout"):
+        if version_lock.get(key)!=upstream_version.get(key):
+            raise SystemExit("Shared library version contract differs: "+key)
+    if version_lock.get("sourceLayout")!=1:
+        raise SystemExit("Unsupported common source layout")
+    status=subprocess.check_output(["git","-C",str(upstream),"status","--porcelain","--untracked-files=all","--",
+        "common-ui/src","common-hook/src","common-version.json"],text=True).strip()
+    if status:
+        raise SystemExit("Pinned common library sources have local modifications")
     source=upstream/"common-ui/src/main/kotlin"
     if not (source/"com/yagay/xhongguo/ui/SharedNavigation.kt").is_file():
         raise SystemExit("Initialize common-ui-upstream with git submodule update --init")
@@ -47,13 +58,13 @@ def main():
             dest=stage/patch["file"]
             data=dest.read_text(encoding="utf-8")
             before=patch["before"]
-            if before not in data:
-                raise SystemExit("Shared adapter anchor missing: "+patch["file"]+": "+before[:80])
-            dest.write_text(data.replace(before,patch["after"]),encoding="utf-8")
+            if data.count(before)!=1:
+                raise SystemExit("Shared adapter anchor must occur exactly once: "+patch["file"]+": "+before[:80])
+            dest.write_text(data.replace(before,patch["after"],1),encoding="utf-8")
         if out.exists():
             shutil.rmtree(out)
         stage.rename(out)
-    print("Verified common UI overlay "+pinned)
+    print("Verified YCommon "+version_lock["version"]+" overlay "+pinned)
 
 if __name__=="__main__":
     main()

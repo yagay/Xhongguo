@@ -59,3 +59,6 @@ common-ui-upstream 固定指向 YDouyin 的 45c18e2420e1f6c5ed570862212a58d89c32
 
 ## 第十六阶段：统一诊断证据判定
 公共路径 FeatureTrace.report 使用 EvidenceAssessment 区分发现、匹配、注册、触发及实际效果记录。只有直接 feature ID 对应的 APPLIED 可以显示 EFFECT_RECORDED，公共路由证据不能证明单个功能生效；异常、隔离、恢复和阻塞单独列为历史观察。原 JSON schema、ZIP 格式、最新版本过滤和原始源码保持。YDouyin 增加当前 guard 判定及修复排队和重新注册日志；未新增所有功能的 APPLIED 埋点，仍需验证。
+
+## 第十七阶段：独立构建与版本锁
+YCommon 0.1.0（实验版）有独立 UI / Hook AAR 构建与公共 API 名称清单。Xhongguo 默认仍使用原始源码；公共路径同时固定 Git 提交、语义版本和 sourceLayout，校验未修改的公共源码及唯一适配锚点。更新必须同步 gitlink、common-ui.lock、common-ui.version.json；回退时一起恢复对应版本的适配文件。立即回退原始实现可用 `-PuseSharedUi=false`，无需切换 gitlink。尚未切换 AAR 消费方式，完整 ABI 和真机兼容仍待验证。

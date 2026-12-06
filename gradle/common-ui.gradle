@@ -8,6 +8,8 @@ def prepare = tasks.register('prepareCommonUi', Exec) {
     inputs.dir rootProject.file('common-ui-upstream/common-hook/src/main/java')
     inputs.dir rootProject.file('common-ui-adapter')
     inputs.file rootProject.file('common-ui.lock')
+    inputs.file rootProject.file('common-ui.version.json')
+    inputs.file rootProject.file('common-ui-upstream/common-version.json')
     inputs.file rootProject.file('tools/prepare_common_ui.py')
     outputs.dir target
     commandLine 'python3', rootProject.file('tools/prepare_common_ui.py').absolutePath,

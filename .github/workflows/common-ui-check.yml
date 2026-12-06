@@ -7,6 +7,8 @@ on:
     paths:
       - 'common-ui-upstream'
       - 'common-ui.lock'
+      - 'common-ui.version.json'
+      - 'tools/prepare_common_ui.py'
       - '.gitmodules'
       - 'common-ui-adapter/**'
       - 'gradle/common-ui.gradle'
