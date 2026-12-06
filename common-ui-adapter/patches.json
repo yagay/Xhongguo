@@ -562,6 +562,46 @@
       "before": "        val bar = theme.row().apply { setPadding(theme.dp(theme.pagePadding), theme.dp(4), theme.dp(theme.pagePadding), theme.dp(4)) }\n        bar.addView(components.iconButton(\"chevron-right\",\"返回\") { back() }.apply { rotation=180f },LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))\n        val input = CommonSearchField.create(theme, \"搜索设置\", value)\n        bar.addView(input, LinearLayout.LayoutParams(0, theme.dp(48), 1f).apply { marginStart=theme.dp(6);marginEnd=theme.dp(6) })\n        bar.addView(theme.action(\"清除\") { input.setText(\"\") })\n        if(!standalone)bar.addView(components.iconButton(\"close\",\"关闭设置\",close),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))\n        view.addView(bar)\n",
       "after": "        val searchBar=CommonSearchField.bar(theme,\"搜索设置\",value,{back();Unit},if(standalone)null else close)\n        val input=searchBar.input\n        CommonSettingsSurface.addToolbar(view,searchBar.view)\n",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/RequestSlot.kt",
+      "before": "/** A shared execution loop with per-port preflight and reentrant validation.\n * A skipped lifecycle port does not prevent scoped cleanup later in the list. */\ninternal object OrderedPortExecution {\n    fun <P> dispatch(ports:List<P>,id:(P)->String,allowed:(P)->Boolean,\n                     stopOnInvalid:Boolean,isolate:(String,()->Unit)->Unit,apply:(P)->Unit) {\n        for(port in ports) {\n            if(!allowed(port)) { if(stopOnInvalid)return else continue }\n            isolate(id(port)) { if(allowed(port))apply(port) }\n        }\n    }\n}\n",
+      "after": "// Core supplied by independent common-hook.\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/cleanup/mutation/ViewMutationRegistry.kt",
+      "before": "internal class WeakOwnerIndex<T:Any> {\n    private val owners=HashMap<String,WeakIdentityStore<T,Unit>>()\n    fun add(owner:String,value:T) { owners.getOrPut(owner) { WeakIdentityStore() }[value]=Unit }\n    fun remove(owner:String,value:T) {\n        val values=owners[owner] ?: return\n        values.remove(value)\n        if(values.isEmpty())owners.remove(owner)\n    }\n    fun active(owner:String)=owners[owner]?.isNotEmpty()==true\n    fun snapshot(owner:String):List<T> = owners[owner]?.keys().orEmpty()\n}\n",
+      "after": "// Core supplied by independent common-hook.\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/playback/NativePlaybackSession.kt",
+      "before": "internal object ConfirmedVideoIdentity {\n    fun matches(committed:String?,observed:String?):Boolean=committed==observed\n    fun generation(previous:Any?,previousVideo:String?,previousGeneration:Long?,next:Any,nextVideo:String?,serial:Long):Long =\n        if(previous===next && nextVideo!=null && previousVideo==nextVideo && previousGeneration!=null)\n            previousGeneration else serial\n}\n",
+      "after": "// Core supplied by independent common-hook.\n",
+      "expectedCount": 1
     }
+  ],
+  "independentExclude": [
+    "com/yagay/xhongguo/hooks/audio/NativeFocusOwnershipCore.kt",
+    "com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt",
+    "com/yagay/xhongguo/hooks/cleanup/mutation/OwnedPropertyLedger.kt",
+    "com/yagay/xhongguo/hooks/cleanup/mutation/VisibilityLedger.kt",
+    "com/yagay/xhongguo/hooks/cleanup/mutation/VisibilityRestoreQueue.kt",
+    "com/yagay/xhongguo/hooks/core/ClassMemberIndex.kt",
+    "com/yagay/xhongguo/hooks/core/EpochTaskGroup.kt",
+    "com/yagay/xhongguo/hooks/core/TypedFieldPath.kt",
+    "com/yagay/xhongguo/hooks/core/WeakNativeRegistry.kt",
+    "com/yagay/xhongguo/hooks/hook/NativeObserverPipeline.kt",
+    "com/yagay/xhongguo/hooks/host/lifecycle/ActivityLifecycleCore.kt",
+    "com/yagay/xhongguo/hooks/media/ObservedMetadataCache.kt",
+    "com/yagay/xhongguo/hooks/media/PublicationRevision.kt",
+    "com/yagay/xhongguo/hooks/playback/NativeHolderStateCore.kt",
+    "com/yagay/xhongguo/hooks/playback/PlaybackEventRouter.kt",
+    "com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt",
+    "com/yagay/xhongguo/hooks/presentation/PresentationEpoch.kt",
+    "com/yagay/xhongguo/hooks/quality/QualityCorrectionBudget.kt",
+    "com/yagay/xhongguo/hooks/runtime/OptionalWorkLoop.kt",
+    "com/yagay/xhongguo/hooks/runtime/SettingsExecutionCore.kt"
   ]
 }

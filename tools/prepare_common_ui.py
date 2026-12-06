@@ -53,6 +53,11 @@ def main():
         shutil.copytree(root/"app/src/main/kotlin",stage)
         for name in spec["exclude"]:
             (stage/name).unlink()
+        independent_exclude=set(spec.get("independentExclude",[])) if args.independent else set()
+        for name in sorted(independent_exclude):
+            if not (upstream/"common-hook/src/main/kotlin"/name).is_file():
+                raise SystemExit("Missing migrated common Hook implementation: "+name)
+            (stage/name).unlink()
         if args.aar:
             subprocess.check_call(["python3",str(upstream/"common-build/aar_manifest.py"),"verify"])
             for src in (source,upstream/"common-hook/src/main/kotlin"):
@@ -69,6 +74,9 @@ def main():
                 shutil.copy2(file,dest)
         patches=spec["patches"]+(spec.get("independentPatches",[]) if args.independent else [])
         for patch in patches:
+            # A migrated file is compiled from the pinned library, never patched in the app overlay.
+            if patch["file"] in independent_exclude:
+                continue
             dest=stage/patch["file"]
             data=dest.read_text(encoding="utf-8")
             before=patch["before"]
