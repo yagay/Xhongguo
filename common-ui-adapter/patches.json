@@ -886,6 +886,12 @@
       "before": "    fun delay(now:Long,requested:Long):Long {\n        if(requested<400L)return requested.coerceAtLeast(0L)\n        val due=now+requested\n        val remainder=due%125L\n        return requested+if(remainder==0L)0L else 125L-remainder\n    }",
       "after": "    fun delay(now:Long,requested:Long):Long=com.yagay.hook.CommonDisplayCadence.delay(now,requested)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/presentation/render/NativeHostOwnership.kt",
+      "before": "        if(host !is NativeHostRead.Observation.Known)return State.UNKNOWN\n        if(host.value!==expected)return State.DETACHED\n        val decoder=engine() as? NativeHostRead.Observation.Known ?: return State.UNKNOWN\n        val live=decoder.value ?: return State.UNKNOWN\n        return when(released(live)) {\n            true -> State.DETACHED\n            false -> State.HELD\n            null -> State.UNKNOWN\n        }",
+      "after": "        val known=host as? NativeHostRead.Observation.Known\n        return State.valueOf(com.yagay.hook.CommonHostOwnership.state(\n            known!=null,known?.value,expected,{\n                val observed=engine() as? NativeHostRead.Observation.Known\n                (observed!=null) to observed?.value\n            },released).name)",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
@@ -936,6 +942,8 @@
     "com/yagay/xhongguo/hooks/presentation/render/ExtraOutputClaims.kt",
     "com/yagay/xhongguo/hooks/presentation/render/NativeHostRead.kt",
     "com/yagay/xhongguo/hooks/presentation/render/RenderVerificationController.kt",
-    "com/yagay/xhongguo/hooks/presentation/render/VideoRenderPolicy.kt"
+    "com/yagay/xhongguo/hooks/presentation/render/VideoRenderPolicy.kt",
+    "com/yagay/xhongguo/hooks/core/ContractResolver.kt",
+    "com/yagay/xhongguo/hooks/audio/AudioResumeAuthority.kt"
   ]
 }
