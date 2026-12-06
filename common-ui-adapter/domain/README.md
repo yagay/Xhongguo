@@ -1,2 +1,2 @@
 # Xhongguo domain sources
-33 exact former YCommon source files are now owned by this consumer. Only independent shared builds use these copies. The original app implementation and legacy upstream mode are unchanged. No playback classes are required from the base AARs. The overlay fails if a migrated class still exists in upstream or if its local source is missing.
+27 consumer-specific files remain local. Six identical cross-project playback helpers are loaded from the pinned optional YCommon common-media source pack in both independent source and AAR modes. Original app and legacy shared modes remain unchanged. The overlay rejects duplicate or missing sources. Quality policy, episode selection, rendering and host-specific behavior stay in this project.

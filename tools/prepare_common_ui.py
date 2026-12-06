@@ -36,7 +36,7 @@ def main():
     if version_lock.get("sourceLayout")!=1:
         raise SystemExit("Unsupported common source layout")
     status=subprocess.check_output(["git","-C",str(upstream),"status","--porcelain","--untracked-files=all","--",
-        "common-ui/src","common-hook/src","common-version.json"],text=True).strip()
+        "common-ui/src","common-hook/src","common-media","common-version.json"],text=True).strip()
     if status:
         raise SystemExit("Pinned common library sources have local modifications")
     source=upstream/"common-ui/src/main/kotlin"
@@ -60,13 +60,23 @@ def main():
             migration=json.loads((domain_root/"migration.json").read_text(encoding="utf-8"))
             for entry in migration["files"]:
                 origin=upstream/entry["source"]
-                local=root/entry["destination"]
-                if not local.is_file() or not local.is_relative_to(domain_root):
-                    raise SystemExit("Missing consumer domain source: "+str(local))
+                shared=entry.get("sharedSource")
+                if shared:
+                    if shared!=entry["source"].replace("common-hook/","common-media/",1):
+                        raise SystemExit("Invalid shared media mapping")
+                    local=upstream/shared
+                    source_root=upstream/"common-media/src/main"
+                    if (root/entry["destination"]).exists():
+                        raise SystemExit("Duplicate consumer media source: "+entry["destination"])
+                else:
+                    local=root/entry["destination"]
+                    source_root=domain_root/"src/main"
+                if not local.is_file() or not local.resolve().is_relative_to(source_root.resolve()):
+                    raise SystemExit("Missing domain source: "+str(local))
                 if origin.exists():
-                    raise SystemExit("Domain still packaged by new YCommon: "+entry["source"])
+                    raise SystemExit("Domain also packaged in base library: "+entry["source"])
                 if local.suffix==".kt":
-                    relative=local.relative_to(domain_root/"src/main/kotlin")
+                    relative=local.relative_to(source_root/"kotlin")
                     domain_files.add(str(relative))
                     dest=stage/relative
                     dest.parent.mkdir(parents=True,exist_ok=True)

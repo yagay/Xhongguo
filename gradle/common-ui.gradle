@@ -13,6 +13,8 @@ def prepare = tasks.register('prepareCommonUi', Exec) {
     inputs.file rootProject.file(independent ? 'common-independent.lock.json' : 'common-ui.lock')
     inputs.property 'independentMode', independent
     if (independent) {
+        inputs.dir new File(commonRoot,'common-media/src/main')
+        inputs.file new File(commonRoot,'common-media/manifest.json')
         inputs.file rootProject.file('tools/verify_independent_common.py')
         outputs.upToDateWhen { false }
     }
@@ -35,7 +37,7 @@ def prepare = tasks.register('prepareCommonUi', Exec) {
 }
 android.sourceSets.named('main') { kotlin.setSrcDirs([target.get().asFile]) }
 android.sourceSets.named('main') {
-    java.setSrcDirs((aar ? ['src/main/java'] : ['src/main/java',new File(commonRoot,'common-hook/src/main/java')]) + (independent ? [rootProject.file('common-ui-adapter/domain/src/main/java')] : []))
+    java.setSrcDirs((aar ? ['src/main/java'] : ['src/main/java',new File(commonRoot,'common-hook/src/main/java')]) + (independent ? [rootProject.file('common-ui-adapter/domain/src/main/java'),new File(commonRoot,'common-media/src/main/java')] : []))
 }
 if (aar) {
     dependencies {

@@ -7,7 +7,8 @@
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt",
-      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt"
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt",
+      "sharedSource": "common-media/src/main/kotlin/com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt"
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/ObservedMetadataCache.kt",
@@ -23,7 +24,8 @@
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt",
-      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt"
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt",
+      "sharedSource": "common-media/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt"
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityCorrectionBudget.kt",
@@ -39,7 +41,8 @@
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt",
-      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt"
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt",
+      "sharedSource": "common-media/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt"
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/playback/episode/EpisodeNavigationTransaction.kt",
@@ -95,7 +98,8 @@
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt",
-      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt"
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt",
+      "sharedSource": "common-media/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt"
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ExtraOutputClaims.kt",
@@ -115,7 +119,8 @@
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/shared/ConfirmedVideoIdentity.kt",
-      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/shared/ConfirmedVideoIdentity.kt"
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/shared/ConfirmedVideoIdentity.kt",
+      "sharedSource": "common-media/src/main/kotlin/com/yagay/xhongguo/hooks/shared/ConfirmedVideoIdentity.kt"
     },
     {
       "source": "common-hook/src/main/kotlin/com/yagay/hook/CommonMediaPlaybackState.kt",
@@ -131,7 +136,8 @@
     },
     {
       "source": "common-hook/src/main/java/com/yagay/hook/PlaybackSample.java",
-      "destination": "common-ui-adapter/domain/src/main/java/com/yagay/hook/PlaybackSample.java"
+      "destination": "common-ui-adapter/domain/src/main/java/com/yagay/hook/PlaybackSample.java",
+      "sharedSource": "common-media/src/main/java/com/yagay/hook/PlaybackSample.java"
     }
   ]
 }

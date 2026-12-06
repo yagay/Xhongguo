@@ -20,7 +20,7 @@ version=json.loads((upstream/"common-version.json").read_text())
 for key in ("version","apiMajor","sourceLayout"):
     if version.get(key)!=lock[key]:
         raise SystemExit("Independent YCommon version mismatch: "+key)
-if git("status","--porcelain","--untracked-files=all","--","common-ui/src","common-hook/src","common-build","common-version.json"):
+if git("status","--porcelain","--untracked-files=all","--","common-ui/src","common-hook/src","common-media","common-build","common-version.json"):
     raise SystemExit("Independent YCommon has local source/build definition changes")
 if sys.argv[1:]==["--aar"]:
     subprocess.check_call(["python3",str(upstream/"common-build/aar_manifest.py"),"verify"])
