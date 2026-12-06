@@ -892,6 +892,12 @@
       "before": "        if(host !is NativeHostRead.Observation.Known)return State.UNKNOWN\n        if(host.value!==expected)return State.DETACHED\n        val decoder=engine() as? NativeHostRead.Observation.Known ?: return State.UNKNOWN\n        val live=decoder.value ?: return State.UNKNOWN\n        return when(released(live)) {\n            true -> State.DETACHED\n            false -> State.HELD\n            null -> State.UNKNOWN\n        }",
       "after": "        val known=host as? NativeHostRead.Observation.Known\n        return State.valueOf(com.yagay.hook.CommonHostOwnership.state(\n            known!=null,known?.value,expected,{\n                val observed=engine() as? NativeHostRead.Observation.Known\n                (observed!=null) to observed?.value\n            },released).name)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/hook/NativeHookDispatcher.kt",
+      "before": "        return repair.install(key,{ failed,_->\n            val live=AtomicBoolean(true)",
+      "after": "        return repair.install(key,{ failed,retrying->\n            if(retrying)com.yagay.hook.VerifiedRepairTarget.exact(route.member)\n            val live=AtomicBoolean(true)",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
