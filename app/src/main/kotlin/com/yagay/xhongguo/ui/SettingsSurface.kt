@@ -75,7 +75,6 @@ internal class SettingsSurface(
     private fun state(key:String)=stateModel.state(key)
     private fun dependencyReady(item:SettingsSchema.Item)=stateModel.dependencyReady(item)
     private fun switchValues(key:String,value:Boolean)=stateModel.switchValues(key,value)
-    private fun actionMode(key:String)=stateModel.actionMode(key)
     private fun int(key:String,fallback:Int=0)=stateModel.int(key,fallback)
     private fun mode()=stateModel.mode()
     private fun qualityMode()=stateModel.qualityMode()
@@ -322,7 +321,7 @@ internal class SettingsSurface(
     }
     private fun countLabel(items: List<SettingsSchema.Item>): String {
         val switches = SettingsGroups.counted(items)
-        return "${switches.count { if(it.kind==SettingsSchema.Kind.ACTION_VISIBILITY) actionMode(it.key)!=0 else enabled(it.key) }}/${switches.size}"
+        return "${switches.count { enabled(it.key) }}/${switches.size}"
     }
     private fun bindCount(view:TextView,items:List<SettingsSchema.Item>) {
         val value=countLabel(items)
@@ -457,14 +456,11 @@ internal class SettingsSurface(
                 }
                 if(selectable.size>=SettingsBulkSelection.MIN_ITEMS) {
                     fun eligible()=selectable.filter { allowed(it.key) && dependencyReady(it) }.map { item ->
-                        SettingsBulkSelection.Selection(item.key,if(item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)actionMode(item.key) else if(enabled(item.key))2 else 0)
+                        SettingsBulkSelection.Selection(item.key,if(enabled(item.key))2 else 0)
                     }
-                    val byKey=selectable.associateBy { it.key }
                     val (actions,buttons)=components.bulkActions { action ->
                         val changes=SettingsBulkSelection.plan(action,eligible(),saving).flatMap { (key,next) ->
-                            (if(byKey.getValue(key).kind==SettingsSchema.Kind.ACTION_VISIBILITY)
-                                com.yagay.xhongguo.SettingsConsolidation.modeValues(key,next)
-                            else switchValues(key,next!=0)).entries
+                            switchValues(key,next!=0).entries
                         }.associate { it.key to it.value }
                         if(changes.isNotEmpty())set(changes)
                     }
@@ -576,7 +572,7 @@ internal class SettingsSurface(
     }
     private fun edit(item:SettingsSchema.Item) {
         SettingsEditors(activity,prefs,theme,::rawEnabled,::int,{ key,default->revision.getFloat(key,default) },
-            ::actionMode,::qualityMode,::mode,::set).edit(item)
+            ::qualityMode,::mode,::set).edit(item)
     }
     fun savePanelPosition() {
         if(standalone)return

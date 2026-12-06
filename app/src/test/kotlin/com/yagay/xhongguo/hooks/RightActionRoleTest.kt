@@ -13,6 +13,16 @@ class RightActionRoleTest {
         assertNull(RightActionRole.label("128"))
         assertNull(RightActionRole.label("打开评论列表的帮助"))
     }
+    @Test fun semanticNativeNamespaceDoesNotDependOnObfuscatedLeafName() {
+        val prefix="com.dragon.read.component.shortvideo.ssbiz."
+        assertEquals(Item.LIKE,RightActionRole.nativeClass(prefix+"like.ui.b"))
+        assertEquals(Item.LIKE,RightActionRole.nativeClass(prefix+"like.ui.changed"))
+        assertEquals(Item.COLLECT,RightActionRole.nativeClass(prefix+"collect.ui.x"))
+        assertEquals(Item.COMMENT,RightActionRole.nativeClass(prefix+"comment.ui.x"))
+        assertEquals(Item.SHARE,RightActionRole.nativeClass(prefix+"share.ui.x"))
+        assertNull(RightActionRole.nativeClass(prefix+"like.model.b"))
+        assertNull(RightActionRole.nativeClass("qg5.n"))
+    }
     @Test fun semanticResourceNamesDoNotGuessUnknownOrMixedRoles() {
         assertEquals(Item.LIKE,RightActionRole.resource("short_video_digg_count"))
         assertEquals(Item.COLLECT,RightActionRole.resource("collectButton"))

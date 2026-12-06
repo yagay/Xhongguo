@@ -26,7 +26,7 @@ class AlbumControlTextTest {
         assertFalse(AiDeclarationPolicy.matches("这个视频疑似AI生成吗"))
     }
     @Test fun settingsAreOptInAndSharedAcrossScopes() {
-        val items=setOf(Item.AUTHOR_CARD,Item.AUTHOR_AVATAR,Item.AUTHOR_FOLLOW,Item.AUTHOR_NAME,Item.SHARE_LABEL,Item.ALBUM_ENTRY,Item.ALBUM_ICON,Item.ALBUM_NAME,Item.ALBUM_COUNT,Item.ALBUM_ARROW)
+        val items=setOf(Item.AUTHOR_CARD,Item.AUTHOR_NAME,Item.SHARE,Item.COLLECT,Item.COMMENT,Item.LIKE,Item.ALBUM_ENTRY,Item.ALBUM_ICON,Item.ALBUM_NAME,Item.ALBUM_COUNT,Item.ALBUM_ARROW)
         for(scope in PlayerControlPolicy.Scope.entries)for(item in items) {
             val key=PlayerControlPolicy.Option(scope,item).key
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)

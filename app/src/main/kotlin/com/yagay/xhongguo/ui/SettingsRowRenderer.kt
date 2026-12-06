@@ -91,7 +91,6 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE
             if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
             val modified=when(item.kind) {
-                SettingsSchema.Kind.ACTION_VISIBILITY -> state.actionMode(item.key)!=0
                 SettingsSchema.Kind.QUALITY_MODE -> state.qualityMode()!=0
                 SettingsSchema.Kind.SPEED_MODE -> state.rawEnabled("default_speed")
                 SettingsSchema.Kind.DOWNLOAD_MODE -> state.rawEnabled("download_limit_unlimit")

@@ -5,22 +5,30 @@ import org.junit.Test
 import com.yagay.xhongguo.ui.SettingsSchema
 
 class SettingsConsolidationTest {
-    @Test fun compositeVisibilityKeepsLegacyKeys() {
-        val visible=SettingsSchema.visibleItems
-        assertEquals(0,visible.count { it.kind==SettingsSchema.Kind.ACTION_VISIBILITY })
-        assertEquals(6,visible.count { it.key in PlayerControlPolicy.actionAliases && it.kind==SettingsSchema.Kind.SWITCH })
-        assertTrue(visible.none { it.key in SettingsConsolidation.aliases })
-        assertTrue(SettingsSchema.items.map { it.key }.containsAll(SettingsConsolidation.aliases))
-        for((button,count) in SettingsConsolidation.pairs) {
-            assertEquals(2,SettingsConsolidation.mode(true,true))
-            assertEquals(2,SettingsConsolidation.mode(false,true))
-            assertEquals(mapOf(button to true,count to false),SettingsConsolidation.booleanValues(button,true))
-            assertEquals(mapOf(button to false,count to false),SettingsConsolidation.booleanValues(button,false))
-            val option=PlayerControlPolicy.options.single { it.key==button }
-            assertEquals(setOf(option),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==count })
-            assertEquals(setOf(option),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==button || it==count })
-            assertEquals(mapOf(button to false,count to false),SettingsSchema.defaults(visible.single { it.key==button }))
-            assertFalse(visible.any { it.key==count })
+    @Test fun rightControlsUseOnlyFiveWholeGroupSwitchesPerPage() {
+        val expected=setOf(PlayerControlPolicy.Item.AUTHOR_CARD,PlayerControlPolicy.Item.COLLECT,
+            PlayerControlPolicy.Item.COMMENT,PlayerControlPolicy.Item.LIKE,PlayerControlPolicy.Item.SHARE)
+        assertEquals(expected,PlayerControlPolicy.rightItems)
+        assertEquals(10,PlayerControlPolicy.rightKeys.size)
+        for(scope in PlayerControlPolicy.Scope.entries) {
+            val oldKeys=listOf("collect_count","comment_count","like_count","share_label","author_avatar","author_follow")
+                .map { "player_control_"+scope.prefix+"_"+it }.toSet()
+            assertTrue(oldKeys.intersect(PlayerControlPolicy.keys).isEmpty())
+            assertTrue(SettingsSchema.items.none { it.key in oldKeys })
+            assertTrue(PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it in oldKeys }.isEmpty())
+            val other=PlayerControlPolicy.Scope.entries.first { it!=scope }
+            for(item in expected) {
+                val option=PlayerControlPolicy.Option(scope,item)
+                val row=SettingsSchema.visibleItems.single { it.key==option.key }
+                assertEquals(SettingsSchema.Kind.SWITCH,row.kind)
+                assertEquals(setOf(option),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==option.key })
+                assertEquals(mapOf(option.key to true),SettingsConsolidation.booleanValues(option.key,true))
+                assertEquals(mapOf(option.key to false),SettingsConsolidation.booleanValues(option.key,false))
+                val copied=SettingsConsolidation.copyScope(scope) { it==option.key || it in oldKeys }
+                assertEquals(true,copied[PlayerControlPolicy.Option(other,item).key])
+                assertTrue(copied.keys.all { it in PlayerControlPolicy.keys })
+                assertTrue(SettingsConsolidation.preset("reset",scope).keys.none { it in oldKeys })
+            }
         }
     }
     @Test fun gestureAliasIsDeclaredButOnlyCompositeRowIsVisible() {
@@ -30,19 +38,6 @@ class SettingsConsolidationTest {
         assertEquals(SettingsKeys.DISABLE_DOUBLE_TAP,SettingsConsolidation.primary(key))
         assertEquals(VideoGesturePolicy.values(VideoGesturePolicy.OFFICIAL),SettingsSchema.resetValues(listOf(alias)))
         assertTrue(SettingsRegistry.validValue(key,true))
-    }
-    @Test fun authorAvatarAndFollowAreOneReversibleOption() {
-        for(scope in PlayerControlPolicy.Scope.entries) {
-            val card=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.AUTHOR_CARD)
-            val old=PlayerControlPolicy.authorGroups.getValue(card.key)
-            assertEquals(1,SettingsSchema.visibleItems.count { it.key==card.key })
-            assertTrue(SettingsSchema.visibleItems.none { it.key in old })
-            for(alias in old) {
-                assertEquals(card.key,SettingsConsolidation.primary(alias))
-                assertEquals(setOf(card),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==alias })
-            }
-            assertEquals(mapOf(card.key to false)+old.associateWith { false },SettingsConsolidation.booleanValues(card.key,false))
-        }
     }
     @Test fun mallAliasRemainsCompatibleUntilExplicitEdit() {
         assertTrue(SettingsConsolidation.mallDisabled { it==PlayerControlPolicy.MASTER || it==SettingsConsolidation.mallAlias })

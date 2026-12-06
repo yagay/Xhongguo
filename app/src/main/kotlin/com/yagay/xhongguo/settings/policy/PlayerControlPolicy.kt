@@ -20,17 +20,11 @@ internal object PlayerControlPolicy {
         SERIES_BACK("左上角返回按钮", Section.TOP, false, true),
         SERIES_EPISODE("顶部集数", Section.TOP, false, true),
         SERIES_MORE("右上角三点菜单", Section.TOP, false, true),
-        COLLECT("收藏按钮", Section.RIGHT, true, true),
-        COLLECT_COUNT("收藏数量", Section.RIGHT, true, true),
-        COMMENT("评论按钮", Section.RIGHT, true, true),
-        COMMENT_COUNT("评论数量", Section.RIGHT, true, true),
-        LIKE("点赞按钮", Section.RIGHT, true, true),
-        LIKE_COUNT("点赞数量", Section.RIGHT, true, true),
-        SHARE("分享按钮", Section.RIGHT, true, true),
-        SHARE_LABEL("分享文字", Section.RIGHT, true, true),
+        COLLECT("收藏图标及数字", Section.RIGHT, true, true),
+        COMMENT("评论图标及数字", Section.RIGHT, true, true),
+        LIKE("点赞图标及数字", Section.RIGHT, true, true),
+        SHARE("分享图标及文字", Section.RIGHT, true, true),
         AUTHOR_CARD("作者头像与关注加号", Section.RIGHT, true, true),
-        AUTHOR_AVATAR("作者头像", Section.RIGHT, true, true),
-        AUTHOR_FOLLOW("作者关注按钮", Section.RIGHT, true, true),
         PREMIERE("红果首发标识", Section.INFO, true, true),
         AUTHOR_NAME("作者名称", Section.INFO, true, true),
         TITLE("短剧标题", Section.INFO, true, true),
@@ -74,29 +68,13 @@ internal object PlayerControlPolicy {
     val navigationKeys=options.filter { it.item.section==Section.NAVIGATION }.map { it.key }.toSet()
     fun isSetting(key: String) = key == MASTER || key == NAVIGATION_MASTER || key in keys ||
         key in setOf(SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, SettingsKeys.LEGACY_HIDE_PROGRESS, "restore_controls_pause")
-    val authorGroups=Scope.entries.associate { scope ->
-        Option(scope,Item.AUTHOR_CARD).key to setOf(Option(scope,Item.AUTHOR_AVATAR).key,Option(scope,Item.AUTHOR_FOLLOW).key)
-    }
-    val authorAliases=authorGroups.values.flatten().toSet()
-    // Retain old count-only keys for upgrades, backups and older replicas.
-    // Every runtime selection is now a whole native interaction slot.
-    val actionAliases=Scope.entries.flatMap { scope ->
-        listOf(Item.COLLECT to Item.COLLECT_COUNT,Item.COMMENT to Item.COMMENT_COUNT,Item.LIKE to Item.LIKE_COUNT)
-            .map { (action,count)->Option(scope,action).key to Option(scope,count).key }
-    }.toMap()
-    fun actionHidden(key:String,read:(String)->Boolean)=read(key) || actionAliases[key]?.let(read)==true
-    fun authorHidden(key:String,read:(String)->Boolean)=read(key) || authorGroups[key].orEmpty().any(read)
+    val rightItems=Item.entries.filter { it.section==Section.RIGHT }.toSet()
+    val rightKeys=options.filter { it.item in rightItems }.map { it.key }.toSet()
     fun selected(read:(String)->Boolean):Set<Option> = selected(read(MASTER),read)
     fun selected(navigationEnabled:Boolean,read:(String)->Boolean):Set<Option> {
         val controlsEnabled=read(MASTER)
         return options.filter { option->
-            (if(option.key in navigationKeys)navigationEnabled else controlsEnabled) &&
-                option.key !in authorAliases && option.key !in actionAliases.values &&
-                when {
-                    option.item==Item.AUTHOR_CARD -> authorHidden(option.key,read)
-                    option.key in actionAliases -> actionHidden(option.key,read)
-                    else -> read(option.key)
-                }
+            (if(option.key in navigationKeys)navigationEnabled else controlsEnabled) && read(option.key)
         }.toSet()
     }
     fun description(item: Item): String = when (item) {
@@ -105,12 +83,11 @@ internal object PlayerControlPolicy {
         Item.SERIES_MORE -> "仅隐藏三点菜单入口，保留长按菜单与其设置"
         Item.SPEED_ENTRY -> "仅隐藏顶部原生倍速入口，不改变播放倍速或长按菜单"
         Item.AUTHOR_CARD -> "统一隐藏右侧作者头像、关注加号及已关注图标，不改变关注状态；自动收紧右侧控件"
-        Item.AUTHOR_AVATAR, Item.AUTHOR_FOLLOW -> "旧版设置键，统一迁移到作者头像与关注加号"
         Item.AUTHOR_NAME -> "仅隐藏原生作者信息，不影响剧名或作者账号"
         Item.ALBUM_ENTRY -> "仅隐藏合集入口，保留同层进度条及其他控件"
         Item.ALBUM_NAME, Item.ALBUM_COUNT -> "支持独立文字及可确认的合集组合文本，保留其他内容"
         Item.ALBUM_ICON, Item.ALBUM_ARROW -> "仅隐藏可独立识别的合集图标或箭头；合并绘制时保留"
-        Item.SHARE_LABEL -> "仅隐藏分享文字，不影响分享按钮"
+        Item.SHARE -> "同时隐藏分享图标和文字，不改变分享功能"
         Item.HOT_COMMENT -> "仅隐藏热评容器，不影响评论列表或弹幕"
         Item.AI_DECLARATION -> "仅隐藏本机播放页的 AI 生成声明文字；不修改作品标记、其他作者声明或发布数据"
         Item.HOT_COMMENT_EXPAND -> "仅匹配热评内独立展开文字，合并渲染时保留"
@@ -121,7 +98,6 @@ internal object PlayerControlPolicy {
         Item.GUIDE_BUBBLES -> "清理已识别的添加收藏、搜图等自动引导；保留正常按钮、操作反馈和菜单，不受暂停恢复影响"
         Item.SAME_PRODUCT_HOTSPOTS -> "清理暂停播放时的搜同款圆点、搜索标签及点击区域；不受暂停恢复控件设置影响"
         Item.DANMAKU -> "仅隐藏左下角原生发弹幕入口；保留弹幕播放与弹幕开关"
-        Item.COLLECT_COUNT, Item.COMMENT_COUNT, Item.LIKE_COUNT -> "旧版数量设置兼容键，统一为整组隐藏"
         Item.TITLE, Item.DESCRIPTION, Item.EPISODE -> "原生信息区匹配文字或模型；合集当前集数与介绍合并时支持安全拆分"
         Item.TOP_MASK, Item.BOTTOM_MASK, Item.PAUSE_ICON, Item.RED_DOT -> "仅识别明确的原生标识；当前客户端效果待验证"
         Item.COLLECT, Item.COMMENT, Item.LIKE -> "同时隐藏按钮与数字，不改变收藏、评论或点赞状态"

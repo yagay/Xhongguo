@@ -138,7 +138,9 @@ internal object RightControlPacking {
     /** Direct children of a verified reciprocal native interaction chain.
      * Used to claim a complete icon + count branch only after role validation. */
     fun actionSlots(root:View):List<View> = nativeGroups(root).flatMap { group->
-        runCatching { chain(group).orEmpty() }.getOrDefault(emptyList())
+        if(group is LinearLayout && group.orientation==LinearLayout.VERTICAL)
+            (0 until group.childCount).map { group.getChildAt(it) }
+        else runCatching { chain(group).orEmpty() }.getOrDefault(emptyList())
     }.distinct()
     /** Promote only a single-action branch, never a wrapper containing another visible action. */
     fun slotFor(right:View,target:View):View {

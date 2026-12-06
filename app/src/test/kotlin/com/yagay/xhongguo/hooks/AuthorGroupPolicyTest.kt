@@ -12,13 +12,12 @@ class AuthorGroupPolicyTest {
         assertFalse(AuthorGroupPolicy.isNativeSubscribe("android.widget.ImageView"))
     }
 
-    @Test fun legacyAvatarAndFollowSettingsResolveToTheSameAuthorToggle() {
-        for((group,aliases) in PlayerControlPolicy.authorGroups) {
-            val oldKeys=aliases.associateWith { true }+mapOf(PlayerControlPolicy.MASTER to true)
-            val selected=PlayerControlPolicy.selected { oldKeys[it]==true }.map { it.key }.toSet()
-            assertEquals(setOf(group),selected)
-            val off=oldKeys+SettingsConsolidation.booleanValues(group,false)
-            assertTrue(PlayerControlPolicy.selected { off[it]==true }.isEmpty())
+    @Test fun authorGroupHasOnlyOneSettingPerScope() {
+        for(scope in PlayerControlPolicy.Scope.entries) {
+            val key=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.AUTHOR_CARD).key
+            assertEquals(mapOf(key to false),SettingsConsolidation.booleanValues(key,false))
+            val selected=PlayerControlPolicy.selected { it==key || it==PlayerControlPolicy.MASTER }
+            assertEquals(setOf(key),selected.map { it.key }.toSet())
         }
     }
     @Test fun acceptsSmallBadgeOverlappingBottomOfAvatar() {
