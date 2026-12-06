@@ -370,6 +370,72 @@
       "before": "return \"${switches.count { enabled(it.key) }}/${switches.size}\"",
       "after": "return com.yagay.common.CommonBulkSelection.count(switches.count { enabled(it.key) },switches.size)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        val frame=CommonSettingsPage.list(theme,4,20,false,true)\n        scroll=frame.scroll;content=frame.content\n        view.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))",
+      "after": "        val frame=CommonSettingsSurface.attachList(view,theme,4,20,false,true)\n        scroll=frame.scroll;content=frame.content",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        val frame=CommonSettingsPage.list(theme,0,20,false,true)\n        scroll=frame.scroll;content=frame.content\n        view.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))",
+      "after": "        val frame=CommonSettingsSurface.attachList(view,theme,0,20,false,true)\n        scroll=frame.scroll;content=frame.content",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        scroll.removeView(oldContent)\n        scroll.addView(content,ViewGroup.LayoutParams(-1,-2))",
+      "after": "        CommonSettingsSurface.replaceContent(scroll,oldContent,content)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "            separator(groupsCard)\n            val slot=theme.column()\n            groupsCard.addView(slot,LinearLayout.LayoutParams(-1,-2))\n            val body=components.expandedBody(slot)",
+      "after": "            val groupSlot=CommonSettingsSurface.groupSlot(groupsCard,theme)\n            val slot=groupSlot.container\n            val body=groupSlot.body",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        if (searching) {\n            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)",
+      "after": "        val action=com.yagay.common.CommonSettingsNavigation.back(searching,accordion.group!=null,page==SettingsCatalog.Page.HOME)\n        if (action==com.yagay.common.CommonSettingsNavigation.Back.SEARCH) {\n            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        if(page==SettingsCatalog.Page.HOME)return false\n        if(accordion.group!=null) { toggleExpansion(accordion.group!!);return true }",
+      "after": "        if(action==com.yagay.common.CommonSettingsNavigation.Back.EXIT)return false\n        if(action==com.yagay.common.CommonSettingsNavigation.Back.GROUP) { toggleExpansion(accordion.group!!);return true }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "            val button = if (role==SettingsRowPolicy.Role.CLEANUP || compact) theme.checkBox() else theme.toggle()\n            button.contentDescription=item.title; button.minimumHeight=theme.dp(48)\n            controls.addView(button,LinearLayout.LayoutParams(-2,-2))",
+      "after": "            val button = frame.booleanControl(role==SettingsRowPolicy.Role.CLEANUP || compact,item.title)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "        if(SettingsRowPolicy.showInfo(role))controls.addView(\n            components.iconButton(\"info\",item.title+\"的说明\") { explain() },\n            LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))\n        var previousStyle:Pair<Boolean,Boolean>?=null",
+      "after": "        if(SettingsRowPolicy.showInfo(role))frame.infoButton(item.title+\"的说明\") { explain() }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "            if(detail.text.toString()!=shortDetail)detail.text=shortDetail\n            val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE\n            if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "            if(status.text.toString()!=label)status.text=label\n            val style=modified to ready\n            if(previousStyle!=style) {\n                previousStyle=style\n                status.background=null\n                status.setTextColor(if(modified && ready)theme.accent else theme.secondary)\n            }\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "            val visibility=if(label.isEmpty())View.GONE else View.VISIBLE\n            if(status.visibility!=visibility)status.visibility=visibility\n            val alpha=if(ready)1f else .85f\n            if(labels.alpha!=alpha)labels.alpha=alpha\n            row.isClickable=(ready || checkedCanDisable(item)) && !saving()\n            row.stateDescription=statusInfo.message.ifBlank { if(!ready)\"需满足上级条件；原设置保留\" else null }\n            control?.let { \n                val active=(ready || checkedCanDisable(item)) && !saving()\n                if(it.isEnabled!=active)it.isEnabled=active\n                val checked=state.enabled(item.key)\n                if(it.isChecked!=checked)it.isChecked=checked\n            }",
+      "after": "            frame.bindState(shortDetail,label,ready,(ready || checkedCanDisable(item)) && !saving(),modified,\n                statusInfo.message.ifBlank { if(!ready)\"需满足上级条件；原设置保留\" else null },\n                control,control!=null && state.enabled(item.key))",
+      "expectedCount": 1
     }
   ]
 }
