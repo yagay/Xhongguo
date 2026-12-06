@@ -712,6 +712,60 @@
       "before": "            val result=raw?.let(decode)?.takeIf(validate)\n            if(raw!=null && result==null)invalid.add(role)\n            return result",
       "after": "            if(raw==null)return null\n            // A single stale/failed structural role must not abort independent roles.\n            // Existing requested-role logic rescans invalid roles and their dependants.\n            val result=try { raw.let(decode)?.takeIf(validate) }\n                catch(error:Exception) { LogUtil.warn(\"动态合同缓存校验失败: \"+role+\" \"+error.javaClass.simpleName);null }\n                catch(error:LinkageError) { LogUtil.warn(\"动态合同缓存校验失败: \"+role+\" \"+error.javaClass.simpleName);null }\n            if(result==null)invalid.add(role)\n            return result",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "    private var nextAttempt=0L",
+      "after": "    private var nextAttempt=0L\n    private val forceMissing=linkedSetOf<String>()\n    private val rescannedMissing=linkedSetOf<String>()",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "            running=true;attempts++;j",
+      "after": "            running=true;attempts++;j to forceMissing.toSet().also { forceMissing.clear() }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "val outcome=runCatching { resolve(app,selected.loader) }",
+      "after": "val outcome=runCatching { resolve(app,selected.first.loader,selected.second) }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "publish(app,selected,result,0)",
+      "after": "publish(app,selected.first,result,0)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "        var registrationRetry=false\n        try {",
+      "after": "        var registrationRetry=false\n        var missingRoles=emptySet<String>()\n        try {",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "            registrationRetry=(e as? DiscoveredFeaturePublication.Pending)?.registrationRetry ?: true",
+      "after": "            val pending=e as? DiscoveredFeaturePublication.Pending\n            registrationRetry=pending?.registrationRetry ?: true\n            // Only an absent resolved candidate may bypass a negative cache.\n            // A partially registered or failed hook is not permission to remap.\n            fun waiting(id:String)=pending?.results?.get(id)?.state==HookPortResult.State.WAITING\n            missingRoles=buildSet {\n                if(result.methods.isEmpty()&&waiting(\"dex-publish:double-tap\"))add(\"gesture\")\n                if(result.popup==null&&waiting(\"dex-publish:danmaku\"))add(\"popup\")\n                if(result.quality==null&&waiting(\"dex-publish:quality\"))add(\"selector\")\n            }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "            running=false\n            finished=(!result.retry && !publicationFailed) || attempts>=3",
+      "after": "            running=false\n            if(attempts<3)for(role in missingRoles)if(rescannedMissing.add(role)){\n                forceMissing.add(role)\n                LogUtil.info(\"动态合同: 负缓存角色重新扫描 \"+role)\n            }\n            finished=(!result.retry && !publicationFailed && forceMissing.isEmpty()) || attempts>=3",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "private fun resolve(ctx:Context,loader:ClassLoader):Result {",
+      "after": "private fun resolve(ctx:Context,loader:ClassLoader,forcedMissing:Set<String>):Result {",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/discovery/DexContractDiscovery.kt",
+      "before": "val completed=if(same)prefs.getStringSet(\"complete_roles\",emptySet()).orEmpty() else emptySet()",
+      "after": "val completed=(if(same)prefs.getStringSet(\"complete_roles\",emptySet()).orEmpty() else emptySet())-forcedMissing",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [

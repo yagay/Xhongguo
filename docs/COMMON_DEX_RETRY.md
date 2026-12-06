@@ -1,0 +1,3 @@
+# Bounded negative-cache revalidation
+
+Independent builds bypass negative cached results once per role for three explicitly mapped discovery publication ports (double tap/gesture, danmaku/popup, quality/selector) only when the resolved candidate is absent and publication reports WAITING. The existing DEX worker, fingerprint, dependency rules and total three-attempt budget are retained. Valid roles are reused. A registration failure or an already resolved method never triggers speculative remapping. This is discovery-time recovery, not live replacement of an arbitrary runtime-fused method. Runtime observer repair still retries its validated registered member; replacing a different member requires a host-specific resolver and release verification.
