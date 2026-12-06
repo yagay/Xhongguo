@@ -856,6 +856,24 @@
       "before": "            try {\n                module.hook(member).setId(physicalId)\n                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker)\n                state.gate.commit(key)",
       "after": "            try {\n                val guard=com.yagay.hook.NativeInvocationBoundary(3,\n                    { error->com.yagay.xhongguo.LogUtil.warn(\"Native Hook \"+physicalId+\" \"+error.javaClass.simpleName) },\n                    { com.yagay.xhongguo.LogUtil.warn(\"Native Hook isolated \"+physicalId) })\n                module.hook(member).setId(physicalId)\n                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->\n                        guard.invoke({ tracker->hooker.intercept(TrackedChain(chain,tracker)) },{ chain.proceed() })\n                    })\n                state.gate.commit(key)\n                mutationGuards[key]=guard",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/presentation/render/NativeSeriesMiniBridge.kt",
+      "before": "            val baseline=a.hosts.baseline\n            // Only a verified",
+      "after": "            val baseline=a.hosts.baseline\n            val snapshot=baseline?.snapshot\n            // Only a verified",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/presentation/render/NativeSeriesMiniBridge.kt",
+      "before": "baseline==null || !a.hosts.owns(baseline.owner) || baseline.snapshot==null ||",
+      "after": "baseline==null || !a.hosts.owns(baseline.owner) || snapshot==null ||",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/presentation/render/NativeSeriesMiniBridge.kt",
+      "before": "restoreManagerHost(c,w,actual,lease.host,baseline.snapshot,::stillOwnsHost)",
+      "after": "restoreManagerHost(c,w,actual,lease.host,snapshot,::stillOwnsHost)",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
