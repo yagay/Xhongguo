@@ -526,6 +526,42 @@
       "before": "        wrapper.addView(row)\n        parent.addView(wrapper)",
       "after": "        frameContainer.attach(row)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsActions.kt",
+      "before": "    var saving=false\n        private set\n    private val pendingWrites=linkedMapOf<String,Any>()\n    private val pendingSaved=ArrayList<()->Unit>()",
+      "after": "    private val transactions=com.yagay.common.CommonSettingsTransactions()\n    val saving get()=transactions.saving",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsActions.kt",
+      "before": "        pendingWrites.putAll(values)\n        pendingSaved.add(onSaved)",
+      "after": "        transactions.enqueue(values,Runnable { onSaved() })",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsActions.kt",
+      "before": "        if(saving || pendingWrites.isEmpty())return\n        val transaction=pendingWrites.toMap()\n        val callbacks=pendingSaved.toList()\n        pendingWrites.clear();pendingSaved.clear()\n        saving=true",
+      "after": "        val batch=transactions.begin() ?: return\n        val transaction=batch.values\n        val callbacks=batch.callbacks",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsActions.kt",
+      "before": "            saving=false\n            try {",
+      "after": "            if(!transactions.complete(batch))return@submit\n            try {",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsActions.kt",
+      "before": "if(ok)callbacks.forEach { callback->runCatching(callback) }",
+      "after": "if(ok)callbacks.forEach { callback->runCatching { callback.run() } }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "        val bar = theme.row().apply { setPadding(theme.dp(theme.pagePadding), theme.dp(4), theme.dp(theme.pagePadding), theme.dp(4)) }\n        bar.addView(components.iconButton(\"chevron-right\",\"返回\") { back() }.apply { rotation=180f },LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))\n        val input = CommonSearchField.create(theme, \"搜索设置\", value)\n        bar.addView(input, LinearLayout.LayoutParams(0, theme.dp(48), 1f).apply { marginStart=theme.dp(6);marginEnd=theme.dp(6) })\n        bar.addView(theme.action(\"清除\") { input.setText(\"\") })\n        if(!standalone)bar.addView(components.iconButton(\"close\",\"关闭设置\",close),LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))\n        view.addView(bar)\n",
+      "after": "        val searchBar=CommonSearchField.bar(theme,\"搜索设置\",value,{back();Unit},if(standalone)null else close)\n        val input=searchBar.input\n        CommonSettingsSurface.addToolbar(view,searchBar.view)\n",
+      "expectedCount": 1
     }
   ]
 }
