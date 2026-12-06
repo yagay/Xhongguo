@@ -436,6 +436,72 @@
       "before": "            val visibility=if(label.isEmpty())View.GONE else View.VISIBLE\n            if(status.visibility!=visibility)status.visibility=visibility\n            val alpha=if(ready)1f else .85f\n            if(labels.alpha!=alpha)labels.alpha=alpha\n            row.isClickable=(ready || checkedCanDisable(item)) && !saving()\n            row.stateDescription=statusInfo.message.ifBlank { if(!ready)\"需满足上级条件；原设置保留\" else null }\n            control?.let { \n                val active=(ready || checkedCanDisable(item)) && !saving()\n                if(it.isEnabled!=active)it.isEnabled=active\n                val checked=state.enabled(item.key)\n                if(it.isChecked!=checked)it.isChecked=checked\n            }",
       "after": "            frame.bindState(shortDetail,label,ready,(ready || checkedCanDisable(item)) && !saving(),modified,\n                statusInfo.message.ifBlank { if(!ready)\"需满足上级条件；原设置保留\" else null },\n                control,control!=null && state.enabled(item.key))",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "private val bindings = mutableListOf<() -> Unit>()",
+      "after": "private val bindings = CommonSettingsBindings()",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    private val bindingRefresh=com.yagay.common.BindingRefresh()\n    private val updating get()=bindingRefresh.updating",
+      "after": "    private val updating get()=bindings.updating",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "bindingRefresh.run { bindings.toList().forEach { it() };boundSaving=saving }",
+      "after": "bindings.refresh(null);boundSaving=saving",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    private fun revealRow(row: View?) {\n        if (row == null) return\n        scroll.post {\n            if (!row.isAttachedToWindow) return@post\n            val rect = android.graphics.Rect()\n            row.getDrawingRect(rect)\n            content.offsetDescendantRectToMyCoords(row,rect)\n            if (rect.top < scroll.scrollY) scroll.scrollTo(0,rect.top.coerceAtLeast(0))\n            else if (rect.bottom > scroll.scrollY + scroll.height) scroll.scrollTo(0,(rect.bottom-scroll.height).coerceAtLeast(0))\n        }\n    }\n    private fun focusRow(row: View?, highlight: Boolean = false) {\n        if (row == null) return\n        scroll.post {\n            if (!row.isAttachedToWindow) return@post\n            val rect = android.graphics.Rect()\n            row.getDrawingRect(rect)\n            content.offsetDescendantRectToMyCoords(row,rect)\n            scroll.smoothScrollTo(0,(rect.top-theme.dp(8)).coerceAtLeast(0))\n            if (highlight) {\n                val original = row.background\n                row.background = theme.clickBackground(theme.accentSoft)\n                row.postDelayed({ row.background = original },1700L)\n            }\n        }\n    }\n",
+      "after": "    private fun revealRow(row:View?) {\n        val target=scroll;val root=content\n        CommonViewNavigation.reveal(target,root,row){scroll===target && content===root}\n    }\n    private fun focusRow(row:View?,highlight:Boolean=false) {\n        val target=scroll;val root=content\n        CommonViewNavigation.focus(target,root,row,theme,highlight){scroll===target && content===root}\n    }\n\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "            val block=if(section.title.isNotBlank())renderer.create(parent,section.title,section.icon,expanded) else null\n            val target=block?.body ?: parent\n            section.items.forEach { item->\n                addItem(target,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })\n            }\n            if(block!=null)bindings.add { block.container.visibility=if(section.items.any(::itemVisible))View.VISIBLE else View.GONE }",
+      "after": "            val block=CommonSubsections.render(theme,parent,section.title,section.icon,expanded,section.items){target,item->\n                addItem(target,item,compact=SettingsGroups.compact(item),nested=item.parents.any { key->g.items.any { it.key==key } })\n            }\n            if(block!=null)bindings.add { block.visibility=if(section.items.any(::itemVisible))View.VISIBLE else View.GONE }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "            if (q.isBlank()) {\n                val recent = history.getString(\"recent\", \"\").orEmpty().split(\"\\n\").filter { it.isNotBlank() }\n                if (recent.isNotEmpty()) {\n                    title(content, \"最近搜索\")\n                    val recentGroup = group(content)\n                    recent.forEach { s -> entry(recentGroup, s, \"\", \"›\") { input.setText(s); input.setSelection(s.length) } }\n                }\n            }\n            val items = SettingsSchema.search(q).filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }\n            title(content, if (items.isEmpty()) \"没有匹配的设置\" else \"搜索结果 · ${items.size}\")\n            if(items.isEmpty()) { content.addView(theme.pageSummary(\"试试功能名称或关键词\"));return }\n            items.groupBy { it.page }.forEach { (destination,results)->\n            title(content,destination.title)\n            val g = group(content)\n            results.forEach { item ->\n                val go = {\n                    recordQuery(q)\n                    (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)\n                        ?.hideSoftInputFromWindow(input.windowToken, 0)\n                    open(item.page, item.key)\n                }\n                val trail=SettingsGroups.groupName(item)\n                entry(g,item.title,listOf(trail,stateModel.featureStatus(item).message).filter { it.isNotBlank() }.joinToString(\" · \"),\"\",go)\n            }\n            }\n        }\n",
+      "after": "            val recent=history.getString(\"recent\",\"\").orEmpty().split(\"\\n\")\n            val items=SettingsSchema.search(q).filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }\n            val results=items.map { item->\n                CommonSearchResults.Result(item.key,item.title,item.page.title,\n                    com.yagay.common.CommonSettingRules.detail(listOf(SettingsGroups.groupName(item),stateModel.featureStatus(item).message)))\n            }\n            CommonSearchResults.render(theme,content,q,recent,results,\n                { value->input.setText(value);input.setSelection(value.length) },\n                { history.edit().remove(\"recent\").apply();results(q) },\n                { key->\n                    val item=items.firstOrNull { it.key==key }\n                    if(item!=null){\n                        recordQuery(q)\n                        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)\n                            ?.hideSoftInputFromWindow(input.windowToken,0)\n                        open(item.page,item.key)\n                    }\n                })\n        }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "val results=items.map { item->",
+      "after": "val entries=items.map { item->",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "CommonSearchResults.render(theme,content,q,recent,results,",
+      "after": "CommonSearchResults.render(theme,content,q,recent,entries,",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsState.kt",
+      "before": "item.parents.all { enabled(it) && allowed(it) }",
+      "after": "com.yagay.common.CommonSettingRules.parentsReady(item.parents) { enabled(it) && allowed(it) }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "(ready || checkedCanDisable(item)) && !saving()",
+      "after": "com.yagay.common.CommonSettingRules.interactive(ready,saving(),checkedCanDisable(item))",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "val shortDetail=listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else \"\",statusText)\n                .filter { it.isNotBlank() }.distinct().joinToString(\"\\n\")",
+      "after": "val shortDetail=com.yagay.common.CommonSettingRules.detail(listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else \"\",statusText))",
+      "expectedCount": 1
     }
   ]
 }
