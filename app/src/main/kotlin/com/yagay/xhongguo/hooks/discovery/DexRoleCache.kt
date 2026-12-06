@@ -27,6 +27,7 @@ internal object DexRoleCache {
         "live-feed" to Descriptor("live_routes",emptySet(),Owner.NONE,mapOf("liveRoutes" to 24)),
         "live-raw" to Descriptor("live_raw",emptySet(),Owner.NONE,mapOf("rawConverters" to 8)),
         "sidebar" to Descriptor("sidebar_model",emptySet(),Owner.NONE,mapOf("sidebarModels" to 8)),
+        "sidebar-presentation" to Descriptor("sidebar_presentation_owners",emptySet(),Owner.NONE,mapOf("sidebarPresentationOwners" to 96)),
         "model-binding" to Descriptor("model_binding",emptySet(),Owner.HOST,mapOf("modelBindings" to 8)),
         "swipe-release" to Descriptor("swipe_release",emptySet(),Owner.NONE,mapOf("swipeResets" to 8,"swipeSwitches" to 8)),
         "swipe-geometry" to Descriptor("swipe_geometry",emptySet(),Owner.NONE,mapOf("swipeGeometry" to 8)),

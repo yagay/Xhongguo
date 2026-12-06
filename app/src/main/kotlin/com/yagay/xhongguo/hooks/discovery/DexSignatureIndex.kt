@@ -2042,6 +2042,28 @@ internal object DexSignatureIndex {
             return found.distinct()
         }
 
+        /** Inventory only sidebar-package owners with a native list boundary.
+         * Runtime hooks additionally validate concrete signatures and item roles. */
+        fun sidebarPresentationOwners():List<String> {
+            val prefix="Lcom/dragon/read/kmp/mine/sidebar/"
+            val list="Ljava/util/List;"
+            val found=linkedSetOf<String>()
+            for(i in 0 until classes) {
+                val off=classOff+i*32
+                val owner=descriptor(u32(off))
+                if(!owner.startsWith(prefix))continue
+                val data=u32(off+24)
+                if(data==0)continue
+                if(classMembers(data).declarations.any { d->
+                    d.code>0 && call(d.index).let { it.result==list || list in it.args }
+                }) {
+                    found.add(javaName(owner))
+                    require(found.size<=96)
+                }
+            }
+            return found.toList()
+        }
+
         fun sidebarModels():List<SidebarModelContract.Match> {
             val expected=listOf(SidebarModelContract.SERIAL_NAME)+SidebarModelContract.elements
             val markerIds=expected.map { findString(it) ?: return emptyList() }
@@ -2582,7 +2604,8 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),
+        val sidebarPresentationOwners:List<String> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2629,7 +2652,8 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },
+            query("sidebar-presentation") { reader.sidebarPresentationOwners() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

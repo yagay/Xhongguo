@@ -93,8 +93,9 @@ internal object RuntimeSettingsEngine {
                     parentEnabled && prefs.getBoolean(key)
                 }.values.toSet() else emptySet()
             val drawerSelection = if (settings.master && prefs.getBoolean("hide_mine_drawer"))
-                com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.values.toSet() else emptySet()
+                com.yagay.xhongguo.MineMenuPolicy.drawerSelection(prefs.keys) { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) } else emptySet()
             NativeMineMenu.bindContext(ctx.applicationContext)
+            NativeMineMenu.reportSelection(drawerSelection)
             MineUiCleaner.configure(shortcutSelection, drawerSelection, AdCleanupSettings.enabled(settings.master,settings.ads,com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
         }
         RuntimeSettingsDelta.Feature.QUALITY ->

@@ -5,7 +5,6 @@ import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.MineMenuPolicy
-import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Modifier
 
@@ -23,8 +22,6 @@ internal object NativeMineMenu {
         private set
     fun drawerReady(loader:ClassLoader)=drawerBound &&
         (SidebarModelContract.current(loader)!=null || SidebarModelContract.auditedFallback(loader)!=null)
-    private var lastDrawer = ""
-    private var lastShortcuts = ""
     @Volatile private var context: android.content.Context? = null
     private val discoveryWorker=java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task,"xh-mine-discovery").apply { isDaemon=true }
@@ -84,83 +81,179 @@ internal object NativeMineMenu {
     fun bindContext(ctx: android.content.Context) {
         context = ctx
     }
-    private fun report(drawerMode: Boolean, original: Int, removed: List<String>) {
-        val signature = "$original:" + removed.sorted().joinToString(",")
+    private const val ROUTE="mine-native-drawer"
+    private const val SIDEBAR="com.dragon.read.kmp.mine.sidebar."
+    private const val CONTROLLER=SIDEBAR+"MineSidebarController"
+    @Volatile private var ownerNames:Set<String>?=null
+    @Volatile private var presentationInstalled=false
+    private val registered=linkedSetOf<java.lang.reflect.Executable>()
+    private val signatures=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var lastSelection:Set<String>?=null
+
+    fun reportSelection(selected:Set<String>) {
         synchronized(this) {
-            if (drawerMode) {
-                if (signature == lastDrawer) return
-                lastDrawer = signature
-            } else {
-                if (signature == lastShortcuts) return
-                lastShortcuts = signature
-            }
+            if(lastSelection==selected)return
+            lastSelection=selected.toSet()
         }
-        val kind = if (drawerMode) "右侧菜单" else "快捷入口"
-        LogUtil.info("我的页面精简: 原生" + kind + "列表 size=$original removed=${removed.size}")
-        removed.forEach { label->
-            val keys=if(drawerMode)MineMenuPolicy.drawer else MineMenuPolicy.shortcuts
-            keys.filterValues { it==label }.keys.forEach { FeatureTrace.feature(it,Stage.APPLIED,"native list filtered",if(drawerMode)"mine-native-drawer" else "mine-native-shortcuts") }
-            LogUtil.info("我的页面精简: $kind 已隐藏 $label source=native-list")
-        }
-        if (removed.isNotEmpty()) LogUtil.incr(if (drawerMode) "mineNativeDrawerFiltered" else "mineNativeShortcutFiltered")
+        LogUtil.info("我的右侧菜单: 已读取隐藏配置 count="+selected.size+" labels="+selected.sorted())
+        selected.forEach { label->MineMenuPolicy.drawerKeys(label).forEach {
+            FeatureTrace.feature(it,Stage.CONFIG,"sidebar selected",ROUTE)
+        } }
     }
-    private fun field(type: Class<*>, name: String, valueType: Class<*>): java.lang.reflect.Field =
-        type.getDeclaredField(name).apply {
-            require(this.type == valueType && !Modifier.isStatic(modifiers))
-            isAccessible = true
+    private fun once(signature:String,message:()->String) {
+        if(signatures.size<256 && signatures.add(signature))LogUtil.info(message())
+    }
+    private fun ids(loader:ClassLoader):Map<Int,String> = runCatching {
+        val enumType=Class.forName("com.dragon.read.rpc.model.MyTabCellType",false,loader)
+        val getValue=enumType.getMethod("getValue")
+        require(enumType.isEnum && getValue.returnType==Integer.TYPE)
+        val known=mapOf("CreationCenter" to "创作者中心","CreatorCenter" to "创作者中心",
+            "DouyinWallet" to "我的钱包","MemberCenter" to "会员中心",
+            "GameCenter" to "游戏中心","HongmanGameCenter" to "游戏中心")
+        enumType.enumConstants.orEmpty().mapNotNull { value->
+            val label=known[(value as? Enum<*>)?.name] ?: return@mapNotNull null
+            (getValue.invoke(value) as? Int)?.let { it to label }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    /** No mutation of server lists, unrelated objects or final capture fields.
+     * Mixed lists are filtered item by item, and unknown rows stay in order. */
+    private fun filter(source:List<*>,loader:ClassLoader,knownIds:Map<Int,String>,origin:String):List<*> {
+        if(source.isEmpty())return source
+        val binding=SidebarModelContract.current(loader) ?: SidebarModelContract.auditedFallback(loader)
+        if(binding==null) {
+            once("no-binding:"+origin) { "我的右侧菜单: 列表已触发但模型合同不可用 route="+origin }
+            return source
         }
-    private fun listMethod(type: Class<*>, name: String, vararg params: Class<*>): java.lang.reflect.Method =
-        type.getDeclaredMethod(name, *params).apply {
-            require(returnType == List::class.java && !Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers))
-            isAccessible = true
-        }
-    fun install(module: MainHook, loader: ClassLoader, pkg: String, audit: HookBindingAudit) {
-        if(pkg!=TargetNames.CN_PACKAGE || drawerBound)return
-        // Sidebar and shortcut presentation are independent structural contracts.
-        // The shortcut installer validates the complete capture and model shape.
-        fun load(name: String) = Class.forName(name, false, loader)
-        try {
-            val controller = load("com.dragon.read.kmp.mine.sidebar.MineSidebarController")
-            val fallback=SidebarModelContract.auditedFallback(loader)
-            val enumType = load("com.dragon.read.rpc.model.MyTabCellType")
-            val getValue = enumType.getMethod("getValue")
-            require(enumType.isEnum && getValue.returnType == Integer.TYPE)
-            val known = mapOf("CreationCenter" to "创作者中心", "CreatorCenter" to "创作者中心",
-                "DouyinWallet" to "我的钱包", "MemberCenter" to "会员中心",
-                "GameCenter" to "游戏中心", "HongmanGameCenter" to "游戏中心")
-            // Derive IDs from the host's enum, not hardcoded numeric values.
-            val ids = enumType.enumConstants.orEmpty().mapNotNull { value ->
-                val name = (value as? Enum<*>)?.name ?: return@mapNotNull null
-                val label = known[name] ?: return@mapNotNull null
-                (getValue.invoke(value) as? Int)?.let { it to label }
-            }.toMap()
-            val method=controller.declaredMethods.single {
-                it.returnType==List::class.java && it.parameterCount==0 &&
-                    !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers) &&
-                    !it.isSynthetic && !it.isBridge
-            }.apply { isAccessible=true }
-            drawerBound = audit.attempt("mine-native-drawer", method.toGenericString()) {
-                NativeHookRegistrar.install(module,method,"xh_mine_native_drawer",Hooker { chain ->
-                        val original = chain.proceed()
-                        FeatureFaultGuard.prepare("mine-sidebar-model") {
-                            val list=original as? List<*> ?: return@prepare null
-                            val binding=SidebarModelContract.current(loader) ?: fallback ?: return@prepare null
-                            if(list.any { it==null || it.javaClass!=binding.model })return@prepare null
-                            val title=binding.title;val typeId=binding.id
-                            val selected=drawer
-                            val discovered=linkedSetOf<String>()
-                            val filtered=NativeMenuFilter.filter(list,{ item->
-                                val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
-                                text.ifBlank { ids[typeId.get(item) as? Int].orEmpty() }.takeIf { it.isNotBlank() }
-                            },{ it in selected }) { _,label->discovered.add(label) }
-                            discover(discovered)
-                            report(true,list.size,filtered.removed)
-                            filtered.items
-                        } ?: original
-                    })
+        val selected=drawer
+        var matched=0
+        val observed=linkedSetOf<String>()
+        val filtered=NativeMenuFilter.filter(source,{ item->
+            if(item==null || item.javaClass!=binding.model)null else {
+                matched++
+                runCatching {
+                    MineMenuPolicy.identifiedDrawerLabel(knownIds[binding.id.get(item) as? Int],
+                        binding.title.get(item) as? String)
+                }.getOrNull()
             }
-            if(drawerBound)LogUtil.info("我的页面精简: 原生右侧菜单动态合同已注册 "+method.toGenericString())
-        } catch (e: Throwable) { LogUtil.warn("我的页面精简: 原生右侧菜单绑定失败 " + e.javaClass.simpleName) }
+        },{ it in selected }) { _,label->observed.add(label) }
+        if(matched==0) {
+            val types=source.asSequence().take(12).map { it?.javaClass?.name ?: "null" }.distinct().toList()
+            once("unmatched:"+origin+":"+types) { "我的右侧菜单: 保留未匹配列表 route="+origin+" size="+source.size+" types="+types }
+            return source
+        }
+        discover(observed)
+        val signature=origin+":"+source.size+":"+observed.sorted()+":"+filtered.removed.sorted()
+        once(signature) {
+            "我的右侧菜单: route="+origin+" matched="+matched+" unknown="+(source.size-matched)+
+                " observed="+observed+" selected="+selected.sorted()+" removed="+filtered.removed+
+                " size="+source.size+"->"+filtered.items.size
+        }
+        if(filtered.removed.isNotEmpty()) {
+            FeatureTrace.route(ROUTE,Stage.APPLIED,origin)
+            filtered.removed.distinct().forEach { label->MineMenuPolicy.drawerKeys(label).forEach {
+                FeatureTrace.featureBatched(it,Stage.APPLIED,"sidebar list filtered",ROUTE)
+            } }
+            LogUtil.incr("mineNativeDrawerFiltered")
+        }
+        return filtered.items
+    }
+
+    /** DEX inventory supplies class names only. Reflection validates live members.
+     * Restrict arguments to Compose/lambda presentation boundaries; never hook
+     * a global List method or a model serializer. */
+    fun acceptPresentationOwners(loader:ClassLoader,names:Set<String>):Boolean {
+        if(names.size>96 || names.any { !it.startsWith(SIDEBAR) || it.length>512 })return false
+        val valid=names.all { runCatching { Class.forName(it,false,loader) }.isSuccess }
+        if(valid)ownerNames=names.toSet()
+        return valid
+    }
+    fun presentationReady()=presentationInstalled
+    private fun lambda(type:Class<*>):Boolean {
+        var current:Class<*>?=type
+        while(current!=null) {
+            if(current.name=="kotlin.jvm.internal.Lambda" ||
+                current.interfaces.any { it.name.startsWith("kotlin.jvm.functions.Function") })return true
+            current=current.superclass
+        }
+        return false
+    }
+    private fun compose(member:java.lang.reflect.Executable)=member.parameterTypes.any {
+        it.name.startsWith("androidx.compose.runtime.")
+    }
+    private fun output(member:java.lang.reflect.Method)=member.returnType==List::class.java &&
+        !Modifier.isAbstract(member.modifiers) && !member.isBridge
+    private fun input(member:java.lang.reflect.Executable)=member.parameterTypes.any { it==List::class.java } &&
+        (compose(member) || lambda(member.declaringClass))
+
+    @Synchronized private fun bind(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
+                                   member:java.lang.reflect.Executable,knownIds:Map<Int,String>):Boolean {
+        if(member in registered)return true
+        val reads=member is java.lang.reflect.Method && output(member)
+        val writes=input(member)
+        if(!reads && !writes)return false
+        val origin=member.declaringClass.name+"#"+member.name+member.parameterTypes.joinToString(",","(",")") { it.simpleName }
+        val bound=audit.attempt(ROUTE,member.toGenericString()) {
+            member.isAccessible=true
+            val trigger=FeatureTrace.counter(ROUTE,Stage.TRIGGERED,origin)
+            NativeHookRegistrar.install(module,member,"xh_sidebar_"+origin,Hooker { chain->
+                trigger.incrementAndGet()
+                val replacement=if(writes)FeatureFaultGuard.prepare("mine-sidebar-arguments") {
+                    val args=chain.args.toTypedArray()
+                    var changed=false
+                    member.parameterTypes.forEachIndexed { i,type->
+                        if(type==List::class.java && i<args.size) {
+                            val source=args[i] as? List<*> ?: return@forEachIndexed
+                            val result=filter(source,loader,knownIds,origin+":argument"+i)
+                            if(result!==source) { args[i]=result;changed=true }
+                        }
+                    }
+                    if(changed)args else null
+                } else null
+                val original=NativeHookRegistrar.proceed(chain,replacement)
+                if(reads && original is List<*>)FeatureFaultGuard.prepare("mine-sidebar-result") {
+                    filter(original,loader,knownIds,origin+":return")
+                } ?: original else original
+            })
+        }
+        if(bound)registered.add(member)
+        return bound
+    }
+
+    @Synchronized fun install(module:MainHook,loader:ClassLoader,pkg:String,audit:HookBindingAudit) {
+        if(pkg!=TargetNames.CN_PACKAGE)return
+        val controller=runCatching { Class.forName(CONTROLLER,false,loader) }.getOrNull() ?: return
+        val knownIds=ids(loader)
+        val methods=controller.declaredMethods.filter { output(it) && !Modifier.isStatic(it.modifiers) &&
+            (it.parameterCount==0 || compose(it)) }
+        for(method in methods)if(bind(module,loader,audit,method,knownIds))drawerBound=true
+        once("controller:"+methods.size) { "我的右侧菜单: controller list routes="+methods.size+" registered="+drawerBound }
+    }
+
+    @Synchronized fun installDiscovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val names=ownerNames ?: return
+        val knownIds=ids(loader)
+        val members=names.sorted().flatMap { name->
+            val type=Class.forName(name,false,loader)
+            val methods=type.declaredMethods.filter {
+                !Modifier.isAbstract(it.modifiers) && !it.isBridge &&
+                    ((output(it) && (it.parameterCount==0 || compose(it) || lambda(type))) || input(it))
+            }
+            methods+type.declaredConstructors.filter(::input)
+        }.distinct()
+        if(members.size>128) {
+            FeatureTrace.route(ROUTE,Stage.MISSING,"sidebar presentation candidate limit")
+            LogUtil.warn("我的右侧菜单: 展示候选超限，保留原列表")
+            return
+        }
+        var count=0
+        for(member in members)if(bind(module,loader,audit,member,knownIds))count++
+        if(count>0)drawerBound=true
+        // A completed empty inventory is not applied evidence. It is only
+        // publication completion; the missing route remains in diagnostics.
+        presentationInstalled=count==members.size
+        FeatureTrace.route(ROUTE,if(count>0)Stage.REGISTERED else Stage.MISSING,"presentation routes="+count)
+        LogUtil.info("我的右侧菜单: DEX presentation owners="+names.size+" candidates="+members.size+" bound="+count)
     }
 
     @Synchronized fun installShortcuts(module: MainHook, loader: ClassLoader, audit: HookBindingAudit): Boolean {

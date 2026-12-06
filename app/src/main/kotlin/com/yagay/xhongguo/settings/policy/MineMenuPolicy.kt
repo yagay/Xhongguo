@@ -62,6 +62,21 @@ internal object MineMenuPolicy {
             else -> value
         }
     }
+    /** Read dynamic choices from the actual immutable preference revision, not only
+     * the UI catalog populated by a discovery/export session. */
+    fun drawerSelection(keys:Set<String>,enabled:(String)->Boolean):Set<String> {
+        val candidates=drawer+keys.filter(::isDynamicKey).associateWith { drawerLabel(it.removePrefix(PREFIX)) }
+        return candidates.filterKeys(enabled).values.toSet()
+    }
+    fun drawerKeys(label:String):Set<String> {
+        val canonical=drawerLabel(label)
+        return legacyDrawer.filterValues { it==canonical }.keys.takeIf { it.isNotEmpty() }
+            ?: setOf(dynamicKey(canonical)).filter(::isDynamicKey).toSet()
+    }
+    fun identifiedDrawerLabel(official:String?, title:CharSequence?):String? =
+        drawerLabel(official).ifBlank { drawerLabel(title) }.takeIf {
+            isDynamicKey(dynamicKey(it))
+        }
     fun confirmedDrawer(labels: Set<String>): Boolean =
         labels.count { it in protectedDrawer } >= 2 &&
             labels.count { it in protectedDrawer || it in drawer.values } >= 3 &&

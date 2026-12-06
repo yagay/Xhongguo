@@ -615,6 +615,9 @@ object Hooks {
                 }
                 sharedNative.register("timeline",publication::port)
                 sharedNative.register("mine",publication::port)
+                port("dex-publish:mine-sidebar-presentation",{ NativeMineMenu.presentationReady() }) {
+                    NativeMineMenu.installDiscovered(module,classLoader,bindingAudit)
+                }
                 port("dex-publish:mine-shortcuts",{ NativeMineMenu.shortcutsBound }) {
                     NativeMineMenu.installShortcuts(module,classLoader,bindingAudit)
                 }

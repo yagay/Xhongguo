@@ -33,6 +33,19 @@ class MineMenuPolicyTest {
         assertEquals("提现", MineMenuPolicy.shortcutLabel("Withdraw", "提现"))
         assertEquals("预约", MineMenuPolicy.shortcutLabel("Appointment", "追更"))
     }
+    @Test fun dynamicDrawerSelectionDoesNotDependOnCatalogDiscovery() {
+        val key=MineMenuPolicy.dynamicKey("分享主页")
+        val unknown=MineMenuPolicy.dynamicKey("新增菜单")
+        try {
+            MineMenuPolicy.remember(emptyList())
+            assertEquals(setOf("分享主页"),MineMenuPolicy.drawerSelection(setOf(key,unknown)) { it==key })
+            assertEquals(setOf(key),MineMenuPolicy.drawerKeys("分享主页"))
+            assertEquals(setOf("mine_hide_creator"),MineMenuPolicy.drawerKeys("创作中心"))
+            assertEquals("创作者中心",MineMenuPolicy.identifiedDrawerLabel("创作者中心","新版名称"))
+            assertEquals("分享主页",MineMenuPolicy.identifiedDrawerLabel(null,"分享 主页"))
+            assertNull(MineMenuPolicy.identifiedDrawerLabel(null," "))
+        } finally { MineMenuPolicy.remember(emptyList()) }
+    }
     @Test fun newShortcutDiscoveryIsOptIn() {
         val key = MineMenuPolicy.shortcutKey("新增服务")
         try {

@@ -144,6 +144,10 @@ internal object DexContractDiscovery {
         var liveRaw=cached(liveRawCached,"live-raw",LiveFeedRoutes.Match::decode) { LiveFeedCleaner.resolveRaw(loader,it)!=null }
         val sidebarCached=encoded("sidebar")
         var sidebar=cached(sidebarCached,"sidebar",SidebarModelContract.Match::decode) { SidebarModelContract.accept(loader,it) }
+        val sidebarOwnersCached=values("sidebar-presentation")
+        var sidebarPresentation=sidebarOwnersCached
+        if("sidebar-presentation" in completed &&
+            !NativeMineMenu.acceptPresentationOwners(loader,sidebarOwnersCached))invalid.add("sidebar-presentation")
         val shortcutsCached=encoded("mine-shortcuts")
         var shortcuts=cached(shortcutsCached,"mine-shortcuts",MineShortcutRoles.Match::decode) { MineShortcutCleaner.accept(loader,it) }
         val mainDrawerCached=encoded("main-drawer")
@@ -231,6 +235,7 @@ internal object DexContractDiscovery {
         val liveRoutes=rolePool("live-feed","liveRoutes") { it.liveRoutes }
         val rawConverters=rolePool("live-raw","rawConverters") { it.liveRawConverters }
         val sidebarModels=rolePool("sidebar","sidebarModels") { it.sidebarModels }
+        val sidebarPresentationOwners=rolePool("sidebar-presentation","sidebarPresentationOwners") { it.sidebarPresentationOwners }
         val mineShortcuts=rolePool("mine-shortcuts","mineShortcuts") { it.mineShortcuts }
         val mainDrawers=rolePool("main-drawer","mainDrawers") { it.mainDrawers }
         val feedContinuityRoutes=rolePool("feed-continuity","feedContinuityRoutes") { it.feedContinuity }
@@ -263,7 +268,7 @@ internal object DexContractDiscovery {
         val surfaceFlags=rolePool("surface-flag","surfaceFlags") { it.surfaceFlags }
         val radioModes=rolePool("radio-mode","radioModes") { it.radioModes }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
-            menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
+            menuLayouts,liveRoutes,sidebarModels,sidebarPresentationOwners,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
             feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues)
@@ -353,6 +358,13 @@ internal object DexContractDiscovery {
         if("sidebar" in requested) {
             sidebar=resolveUnique("sidebar",sidebarModels) { SidebarModelContract.accept(loader,it) }
             FeatureTrace.route("mine-native-drawer",if(sidebar!=null)Stage.MATCHED else Stage.MISSING,"serializer field roles DEX")
+        }
+        if("sidebar-presentation" in requested) {
+            sidebarPresentation=if("sidebar-presentation" in failed)emptySet() else sidebarPresentationOwners.values()
+            val valid="sidebar-presentation" !in failed && NativeMineMenu.acceptPresentationOwners(loader,sidebarPresentation)
+            complete("sidebar-presentation",valid,if(sidebarPresentation.isEmpty())0 else 1,sidebarPresentation.isNotEmpty() && valid)
+            FeatureTrace.route("mine-native-drawer",if(valid && sidebarPresentation.isNotEmpty())Stage.MATCHED else Stage.MISSING,
+                "sidebar presentation owners="+sidebarPresentation.size)
         }
         if("mine-shortcuts" in requested) {
             shortcuts=resolveUnique("mine-shortcuts",mineShortcuts) { MineShortcutCleaner.accept(loader,it) }
@@ -462,6 +474,7 @@ internal object DexContractDiscovery {
             .putString("menu_owner",menuOwner).putString(DexRoleCache.storageKey("menu-layout"),menu?.joinToString("|")).putString(DexRoleCache.storageKey("menu-entry"),menuEntry?.encode())
             .putStringSet(DexRoleCache.storageKey("live-feed"),live.map { it.encode() }.toSet()).putString(DexRoleCache.storageKey("live-raw"),liveRaw?.encode())
             .putString(DexRoleCache.storageKey("sidebar"),sidebar?.encode()).putString(DexRoleCache.storageKey("mine-shortcuts"),shortcuts?.encode())
+            .putStringSet(DexRoleCache.storageKey("sidebar-presentation"),sidebarPresentation)
             .putString(DexRoleCache.storageKey("main-drawer"),mainDrawer?.encode())
             .putString(DexRoleCache.storageKey("feed-continuity"),feedContinuity?.encode())
             .putString(DexRoleCache.storageKey("same-product-hotspots"),hotspots?.encode())
