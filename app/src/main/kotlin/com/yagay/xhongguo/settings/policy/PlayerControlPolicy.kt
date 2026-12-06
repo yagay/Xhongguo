@@ -27,7 +27,7 @@ internal object PlayerControlPolicy {
         LIKE("点赞按钮", Section.RIGHT, true, true),
         LIKE_COUNT("点赞数量", Section.RIGHT, true, true),
         SHARE("分享按钮", Section.RIGHT, true, true),
-        SHARE_LABEL("分享文字", Section.RIGHT, true, true),
+        SHARE_LABEL("旧版分享文字", Section.RIGHT, true, true),
         AUTHOR_CARD("作者头像与关注加号", Section.RIGHT, true, true),
         AUTHOR_AVATAR("作者头像", Section.RIGHT, true, true),
         AUTHOR_FOLLOW("作者关注按钮", Section.RIGHT, true, true),
@@ -78,10 +78,10 @@ internal object PlayerControlPolicy {
         Option(scope,Item.AUTHOR_CARD).key to setOf(Option(scope,Item.AUTHOR_AVATAR).key,Option(scope,Item.AUTHOR_FOLLOW).key)
     }
     val authorAliases=authorGroups.values.flatten().toSet()
-    // Retain old count-only keys for upgrades, backups and older replicas.
+    // Retain old count/text-only keys for upgrades, backups and older replicas.
     // Every runtime selection is now a whole native interaction slot.
     val actionAliases=Scope.entries.flatMap { scope ->
-        listOf(Item.COLLECT to Item.COLLECT_COUNT,Item.COMMENT to Item.COMMENT_COUNT,Item.LIKE to Item.LIKE_COUNT)
+        listOf(Item.COLLECT to Item.COLLECT_COUNT,Item.COMMENT to Item.COMMENT_COUNT,Item.LIKE to Item.LIKE_COUNT,Item.SHARE to Item.SHARE_LABEL)
             .map { (action,count)->Option(scope,action).key to Option(scope,count).key }
     }.toMap()
     fun actionHidden(key:String,read:(String)->Boolean)=read(key) || actionAliases[key]?.let(read)==true
@@ -110,7 +110,8 @@ internal object PlayerControlPolicy {
         Item.ALBUM_ENTRY -> "仅隐藏合集入口，保留同层进度条及其他控件"
         Item.ALBUM_NAME, Item.ALBUM_COUNT -> "支持独立文字及可确认的合集组合文本，保留其他内容"
         Item.ALBUM_ICON, Item.ALBUM_ARROW -> "仅隐藏可独立识别的合集图标或箭头；合并绘制时保留"
-        Item.SHARE_LABEL -> "仅隐藏分享文字，不影响分享按钮"
+        Item.SHARE_LABEL -> "旧版文字设置兼容键，统一为整组隐藏"
+        Item.SHARE -> "同时隐藏分享图标和文字，不改变分享功能"
         Item.HOT_COMMENT -> "仅隐藏热评容器，不影响评论列表或弹幕"
         Item.AI_DECLARATION -> "仅隐藏本机播放页的 AI 生成声明文字；不修改作品标记、其他作者声明或发布数据"
         Item.HOT_COMMENT_EXPAND -> "仅匹配热评内独立展开文字，合并渲染时保留"

@@ -154,8 +154,9 @@ internal object SettingsSchema {
         .map { item ->
             when {
                 item.key in PlayerControlPolicy.actionAliases -> item.copy(
-                    summary="同时隐藏按钮和数字；关闭恢复官方控件",
-                    kind=Kind.SWITCH,aliases="隐藏 按钮 数量 数字 图标")
+                    summary=if(PlayerControlPolicy.options.any { it.key==item.key && it.item==PlayerControlPolicy.Item.SHARE })
+                        "同时隐藏分享图标和文字；关闭恢复官方控件" else "同时隐藏按钮和数字；关闭恢复官方控件",
+                    kind=Kind.SWITCH,aliases="隐藏 按钮 数量 数字 图标 文字")
                 item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
                 item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="修改客户端本地下载数量配置；不代表服务端权限变化")
                 item.key=="disable_shopping_mall" -> item.copy(summary="隐藏商城入口并阻止商城跳转；独立于导航总开关",aliases="底部导航 隐藏商城 首页功能")

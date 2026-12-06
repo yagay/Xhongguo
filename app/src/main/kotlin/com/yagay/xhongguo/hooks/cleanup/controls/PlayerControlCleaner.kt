@@ -208,16 +208,14 @@ internal object PlayerControlCleaner {
         }
         return null
     }
-    private val rightItems=setOf(Item.AUTHOR_CARD,Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE,Item.SHARE_LABEL)
+    private val rightItems=setOf(Item.AUTHOR_CARD,Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE)
     private val packedItems=setOf(Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE,Item.AUTHOR_CARD)
     private fun collectRight(right:View,chosen:Set<Item>,traversal:UiTraversalEngine,add:(View?,Item)->Unit) {
         if(chosen.none { it in rightItems })return
         val snapshot=RightControlSnapshot(right,traversal.children(right),traversal)
-        val sub=snapshot.nodes
         if(Item.AUTHOR_CARD in chosen) {
             for(target in AuthorControlGroup.resolve(snapshot,traversal))add(target,Item.AUTHOR_CARD)
         }
-        if(Item.SHARE_LABEL in chosen)sub.asSequence().filterIsInstance<TextView>().filter { snapshot.text(it)=="分享" }.take(2).toList().singleOrNull()?.let { add(it,Item.SHARE_LABEL) }
         // Like, comment and collect use the same whole-action ownership as share.
         // Never independently claim a number or split a Compose-rendered slot.
         for((slot,role) in RightActionGroup.resolve(snapshot,chosen))add(slot,role)

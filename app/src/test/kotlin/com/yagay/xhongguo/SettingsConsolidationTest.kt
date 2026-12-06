@@ -8,7 +8,7 @@ class SettingsConsolidationTest {
     @Test fun compositeVisibilityKeepsLegacyKeys() {
         val visible=SettingsSchema.visibleItems
         assertEquals(0,visible.count { it.kind==SettingsSchema.Kind.ACTION_VISIBILITY })
-        assertEquals(6,visible.count { it.key in PlayerControlPolicy.actionAliases && it.kind==SettingsSchema.Kind.SWITCH })
+        assertEquals(8,visible.count { it.key in PlayerControlPolicy.actionAliases && it.kind==SettingsSchema.Kind.SWITCH })
         assertTrue(visible.none { it.key in SettingsConsolidation.aliases })
         assertTrue(SettingsSchema.items.map { it.key }.containsAll(SettingsConsolidation.aliases))
         for((button,count) in SettingsConsolidation.pairs) {
@@ -21,6 +21,23 @@ class SettingsConsolidationTest {
             assertEquals(setOf(option),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==button || it==count })
             assertEquals(mapOf(button to false,count to false),SettingsSchema.defaults(visible.single { it.key==button }))
             assertFalse(visible.any { it.key==count })
+        }
+    }
+    @Test fun shareIconAndTextUseOneSwitchOnBothPages() {
+        for(scope in PlayerControlPolicy.Scope.entries) {
+            val share=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.SHARE)
+            val legacy=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.SHARE_LABEL)
+            assertEquals(share.key,SettingsConsolidation.primary(legacy.key))
+            assertEquals(legacy.key,PlayerControlPolicy.actionAliases[share.key])
+            assertTrue(SettingsSchema.visibleItems.none { it.key==legacy.key })
+            assertEquals(1,SettingsSchema.visibleItems.count { it.key==share.key })
+            assertTrue(SettingsSchema.visibleItems.single { it.key==share.key }.summary.contains("图标和文字"))
+            assertEquals(setOf(share),PlayerControlPolicy.selected { it==PlayerControlPolicy.MASTER || it==legacy.key })
+            assertEquals(mapOf(share.key to false,legacy.key to false),SettingsConsolidation.booleanValues(share.key,false))
+            val target=PlayerControlPolicy.Scope.entries.first { it!=scope }
+            val copied=SettingsConsolidation.copyScope(scope) { it==legacy.key }
+            assertEquals(true,copied[PlayerControlPolicy.Option(target,PlayerControlPolicy.Item.SHARE).key])
+            assertEquals(false,copied[PlayerControlPolicy.Option(target,PlayerControlPolicy.Item.SHARE_LABEL).key])
         }
     }
     @Test fun gestureAliasIsDeclaredButOnlyCompositeRowIsVisible() {
