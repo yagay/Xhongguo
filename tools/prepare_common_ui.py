@@ -12,14 +12,19 @@ def main():
     parser.add_argument("--root",type=pathlib.Path,required=True)
     parser.add_argument("--output",type=pathlib.Path,required=True)
     parser.add_argument("--aar",action="store_true")
+    parser.add_argument("--independent",action="store_true")
     args=parser.parse_args()
     root=args.root.resolve()
     out=args.output.resolve()
     allowed=(root/"app/build").resolve()
     if not out.is_relative_to(allowed) or out==allowed:
         raise SystemExit("Output must be inside app/build")
-    upstream=root/"common-ui-upstream"
-    pinned=(root/"common-ui.lock").read_text().strip()
+    upstream=root/("common-independent" if args.independent else "common-ui-upstream")
+    if args.independent:
+        subprocess.check_call(["python3",str(root/"tools/verify_independent_common.py")])
+        pinned=json.loads((root/"common-independent.lock.json").read_text())["commit"]
+    else:
+        pinned=(root/"common-ui.lock").read_text().strip()
     actual=subprocess.check_output(["git","-C",str(upstream),"rev-parse","HEAD"],text=True).strip()
     if actual!=pinned:
         raise SystemExit("Shared UI revision differs from common-ui.lock")

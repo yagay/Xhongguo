@@ -71,3 +71,6 @@ YCommon 0.1.1 增加本地 AAR 哈希和提交校验。先初始化锁定 submod
 
 ## 第二十阶段：独立仓库迁移准备
 YCommon 私有仓库已独立导入 0.1.1 公共源码与构建流程。当前 consumer 继续锁定已知 YDouyin 提交，待跨仓库访问授权及 AAR 验证通过再切换。修正滚动位置适配锚点：唯一默认校验仍生效，明确声明的两处重复表达式须同时匹配并替换。已静态复查全部 62 条适配规则。
+
+## 第二十一阶段：独立依赖来源
+增加 `-PuseSharedUi=true -PuseIndependentCommon=true`，从 common-independent 读取锁定 YCommon 0.1.1；叠加 `-PuseCommonAar=true` 使用已校验 AAR。独立路径仍需符合原有适配版本，使用单独生成目录。手动 CI `Independent YCommon consumer` 需要 `YCOMMON_READ_TOKEN`，仅授予私有 YCommon Contents 读取权限。未配置时明确失败，不影响原有三种构建。默认与旧 submodule 均保留。

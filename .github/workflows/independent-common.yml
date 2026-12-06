@@ -1,0 +1,65 @@
+name: Independent YCommon consumer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  consumer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [source, aar]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read pinned dependency
+        id: pin
+        env:
+          YCOMMON_READ_TOKEN: ${{ secrets.YCOMMON_READ_TOKEN }}
+        run: |
+          if [ -z "$YCOMMON_READ_TOKEN" ]; then
+            echo "::error::Configure YCOMMON_READ_TOKEN with read-only access to yagay/YCommon"
+            exit 1
+          fi
+          python3 -c 'import json; print("commit="+json.load(open("common-independent.lock.json"))["commit"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: yagay/YCommon
+          ref: ${{ steps.pin.outputs.commit }}
+          token: ${{ secrets.YCOMMON_READ_TOKEN }}
+          path: common-independent
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install SDK
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          "$SDKMANAGER" --install 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Verify source pin
+        run: python3 tools/verify_independent_common.py
+      - name: Build independent AAR
+        if: matrix.mode == 'aar'
+        run: |
+          cd common-independent
+          sh tests/run-common-tests.sh
+          bash gradlew -p common-build :ui:assembleRelease :hook:assembleRelease
+          python3 common-build/check_api.py
+          python3 common-build/aar_manifest.py write
+      - name: Build independent consumer
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          AAR=false
+          if [ "$MODE" = aar ]; then AAR=true; fi
+          bash gradlew -PuseSharedUi=true -PuseIndependentCommon=true -PuseCommonAar="$AAR" :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xhongguo-independent-${{ matrix.mode }}
+          path: app/build/outputs/apk/original/debug/*.apk
+          if-no-files-found: error
