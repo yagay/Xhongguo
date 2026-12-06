@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ui: [legacy, common]
+        ui: [legacy, common, aar]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,12 +41,22 @@ jobs:
           test -x "$SDKMANAGER"
           "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify and build both UI paths independently
+      - name: Build pinned independent AARs
+        if: matrix.ui == 'aar'
+        run: |
+          cd common-ui-upstream
+          bash gradlew -p common-build :ui:assembleRelease :hook:assembleRelease
+          python3 common-build/check_api.py
+          python3 common-build/aar_manifest.py write
+      - name: Verify and build each UI path independently
         env:
           UI: ${{ matrix.ui }}
         run: |
-          if [ "$UI" = common ]; then FLAG=true; else FLAG=false; fi
-          bash ./gradlew -PuseSharedUi="$FLAG" :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
+          FLAG=false
+          AAR=false
+          if [ "$UI" != legacy ]; then FLAG=true; fi
+          if [ "$UI" = aar ]; then AAR=true; fi
+          bash ./gradlew -PuseSharedUi="$FLAG" -PuseCommonAar="$AAR" :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-${{ matrix.ui }}-ui-debug

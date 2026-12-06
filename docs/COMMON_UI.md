@@ -65,3 +65,6 @@ YCommon 0.1.0（实验版）有独立 UI / Hook AAR 构建与公共 API 名称�
 
 ## 第十八阶段：剩余公共层审查与配置生命周期
 可选公共路径 RequestSlot 使用 IdentitySlot，ActivityLifecycleCore 及其余请求消费者自动复用精确身份保护；RuntimeSettingsDelta 委托 ConfigDelta 比较快照和订阅前缀。YDouyin ServiceBridge 使用同一个 IdentitySlot，仍按原有连接选择策略处理死亡通知。两个项目的设置写入、远端副本协议、服务选择、Activity 回调执行、宿主匹配及实际效果证据仍独立。独立 AAR 0.1.0 构建已经成功，尚未改为 AAR 消费；原始源码保留。
+
+## 第十九阶段：可选 AAR 消费模式
+YCommon 0.1.1 增加本地 AAR 哈希和提交校验。先初始化锁定 submodule，在 common-ui-upstream 内执行 `bash gradlew -p common-build :ui:assembleRelease :hook:assembleRelease`、`python3 common-build/check_api.py`、`python3 common-build/aar_manifest.py write`，然后在 Xhongguo 根目录执行 `bash gradlew -PuseSharedUi=true -PuseCommonAar=true :app:testOriginalDebugUnitTest :app:assembleOriginalDebug`。生成树保留宿主适配器但不再复制公共 Kotlin/Java 类，资源由 AAR 与现有 App 资源合并（App 优先）。CI 增加独立 aar 矩阵。默认原始源码、可选公共源码两种模式仍保留。AAR 接入兼容性及真机效果尚待验证。

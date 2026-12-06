@@ -11,6 +11,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--root",type=pathlib.Path,required=True)
     parser.add_argument("--output",type=pathlib.Path,required=True)
+    parser.add_argument("--aar",action="store_true")
     args=parser.parse_args()
     root=args.root.resolve()
     out=args.output.resolve()
@@ -47,7 +48,14 @@ def main():
         shutil.copytree(root/"app/src/main/kotlin",stage)
         for name in spec["exclude"]:
             (stage/name).unlink()
-        for src in (source,upstream/"common-hook/src/main/kotlin",root/"common-ui-adapter/src/main/kotlin"):
+        if args.aar:
+            subprocess.check_call(["python3",str(upstream/"common-build/aar_manifest.py"),"verify"])
+            for src in (source,upstream/"common-hook/src/main/kotlin"):
+                for file in src.rglob("*.kt"):
+                    if (stage/file.relative_to(src)).exists():
+                        raise SystemExit("Duplicate shared source in AAR mode: "+str(file.relative_to(src)))
+        sources=(root/"common-ui-adapter/src/main/kotlin",) if args.aar else (source,upstream/"common-hook/src/main/kotlin",root/"common-ui-adapter/src/main/kotlin")
+        for src in sources:
             for file in src.rglob("*.kt"):
                 dest=stage/file.relative_to(src)
                 if dest.exists():

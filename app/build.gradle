@@ -109,6 +109,9 @@ dependencies {
 }
 
 // Legacy UI remains the default until common UI is verified on real devices.
-if (providers.gradleProperty('useSharedUi').map { it.toBoolean() }.getOrElse(false)) {
+def sharedUi = providers.gradleProperty('useSharedUi').map { it.toBoolean() }.getOrElse(false)
+def commonAar = providers.gradleProperty('useCommonAar').map { it.toBoolean() }.getOrElse(false)
+if (commonAar && !sharedUi) throw new GradleException('AAR mode requires -PuseSharedUi=true')
+if (sharedUi) {
     apply from: rootProject.file('gradle/common-ui.gradle')
 }

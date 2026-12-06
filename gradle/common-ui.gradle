@@ -1,5 +1,6 @@
 // Loaded only when -PuseSharedUi=true. Legacy builds never parse this script.
-def target = layout.buildDirectory.dir('generated/commonUi/main/kotlin')
+def aar = providers.gradleProperty('useCommonAar').map { it.toBoolean() }.getOrElse(false)
+def target = layout.buildDirectory.dir(aar ? 'generated/commonAar/main/kotlin' : 'generated/commonUi/main/kotlin')
 def root = rootProject.projectDir
 def prepare = tasks.register('prepareCommonUi', Exec) {
     inputs.dir file('src/main/kotlin')
@@ -11,12 +12,29 @@ def prepare = tasks.register('prepareCommonUi', Exec) {
     inputs.file rootProject.file('common-ui.version.json')
     inputs.file rootProject.file('common-ui-upstream/common-version.json')
     inputs.file rootProject.file('tools/prepare_common_ui.py')
+    inputs.property 'aarMode', aar
+    if (aar) {
+        inputs.file rootProject.file('common-ui-upstream/common-build/aar_manifest.py')
+        inputs.file rootProject.file('common-ui-upstream/common-build/build/aar-manifest.json')
+        inputs.file rootProject.file('common-ui-upstream/common-build/ui/build/outputs/aar/ui-release.aar')
+        inputs.file rootProject.file('common-ui-upstream/common-build/hook/build/outputs/aar/hook-release.aar')
+        outputs.upToDateWhen { false }
+    }
     outputs.dir target
     commandLine 'python3', rootProject.file('tools/prepare_common_ui.py').absolutePath,
         '--root', root.absolutePath, '--output', target.get().asFile.absolutePath
+    if (aar) args '--aar'
 }
 android.sourceSets.named('main') { kotlin.setSrcDirs([target.get().asFile]) }
-android.sourceSets.named('main') { java.setSrcDirs(['src/main/java',rootProject.file('common-ui-upstream/common-hook/src/main/java')]) }
+android.sourceSets.named('main') {
+    java.setSrcDirs(aar ? ['src/main/java'] : ['src/main/java',rootProject.file('common-ui-upstream/common-hook/src/main/java')])
+}
+if (aar) {
+    dependencies {
+        implementation files(rootProject.file('common-ui-upstream/common-build/ui/build/outputs/aar/ui-release.aar'))
+        implementation files(rootProject.file('common-ui-upstream/common-build/hook/build/outputs/aar/hook-release.aar'))
+    }
+}
 tasks.configureEach {
     if (name.startsWith('compile') && name.endsWith('Kotlin')) dependsOn prepare
 }
