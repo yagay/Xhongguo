@@ -766,6 +766,42 @@
       "before": "val completed=if(same)prefs.getStringSet(\"complete_roles\",emptySet()).orEmpty() else emptySet()",
       "after": "val completed=(if(same)prefs.getStringSet(\"complete_roles\",emptySet()).orEmpty() else emptySet())-forcedMissing",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/SharedFrameClock.kt",
+      "before": "package com.yagay.xhongguo.hooks\n\nimport android.view.Choreographer\nimport android.os.Looper\n\n/** One main-thread Choreographer callback for both diagnostic consumers.\n * Does not delay native input, decoder work or renderer frame listeners. */\ninternal object SharedFrameClock {\n    private var listeners=emptyList<(Long)->Unit>()\n    private var scheduled=false\n    private val frame=object:Choreographer.FrameCallback {\n        override fun doFrame(frameTimeNanos:Long) {\n            scheduled=false\n            try {\n                val snapshot=listeners\n                for(listener in snapshot)if(listener in listeners)runCatching { listener(frameTimeNanos) }\n                    .onFailure { unsubscribe(listener);com.yagay.xhongguo.LogUtil.warn(\"frame diagnostic failed \"+it.javaClass.simpleName) }\n            } finally { arm() }\n        }\n    }\n    fun subscribe(listener:(Long)->Unit) {\n        check(Looper.myLooper()==Looper.getMainLooper())\n        if(listener !in listeners)listeners=listeners+listener\n        arm()\n    }\n    fun unsubscribe(listener:(Long)->Unit) {\n        if(listener in listeners)listeners=listeners-listener\n        if(listeners.isEmpty() && scheduled) {\n            Choreographer.getInstance().removeFrameCallback(frame);scheduled=false\n        }\n    }\n    private fun arm() {\n        if(listeners.isNotEmpty() && !scheduled) {\n            scheduled=true;Choreographer.getInstance().postFrameCallback(frame)\n        }\n    }\n}\n",
+      "after": "package com.yagay.xhongguo.hooks\n\ninternal object SharedFrameClock {\n    private val core=com.yagay.hook.CommonFrameClock { error->\n        com.yagay.xhongguo.LogUtil.warn(\"frame diagnostic failed \"+error.javaClass.simpleName)\n    }\n    fun subscribe(listener:(Long)->Unit)=core.subscribe(listener)\n    fun unsubscribe(listener:(Long)->Unit)=core.unsubscribe(listener)\n}\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsTransaction.kt",
+      "before": "    fun mirror(current:Map<String,*>,remote:Map<String,*>):Plan? {\n        val writes=linkedMapOf<String,Any>()\n        for((key,value) in remote) {\n            if(!known(key))continue\n            if(!SettingsRegistry.validValue(key,value,false,true))return null\n            if(current[key]!=value)writes[key]=value!!\n        }\n        return Plan(writes,current.keys.filterTo(linkedSetOf()) { known(it) && it !in remote })\n    }\n",
+      "after": "    fun mirror(current:Map<String,*>,remote:Map<String,*>):Plan? =\n        com.yagay.common.CommonConfigPlan.mirror(current,remote,::known) { key,value->\n            SettingsRegistry.validValue(key,value,false,true)\n        }?.let { Plan(it.writes,it.removals) }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/RemoteConfigPolicy.kt",
+      "before": "maxOf(now,local.coerceIn(0L,Long.MAX_VALUE-1)+1,remote.coerceIn(0L,Long.MAX_VALUE-1)+1)",
+      "after": "com.yagay.common.CommonConfigPlan.nextRevision(local,remote,now)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/app/UpdatePolicy.kt",
+      "before": "    private val digest = Regex(\"[a-f0-9]{64}\")\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/app/UpdatePolicy.kt",
+      "before": "size in 1..MAX_SIZE && digest.matches(sha256) && digest.matches(signerSha256)",
+      "after": "com.yagay.common.CommonReleaseValidation.validAsset(size,MAX_SIZE,sha256,signerSha256)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/app/UpdatePolicy.kt",
+      "before": "fun allowedHost(host:String)=host==\"github.com\" || host==\"release-assets.githubusercontent.com\" ||\n        host==\"objects.githubusercontent.com\" || host==\"github-releases.githubusercontent.com\"",
+      "after": "fun allowedHost(host:String)=com.yagay.common.CommonReleaseValidation.githubHost(host)",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
@@ -788,6 +824,27 @@
     "com/yagay/xhongguo/hooks/presentation/PresentationEpoch.kt",
     "com/yagay/xhongguo/hooks/quality/QualityCorrectionBudget.kt",
     "com/yagay/xhongguo/hooks/runtime/OptionalWorkLoop.kt",
-    "com/yagay/xhongguo/hooks/runtime/SettingsExecutionCore.kt"
+    "com/yagay/xhongguo/hooks/runtime/SettingsExecutionCore.kt",
+    "com/yagay/xhongguo/hooks/cleanup/controls/PauseControlRestoreCore.kt",
+    "com/yagay/xhongguo/hooks/cleanup/mutation/ViewLayoutMutation.kt",
+    "com/yagay/xhongguo/hooks/diagnostics/NavigationFrameDiagnostics.kt",
+    "com/yagay/xhongguo/hooks/diagnostics/SwipeDiagnosticBudget.kt",
+    "com/yagay/xhongguo/hooks/media/LatestMediaPublication.kt",
+    "com/yagay/xhongguo/hooks/media/MediaPresentationCore.kt",
+    "com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt",
+    "com/yagay/xhongguo/hooks/playback/episode/EpisodeNavigationTransaction.kt",
+    "com/yagay/xhongguo/hooks/presentation/DisplayLeaseCore.kt",
+    "com/yagay/xhongguo/hooks/presentation/background/BackgroundRecoveryBudget.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/FixedHostGeometry.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/ManagerHostLeaseCore.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/ManagerRetirementCore.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/NativeHostBindRevision.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/RenderBaselineIdentity.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/ReversibleSurfaceLease.kt",
+    "com/yagay/xhongguo/hooks/presentation/render/SurfaceRestorationCore.kt",
+    "com/yagay/xhongguo/hooks/quality/QualityBindingCore.kt",
+    "com/yagay/xhongguo/hooks/quality/QualityHookGate.kt",
+    "com/yagay/xhongguo/hooks/quality/QualityPolicyCore.kt",
+    "com/yagay/xhongguo/hooks/timeline/TimelineLayoutEngine.kt"
   ]
 }
