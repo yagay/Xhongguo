@@ -328,5 +328,12 @@
       "before": "(before.keys+after.keys).filterTo(linkedSetOf()) { before[it]!=after[it] || before.containsKey(it)!=after.containsKey(it) }",
       "after": "com.yagay.hook.ConfigDelta.changed(before,after)"
     }
+  ],
+  "independentPatches": [
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/SettingsExecutionCore.kt",
+      "before": "                    try { work.run(feature) }\n                    catch(error:Exception) { pending.add(feature);report(work,feature,error) }\n                    catch(error:LinkageError) { pending.add(feature);report(work,feature,error) }",
+      "after": "                    com.yagay.hook.CallbackBoundary.runChecked({ work.run(feature) }) { error ->\n                        pending.add(feature);report(work,feature,error)\n                    }"
+    }
   ]
 }

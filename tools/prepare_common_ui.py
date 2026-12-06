@@ -28,7 +28,7 @@ def main():
     actual=subprocess.check_output(["git","-C",str(upstream),"rev-parse","HEAD"],text=True).strip()
     if actual!=pinned:
         raise SystemExit("Shared UI revision differs from common-ui.lock")
-    version_lock=json.loads((root/"common-ui.version.json").read_text(encoding="utf-8"))
+    version_lock=json.loads((root/("common-independent.lock.json" if args.independent else "common-ui.version.json")).read_text(encoding="utf-8"))
     upstream_version=json.loads((upstream/"common-version.json").read_text(encoding="utf-8"))
     for key in ("version","apiMajor","sourceLayout"):
         if version_lock.get(key)!=upstream_version.get(key):
@@ -67,7 +67,8 @@ def main():
                     raise SystemExit("Duplicate shared source: "+str(file.relative_to(src)))
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(file,dest)
-        for patch in spec["patches"]:
+        patches=spec["patches"]+(spec.get("independentPatches",[]) if args.independent else [])
+        for patch in patches:
             dest=stage/patch["file"]
             data=dest.read_text(encoding="utf-8")
             before=patch["before"]

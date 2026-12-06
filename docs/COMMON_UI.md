@@ -81,3 +81,6 @@ YCommon is now public. No cross-repository PAT or `YCOMMON_READ_TOKEN` is requir
 
 ## 第二十三阶段：独立依赖正式成为公共模式默认来源
 独立 YCommon 源码与 AAR CI 均成功。仅 `-PuseSharedUi=true` 时默认选独立仓库；不传该参数仍是原始 Xhongguo，普通 Debug 与 Release 工作流无变化。独立 AAR 需先构建 common-independent 下的两个 AAR 和清单，再叠加 `-PuseCommonAar=true`。旧 YDouyin submodule 源码/AAR 由 `-PuseIndependentCommon=false` 显式选择，其兼容工作流保持三模式测试。新 checkout 脚本只创建不存在的目录，现有目录只校验，不自动重置。依赖升级需显式更新 lock 与适配版本并重新验证；不自动拉取最新主分支。前文旧公共来源命令为历史记录。真机验证和旧实现删除仍未进行。
+
+## 第二十四阶段：模块回调异常边界
+独立 YCommon 升级至 0.1.2。生成层 SettingsExecutionCore 的模块自有配置订阅回调委托 CallbackBoundary，仍保留 pending 集合、依赖顺序、重入/下一轮重试；异常报告失败不影响其他订阅者。原生方法调用不进入公共异常边界，致命错误不吞掉。独立版本专用适配补丁与旧公共来源分开，旧 0.1.1 submodule 和原始实现不受影响。YDouyin 使用相同异常分类及回调边界，保留独立熔断与重装机制。红果完整 FeatureFaultGuard 和物理 Hook 自动重装尚未迁移。
