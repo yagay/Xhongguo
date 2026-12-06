@@ -1,0 +1,3 @@
+# Observer repair integration
+
+Independent builds pin 0.1.20. Each read-only observer uses separate capture and publish ModuleCallbackGuard instances. Three consecutive recoverable errors isolate the logical lease; a main-thread signal schedules one repair through HookRepairEngine. Repair disables old guards before lease removal and preserves original priority. Other observers retain their own leases; release failure prevents duplicate physical installation. Native invocation remains outside guards and executes once. Repair retries the same resolved member; it does not rescan DEX or claim actual effect. Existing mutating interceptors and legacy source remain unchanged. Audit summary exposes registration phases, not verified feature effects.
