@@ -1,0 +1,3 @@
+# Shared transport guard
+
+Independent Source/AAR pin 0.1.21. NativePlaybackHooks wraps exact engine, context and controller transport interceptors with the common single-native-invocation boundary, without changing their framework registration order. A module-only recoverable failure before native invocation falls through once; after native invocation it returns the captured result. Native errors propagate unchanged. Intentional suppression remains supported. Each installed transport has an independent three-error fuse. This does not automatically re-register mutating hooks or arbitrarily remap DEX roles; device verification is required. Legacy remains unchanged.
