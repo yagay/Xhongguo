@@ -14,6 +14,8 @@ internal object RightActionGroup {
     private val types=mapOf(
         PREFIX+"preload.ShortVideoCollectPreloadSlot" to Item.COLLECT,
         PREFIX+"preload.ShortVideoLikePreloadSlot" to Item.LIKE,
+        // CN 7.4.7.32 runtime diagnostic: whole native like branch.
+        "com.dragon.read.component.shortvideo.ssbiz.like.ui.b" to Item.LIKE,
         PREFIX+"SeriesCommentView" to Item.COMMENT,
         PREFIX+"ShortVideoShareProductAdapter" to Item.SHARE,
         PREFIX+"PugcSubscribeView" to Item.AUTHOR_CARD,
@@ -78,7 +80,13 @@ internal object RightActionGroup {
         val signature="requested="+requested.sortedBy { it.name }+" matched="+result.values.sortedBy { it.name }+
             " missing="+missing.sortedBy { it.name }+" chain="+slots.size+
             " branches="+slots.take(12).joinToString(";") {
-                it.javaClass.name+"#"+ResourceNameIndex.entry(it)+":"+branchRoles(it).sortedBy { role->role.name }
+                val roleEvidence=branchRoles(it)
+                val detail=if(roleEvidence.isEmpty()) nodes(it).take(16).joinToString(",") { child ->
+                    child.javaClass.name+"#"+ResourceNameIndex.entry(child)+
+                        "(click="+child.isClickable+",v="+child.visibility+")"
+                } else ""
+                it.javaClass.name+"#"+ResourceNameIndex.entry(it)+":"+roleEvidence.sortedBy { role->role.name }+
+                    if(detail.isEmpty()) "" else "{"+detail+"}"
             }
         if(signatures.put(root,signature)!=signature)LogUtil.info("右侧整组控件: "+signature)
         return result
