@@ -502,6 +502,30 @@
       "before": "val shortDetail=listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else \"\",statusText)\n                .filter { it.isNotBlank() }.distinct().joinToString(\"\\n\")",
       "after": "val shortDetail=com.yagay.common.CommonSettingRules.detail(listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else \"\",statusText))",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsEditors.kt",
+      "before": "    private fun choosePalette(title:String) {\n        val box=UiDialogs.content(theme)\n        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(title).setView(box).setNegativeButton(\"取消\",null).create()\n        for(choice in UiPalette.choices) {\n            val selected=choice.id==theme.paletteId\n            val row=theme.row().apply {\n                minimumHeight=theme.dp(48);background=theme.clickBackground(if(selected)theme.accentSoft else theme.surface)\n                setPadding(theme.dp(8),theme.dp(4),theme.dp(8),theme.dp(4))\n                val rgb=if(choice.id==UiPalette.CUSTOM)theme.customRgb else if(theme.dark)choice.dark else choice.light\n                addView(View(activity).apply { background=theme.shape(0xFF000000.toInt() or UiPalette.readable(rgb,theme.dark),50) },LinearLayout.LayoutParams(theme.dp(28),theme.dp(28)).apply { marginEnd=theme.dp(12) })\n                addView(theme.label(choice.name,15,if(selected)theme.accent else theme.text,selected),LinearLayout.LayoutParams(0,-2,1f))\n                if(selected)addView(theme.label(\"✓\",18,theme.accent,true))\n                isFocusable=true;setOnClickListener {\n                    dialog.dismiss()\n                    if(choice.id==UiPalette.CUSTOM)editCustomColor() else save(mapOf(\"ui_color\" to choice.id))\n                }\n            }\n            box.addView(row)\n        }\n        dialog.show();UiDialogs.style(dialog,theme)\n    }\n    private fun editCustomColor() {\n        val box=UiDialogs.content(theme)\n        val input=EditText(theme.dialogContext()).apply {\n            setSingleLine(true);setText(\"#%06X\".format(theme.customRgb and 0xFFFFFF));setTextColor(theme.text)\n            hint=\"#287C68\";selectAll()\n        }\n        box.addView(theme.label(\"输入六位 HEX 色值，自动适配浅色及深色对比度。\",12,theme.secondary))\n        box.addView(input)\n        val preview=theme.label(\"颜色预览\",14,theme.onAccent,true).apply { gravity=Gravity.CENTER;minimumHeight=theme.dp(48) }\n        box.addView(preview)\n        fun updatePreview() { UiPalette.parse(input.text.toString())?.let { rgb->\n            val c=UiPalette.readable(rgb,theme.dark)\n            preview.background=theme.shape(0xFF000000.toInt() or c,theme.controlRadius)\n            preview.setTextColor(0xFF000000.toInt() or UiPalette.foreground(c))\n        } }\n        input.addTextChangedListener(object:TextWatcher {\n            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}\n            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){ updatePreview() }\n            override fun afterTextChanged(s:Editable?){}\n        })\n        updatePreview()\n        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(\"自定义主题颜色\").setView(box)\n            .setNegativeButton(\"取消\",null).setPositiveButton(\"保存\",null).create()\n        dialog.show();UiDialogs.style(dialog,theme)\n        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {\n            val rgb=UiPalette.parse(input.text.toString())\n            if(rgb==null)input.error=\"请输入六位 HEX 色值\"\n            else save(mapOf(\"ui_custom_rgb\" to rgb,\"ui_color\" to UiPalette.CUSTOM)) { if(dialog.isShowing)dialog.dismiss() }\n        }\n    }\n",
+      "after": "    private fun choosePalette(title:String) {\n        CommonPaletteEditor.choose(theme,title,theme.paletteId){id->\n            if(id==UiPalette.CUSTOM)editCustomColor() else save(mapOf(\"ui_color\" to id))\n        }\n    }\n    private fun editCustomColor() {\n        CommonPaletteEditor.custom(theme,theme.customRgb){rgb,done->\n            save(mapOf(\"ui_custom_rgb\" to rgb,\"ui_color\" to UiPalette.CUSTOM)){done.run()}\n        }\n    }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "        val wrapper=theme.column().apply { tag=model.role }\n        val divider=View(theme.context).apply {\n            setBackgroundColor(if(parent is SettingsSectionRenderer.Body)parent.lineColor else if((parent.background as? android.graphics.drawable.ColorDrawable)?.color==theme.expandedBodyColor)theme.expandedDividerColor else theme.outline)\n        }\n        wrapper.addView(divider,LinearLayout.LayoutParams(-1,theme.dp(1)).apply { marginStart=theme.dp(12);marginEnd=theme.dp(12) })\n",
+      "after": "        val frameContainer=CommonRowContainer(theme,parent,model.role,model.role==SettingsRowPolicy.Role.MASTER)\n        val wrapper=frameContainer.container\n        val divider=frameContainer.divider\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "        fun explain() {\n            AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)\n                .setMessage(state.description(item)).setPositiveButton(\"关闭\",null).showStyled(theme)\n        }",
+      "after": "        fun explain() {\n            CommonSettingsExplanation.show(theme,item.title,state.description(item))\n        }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsRowRenderer.kt",
+      "before": "        wrapper.addView(row)\n        parent.addView(wrapper)",
+      "after": "        frameContainer.attach(row)",
+      "expectedCount": 1
     }
   ]
 }
