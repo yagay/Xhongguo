@@ -1,6 +1,16 @@
 name: Independent YCommon consumer
 on:
   workflow_dispatch:
+  push:
+    branches: [test]
+    paths:
+      - 'common-independent.lock.json'
+      - 'tools/verify_independent_common.py'
+      - '.github/workflows/independent-common.yml'
+      - 'app/build.gradle'
+      - 'gradle/common-ui.gradle'
+      - 'tools/prepare_common_ui.py'
+      - 'common-ui-adapter/**'
 permissions:
   contents: read
 jobs:
@@ -17,19 +27,12 @@ jobs:
           persist-credentials: false
       - name: Read pinned dependency
         id: pin
-        env:
-          YCOMMON_READ_TOKEN: ${{ secrets.YCOMMON_READ_TOKEN }}
         run: |
-          if [ -z "$YCOMMON_READ_TOKEN" ]; then
-            echo "::error::Configure YCOMMON_READ_TOKEN with read-only access to yagay/YCommon"
-            exit 1
-          fi
           python3 -c 'import json; print("commit="+json.load(open("common-independent.lock.json"))["commit"])' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: yagay/YCommon
           ref: ${{ steps.pin.outputs.commit }}
-          token: ${{ secrets.YCOMMON_READ_TOKEN }}
           path: common-independent
           persist-credentials: false
       - uses: actions/setup-java@v4
