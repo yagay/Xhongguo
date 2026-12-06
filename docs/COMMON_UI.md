@@ -68,3 +68,6 @@ YCommon 0.1.0（实验版）有独立 UI / Hook AAR 构建与公共 API 名称�
 
 ## 第十九阶段：可选 AAR 消费模式
 YCommon 0.1.1 增加本地 AAR 哈希和提交校验。先初始化锁定 submodule，在 common-ui-upstream 内执行 `bash gradlew -p common-build :ui:assembleRelease :hook:assembleRelease`、`python3 common-build/check_api.py`、`python3 common-build/aar_manifest.py write`，然后在 Xhongguo 根目录执行 `bash gradlew -PuseSharedUi=true -PuseCommonAar=true :app:testOriginalDebugUnitTest :app:assembleOriginalDebug`。生成树保留宿主适配器但不再复制公共 Kotlin/Java 类，资源由 AAR 与现有 App 资源合并（App 优先）。CI 增加独立 aar 矩阵。默认原始源码、可选公共源码两种模式仍保留。AAR 接入兼容性及真机效果尚待验证。
+
+## 第二十阶段：独立仓库迁移准备
+YCommon 私有仓库已独立导入 0.1.1 公共源码与构建流程。当前 consumer 继续锁定已知 YDouyin 提交，待跨仓库访问授权及 AAR 验证通过再切换。修正滚动位置适配锚点：唯一默认校验仍生效，明确声明的两处重复表达式须同时匹配并替换。已静态复查全部 62 条适配规则。

@@ -66,9 +66,10 @@ def main():
             dest=stage/patch["file"]
             data=dest.read_text(encoding="utf-8")
             before=patch["before"]
-            if data.count(before)!=1:
-                raise SystemExit("Shared adapter anchor must occur exactly once: "+patch["file"]+": "+before[:80])
-            dest.write_text(data.replace(before,patch["after"],1),encoding="utf-8")
+            expected=patch.get("expectedCount",1)
+            if type(expected) is not int or expected<1 or data.count(before)!=expected:
+                raise SystemExit("Shared adapter anchor count mismatch: "+patch["file"]+": "+before[:80])
+            dest.write_text(data.replace(before,patch["after"],expected),encoding="utf-8")
         if out.exists():
             shutil.rmtree(out)
         stage.rename(out)

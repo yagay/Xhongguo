@@ -90,7 +90,8 @@
     {
       "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
       "before": "scrollPositions[page] ?: 0",
-      "after": "positions.offset(page.name)"
+      "after": "positions.offset(page.name)",
+      "expectedCount": 2
     },
     {
       "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
