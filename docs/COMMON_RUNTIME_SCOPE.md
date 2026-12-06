@@ -1,0 +1,3 @@
+# Common runtime scopes
+
+Independent builds use CallbackEpoch and OwnedResources for framework preference listener replacement; old callbacks are ignored even after an uncertain detach. A fallback settings Dialog belongs to exactly one Activity and is released on destruction, failed attach/show, or normal dismiss. Process-level content observers retain their existing process lifetime. DEX scalar cache validation isolates recoverable exceptions to the affected role, allowing the existing requested-role discovery logic to rescan it and dependent roles rather than aborting the whole pass. This does not introduce runtime remapping from an arbitrary failed Hook. Legacy source is preserved.
