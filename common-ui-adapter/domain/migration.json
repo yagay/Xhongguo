@@ -1,0 +1,137 @@
+{
+  "sourceCommit": "bd5c20582e7b1fba80dce0c8d7f8de4cc9353ff8",
+  "files": [
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/audio/NativeFocusOwnershipCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/audio/NativeFocusOwnershipCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/audio/RecoveryCommandReservation.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/ObservedMetadataCache.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/ObservedMetadataCache.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/playback/NativeHolderStateCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/playback/NativeHolderStateCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackEventRouter.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackEventRouter.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/playback/PlaybackStateCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityCorrectionBudget.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityCorrectionBudget.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/LatestMediaPublication.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/LatestMediaPublication.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaPresentationCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaPresentationCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaTimelineProjection.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/playback/episode/EpisodeNavigationTransaction.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/playback/episode/EpisodeNavigationTransaction.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/DisplayLeaseCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/DisplayLeaseCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/background/BackgroundRecoveryBudget.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/background/BackgroundRecoveryBudget.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/FixedHostGeometry.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/FixedHostGeometry.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ManagerHostLeaseCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ManagerHostLeaseCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ManagerRetirementCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ManagerRetirementCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/RenderBaselineIdentity.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/RenderBaselineIdentity.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ReversibleSurfaceLease.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ReversibleSurfaceLease.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/SurfaceRestorationCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/SurfaceRestorationCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityBindingCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityBindingCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityHookGate.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityHookGate.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityPolicyCore.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/quality/QualityPolicyCore.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/timeline/TimelineLayoutEngine.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/timeline/TimelineLayoutEngine.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/media/MediaProjectionIdentity.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ExtraOutputClaims.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/ExtraOutputClaims.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/RenderVerificationController.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/RenderVerificationController.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/VideoRenderPolicy.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/render/VideoRenderPolicy.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/audio/AudioResumeAuthority.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/audio/AudioResumeAuthority.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/xhongguo/hooks/shared/ConfirmedVideoIdentity.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/xhongguo/hooks/shared/ConfirmedVideoIdentity.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/hook/CommonMediaPlaybackState.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/hook/CommonMediaPlaybackState.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/hook/CommonArtworkLoader.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/hook/CommonArtworkLoader.kt"
+    },
+    {
+      "source": "common-hook/src/main/kotlin/com/yagay/hook/CommonHostOwnership.kt",
+      "destination": "common-ui-adapter/domain/src/main/kotlin/com/yagay/hook/CommonHostOwnership.kt"
+    },
+    {
+      "source": "common-hook/src/main/java/com/yagay/hook/PlaybackSample.java",
+      "destination": "common-ui-adapter/domain/src/main/java/com/yagay/hook/PlaybackSample.java"
+    }
+  ]
+}
