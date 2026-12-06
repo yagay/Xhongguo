@@ -334,6 +334,42 @@
       "file": "com/yagay/xhongguo/hooks/runtime/SettingsExecutionCore.kt",
       "before": "                    try { work.run(feature) }\n                    catch(error:Exception) { pending.add(feature);report(work,feature,error) }\n                    catch(error:LinkageError) { pending.add(feature);report(work,feature,error) }",
       "after": "                    com.yagay.hook.CallbackBoundary.runChecked({ work.run(feature) }) { error ->\n                        pending.add(feature);report(work,feature,error)\n                    }"
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsExpansionRenderer.kt",
+      "before": "package com.yagay.xhongguo.ui\nimport android.view.View\nimport android.widget.LinearLayout\nimport com.yagay.common.CommonExpansion\n\n/** Keeps the original renderer API, delegates selection and transitions to the common coordinator. */\ninternal class SettingsExpansionRenderer {\n    private val core=CommonExpansion()\n    fun clear()=core.clear()\n    fun register(id:String,parent:LinearLayout,body:LinearLayout,expanded:Boolean,header:(Boolean)->View){\n        var view=header(expanded)\n        parent.addView(view,0,LinearLayout.LayoutParams(-1,-2))\n        body.visibility=if(expanded)View.VISIBLE else View.GONE\n        core.register(id,expanded){next->\n            parent.removeView(view);view=header(next)\n            parent.addView(view,0,LinearLayout.LayoutParams(-1,-2))\n            body.visibility=if(next)View.VISIBLE else View.GONE\n        }\n    }\n    fun show(id:String?)=core.show(id)\n}\n",
+      "after": "package com.yagay.xhongguo.ui\nimport android.view.View\nimport android.widget.LinearLayout\ninternal class SettingsExpansionRenderer {\n    private val core=CommonGroupRenderer()\n    fun clear()=core.clear()\n    fun register(id:String,parent:LinearLayout,body:LinearLayout,expanded:Boolean,header:(Boolean)->View){\n        core.register(id,parent,body,expanded,header)\n    }\n    fun show(id:String?)=core.show(id)\n}\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/UiComponents.kt",
+      "before": "    fun bulkActions(onClick:(SettingsBulkSelection.Action)->Unit):Pair<LinearLayout,Map<SettingsBulkSelection.Action,TextView>> {\n        val row=t.row().apply {\n            gravity=Gravity.END or Gravity.CENTER_VERTICAL\n            setPaddingRelative(t.dp(t.metrics.bulkPadding),0,t.dp(t.metrics.bulkPadding),0)\n        }\n        val buttons=linkedMapOf<SettingsBulkSelection.Action,TextView>()\n        for(action in SettingsBulkSelection.Action.entries) {\n            val button=t.textAction(action.label,t.expandedTitleColor) { onClick(action) }\n            buttons[action]=button\n            row.addView(button,LinearLayout.LayoutParams(if(t.metricsStacked)0 else -2,-2,if(t.metricsStacked)1f else 0f).apply {\n                if(action!=SettingsBulkSelection.Action.ALL)marginStart=t.dp(t.metrics.bulkGap)\n            })\n        }\n        return row to buttons\n    }\n",
+      "after": "    fun bulkActions(onClick:(SettingsBulkSelection.Action)->Unit):Pair<LinearLayout,Map<SettingsBulkSelection.Action,TextView>> {\n        val actions=CommonBulkActions(t) { onClick(SettingsBulkSelection.Action.valueOf(it.name)) }\n        return actions.row to actions.buttons.mapKeys { SettingsBulkSelection.Action.valueOf(it.key.name) }\n    }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsBulkSelection.kt",
+      "before": "    fun target(action:Action,mode:Int)=when(action) {\n        Action.ALL -> 2\n        Action.NONE -> 0\n        Action.INVERT -> if(mode==0)2 else 0\n    }\n    fun enabled(action:Action,eligible:List<Selection>,saving:Boolean)=\n        !saving && eligible.any { target(action,it.mode)!=it.mode }\n    fun plan(action:Action,eligible:List<Selection>,saving:Boolean):Map<String,Int> =\n        if(saving)emptyMap() else eligible.mapNotNull { item ->\n            val next=target(action,item.mode)\n            if(next==item.mode)null else item.key to next\n        }.toMap()",
+      "after": "    private fun shared(action:Action)=com.yagay.common.CommonBulkSelection.Action.valueOf(action.name)\n    fun target(action:Action,mode:Int)=com.yagay.common.CommonBulkSelection.target(shared(action),mode)\n    fun enabled(action:Action,eligible:List<Selection>,saving:Boolean)=\n        com.yagay.common.CommonBulkSelection.enabled(shared(action),eligible.associate { it.key to it.mode },saving)\n    fun plan(action:Action,eligible:List<Selection>,saving:Boolean):Map<String,Int> =\n        com.yagay.common.CommonBulkSelection.plan(shared(action),eligible.associate { it.key to it.mode },saving)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "    private fun toggleExpansion(id:String) {\n        val row=groupRows[id]\n        val before=scroll.scrollY\n        val offset=row?.let { val rect=android.graphics.Rect();it.getDrawingRect(rect);content.offsetDescendantRectToMyCoords(it,rect);rect.top-before }\n        accordion.toggleGroup(id)\n        expansionRenderer.show(accordion.group)\n        val current=content\n        scroll.post {\n            if(content!==current)return@post\n            val anchor=groupRows[id]\n            if(anchor!=null && offset!=null && anchor.isAttachedToWindow) {\n                val rect=android.graphics.Rect();anchor.getDrawingRect(rect);content.offsetDescendantRectToMyCoords(anchor,rect)\n                scroll.scrollTo(0,(rect.top-offset).coerceAtLeast(0))\n            }\n        }\n    }\n",
+      "after": "    private fun toggleExpansion(id:String) {\n        val target=scroll\n        val current=content\n        val offset=CommonScrollAnchor.capture(target,current,groupRows[id])\n        accordion.toggleGroup(id)\n        expansionRenderer.show(accordion.group)\n        target.post {\n            if(content!==current || scroll!==target)return@post\n            CommonScrollAnchor.restore(target,current,groupRows[id],offset)\n        }\n    }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "val row=components.groupRow(title,icon,open,counter,summary) { toggleExpansion(id) }",
+      "after": "val row=CommonGroupRenderer.header(theme,CommonGroupDescriptor(id,title,summary,icon),open,counter) { toggleExpansion(id) }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsSurface.kt",
+      "before": "return \"${switches.count { enabled(it.key) }}/${switches.size}\"",
+      "after": "return com.yagay.common.CommonBulkSelection.count(switches.count { enabled(it.key) },switches.size)",
+      "expectedCount": 1
     }
   ]
 }
