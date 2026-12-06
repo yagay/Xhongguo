@@ -17,11 +17,6 @@ internal object AuthorControlGroup {
     private val plusLabels=setOf("+","＋")
     private val followLabels=setOf("关注","关注作者","加关注","取消关注","已关注","关注按钮","关注加号","关注用户","关注创作者","+","＋")
     private val otherLabels=setOf("点赞","取消点赞","喜欢","收藏","取消收藏","评论","打开评论","分享","转发","更多","举报")
-    private val otherTypes=setOf(
-        "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoCollectPreloadSlot",
-        "com.dragon.read.component.shortvideo.impl.rightview.preload.ShortVideoLikePreloadSlot",
-        "com.dragon.read.component.shortvideo.impl.rightview.SeriesCommentView",
-        "com.dragon.read.component.shortvideo.impl.rightview.ShortVideoShareProductAdapter")
     private data class Retained(val anchor:WeakReference<View>,val badge:WeakReference<View>,
         val parent:WeakReference<ViewGroup>)
     private val retained=WeakIdentityStore<View,List<Retained>>()
@@ -36,7 +31,7 @@ internal object AuthorControlGroup {
         while(p!=null) { if(p===root)return true;p=p.parent as? View }
         return false
     }
-    private fun foreign(v:View)=matches(v,otherLabels) || otherTypes.any { type(v,it) } ||
+    private fun foreign(v:View)=matches(v,otherLabels) || RightActionGroup.nativeRoles(v).any { it!=com.yagay.xhongguo.PlayerControlPolicy.Item.AUTHOR_CARD } ||
         (text(v).isNotBlank() && text(v) !in avatarLabels && text(v) !in followLabels)
     private fun rect(v:View):Rect? {
         if(v.width<=0 || v.height<=0)return null

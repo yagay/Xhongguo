@@ -26,7 +26,6 @@ internal object PlayerControlCleaner {
     private const val RIGHT = "com.dragon.read.component.shortvideo.impl.rightview.ShortSeriesRightView"
     private const val HEADER = "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView"
     private const val BOTTOM = "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView"
-    private const val SHARE_ADAPTER = "com.dragon.read.component.shortvideo.impl.rightview.ShortVideoShareProductAdapter"
     private const val NAV = "com.dragon.read.widget.BottomTabFrameLayout"
     private const val SERIES_TITLE_BAR = "com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"
     private const val SERIES_SPEED_LAYOUT = "com.dragon.read.component.seriessdk.ui.titlebar.VideoSpeedLayout"
@@ -208,26 +207,11 @@ internal object PlayerControlCleaner {
         }
         return null
     }
-    private val rightItems=setOf(Item.AUTHOR_CARD,Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE)
-    private val packedItems=setOf(Item.COLLECT,Item.COMMENT,Item.LIKE,Item.SHARE,Item.AUTHOR_CARD)
+    private val rightItems=PlayerControlPolicy.rightItems
     private fun collectRight(right:View,chosen:Set<Item>,traversal:UiTraversalEngine,add:(View?,Item)->Unit) {
         if(chosen.none { it in rightItems })return
         val snapshot=RightControlSnapshot(right,traversal.children(right),traversal)
-        if(Item.AUTHOR_CARD in chosen) {
-            for(target in AuthorControlGroup.resolve(snapshot,traversal))add(target,Item.AUTHOR_CARD)
-        }
-        // Like, comment and collect use the same whole-action ownership as share.
-        // Never independently claim a number or split a Compose-rendered slot.
-        for((slot,role) in RightActionGroup.resolve(snapshot,chosen))add(slot,role)
-        // The adapter owns the actual share icon/count returned by createShareView.
-        if(Item.SHARE in chosen) {
-            val adapters=snapshot.typed(SHARE_ADAPTER)
-            for(adapter in adapters)add(RightControlPacking.slotFor(right,adapter),Item.SHARE)
-            snapshot.unique(setOf("分享","分享按钮"))?.let { label->
-                val share=clickableSlot(label,right)
-                if(adapters.none { inside(share,it) })add(RightControlPacking.slotFor(right,share),Item.SHARE)
-            }
-        }
+        for((slot,role) in RightActionGroup.resolve(snapshot,chosen,traversal))add(slot,role)
     }
     /** A partial pass is legal only for exact native right roots inside the
      * current confirmed player page. No sweep of claims on other regions. */
@@ -514,7 +498,7 @@ internal object PlayerControlCleaner {
         if(valid()) {
             if(partial) {
                 reconcileVisibility(scope,targets,::valid) { v->regions.any { inside(v,it) } }
-                if(valid() && rights.isNotEmpty())RightControlPacking.update(rights,targets.filterValues { it in packedItems }.keys,scoped=true)
+                if(valid() && rights.isNotEmpty())RightControlPacking.update(rights,targets.filterValues { it in rightItems }.keys,scoped=true)
             } else reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
         }
     }
@@ -603,7 +587,7 @@ internal object PlayerControlCleaner {
         if(scoped)excludeSpecialOwners(targets,legacyOwns)
         reconcileVisibility(scope,targets,valid) { v->!scoped || rights.any { inside(v,it) } }
         if(!valid())return
-        RightControlPacking.update(rights,targets.filterValues { it in packedItems }.keys,scoped=scoped)
+        RightControlPacking.update(rights,targets.filterValues { it in rightItems }.keys,scoped=scoped)
     }
     private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,valid:()->Boolean,affected:(View)->Boolean={true}) {
         val stale = saved.keys().filter { affected(it) && targets.keys.none { target->target===it } }

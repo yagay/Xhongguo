@@ -41,8 +41,6 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
     }
     fun rawEnabled(key:String)=if(key==PlayerControlPolicy.NAVIGATION_MASTER)revision.navigationEnabled() else revision.getBoolean(key,SettingsCatalog.definition(key).defaultEnabled)
     fun enabled(key: String): Boolean = when(key) {
-        in PlayerControlPolicy.authorGroups -> PlayerControlPolicy.authorHidden(key,::rawEnabled)
-        in PlayerControlPolicy.actionAliases -> PlayerControlPolicy.actionHidden(key,::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.MALL -> com.yagay.xhongguo.SettingsConsolidation.mallDisabled(revision.navigationEnabled(),::rawEnabled)
         com.yagay.xhongguo.SettingsConsolidation.timer -> rawEnabled(key) || rawEnabled(com.yagay.xhongguo.SettingsConsolidation.timerAlias)
         com.yagay.xhongguo.SettingsConsolidation.progressKey(PlayerControlPolicy.Scope.HOME),
@@ -53,8 +51,6 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         if(key in PlayerControlPolicy.Scope.entries.map(com.yagay.xhongguo.SettingsConsolidation::progressKey))
             com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
         else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
-    fun actionMode(key:String)=com.yagay.xhongguo.SettingsConsolidation.mode(rawEnabled(key),
-        rawEnabled(com.yagay.xhongguo.SettingsConsolidation.pairs.getValue(key)))
     fun int(key: String, fallback: Int = 0) = revision.getInt(key, fallback)
     fun state(key: String) = (availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)])?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
     fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
@@ -70,7 +66,6 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.MODE -> mode()!=0
         SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
         SettingsSchema.Kind.DOUBLE_TAP_MODE -> doubleTapMode()!=0
-        SettingsSchema.Kind.ACTION_VISIBILITY -> actionMode(item.key)!=0
         SettingsSchema.Kind.SPEED_MODE -> rawEnabled("default_speed")
         SettingsSchema.Kind.DOWNLOAD_MODE -> rawEnabled("download_limit_unlimit")
         else -> true
@@ -104,7 +99,6 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.PANEL_PERCENT -> int(item.key,com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)).toString()+"%"
         SettingsSchema.Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.labels[mode()]
         SettingsSchema.Kind.SPEED -> "${revision.getFloat(item.key,1f)}×"
-        SettingsSchema.Kind.ACTION_VISIBILITY -> arrayOf("正常显示","仅隐藏数字","全部隐藏")[actionMode(item.key)]
         SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray()[qualityMode()]
         SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) "${revision.getFloat("default_speed_value",1f)}×" else "关闭"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"

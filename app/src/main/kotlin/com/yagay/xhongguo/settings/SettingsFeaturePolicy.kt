@@ -27,7 +27,7 @@ internal object SettingsFeaturePolicy {
         "mini_audio_bar_theme","download_limit_unlimit","video_longpress_settings",SettingsKeys.HIDE_SYSTEM_NAVIGATION,
         "mine_hide_gold",AdCleanupPolicy.Category.FEED.key,AdCleanupPolicy.Category.LIVE.key,DanmakuMenuPolicy.DISABLE)
     private val controlExplanations=setOf(PlayerControlPolicy.Item.DANMAKU,PlayerControlPolicy.Item.SERIES_EPISODE,
-        PlayerControlPolicy.Item.EPISODE,PlayerControlPolicy.Item.SHARE_LABEL,PlayerControlPolicy.Item.SERIES_BACK,
+        PlayerControlPolicy.Item.EPISODE,PlayerControlPolicy.Item.SHARE,PlayerControlPolicy.Item.SERIES_BACK,
         PlayerControlPolicy.Item.WATCH_FULLSCREEN,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,PlayerControlPolicy.Item.GUIDE_BUBBLES,
         PlayerControlPolicy.Item.HOT_COMMENT,PlayerControlPolicy.Item.ALBUM_ARROW,PlayerControlPolicy.Item.SERIES_SELECTOR_ARROW,
         PlayerControlPolicy.Item.CLEAR_SCREEN_ENTRY)
@@ -54,7 +54,6 @@ internal object SettingsFeaturePolicy {
             PlayerControlPolicy.Item.ALBUM_COUNT,PlayerControlPolicy.Item.ALBUM_ARROW -> PlayerControlPolicy.Item.ALBUM_ENTRY
             PlayerControlPolicy.Item.SERIES_SELECTOR_ARROW -> PlayerControlPolicy.Item.SERIES_SELECTOR
             PlayerControlPolicy.Item.HOT_COMMENT_EXPAND -> PlayerControlPolicy.Item.HOT_COMMENT
-            PlayerControlPolicy.Item.SHARE_LABEL -> PlayerControlPolicy.Item.SHARE
             else -> null
         }
         if(parent!=null && hidden(option.scope,parent))return "整个入口已隐藏，单独隐藏此项暂不产生额外效果"

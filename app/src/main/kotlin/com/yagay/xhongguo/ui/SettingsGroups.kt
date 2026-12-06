@@ -153,7 +153,7 @@ internal object SettingsGroups {
     fun independentTail(item:SettingsSchema.Item)=item.key==com.yagay.xhongguo.SettingsConsolidation.MALL
     fun trailingDirect(item:SettingsSchema.Item)=item.key==AdCleanupPolicy.Category.LIVE.key
     fun path(item:SettingsSchema.Item):String=listOf(item.page.title,groupName(item)).distinct().joinToString(" · ")
-    fun countable(item:SettingsSchema.Item)=compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY ||
+    fun countable(item:SettingsSchema.Item)=compact(item) ||
         item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE
     fun isGroupMaster(item:SettingsSchema.Item,items:List<SettingsSchema.Item>)=items.any { item.key in it.parents } ||
         item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE

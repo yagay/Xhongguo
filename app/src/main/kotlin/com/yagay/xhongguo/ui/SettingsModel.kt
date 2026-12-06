@@ -59,7 +59,7 @@ internal object SettingsModel {
     }
     fun hideInGroup(item:SettingsSchema.Item)=!SettingsGroups.independentTail(item) &&
         item.key !in SettingsCatalog.progressKeys &&
-        (SettingsGroups.compact(item) || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY)
+        SettingsGroups.compact(item)
     fun expansionChanges(current:Set<String>,next:String?):Set<String> =
         current.filter { it!=next }.toSet() + listOfNotNull(next).filter { it !in current }
 }

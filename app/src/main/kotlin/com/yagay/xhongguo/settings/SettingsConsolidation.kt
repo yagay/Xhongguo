@@ -8,10 +8,8 @@ internal object SettingsConsolidation {
     val timerAlias = VideoMenuPolicy.key("SCHEDULED_STOP_OPTION")
     val legacy = setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS)
     val retired = setOf("ad_block","auto_hide_unsupported","show_unsupported","show_experimental") + TimelinePreferences.retired
-    val pairs = PlayerControlPolicy.actionAliases
-    val aliases = pairs.values.toSet()+PlayerControlPolicy.authorAliases+setOf(mallAlias,timerAlias,"default_speed_value","download_limit_values",VideoGesturePolicy.REVEAL)
-    fun primary(key:String) = pairs.entries.firstOrNull { it.value==key }?.key
-        ?: PlayerControlPolicy.authorGroups.entries.firstOrNull { key in it.value }?.key ?: when(key) {
+    val aliases = setOf(mallAlias,timerAlias,"default_speed_value","download_limit_values",VideoGesturePolicy.REVEAL)
+    fun primary(key:String) = when(key) {
         mallAlias -> MALL
         timerAlias -> timer
         VideoGesturePolicy.REVEAL -> SettingsKeys.DISABLE_DOUBLE_TAP
@@ -21,14 +19,9 @@ internal object SettingsConsolidation {
     }
     fun mallDisabled(read:(String)->Boolean)=mallDisabled(read(PlayerControlPolicy.MASTER),read)
     fun mallDisabled(navigationEnabled:Boolean,read:(String)->Boolean)=read(MALL) || (navigationEnabled && read(mallAlias))
-    // Compatibility for old internal mode readers; count-only means full hide.
-    fun mode(button:Boolean,count:Boolean) = if(button || count)2 else 0
-    fun modeValues(key:String,mode:Int):Map<String,Any> = booleanValues(key,mode!=0)
     fun booleanValues(key:String,value:Boolean):Map<String,Any> = when(key) {
         MALL -> mapOf(MALL to value,mallAlias to false)
         timer -> mapOf(timer to value,timerAlias to value)
-        in PlayerControlPolicy.authorGroups -> mapOf(key to value)+PlayerControlPolicy.authorGroups.getValue(key).associateWith { false }
-        in pairs -> mapOf(key to value,pairs.getValue(key) to false)
         else -> mapOf(key to value)
     }
     fun progressKey(scope:PlayerControlPolicy.Scope)=PlayerControlPolicy.Option(scope,PlayerControlPolicy.Item.PROGRESS).key
@@ -49,12 +42,7 @@ internal object SettingsConsolidation {
             if(destination.key !in PlayerControlPolicy.keys)continue
             val key=option.key
             val next=destination.key
-            val writes=when {
-                key in pairs -> booleanValues(next,PlayerControlPolicy.actionHidden(key,read))
-                key in PlayerControlPolicy.authorGroups -> booleanValues(next,PlayerControlPolicy.authorHidden(key,read))
-                else -> mapOf(next to read(key))
-            }
-            for((k,v) in writes)out[k]=v as Boolean
+            out[next]=read(key)
         }
         return out
     }

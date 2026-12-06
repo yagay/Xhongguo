@@ -2,6 +2,8 @@ package com.yagay.xhongguo.hooks
 
 import android.view.View
 import android.widget.TextView
+import android.view.ViewGroup
+import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.PlayerControlPolicy.Item
 
@@ -14,23 +16,32 @@ internal object RightActionGroup {
     private val types=mapOf(
         PREFIX+"preload.ShortVideoCollectPreloadSlot" to Item.COLLECT,
         PREFIX+"preload.ShortVideoLikePreloadSlot" to Item.LIKE,
-        // CN 7.4.7.32 runtime diagnostic: whole native like branch.
-        "com.dragon.read.component.shortvideo.ssbiz.like.ui.b" to Item.LIKE,
         PREFIX+"SeriesCommentView" to Item.COMMENT,
         PREFIX+"ShortVideoShareProductAdapter" to Item.SHARE,
         PREFIX+"PugcSubscribeView" to Item.AUTHOR_CARD,
         "com.dragon.read.compose.AvatarComposeComponent" to Item.AUTHOR_CARD)
     private val signatures=WeakIdentityStore<View,String>()
-    private val actions=setOf(Item.COLLECT,Item.COMMENT,Item.LIKE)
-    fun resolve(snapshot:RightControlSnapshot,chosen:Set<Item>):Map<View,Item> {
-        val requested=chosen.intersect(actions)
+    private val actions=PlayerControlPolicy.rightItems-Item.AUTHOR_CARD
+    fun nativeRoles(view:View):Set<Item> {
+        val roles=linkedSetOf<Item>()
+        types.forEach { (name,item)->if(NativeMetadataAccess.extendsType(view.javaClass,name))roles.add(item) }
+        var type:Class<*>?=view.javaClass
+        while(type!=null) {
+            RightActionRole.nativeClass(type.name)?.let(roles::add)
+            type=type.superclass
+        }
+        return roles
+    }
+    fun resolve(snapshot:RightControlSnapshot,chosen:Set<Item>,traversal:UiTraversalEngine):Map<View,Item> {
+        val requested=chosen.intersect(PlayerControlPolicy.rightItems)
+        val requestedActions=requested.intersect(actions)
         if(requested.isEmpty())return emptyMap()
         val root=snapshot.root
         val evidence=java.util.IdentityHashMap<View,Set<Item>>()
         fun roles(v:View):Set<Item> = evidence.getOrPut(v) {
             val label=UiTraversalEngine.nodeLabels(v)
             val found=linkedSetOf<Item>()
-            types.forEach { (name,item)->if(snapshot.type(v,name))found.add(item) }
+            found.addAll(nativeRoles(v))
             RightActionRole.label(label.text)?.let(found::add)
             RightActionRole.label(label.description)?.let(found::add)
             RightActionRole.resource(ResourceNameIndex.entry(v))?.let(found::add)
@@ -44,20 +55,21 @@ internal object RightActionGroup {
         for(slot in slots) {
             val found=branchRoles(slot)
             val role=found.singleOrNull() ?: continue
-            if(role in requested)candidates[slot]=role
+            if(role in requestedActions)candidates[slot]=role
         }
-        // The legacy type contract remains usable before chain layout.
-        // Label/resource-only evidence outside a verified chain must belong
-        // to a unique clickable action container, not to a standalone number.
-        for(role in requested) {
+        // Outside a verified native slot, require a dedicated action view or
+        // a unique clickable container. Never claim a standalone text label.
+        for(role in requestedActions) {
             if(candidates.values.any { it==role })continue
-            val typed=snapshot.nodes.filter { v->types.any { (name,item)->item==role && snapshot.type(v,name) } }
+            val typed=snapshot.nodes.filter { v->role in nativeRoles(v) && v !is TextView }
             val anchors=if(typed.isNotEmpty())typed else snapshot.nodes.filter { roles(it)==setOf(role) }
             val fallback=anchors.mapNotNull { anchor->
                 if(anchor===root) return@mapNotNull null
+                val containing=slots.filter { it===anchor || UiTraversalEngine.contains(it,anchor) }
+                if(containing.isNotEmpty())return@mapNotNull containing.singleOrNull()?.takeIf { branchRoles(it)==setOf(role) }
                 var target=anchor
                 if(anchor !in typed) {
-                    while(target!==root && !(target.isClickable && target !is TextView)) {
+                    while(target!==root && !(target.isClickable && target is ViewGroup)) {
                         target=target.parent as? View ?: return@mapNotNull null
                     }
                     if(target===root)return@mapNotNull null
@@ -75,6 +87,15 @@ internal object RightActionGroup {
         val result=candidates.filter { (slot,role)->
             candidates.values.count { it==role }==1 &&
                 candidates.keys.none { other->other!==slot && UiTraversalEngine.contains(other,slot) }
+        }.toMutableMap()
+        if(Item.AUTHOR_CARD in requested) {
+            // Avatar and follow badge can be separate native views, but share
+            // one setting and one owner. Reject a target overlapping another action.
+            for(target in AuthorControlGroup.resolve(snapshot,traversal)) {
+                if(branchRoles(target).any { it!=Item.AUTHOR_CARD })continue
+                if(result.keys.any { it===target || UiTraversalEngine.contains(it,target) || UiTraversalEngine.contains(target,it) })continue
+                result[target]=Item.AUTHOR_CARD
+            }
         }
         val missing=requested-result.values.toSet()
         val signature="requested="+requested.sortedBy { it.name }+" matched="+result.values.sortedBy { it.name }+
@@ -96,6 +117,20 @@ internal object RightActionGroup {
 /** Pure evidence classifier: exact action names and optional numeric suffix.
  * Resource names are resolved from actual native nodes, never numeric IDs. */
 internal object RightActionRole {
+    /** Semantic UI namespace, independent of the obfuscated leaf class name. */
+    fun nativeClass(name:String):Item? {
+        val prefix="com.dragon.read.component.shortvideo.ssbiz."
+        if(!name.startsWith(prefix))return null
+        val parts=name.removePrefix(prefix).split('.')
+        if(parts.size<3 || parts[1]!="ui")return null
+        return when(parts[0]) {
+            "like" -> Item.LIKE
+            "collect" -> Item.COLLECT
+            "comment" -> Item.COMMENT
+            "share" -> Item.SHARE
+            else -> null
+        }
+    }
     private val count=Regex("^[0-9]+(?:[.,][0-9]+)?(?:万|亿|[kKwWmM])?$")
     private val labels=mapOf(
         Item.LIKE to setOf("点赞","取消点赞","已点赞","喜欢","点赞按钮"),

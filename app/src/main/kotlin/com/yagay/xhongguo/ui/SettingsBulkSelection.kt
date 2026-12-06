@@ -20,7 +20,7 @@ internal object SettingsBulkSelection {
             item.page==page && !SettingsGroups.isGroupMaster(item,items) &&
                 key !in SettingsCatalog.progressKeys && key !in SettingsConsolidation.aliases &&
                 key!=DanmakuMenuPolicy.DISABLE && key!=AdCleanupPolicy.Category.LIVE.key && !SettingsGroups.independentTail(item) &&
-                (item.kind==SettingsSchema.Kind.SWITCH || item.kind==SettingsSchema.Kind.ACTION_VISIBILITY) &&
+                item.kind==SettingsSchema.Kind.SWITCH &&
                 when(page) {
                     SettingsCatalog.Page.CONTENT -> key in PlayerControlPolicy.navigationKeys || key in MineMenuPolicy.shortcuts || key in MineMenuPolicy.drawer
                     SettingsCatalog.Page.CONTROLS -> key in PlayerControlPolicy.keys

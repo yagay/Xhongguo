@@ -20,7 +20,7 @@ internal class SettingsEditors(
     private val theme:UiTheme,
     private val rawEnabled:(String)->Boolean,private val int:(String,Int)->Int,
     private val floatValue:(String,Float)->Float,
-    private val actionMode:(String)->Int,private val qualityMode:()->Int,private val mode:()->Int,
+    private val qualityMode:()->Int,private val mode:()->Int,
     private val write:(Map<String,Any>,()->Unit)->Unit
 ) {
     private fun save(values:Map<String,Any>,onSaved:()->Unit={})=write(values,onSaved)
@@ -31,9 +31,6 @@ internal class SettingsEditors(
     }
     fun edit(item: SettingsSchema.Item) {
         when (item.kind) {
-            SettingsSchema.Kind.ACTION_VISIBILITY -> choices(item.title,arrayOf("正常显示","仅隐藏数字","全部隐藏"),actionMode(item.key)) { i ->
-                save(com.yagay.xhongguo.SettingsConsolidation.modeValues(item.key,i))
-            }
             SettingsSchema.Kind.QUALITY_MODE -> choices(item.title,com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray(),qualityMode()) {
                 save(com.yagay.xhongguo.QualityModePolicy.values(it))
             }
