@@ -56,7 +56,7 @@ jobs:
           AAR=false
           if [ "$UI" != legacy ]; then FLAG=true; fi
           if [ "$UI" = aar ]; then AAR=true; fi
-          bash ./gradlew -PuseSharedUi="$FLAG" -PuseCommonAar="$AAR" :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
+          bash ./gradlew -PuseSharedUi="$FLAG" -PuseIndependentCommon=false -PuseCommonAar="$AAR" :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-${{ matrix.ui }}-ui-debug

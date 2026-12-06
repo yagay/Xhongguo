@@ -1,6 +1,6 @@
 // Loaded only when -PuseSharedUi=true. Legacy builds never parse this script.
 def aar = providers.gradleProperty('useCommonAar').map { it.toBoolean() }.getOrElse(false)
-def independent = providers.gradleProperty('useIndependentCommon').map { it.toBoolean() }.getOrElse(false)
+def independent = providers.gradleProperty('useIndependentCommon').map { it.toBoolean() }.getOrElse(true)
 def commonRoot = rootProject.file(independent ? 'common-independent' : 'common-ui-upstream')
 def target = layout.buildDirectory.dir(independent ? (aar ? 'generated/independentAar/main/kotlin' : 'generated/independentUi/main/kotlin') : (aar ? 'generated/commonAar/main/kotlin' : 'generated/commonUi/main/kotlin'))
 def root = rootProject.projectDir

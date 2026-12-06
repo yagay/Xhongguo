@@ -4,8 +4,9 @@
 不删除、不覆盖、不移动 app/src/main/kotlin 下的原始文件。
 
 - 普通构建：`bash ./gradlew :app:assembleOriginalDebug`
-- 公共 UI：`git submodule update --init common-ui-upstream`，然后
-  `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`
+- 公共 UI：`python3 tools/checkout_independent_common.py`，然后
+  `bash ./gradlew -PuseSharedUi=true :app:assembleOriginalDebug`（默认独立 YCommon）
+- 旧公共来源：`git submodule update --init common-ui-upstream`，然后 `bash ./gradlew -PuseSharedUi=true -PuseIndependentCommon=false :app:assembleOriginalDebug`。
 - 回退：省略该参数或使用 `-PuseSharedUi=false`，不需要回退提交或清空设置。
 
 common-ui-upstream 固定指向 YDouyin 的 45c18e2420e1f6c5ed570862212a58d89c328a90。
@@ -77,3 +78,6 @@ YCommon 私有仓库已独立导入 0.1.1 公共源码与构建流程。当前 c
 
 ## Public YCommon repository
 YCommon is now public. No cross-repository PAT or `YCOMMON_READ_TOKEN` is required. Independent consumer CI uses the default read-only GitHub Actions token, checks out the exact locked commit, and automatically runs on dependency/integration changes. Existing build defaults and rollback modes remain unchanged.
+
+## 第二十三阶段：独立依赖正式成为公共模式默认来源
+独立 YCommon 源码与 AAR CI 均成功。仅 `-PuseSharedUi=true` 时默认选独立仓库；不传该参数仍是原始 Xhongguo，普通 Debug 与 Release 工作流无变化。独立 AAR 需先构建 common-independent 下的两个 AAR 和清单，再叠加 `-PuseCommonAar=true`。旧 YDouyin submodule 源码/AAR 由 `-PuseIndependentCommon=false` 显式选择，其兼容工作流保持三模式测试。新 checkout 脚本只创建不存在的目录，现有目录只校验，不自动重置。依赖升级需显式更新 lock 与适配版本并重新验证；不自动拉取最新主分支。前文旧公共来源命令为历史记录。真机验证和旧实现删除仍未进行。
