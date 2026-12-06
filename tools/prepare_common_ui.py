@@ -54,6 +54,24 @@ def main():
         for name in spec["exclude"]:
             (stage/name).unlink()
         independent_exclude=set(spec.get("independentExclude",[])) if args.independent else set()
+        domain_root=root/"common-ui-adapter/domain"
+        domain_files=set()
+        if args.independent:
+            migration=json.loads((domain_root/"migration.json").read_text(encoding="utf-8"))
+            for entry in migration["files"]:
+                origin=upstream/entry["source"]
+                local=root/entry["destination"]
+                if not local.is_file() or not local.is_relative_to(domain_root):
+                    raise SystemExit("Missing consumer domain source: "+str(local))
+                if origin.exists():
+                    raise SystemExit("Domain still packaged by new YCommon: "+entry["source"])
+                if local.suffix==".kt":
+                    relative=local.relative_to(domain_root/"src/main/kotlin")
+                    domain_files.add(str(relative))
+                    dest=stage/relative
+                    dest.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy2(local,dest)
+            independent_exclude-=domain_files
         for name in sorted(independent_exclude):
             if not (upstream/"common-hook/src/main/kotlin"/name).is_file():
                 raise SystemExit("Missing migrated common Hook implementation: "+name)
@@ -75,7 +93,7 @@ def main():
         patches=spec["patches"]+(spec.get("independentPatches",[]) if args.independent else [])
         for patch in patches:
             # A migrated file is compiled from the pinned library, never patched in the app overlay.
-            if patch["file"] in independent_exclude:
+            if patch["file"] in independent_exclude or patch["file"] in domain_files:
                 continue
             dest=stage/patch["file"]
             data=dest.read_text(encoding="utf-8")
