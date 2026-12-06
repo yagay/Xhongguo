@@ -62,3 +62,6 @@ common-ui-upstream 固定指向 YDouyin 的 45c18e2420e1f6c5ed570862212a58d89c32
 
 ## 第十七阶段：独立构建与版本锁
 YCommon 0.1.0（实验版）有独立 UI / Hook AAR 构建与公共 API 名称清单。Xhongguo 默认仍使用原始源码；公共路径同时固定 Git 提交、语义版本和 sourceLayout，校验未修改的公共源码及唯一适配锚点。更新必须同步 gitlink、common-ui.lock、common-ui.version.json；回退时一起恢复对应版本的适配文件。立即回退原始实现可用 `-PuseSharedUi=false`，无需切换 gitlink。尚未切换 AAR 消费方式，完整 ABI 和真机兼容仍待验证。
+
+## 第十八阶段：剩余公共层审查与配置生命周期
+可选公共路径 RequestSlot 使用 IdentitySlot，ActivityLifecycleCore 及其余请求消费者自动复用精确身份保护；RuntimeSettingsDelta 委托 ConfigDelta 比较快照和订阅前缀。YDouyin ServiceBridge 使用同一个 IdentitySlot，仍按原有连接选择策略处理死亡通知。两个项目的设置写入、远端副本协议、服务选择、Activity 回调执行、宿主匹配及实际效果证据仍独立。独立 AAR 0.1.0 构建已经成功，尚未改为 AAR 消费；原始源码保留。

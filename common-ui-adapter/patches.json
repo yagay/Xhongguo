@@ -311,6 +311,21 @@
       "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
       "before": "                appendLine(\"  \"+doc.optString(\"package\")+\" \"+(if(stages.isEmpty())\"尚无专属证据\" else stages.toString()))",
       "after": "                appendLine(\"  \"+doc.optString(\"package\")+\" \"+(if(stages.isEmpty())\"尚无专属证据\" else stages.toString()))\n                fun count(stage:String):Long=stages[stage] ?: 0L\n                val directApplied=matched.filter { it.optString(\"feature\")==f.id && it.optString(\"stage\")==\"APPLIED\" }.sumOf { it.optLong(\"count\") }\n                val assessment=com.yagay.hook.EvidenceAssessment.assess(\n                    count(\"DISCOVERY\"),count(\"MATCHED\"),count(\"REGISTERED\"),count(\"TRIGGERED\"),\n                    directApplied,count(\"MISSING\"),count(\"ERROR\"),count(\"ISOLATED\"),count(\"RECOVERED\"),count(\"BLOCKED\"))\n                appendLine(\"    evidence=\"+com.yagay.hook.EvidenceAssessment.describe(assessment)+\" directApplied=\"+directApplied+\" (historical observations; shared routes do not establish feature effect)\")"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/core/RequestSlot.kt",
+      "before": "    private val active=AtomicReference<T?>()\n    fun current():T?=active.get()\n    fun begin(request:T)=active.compareAndSet(null,request)\n    fun finish(request:T)=active.compareAndSet(request,null)\n    fun replace(request:T):T?=active.getAndSet(request)\n    fun reset():T?=active.getAndSet(null)",
+      "after": "    private val active=com.yagay.hook.IdentitySlot<T>()\n    fun current():T?=active.current()\n    fun begin(request:T)=active.begin(request)\n    fun finish(request:T)=active.finish(request)\n    fun replace(request:T):T?=active.replace(request)\n    fun reset():T?=active.reset()"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/RuntimeSettingsDelta.kt",
+      "before": "if(pattern.endsWith(\"*\"))key.startsWith(pattern.dropLast(1)) else key==pattern",
+      "after": "com.yagay.hook.ConfigDelta.affected(key,pattern)"
+    },
+    {
+      "file": "com/yagay/xhongguo/hooks/runtime/RuntimeSettingsDelta.kt",
+      "before": "(before.keys+after.keys).filterTo(linkedSetOf()) { before[it]!=after[it] || before.containsKey(it)!=after.containsKey(it) }",
+      "after": "com.yagay.hook.ConfigDelta.changed(before,after)"
     }
   ]
 }
