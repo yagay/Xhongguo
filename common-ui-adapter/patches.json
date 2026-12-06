@@ -898,6 +898,36 @@
       "before": "        return repair.install(key,{ failed,_->\n            val live=AtomicBoolean(true)",
       "after": "        return repair.install(key,{ failed,retrying->\n            if(retrying)com.yagay.hook.VerifiedRepairTarget.exact(route.member)\n            val live=AtomicBoolean(true)",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "    private data class Entry(val route:String,val feature:String,val stage:Stage,val detail:String,var count:Long=1,var last:Long=System.currentTimeMillis())\n    private val lock=Any()\n    private val events=LinkedHashMap<String,Entry>()",
+      "after": "    private val lock=Any()\n    private val events=com.yagay.common.EvidenceLedger<Stage>(900)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "    private var dropped=0L\n    private fun clean(s:String,n:Int)=s.take(n).replace('\\r',' ').replace('\\n',' ').replace('\\t',' ')",
+      "after": "    private fun clean(s:String,n:Int)=com.yagay.common.EvidenceLedger.clean(s,n)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "            val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)\n            val key=safeRoute+\"|\"+safeId+\"|\"+stage.name+\"|\"+safe\n            synchronized(lock) {\n                val old=events[key]\n                if(old!=null) { old.count+=amount;old.last=System.currentTimeMillis() }\n                else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe,count=amount)\n                else { dropped+=amount;revision++;scheduleLocked();return }\n                revision++;scheduleLocked()\n            }",
+      "after": "            synchronized(lock) {\n                events.record(route,id,stage,detail,amount)\n                revision++;scheduleLocked()\n            }"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "            val dropped:Long,val configuration:Map<String,Any>,val events:List<Entry>)",
+      "after": "            val dropped:Long,val configuration:Map<String,Any>,val events:List<com.yagay.common.EvidenceLedger.Entry<Stage>>)"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "            Ledger(revision,identity,target,fingerprint,dropped,configuration.toMap(),events.values.map { it.copy() })",
+      "after": "            Ledger(revision,identity,target,fingerprint,events.droppedCount(),configuration.toMap(),events.snapshot())"
+    },
+    {
+      "file": "com/yagay/xhongguo/diagnostics/FeatureTrace.kt",
+      "before": "                appendLine(\"  \"+doc.optString(\"package\")+\" \"+(if(stages.isEmpty())\"尚无专属证据\" else stages.toString()))",
+      "after": "                appendLine(\"  \"+doc.optString(\"package\")+\" \"+(if(stages.isEmpty())\"尚无专属证据\" else stages.toString()))\n                // Only explicit feature-owned APPLIED evidence may contribute to effect classification.\n                val booleanKey=f.defaults.entries.singleOrNull()?.takeIf { it.value is Boolean }?.key\n                if(booleanKey!=null){\n                    val configured=prefs.getBoolean(booleanKey,ModuleSettingsStore.defaultBoolean(booleanKey))\n                    val applied=matched.filter { it.optString(\"feature\")==f.id && it.optString(\"stage\")==\"APPLIED\" }.sumOf { it.optLong(\"count\") }\n                    val state=com.yagay.hook.CommonFeatureDiagnostics.state(configured,!parentOff,false,\n                        stages[\"REGISTERED\"]?:0L,stages[\"MISSING\"]?:0L,stages[\"TRIGGERED\"]?:0L,applied,stages[\"ERROR\"]?:0L,stages[\"ISOLATED\"]?:0L)\n                    appendLine(\"    commonEvidenceState=\"+state+\" (历史阶段证据，非当前注册状态)\")\n                }"
     }
   ],
   "independentExclude": [
