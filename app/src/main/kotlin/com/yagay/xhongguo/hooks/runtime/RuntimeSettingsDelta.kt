@@ -28,7 +28,7 @@ internal object RuntimeSettingsDelta {
     private fun subscribers(key:String)=Feature.entries.filter { it.affected(key) }
     private val directGroups=mapOf(
         "status_bar" to Group.WINDOW,"top_zone" to Group.WINDOW,SettingsKeys.HIDE_SYSTEM_NAVIGATION to Group.WINDOW,
-        "notification_menu" to Group.NOTIFICATION,"default_speed" to Group.SPEED,"default_speed_value" to Group.SPEED,com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK to Group.SPEED,
+        "notification_menu" to Group.NOTIFICATION,"default_speed" to Group.SPEED,"default_speed_value" to Group.SPEED,com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK to Group.SPEED,com.yagay.xhongguo.PlaybackSpeedPolicy.EXPERIMENTAL to Group.SPEED,
         SettingsKeys.LEGACY_CLEAR_SCREEN to Group.CLEANUP,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR to Group.CLEANUP,"pull_refresh" to Group.CLEANUP,
         "disable_shopping_mall" to Group.CLEANUP)
     private val groupOrder=listOf(Group.QUALITY,Group.PRESENTATION,Group.CLEANUP)
