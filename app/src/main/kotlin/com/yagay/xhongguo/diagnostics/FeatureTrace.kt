@@ -97,7 +97,7 @@ internal object FeatureTrace {
             Ledger(revision,identity,target,fingerprint,dropped,configuration.toMap(),events.values.map { it.copy() })
         }
         val doc=JSONObject().put("schema",1).put("identity",ledger.identity).put("package",ledger.target)
-            .put("pid",Process.myPid()).put("generated",System.currentTimeMillis()).put("dexInventoryFingerprint",ledger.fingerprint)
+            .put("process",android.app.Application.getProcessName()).put("pid",Process.myPid()).put("generated",System.currentTimeMillis()).put("dexInventoryFingerprint",ledger.fingerprint)
             .put("dropped",ledger.dropped).put("settings",JSONObject(ledger.configuration))
         val arr=JSONArray()
         for(e in ledger.events)arr.put(JSONObject().put("route",e.route).put("feature",e.feature)
@@ -122,18 +122,68 @@ internal object FeatureTrace {
             .put("contract",f.contract).put("anchors",JSONArray(FeatureTraceCatalog.anchors(f.contract))))
         return JSONObject().put("schema",1).put("features",arr).toString(2)
     }
+    private fun currentMainSnapshots(ctx:Context,snapshots:Map<String,String>):List<Pair<String,JSONObject>> {
+        return snapshots.mapNotNull { (name,json)->runCatching { name to JSONObject(json) }.getOrNull() }
+            .filter { (name,doc)->
+                runCatching {
+                    val pkg=doc.optString("package")
+                    if(pkg !in FeatureAvailabilityRegistry.packages)return@runCatching false
+                    val pi=ctx.packageManager.getPackageInfo(pkg,0)
+                    val expected=pkg+":"+pi.versionName+":"+pi.longVersionCode+":"+pi.lastUpdateTime+":"+BuildConfig.BUILD_REVISION
+                    // Older exports have no process field. Their filenames contain the exact process name.
+                    val main=if(doc.has("process"))doc.optString("process")==pkg
+                        else name.substringAfterLast('/').contains("_"+pkg+"_")
+                    main && doc.optString("identity")==expected
+                }.getOrDefault(false)
+            }.groupBy { it.second.optString("package") }.values.mapNotNull { g->g.maxByOrNull { it.second.optLong("generated") } }
+    }
+    /** Use current main-process evidence in both exported reports. Shared routes are
+     * capability hints, never proof that an individual child setting was applied. */
+    fun availabilitySummary(ctx:Context,snapshots:Map<String,String>,pkg:String):Map<String,String> {
+        val doc=currentMainSnapshots(ctx,snapshots).firstOrNull { it.second.optString("package")==pkg }?.second ?: return emptyMap()
+        val arr=doc.optJSONArray("events") ?: JSONArray()
+        val current=ModuleSettingsStore.prefs(ctx).all
+        val configured=doc.optJSONObject("settings")
+        val catalog=FeatureTraceCatalog.features().associateBy { it.id }
+        return FeatureAvailabilityRegistry.features.associateWith { key->
+            val f=catalog[key]
+            val enabled=current[key] ?: f?.defaults?.get(key)
+            val parentOff=f?.parents?.any { parent->(current[parent] ?: ModuleSettingsStore.defaultBoolean(parent))==false }==true
+            val masterOff=current["master_on"]==false
+            val direct=linkedSetOf<String>();val route=linkedSetOf<String>();val shared=linkedSetOf<String>()
+            for(i in 0 until arr.length()) {
+                val e=arr.optJSONObject(i) ?: continue
+                val id=e.optString("feature");val stage=e.optString("stage")
+                if(id==key)direct.add(stage)
+                else if(id.isBlank()) {
+                    val candidates=FeatureTraceCatalog.routeFeatures(e.optString("route"))
+                    if(key in candidates) { if(candidates.size==1)route.add(stage) else shared.add(stage) }
+                }
+            }
+            val specific=direct+route
+            when {
+                masterOff || enabled==false -> "未启用"
+                parentOff -> "依赖未启用"
+                configured!=null && f!=null && f.defaults.keys.any { k->configured.has(k) && configured.opt(k)!=(current[k] ?: f.defaults[k]) } -> "配置已变化 · 等待新证据"
+                "APPLIED" in direct -> "已生效 · 功能专属执行证据"
+                "ERROR" in specific && specific.any { it in setOf("REGISTERED","TRIGGERED","APPLIED") } -> "部分生效待核实 · 同时存在异常"
+                "ERROR" in specific -> "执行异常 · 查看 FEATURES.txt"
+                "APPLIED" in route -> "已生效 · 独立路由执行证据"
+                "TRIGGERED" in specific -> "已触发 · 效果待验证"
+                "REGISTERED" in specific && "MISSING" in specific -> "部分注册 · 仍有缺失目标"
+                "REGISTERED" in specific -> "已注册 · 效果待验证"
+                "MATCHED" in specific -> "已匹配 · 等待注册"
+                "MISSING" in specific -> "等待匹配 · 存在缺失目标"
+                "REGISTERED" in shared || "TRIGGERED" in shared -> "公共 Hook 已注册或触发 · 子功能待验证"
+                else -> "尚未检测 · 当前主进程无专属证据"
+            }
+        }
+    }
     fun report(ctx:Context,snapshots:Map<String,String>):String=buildString {
         appendLine("全功能诊断 v1 — 注册、触发、执行分离；未观测不等于失败")
         val prefs=ModuleSettingsStore.prefs(ctx);val values=prefs.all
         val parsed=snapshots.mapNotNull { (name,json)->runCatching { name to JSONObject(json) }.getOrNull() }
-        val latest=parsed.filter { (_,doc)->
-            runCatching {
-                val pkg=doc.optString("package")
-                val pi=ctx.packageManager.getPackageInfo(pkg,0)
-                val expected=pkg+":"+pi.versionName+":"+pi.longVersionCode+":"+pi.lastUpdateTime+":"+BuildConfig.BUILD_REVISION
-                doc.optString("identity")==expected
-            }.getOrDefault(false)
-        }.groupBy { it.second.optString("package") }.values.mapNotNull { g->g.maxByOrNull { it.second.optLong("generated") } }
+        val latest=currentMainSnapshots(ctx,snapshots)
         if(parsed.size!=latest.size)appendLine("其余进程或历史版本快照保留于 ZIP，不合并为当前功能效果。")
         for((name,doc) in latest)appendLine("会话 "+name+" "+doc.optString("identity")+" DEX="+doc.optString("dexInventoryFingerprint")+" dropped="+doc.optLong("dropped"))
         if(latest.isEmpty())appendLine("没有可读的结构化目标进程快照；检查作用域、Root 和复现步骤。")
