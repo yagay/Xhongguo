@@ -150,9 +150,22 @@ internal object FeatureAvailabilityRegistry {
         }
         return edit.commit()
     }
-    fun accept(ctx: Context, data: Bundle?): Bundle {
+    fun transferBundle(ctx:Context):Bundle? {
+        if(ctx.packageName !in packages || Application.getProcessName()!=ctx.packageName)return null
+        val pi=info(ctx,ctx.packageName) ?: return null
+        val id=fingerprint(pi)
+        val values=live
+        if(values.isEmpty() || reportIdentity!=id)return null
+        return Bundle().apply {
+            putString("package",ctx.packageName);putString("identity",id)
+            for((key,value) in values) {
+                putString("$key:state",value.state.name);putString("$key:reason",value.reason.take(240))
+            }
+        }
+    }
+    fun accept(ctx: Context, data: Bundle?, callerUid:Int=Binder.getCallingUid()): Bundle {
         val pkg = data?.getString("package").orEmpty()
-        val caller = ctx.packageManager.getPackagesForUid(Binder.getCallingUid()).orEmpty()
+        val caller = ctx.packageManager.getPackagesForUid(callerUid).orEmpty()
         val pi = if (pkg in packages && pkg in caller) info(ctx, pkg) else null
         val id = data?.getString("identity")
         val valid = pi != null && id == fingerprint(pi) && data != null
