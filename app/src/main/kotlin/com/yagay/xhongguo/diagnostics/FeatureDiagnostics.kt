@@ -68,7 +68,7 @@ object FeatureDiagnostics {
             listOf("show short-video controls failed"))
     )
 
-    fun analyze(ctx: Context, evidence: String, rootGranted: Boolean): String = buildString {
+    fun analyze(ctx: Context, evidence: String, rootGranted: Boolean, snapshots: Map<String,String> = emptyMap()): String = buildString {
         val pref = ModuleSettingsStore.prefs(ctx)
         val master = pref.getBoolean("master_on", false)
         appendLine("Xhongguo 诊断报告 | Hook + Root")
@@ -90,7 +90,12 @@ object FeatureDiagnostics {
         appendLine("版本隔离的功能可用性报告")
         for (pkg in FeatureAvailabilityRegistry.packages) {
             appendLine(pkg)
-            FeatureAvailabilityRegistry.evidence(ctx, pkg).forEach { appendLine("  " + it) }
+            val summary=FeatureTrace.availabilitySummary(ctx,snapshots,pkg)
+            if(summary.isNotEmpty())summary.forEach { (key,state)->appendLine("  $key=$state") }
+            else {
+                appendLine("  当前主进程快照不可读；以下为独立能力缓存，不代表实际运行效果。")
+                FeatureAvailabilityRegistry.evidence(ctx, pkg).forEach { appendLine("  " + it) }
+            }
         }
         appendLine()
         appendLine("通用运行时能力清单")
