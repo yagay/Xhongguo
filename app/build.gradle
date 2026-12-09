@@ -14,8 +14,16 @@ android {
         targetSdk 34
         def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger()
         def publishing = System.getenv('XHONGGUO_PUBLIC_RELEASE') == '1'
-        // Separate release sequence from independent Debug workflow numbering.
-        versionCode((publishing ? 100000000 : 20261128) + runNumber)
+        // Signed Test and Release share one chronological Android version sequence.
+        // Ordinary unsigned Debug and local builds keep their existing sequence.
+        def signedCode = System.getenv('XHONGGUO_VERSION_CODE')
+        if (signedCode != null) {
+            def code = signedCode.toLong()
+            if (code <= 100000000L || code > 2100000000L) throw new GradleException('Invalid signed versionCode')
+            versionCode(code.toInteger())
+        } else {
+            versionCode((publishing ? 100000000 : 20261128) + runNumber)
+        }
         versionName((publishing ? "1.1.0-release" : "1.1.0-test") + (runNumber > 0 ? "." + runNumber : ""))
         def revision = (System.getenv('GITHUB_SHA') ?: 'local').take(12)
         buildConfigField('String', 'BUILD_CHANNEL', publishing ? '"release"' : '"test"')
