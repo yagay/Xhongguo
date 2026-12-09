@@ -36,7 +36,7 @@ class DiscoveredFeaturePublicationTest {
         val batch=DiscoveredFeaturePublication { route,_->reported.add(route) }
         batch.port("unknown") { Unit }
         val failure=pending(batch)
-        assertEquals(listOf("unknown"),reported)
+        assertTrue(reported.isEmpty()) // waiting is not an exception
         assertEquals(HookPortResult.State.EXECUTED_UNCONFIRMED,failure.results.getValue("unknown").state)
         assertTrue(failure.registrationRetry)
     }
