@@ -5,7 +5,7 @@ import org.junit.Test
 
 class PlaybackSpeedPolicyTest {
     @Test fun arbitraryHundredthsAreNotSnappedToPresets() {
-        for(percent in 75..300) {
+        for(percent in 25..1000) {
             val speed=percent/100f
             assertEquals(percent,PlaybackSpeedPolicy.percent(speed))
             assertEquals(speed,PlaybackSpeedPolicy.normalize(speed),0.00001f)
@@ -17,10 +17,17 @@ class PlaybackSpeedPolicyTest {
     @Test fun invalidValuesAreSafe() {
         assertEquals(100,PlaybackSpeedPolicy.percent(Float.NaN))
         assertEquals(100,PlaybackSpeedPolicy.percent(Float.POSITIVE_INFINITY))
-        assertEquals(75,PlaybackSpeedPolicy.percent(.2f))
-        assertEquals(300,PlaybackSpeedPolicy.percent(8f))
-        assertFalse(PlaybackSpeedPolicy.valid(.74f))
-        assertFalse(PlaybackSpeedPolicy.valid(3.01f))
+        assertEquals(25,PlaybackSpeedPolicy.percent(.2f))
+        assertEquals(800,PlaybackSpeedPolicy.percent(8f))
+        assertEquals(1000,PlaybackSpeedPolicy.percent(20f))
+        assertFalse(PlaybackSpeedPolicy.valid(.24f))
+        assertFalse(PlaybackSpeedPolicy.valid(10.01f))
+        assertFalse(PlaybackSpeedPolicy.validFor(4.01f,false))
+        assertTrue(PlaybackSpeedPolicy.validFor(4.01f,true))
+        assertEquals(4f,PlaybackSpeedPolicy.normalizeFor(8f,false),0f)
+        assertEquals(8f,PlaybackSpeedPolicy.normalizeFor(8f,true),0f)
+        assertEquals(4f,PlaybackSpeedPolicy.values(2,8f,false)[PlaybackSpeedPolicy.VALUE] as Float,0f)
+        assertEquals(8f,PlaybackSpeedPolicy.values(2,8f,true)[PlaybackSpeedPolicy.VALUE] as Float,0f)
     }
     @Test fun allModesPreserveTheCustomValue() {
         for(mode in 0..2) {
