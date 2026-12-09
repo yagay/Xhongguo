@@ -159,7 +159,7 @@ internal class SettingsEditors(
             note.text=range+"\n"+if(!combined)"" else when(selectedMode) {
                 0->"由官方播放器控制倍速；保留自定义数值。"
                 1->"每个已确认的播放会话应用一次，允许播放中手动修改。"
-                else->"阻止官方倍速设置覆盖自定义值；长按加速也可能被锁定。"
+                else->if(experimental)"超高倍速仅尝试一次；不反复强制覆盖官方值。" else "常规倍速阻止官方覆盖；长按加速也可能被锁定。"
             }
         }
         experimentalToggle.setOnCheckedChangeListener { _,checked->
