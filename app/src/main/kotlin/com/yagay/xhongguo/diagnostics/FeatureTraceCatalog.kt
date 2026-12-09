@@ -20,7 +20,7 @@ internal object FeatureTraceCatalog {
         key in setOf(SettingsKeys.MAX_QUALITY,SettingsKeys.QUALITY_BALANCED,SettingsKeys.QUALITY_SMOOTH)->"player.stream.v4"
         key=="native_swipe_delayed_release"->"player.swipe.native.v1"
         key=="oled_protect"->"display.oled.actions.v1"
-        key in setOf("default_speed","default_speed_value")->"player.sdk.v1"
+        key in setOf("default_speed","default_speed_value",PlaybackSpeedPolicy.LOCK)->"player.sdk.v1"
         key.startsWith("audio_")->"audio.session.v1"
         key in FeatureAvailabilityPolicy.local->"local.settings.v1"
         else->"feature."+key
@@ -66,7 +66,7 @@ internal object FeatureTraceCatalog {
         route=="dex-contract:videoshop-engine-read" || route.startsWith("videoshop-") -> setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player")
         route.startsWith("maxQuality") || route.startsWith("quality-") || route.startsWith("qualityNative") || route=="maxResolutionForce"->setOf(SettingsKeys.MAX_QUALITY)
         route.startsWith("xh_swipe_") || route=="nativeSwipeDelayApplied"->setOf("native_swipe_delayed_release")
-        route.startsWith("defaultSpeed") || route=="universalPlaybackParamsSpeed"->setOf("default_speed","default_speed_value")
+        route.startsWith("defaultSpeed") || route=="universalPlaybackParamsSpeed"->setOf("default_speed","default_speed_value",PlaybackSpeedPolicy.LOCK)
         route.startsWith("seriesMini") || route.startsWith("seriesNativeExit") || route.startsWith("native-mini-frame") ||
             route.startsWith("series-mini-host-") || route.startsWith("mini-extra-") || route=="dex-contract:extra-surface-output" || route=="render-measure-native"->setOf("in_app_mini_player")
         route=="dex-contract:surface-flag" || route=="continuity-surface-contract"->setOf("in_app_continuous_playback","in_app_mini_player")
