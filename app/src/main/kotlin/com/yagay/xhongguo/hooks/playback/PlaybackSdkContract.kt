@@ -67,7 +67,7 @@ internal object PlaybackSdkContract {
     }
     fun hasTimeline(type:Class<*>?)=type!=null && reads(type).let { it.duration!=null && (it.position!=null || it.asyncPosition!=null) }
     fun loadedPercent(engine:Any)=(value(reads(engine.javaClass).loaded,engine) as? Number)?.toInt()?.takeIf { it in 0..100 }
-    fun speed(engine:Any)=(value(reads(engine.javaClass).speed,engine) as? Number)?.toFloat()?.takeIf { it.isFinite() && it in .25f..4f }
+    fun speed(engine:Any)=(value(reads(engine.javaClass).speed,engine) as? Number)?.toFloat()?.takeIf { it.isFinite() && it>0f && it<=10f }
     fun state(engine:Any?)=engine?.let { (value(reads(it.javaClass).state,it) as? Number)?.toInt() }
     fun videoId(engine:Any?)=(engine?.let { value(reads(it.javaClass).videoId,it) } as? String)
         ?.trim()?.takeIf { it.isNotBlank() && it!="null" && it!="0" }
