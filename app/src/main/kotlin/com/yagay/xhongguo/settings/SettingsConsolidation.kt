@@ -8,12 +8,12 @@ internal object SettingsConsolidation {
     val timerAlias = VideoMenuPolicy.key("SCHEDULED_STOP_OPTION")
     val legacy = setOf(SettingsKeys.LEGACY_CLEAR_SCREEN,SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,SettingsKeys.LEGACY_HIDE_PROGRESS)
     val retired = setOf("ad_block","auto_hide_unsupported","show_unsupported","show_experimental") + TimelinePreferences.retired
-    val aliases = setOf(mallAlias,timerAlias,"default_speed_value",PlaybackSpeedPolicy.LOCK,"download_limit_values",VideoGesturePolicy.REVEAL)
+    val aliases = setOf(mallAlias,timerAlias,"default_speed_value",PlaybackSpeedPolicy.LOCK,PlaybackSpeedPolicy.EXPERIMENTAL,"download_limit_values",VideoGesturePolicy.REVEAL)
     fun primary(key:String) = when(key) {
         mallAlias -> MALL
         timerAlias -> timer
         VideoGesturePolicy.REVEAL -> SettingsKeys.DISABLE_DOUBLE_TAP
-        "default_speed_value", PlaybackSpeedPolicy.LOCK -> "default_speed"
+        "default_speed_value", PlaybackSpeedPolicy.LOCK, PlaybackSpeedPolicy.EXPERIMENTAL -> "default_speed"
         "download_limit_values" -> "download_limit_unlimit"
         else -> key
     }
