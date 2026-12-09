@@ -14,7 +14,8 @@ internal class DiscoveredFeaturePublication(private val audit:HookBindingAudit?=
         val result=HookPortResult.execute(id,audit,ready,work)
         if(result.retry) {
             pending[id]=result
-            runCatching { report(id,IllegalStateException(result.detail)) }
+            if(result.state==HookPortResult.State.FAILED)
+                runCatching { report(id,IllegalStateException(result.detail)) }
         } else pending.remove(id)
     }
     fun finish() {
