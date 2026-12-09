@@ -2,6 +2,7 @@
 """Build public metadata from the verified signed APK, not private source files."""
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
@@ -46,7 +47,10 @@ def main(argv):
     package, code, version = match.groups()
     assert package == expected_package, "wrong distribution package"
     assert apk.name == expected_apk, "wrong distribution asset name"
-    assert int(code) == 100000000 + int(run)
+    override = os.environ.get("XHONGGUO_VERSION_CODE")
+    expected_code = int(override) if override is not None else 100000000 + int(run)
+    assert 100000000 < expected_code <= 2100000000, "invalid signed versionCode"
+    assert int(code) == expected_code, "APK versionCode differs from assigned build code"
     assert version == "1.1.0-release." + run
     cert = signing_certificate(signer)
     assert 0 < apk.stat().st_size <= 67108864
