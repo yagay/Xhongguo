@@ -7,7 +7,7 @@ internal object SettingsRegistry {
         "master_on", "status_bar", SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "ad_block",
         "pull_refresh", "top_zone", SettingsKeys.HIDE_SYSTEM_NAVIGATION, SettingsKeys.LEGACY_HIDE_PROGRESS,
         "restore_controls_pause", "vip_unlock", "vip_icon", SettingsKeys.MAX_QUALITY,
-        "default_speed", SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "oled_protect", SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release",
+        "default_speed", PlaybackSpeedPolicy.LOCK, SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "oled_protect", SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release",
         "notification_menu", "download_limit_unlimit", "video_longpress_settings",
         "disable_shopping_mall", "in_app_mini_player", "system_media_playback",
         "in_app_continuous_playback", "in_app_audio_bar", "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
@@ -19,7 +19,7 @@ internal object SettingsRegistry {
 
     const val EXTERNAL_RESUME_DELAY="audio_external_resume_delay_ms"
     val resumeDelays=listOf(1000,2000,3000,5000,10000)
-    val speedOptions=listOf(.75f,1f,1.25f,1.5f,1.75f,2f,3f)
+    val speedOptions=PlaybackSpeedPolicy.presets
     val downloadKeys=listOf("download_limit_one_day_episode","download_limit_one_day_series","download_limit_total_series")
     data class IntSpec(val values:IntRange,val default:Int)
     private val integers=linkedMapOf(
@@ -42,7 +42,7 @@ internal object SettingsRegistry {
     fun defaultInt(key:String):Int=integers[key]?.default ?: 0
     fun normalizeInt(key:String,value:Int):Int=integers[key]?.values?.let { value.coerceIn(it.first,it.last) } ?: value
     fun defaultFloat(key:String):Float=if(key in floatKeys)1f else 0f
-    fun validSpeed(value:Float,strict:Boolean=true)=value.isFinite() && (!strict || value in speedOptions.first()..speedOptions.last())
+    fun validSpeed(value:Float,strict:Boolean=true)=value.isFinite() && (!strict || PlaybackSpeedPolicy.valid(value))
     private val fixedBooleans=baseBooleans+PanelPreferences.booleans+VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+
         DanmakuMenuPolicy.keys+AdCleanupPolicy.keys+PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
     private data class Keys(val drawer:Map<String,String>,val shortcuts:Map<String,String>,val booleans:Set<String>,val all:Set<String>)
