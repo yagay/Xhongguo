@@ -25,7 +25,12 @@ internal class PlayerSpeedController(
     private fun experimentalRequested()=percent(speed())>PlaybackSpeedPolicy.NORMAL_MAX_PERCENT
     // Never globally rewrite SDK speed setters to an unverified experimental value.
     private fun forceEnabled()=enabled() && locked() && !experimentalRequested()
-    private fun applied(engine:Any,requested:Float):Boolean {
+    private fun markExperimentalAttempt(generation:Long,requested:Float) {
+        if(percent(requested)>PlaybackSpeedPolicy.NORMAL_MAX_PERCENT) {
+            experimentalAttemptGeneration=generation;experimentalAttemptPercent=percent(requested)
+        }
+    }
+    private fun verifyReadback(engine:Any,requested:Float):Boolean {
         val actual=PlaybackSdkContract.speed(engine)
         if(actual!=null && kotlin.math.abs(actual-requested)<0.005f) {
             FeatureTrace.featureBatched("default_speed",FeatureTrace.Stage.APPLIED,"engine readback="+formatSpeed(actual),"defaultSpeedVerified")
@@ -48,13 +53,14 @@ internal class PlayerSpeedController(
             val native=NativeSpeedContract.universal(activity.classLoader)
             if(wrapper!=null && native!=null && native.declaringClass.isInstance(wrapper)) {
                 val actual=PlaybackSdkContract.speed(engine)
-                if(actual!=null && kotlin.math.abs(actual-requested)<0.005f)return applied(engine,requested)
+                if(actual!=null && kotlin.math.abs(actual-requested)<0.005f)return verifyReadback(engine,requested)
                 if(!enabled() || normalize(speed())!=requested || NativePlaybackSession.currentFor(activity)!==engine ||
                     !PlaybackDisplaySnapshot.valid(identity) || NativeHostContractResolver.existingEngine(wrapper)!==engine)return false
+                markExperimentalAttempt(identity.generation,requested)
                 native.invoke(wrapper,percent(requested))
                 if(!PlaybackDisplaySnapshot.valid(identity))return false
                 LogUtil.incr("defaultSpeedNativeWrapperApply")
-                applied(engine,requested)
+                verifyReadback(engine,requested)
                 return true
             }
             val sdk=universalSpeed(activity.classLoader) ?: return false
@@ -64,18 +70,20 @@ internal class PlayerSpeedController(
             // different context's speed or fabricate unavailable parameters.
             val params=sdk.getParams.invoke(context) ?: return false
             val old=(sdk.getSpeed.invoke(params) as? Number)?.toFloat()
-            if (old != null && kotlin.math.abs(old-requested)<0.005f && applied(engine,requested))return true
+            if (old != null && kotlin.math.abs(old-requested)<0.005f && verifyReadback(engine,requested))return true
             if (!enabled() || NativePlaybackSession.currentFor(activity)!==engine || !NativePlaybackSession.matches(context,engine) || !PlaybackDisplaySnapshot.valid(identity))return false
+            markExperimentalAttempt(identity.generation,requested)
             sdk.setSpeed.invoke(params,requested)
             if (!enabled() || normalize(speed())!=requested || NativePlaybackSession.currentFor(activity)!==engine ||
                 !NativePlaybackSession.matches(context,engine) || !PlaybackDisplaySnapshot.valid(identity))return false
             sdk.setParams.invoke(context,params)
             LogUtil.info("通用默认倍速: ${formatSpeed(requested)} source=$reason")
             LogUtil.incr("defaultSpeedUniversalApply")
-            applied(engine,requested)
+            verifyReadback(engine,requested)
             true
         } catch (ex: Throwable) {
             LogUtil.debug("通用默认倍速暂不可用: " + ex.javaClass.simpleName)
+            FeatureTrace.featureBatched("default_speed",FeatureTrace.Stage.ERROR,ex.javaClass.name,"defaultSpeedApplyError")
             false
         }
     }
@@ -87,20 +95,17 @@ internal class PlayerSpeedController(
         val target=percent(speed())
         if(!locked() && generation>=0 && appliedGeneration==generation && appliedPercent==target)return
         if(experimentalRequested() && generation>=0 && experimentalAttemptGeneration==generation && experimentalAttemptPercent==target)return
-        if(experimentalRequested() && generation>=0) {
-            experimentalAttemptGeneration=generation;experimentalAttemptPercent=target
-        }
         val applied=if(applyUniversalSpeed(reason))1 else 0
         if(applied>0 && generation>=0 && generation==NativePlaybackSession.generation()) {
             appliedGeneration=generation;appliedPercent=target
         }
-        if(experimentalRequested() && applied>0 && generation>=0) {
+        if(experimentalRequested() && generation>=0 && (applied>0 || experimentalAttemptGeneration==generation)) {
             val requested=target/100f
             main.postDelayed({
                 if(enabled() && percent(speed())==target && NativePlaybackSession.generation()==generation) {
                     val owner=activity()
                     val engine=owner?.let { NativePlaybackSession.currentFor(it) }
-                    if(engine!=null && !applied(engine,requested)) {
+                    if(engine!=null && !verifyReadback(engine,requested)) {
                         FeatureTrace.featureBatched("default_speed",FeatureTrace.Stage.OBSERVED,"experimental speed unconfirmed; no repeated force","defaultSpeedExperimental")
                         LogUtil.warn("实验性倍速未确认: "+formatSpeed(requested)+"；本会话不重复强制设置")
                     }
