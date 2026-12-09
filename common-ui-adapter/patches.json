@@ -1095,6 +1095,96 @@
       "before": "        c.note(\"展示最近运行证据，不代表进程此刻仍在线。\")\n        c.heading(\"设备与模块\")\n        val device = c.card()\n        c.line(device, \"Root 权限\", rootStatus, \"status\") { checkRoot() }\n        c.line(device, \"模块版本\", BuildConfig.VERSION_NAME + \" · \" + BuildConfig.BUILD_REVISION, \"file\")\n        c.line(device, VerifiedVersionDisplay.title, VerifiedVersionDisplay.summary, \"status\")\n        c.line(device, \"验证说明\", VerifiedVersionDisplay.note, \"file\")\n        for ((name, pkg) in VerifiedVersionDisplay.clients) {\n            c.heading(\"客户端运行状态\")\n            val group = c.card()\n            clientSummary(c, group, name, pkg)\n            if (packageInfo(pkg) == null) continue\n            val evidence = FeatureAvailabilityRegistry.snapshot(this, pkg)\n            val counts = evidence.values.groupingBy { it.state }.eachCount()\n            c.counts(group, counts)\n",
       "after": "        com.yagay.xhongguo.ui.CommonDashboardPages.statusDevice(c,rootStatus,Runnable{checkRoot()},\n            BuildConfig.VERSION_NAME+\" · \"+BuildConfig.BUILD_REVISION,VerifiedVersionDisplay.title,VerifiedVersionDisplay.summary,VerifiedVersionDisplay.note)\n        for((name,pkg) in VerifiedVersionDisplay.clients){\n            val slots=com.yagay.xhongguo.ui.CommonDashboardPages.statusClient(c,emptyList())\n            val group=slots.group\n            clientSummary(c,slots.client,name,pkg)\n            if(packageInfo(pkg)==null)continue\n            val evidence=FeatureAvailabilityRegistry.snapshot(this,pkg)\n            c.counts(slots.counts,evidence.values.groupingBy{it.state}.eachCount())\n",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "    private lateinit var body: FrameLayout\n    private lateinit var navigation: BottomNavigationView",
+      "after": "    private lateinit var sharedHost:com.yagay.xhongguo.ui.CommonCatalogHost\n    private var sharedStyle=\"\"\n    private val sharedEvidence=linkedMapOf<String,com.yagay.xhongguo.ui.CommonDashboardCards.EvidenceExpansion>()",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "    private var currentScroll: ScrollView? = null\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "    private val navigationIds = intArrayOf(100, 101, 102, 103)\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "else if(tab==FEATURES) { theme().window(window);renderNavigation() }",
+      "after": "else if(tab==FEATURES) { showTab(FEATURES) }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "else { theme().window(window);renderNavigation() }",
+      "after": "else { showTab(FEATURES) }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "        shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }\n        body = FrameLayout(this).apply { setBackgroundColor(theme().page);clipChildren=true;clipToPadding=true }\n        // This Activity uses the platform-fitted content area. Do not add\n        // another navigation inset on top of the framework's safe area.\n        WindowCompat.setDecorFitsSystemWindows(window, true)\n        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)\n        navigation = com.yagay.xhongguo.ui.SharedNavigation.create(\n            this,theme(),navigationIds,intArrayOf(R.drawable.ic_nav_home,R.drawable.ic_nav_features,R.drawable.ic_nav_status,R.drawable.ic_nav_tools)\n        ) { index ->\n            if(!updatingNavigation && tab!=index) showTab(index)\n        }\n        shell.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))\n        shell.addView(navigation, LinearLayout.LayoutParams(-1, -2))\n        setContentView(shell)\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "if(tab==FEATURES)navigation.visibility=if(root)View.VISIBLE else View.GONE",
+      "after": "if(::sharedHost.isInitialized&&tab==FEATURES)sharedHost.externalFeatureRoot(root)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "        currentScroll?.let { scrollOffsets[tab] = it.scrollY }\n        outState.putInt(\"dashboard_tab\", tab); outState.putIntArray(\"dashboard_scroll\", scrollOffsets.copyOf())",
+      "after": "        rememberDashboardOffsets()\n        outState.putInt(\"dashboard_tab\",tab);outState.putIntArray(\"dashboard_scroll\",scrollOffsets.copyOf())\n        outState.putStringArrayList(\"common_evidence_groups\",ArrayList(sharedEvidence.mapNotNull{(pkg,state)->state.expanded?.let{pkg+\":\"+it}}))",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "        statusExpansion.restore(savedInstanceState?.getString(\"status_group\"))",
+      "after": "        statusExpansion.restore(savedInstanceState?.getString(\"status_group\"))\n        savedInstanceState?.getStringArrayList(\"common_evidence_groups\")?.forEach{entry->\n            val split=entry.indexOf(':');if(split>0)sharedEvidence.getOrPut(entry.substring(0,split)){com.yagay.xhongguo.ui.CommonDashboardCards.EvidenceExpansion()}.expanded=entry.substring(split+1)\n        }",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "        if (tab == FEATURES && settings.back()) return\n        if (tab != HOME) { showTab(HOME); return }",
+      "after": "        if(::sharedHost.isInitialized&&sharedHost.back())return",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "    private fun renderNavigation() {\n        val t=theme()\n        shell.setBackgroundColor(t.page)\n        body.setBackgroundColor(t.page)\n        navigation.visibility=if(tab==FEATURES && ::settings.isInitialized && !settings.isRoot)View.GONE else View.VISIBLE\n        updatingNavigation=true\n        try {\n            com.yagay.xhongguo.ui.SharedNavigation.render(navigation,t,navigationIds[tab])\n        } finally {\n            updatingNavigation=false\n        }\n        window.navigationBarColor=com.yagay.xhongguo.ui.SharedNavigation.backgroundColor(t)\n        window.isNavigationBarContrastEnforced=false\n    }\n    private fun showTab(index: Int) {\n        val destination=index.coerceIn(HOME,TOOLS)\n        val switching=dashboardBuilt && tab!=destination\n        if (dashboardBuilt) currentScroll?.let { scrollOffsets[tab] = it.scrollY }\n        val t=theme()\n        // Do not detach the shared settings view for ordinary refresh/onResume.\n        if(dashboardBuilt && !switching && destination==FEATURES && settings.view.parent===body) {\n            t.window(window);renderNavigation();return\n        }\n        currentScroll=null\n        tab=destination\n        dashboardBuilt=true\n        val next:View\n        if(tab==FEATURES) {\n            next=settings.view\n        } else {\n            // Build the destination before removing the old page. The frame\n            // remains opaque and there is no artificial waiting interval.\n            val page=t.column().apply { setBackgroundColor(t.page) }\n            val toolbar=UiComponents(t).toolbar(when(tab){ HOME->\"Xhongguo\";STATUS->\"运行状态\";else->\"模块工具\" },\n                action=if(tab==HOME || tab==STATUS)t.action(\"刷新\"){showTab(tab)} else null)\n            page.addView(toolbar,LinearLayout.LayoutParams(-1,-2))\n            val scroll=ScrollView(this).apply { isFillViewport=true;isVerticalScrollBarEnabled=false }\n            currentScroll=scroll\n            val col=t.column().apply { setPadding(t.dp(t.pagePadding),t.dp(4),t.dp(t.pagePadding),t.dp(20)) }\n            scroll.addView(col,android.view.ViewGroup.LayoutParams(-1,-2))\n            page.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))\n            val cards=DashboardCards(t,col)\n            when(tab) {\n                HOME->renderHome(cards)\n                STATUS->renderStatus(cards)\n                TOOLS->renderTools(cards,col)\n            }\n            val saved=scrollOffsets[tab]\n            scroll.post { if(currentScroll===scroll)scroll.scrollTo(0,saved) }\n            next=page\n        }\n        for(i in 0 until body.childCount)UiMotion.reset(body.getChildAt(i))\n        body.removeAllViews()\n        body.setBackgroundColor(t.page)\n        body.addView(next,FrameLayout.LayoutParams(-1,-1))\n        if(switching)UiMotion.enter(next,UiMotion.Route.TAB)\n        else UiMotion.reset(next)\n        t.window(window);renderNavigation()\n    }\n",
+      "after": "    private fun rememberDashboardOffsets(){\n        if(::sharedHost.isInitialized)for(route in listOf(HOME,STATUS,TOOLS))scrollOffsets[route]=sharedHost.dashboardOffset(route)\n    }\n    private fun styleKey(t:UiTheme)=listOf(t.mode,t.dark,t.compact,t.accent,t.paletteId,t.customRgb,resources.configuration.fontScale,resources.configuration.screenWidthDp).joinToString(\":\")\n    private fun ensureSharedShell(t:UiTheme){\n        val style=styleKey(t)\n        if(::sharedHost.isInitialized&&style==sharedStyle)return\n        if(::shell.isInitialized){shell.removeCallbacks(refreshTask);shell.removeCallbacks(runtimeRefresh)}\n        sharedStyle=style\n        val host=com.yagay.xhongguo.ui.CommonCatalogHost(this,t,getSharedPreferences(\"xh_common_dashboard\",MODE_PRIVATE),\n            intArrayOf(R.drawable.ic_nav_home,R.drawable.ic_nav_features,R.drawable.ic_nav_status,R.drawable.ic_nav_tools),\"master_on\")\n        host.useDashboardLayout(\"Xhongguo\")\n        host.attachExternalFeature(settings.view,java.util.function.BooleanSupplier{settings.back()})\n        host.externalFeatureRoot(settings.isRoot)\n        host.setHomeRefresh(Runnable{showTab(HOME)})\n        host.setStatusRefresh(Runnable{showTab(STATUS)})\n        sharedHost=host;shell=host.getView();setContentView(shell)\n        host.onRouteChanged(java.util.function.IntConsumer{route->if(!updatingNavigation&&route!=tab)showTab(route)})\n        shell.requestApplyInsets()\n    }\n    private fun showTab(index:Int){\n        val destination=index.coerceIn(HOME,TOOLS)\n        rememberDashboardOffsets()\n        val t=theme();ensureSharedShell(t)\n        tab=destination\n        if(destination!=FEATURES){\n            val parent=sharedHost.content(destination);parent.removeAllViews()\n            val cards=DashboardCards(t,parent)\n            when(destination){\n                HOME->renderHome(cards)\n                STATUS->renderStatus(cards)\n                TOOLS->renderTools(cards,parent)\n            }\n        }\n        updatingNavigation=true\n        try{\n            sharedHost.externalFeatureRoot(settings.isRoot)\n            sharedHost.select(destination)\n        }finally{updatingNavigation=false}\n        if(destination!=FEATURES)sharedHost.restoreDashboardOffset(destination,scrollOffsets[destination])\n        sharedHost.refreshSystemBars()\n    }\n    override fun onWindowFocusChanged(hasFocus:Boolean){\n        super.onWindowFocusChanged(hasFocus)\n        if(hasFocus&&::sharedHost.isInitialized)sharedHost.refreshSystemBars()\n    }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "    private var dashboardBuilt = false\n",
+      "after": "",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            c.line(group, \"功能检测详情\", \"逐项支持状态及原因\", \"grid\") {\n                val titles = com.yagay.xhongguo.ui.SettingsSchema.items.associate { it.key to it.title } +\n                    mapOf(\"in_app_mini_player\" to \"应用内小窗\", \"in_app_continuous_playback\" to \"应用内持续播放\")\n                val latest = FeatureAvailabilityRegistry.snapshot(this, pkg)\n                val palette=theme()\n                val body=palette.column().apply { setPadding(palette.dp(12),0,palette.dp(12),palette.dp(8)) }\n                val filter=android.widget.Spinner(palette.dialogContext())\n                val states=latest.values.map { it.state }.distinct().sortedBy { it.ordinal }\n                val labels=listOf(\"全部状态\")+states.map { state->state.title+\" · \"+latest.values.count { it.state==state } }\n                filter.adapter=android.widget.ArrayAdapter(palette.dialogContext(),android.R.layout.simple_spinner_item,labels).apply {\n                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)\n                }\n                body.addView(filter,LinearLayout.LayoutParams(-1,palette.dp(48)))\n                val list=palette.column()\n                val scroll=UiDialogs.scrollable(palette,list)\n                body.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))\n                fun showEvidence(index:Int) {\n                    list.removeAllViews()\n                    val details=DashboardCards(palette,list)\n                    val selected=states.getOrNull(index-1)\n                    val visible=latest.entries.filter { selected==null || it.value.state==selected }\n                    if(visible.isEmpty())details.note(\"尚无检测结果\")\n                    else for((state,entries) in visible.groupBy { it.value.state }) {\n                        details.heading(state.title+\" · \"+entries.size)\n                        val card=details.card()\n                        for((key,value) in entries)details.evidence(card,titles[key] ?: key,value.reason.ifBlank { state.title })\n                    }\n                    scroll.scrollTo(0,0)\n                }\n                filter.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener {\n                    override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long) { showEvidence(position) }\n                    override fun onNothingSelected(parent:android.widget.AdapterView<*>?) { showEvidence(0) }\n                }\n                showEvidence(0)\n                AlertDialog.Builder(palette.dialogContext()).setTitle(\"$name 功能检测\")\n                    .setView(body).setPositiveButton(\"关闭\",null).showStyled(palette)\n            }\n",
+      "after": "            c.line(group,\"功能检测详情\",\"逐项支持状态及原因\",\"grid\"){\n                val titles=com.yagay.xhongguo.ui.SettingsSchema.items.associate{it.key to it.title}+\n                    mapOf(\"in_app_mini_player\" to \"应用内小窗\",\"in_app_continuous_playback\" to \"应用内持续播放\")\n                val latest=FeatureAvailabilityRegistry.snapshot(this,pkg)\n                val rows=latest.entries.map{(key,value)->\n                    com.yagay.xhongguo.ui.CommonDetailDialogs.Detail(value.state.title,titles[key]?:key,value.reason.ifBlank{value.state.title})\n                }\n                com.yagay.xhongguo.ui.CommonDetailDialogs.details(theme(),\"$name 功能检测\",\"展示最近检测证据，不代表实际效果。\",rows,true)\n            }\n",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            c.heading(\"最近运行证据\")\n            val recent=c.card()\n            for((title,entries) in evidenceGroups) {\n                val id=pkg+\":\"+title\n                val expanded=statusExpansion.group==id\n                UiComponents(t).divider(recent)\n                recent.addView(UiComponents(t).groupRow(title,\"status\",expanded,null) {\n                    statusExpansion.toggle(id)\n                    showTab(STATUS)\n                })\n                if(expanded) {\n                    val details=UiComponents(t).expandedBody(recent)\n                    entries.forEach { (label,key)->c.evidence(details,label,RuntimeStatus.describe(this,pkg,key)) }\n                }\n            }",
+      "after": "            val recent=c.section(\"最近运行证据\")\n            val state=sharedEvidence.getOrPut(pkg){com.yagay.xhongguo.ui.CommonDashboardCards.EvidenceExpansion()}\n            val groups=evidenceGroups.map{(title,entries)->\n                com.yagay.xhongguo.ui.CommonDashboardCards.EvidenceGroup(title,entries.map{(label,key)->\n                    com.yagay.xhongguo.ui.CommonDetailDialogs.Detail(\"\",label,RuntimeStatus.describe(this,pkg,key))\n                })\n            }\n            c.evidenceGroups(recent,groups,state)",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "                        val palette=theme()\n                        val preview=UiDialogs.content(palette)\n                        val cards=DashboardCards(palette,preview)\n                        if(changes.isEmpty())cards.note(\"没有配置差异\") else changes.groupBy { it.page }.forEach { (page,items)->\n                            cards.heading(page.title)\n                            val group=cards.card()\n                            items.forEach { change->cards.line(group,change.name,change.before+\" → \"+change.after,\"tune\") }\n                        }\n                        AlertDialog.Builder(palette.dialogContext()).setTitle(\"恢复配置 · ${changes.size} 项变化\")\n                            .setView(UiDialogs.scrollable(palette,preview)).setNegativeButton(\"取消\", null).setPositiveButton(\"确认恢复\") { _, _ ->\n                                val ok = runCatching { SettingsBackup.apply(this, values) }\n                                Toast.makeText(this, if (ok.isSuccess) \"配置已恢复\" else \"恢复失败\", Toast.LENGTH_LONG).show()\n                                settings.refresh(); showTab(tab)\n                            }.showStyled(theme())",
+      "after": "                        val rows=changes.map{change->com.yagay.xhongguo.ui.CommonDetailDialogs.Detail(change.page.title,change.name,change.before+\" → \"+change.after)}\n                        if(rows.isEmpty())Toast.makeText(this,\"没有配置差异\",Toast.LENGTH_SHORT).show()\n                        else com.yagay.xhongguo.ui.CommonDetailDialogs.confirm(theme(),\"恢复配置 · \"+rows.size+\" 项变化\",\"未包含的设置保持不变。\",rows,Runnable{\n                            if(SettingsBackup.changes(this,values)!=changes){\n                                Toast.makeText(this,\"配置已变化，请重新预览\",Toast.LENGTH_SHORT).show()\n                            }else{\n                                val ok=runCatching{SettingsBackup.apply(this,values)}\n                                Toast.makeText(this,if(ok.isSuccess)\"配置已恢复\" else \"恢复失败\",Toast.LENGTH_SHORT).show()\n                                settings.refresh();showTab(tab)\n                            }\n                        })",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [

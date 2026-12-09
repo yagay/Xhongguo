@@ -113,3 +113,6 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 When `useSharedUi` and `useIndependentCommon` are enabled, YCommon 0.2.21 renders the common tools sections, responsive evidence metrics and shared navigation surface color. Original source and older overlay mode remain intact. Existing host-specific update, multi-client evidence, configuration storage and playback hooks are not replaced.
 
 The 0.2.22 independent test overlay now also delegates the complete home page layout and device/client status sections to CommonDashboardPages. The existing multi-client evidence, write callbacks, download and release channels remain local; rewrite and non-independent builds keep their original source.
+
+### Unified independent dashboard shell (0.2.26)
+The independent overlay uses CommonCatalogHost for the standalone root, four routes, status/navigation insets, theme-aware rebuilds, tab motion, retained offsets, shared evidence accordion/details and restore previews. Specialized SettingsSurface is attached as a feature extension; the same existing feature storage, composite playback widgets, host diagnostics and write validation remain in place. The raw legacy source and legacy build remain available for rollback.
