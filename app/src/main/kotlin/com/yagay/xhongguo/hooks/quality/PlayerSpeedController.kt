@@ -20,6 +20,11 @@ internal class PlayerSpeedController(
     private val main=Handler(Looper.getMainLooper())
     private var appliedGeneration=-1L
     private var appliedPercent=-1
+    @Volatile private var experimentalAttemptGeneration=-1L
+    @Volatile private var experimentalAttemptPercent=-1
+    private fun experimentalRequested()=percent(speed())>PlaybackSpeedPolicy.NORMAL_MAX_PERCENT
+    // Never globally rewrite SDK speed setters to an unverified experimental value.
+    private fun forceEnabled()=enabled() && locked() && !experimentalRequested()
     private fun applied(engine:Any,requested:Float):Boolean {
         val actual=PlaybackSdkContract.speed(engine)
         if(actual!=null && kotlin.math.abs(actual-requested)<0.005f) {
@@ -81,9 +86,26 @@ internal class PlayerSpeedController(
         val generation=NativePlaybackSession.generation()
         val target=percent(speed())
         if(!locked() && generation>=0 && appliedGeneration==generation && appliedPercent==target)return
+        if(experimentalRequested() && generation>=0 && experimentalAttemptGeneration==generation && experimentalAttemptPercent==target)return
+        if(experimentalRequested() && generation>=0) {
+            experimentalAttemptGeneration=generation;experimentalAttemptPercent=target
+        }
         val applied=if(applyUniversalSpeed(reason))1 else 0
         if(applied>0 && generation>=0 && generation==NativePlaybackSession.generation()) {
             appliedGeneration=generation;appliedPercent=target
+        }
+        if(experimentalRequested() && applied>0 && generation>=0) {
+            val requested=target/100f
+            main.postDelayed({
+                if(enabled() && percent(speed())==target && NativePlaybackSession.generation()==generation) {
+                    val owner=activity()
+                    val engine=owner?.let { NativePlaybackSession.currentFor(it) }
+                    if(engine!=null && !applied(engine,requested)) {
+                        FeatureTrace.featureBatched("default_speed",FeatureTrace.Stage.OBSERVED,"experimental speed unconfirmed; no repeated force","defaultSpeedExperimental")
+                        LogUtil.warn("实验性倍速未确认: "+formatSpeed(requested)+"；本会话不重复强制设置")
+                    }
+                }
+            },500L)
         }
         LogUtil.info("默认倍速立即应用 | speed="+formatSpeed(speed())+" | players="+applied+" | reason="+reason)
     }
@@ -91,8 +113,8 @@ internal class PlayerSpeedController(
     fun schedule(reason:String) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { schedule(reason) };return }
         main.removeCallbacksAndMessages(retryToken)
-        if(!enabled()) { appliedGeneration=-1L;appliedPercent=-1;return }
-        if(reason=="module-settings") { appliedGeneration=-1L;appliedPercent=-1 }
+        if(!enabled()) { appliedGeneration=-1L;appliedPercent=-1;experimentalAttemptGeneration=-1L;experimentalAttemptPercent=-1;return }
+        if(reason=="module-settings") { appliedGeneration=-1L;appliedPercent=-1;experimentalAttemptGeneration=-1L;experimentalAttemptPercent=-1 }
         val epoch=NativePlaybackSession.generation()
         val now=android.os.SystemClock.uptimeMillis()
         for(delay in longArrayOf(0L,120L,420L))main.postAtTime({
@@ -125,7 +147,7 @@ internal class PlayerSpeedController(
     fun installNativeWrapper(classLoader:ClassLoader,registrar:NativeHookRegistrar):Boolean {
         val native=NativeSpeedContract.universal(classLoader) ?: return false
         return registrar.exact(native,"defaultSpeedNativeWrapper","defaultSpeedNativeWrapper") { chain ->
-            if(!enabled() || !locked())return@exact chain.proceed()
+            if(!forceEnabled())return@exact chain.proceed()
             val target=percent(speed())
             val requested=chain.getArg(0) as? Int
             if(requested==null || requested==target)return@exact chain.proceed()
@@ -141,7 +163,7 @@ internal class PlayerSpeedController(
             try {
                 val sdk=universalSpeed(classLoader) ?: return bound
                 val sdkBound=registrar.exact(sdk.setSpeed,"universalPlaybackParamsSpeed","universalPlaybackParamsSpeed") { chain ->
-                        if (!enabled() || !locked()) return@exact chain.proceed()
+                        if (!forceEnabled()) return@exact chain.proceed()
                         val requested = chain.getArg(0) as? Float
                         val target=normalize(speed())
                         if (requested == null || kotlin.math.abs(requested-target)<0.001f)
