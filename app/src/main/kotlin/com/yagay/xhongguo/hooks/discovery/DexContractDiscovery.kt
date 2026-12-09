@@ -63,8 +63,16 @@ internal object DexContractDiscovery {
         } catch(e:Throwable) {
             publicationFailed=true
             registrationRetry=(e as? DiscoveredFeaturePublication.Pending)?.registrationRetry ?: true
-            LogUtil.warn("动态合同发布失败: "+e.javaClass.simpleName)
-            FeatureTrace.route("dex-contract-publication",Stage.ERROR,e.javaClass.simpleName)
+            val pending=e as? DiscoveredFeaturePublication.Pending
+            if(pending!=null) {
+                LogUtil.warn("动态合同发布待完成: "+pending.results.entries.joinToString { (id,result)->"$id=${result.state}:${result.detail}" })
+                for((id,result) in pending.results)FeatureTrace.route(id,
+                    if(result.state==HookPortResult.State.FAILED)Stage.ERROR else Stage.MISSING,result.detail)
+            } else {
+                val frames=e.stackTrace.take(8).joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+                LogUtil.warn("动态合同发布异常: "+e.javaClass.name+" "+frames)
+                FeatureTrace.route("dex-contract-publication",Stage.ERROR,e.javaClass.name+" "+frames)
+            }
         }
         if(publicationFailed && registrationRetry && round<4) {
             val delay=listOf(1_000L,5_000L,20_000L,65_000L)[round]
