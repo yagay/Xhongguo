@@ -151,6 +151,7 @@ open class MainActivity : Activity() {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         contentResolver.registerContentObserver(FeatureAvailabilityRegistry.URI, false, availabilityObserver)
         contentResolver.registerContentObserver(RuntimeStatus.URI, false, runtimeObserver)
+        DiagnosticEvidenceBridge.open(this)
         // Request evidence from already-running target processes; do not start them.
         contentResolver.notifyChange(ModuleSettingsStore.DIAGNOSTIC_REQUEST_URI,null)
         if(::settings.isInitialized) {
@@ -160,6 +161,7 @@ open class MainActivity : Activity() {
         }
     }
     override fun onPause() {
+        DiagnosticEvidenceBridge.close(this)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         contentResolver.unregisterContentObserver(availabilityObserver)
         contentResolver.unregisterContentObserver(runtimeObserver)
