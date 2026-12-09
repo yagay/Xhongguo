@@ -100,7 +100,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.labels[mode()]
         SettingsSchema.Kind.SPEED -> com.yagay.xhongguo.PlaybackSpeedPolicy.format(revision.getFloat(item.key,1f))+"×"
         SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray()[qualityMode()]
-        SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) com.yagay.xhongguo.PlaybackSpeedPolicy.format(revision.getFloat("default_speed_value",1f))+"× · "+(if(rawEnabled(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK))"锁定" else "默认") else "跟随官方"
+        SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) com.yagay.xhongguo.PlaybackSpeedPolicy.format(com.yagay.xhongguo.PlaybackSpeedPolicy.normalizeFor(revision.getFloat("default_speed_value",1f),rawEnabled(com.yagay.xhongguo.PlaybackSpeedPolicy.EXPERIMENTAL)))+"× · "+(if(rawEnabled(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK))"锁定" else "默认") else "跟随官方"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
         SettingsSchema.Kind.TIMELINE_PARAMETER -> TimelinePreferences.spec(item.key).let { it.label(int(it.key,it.default)) }
         SettingsSchema.Kind.MINI_AUDIO_THEME -> arrayOf("自动跟随","始终浅色","始终深色")[int(item.key).coerceIn(0,2)]
