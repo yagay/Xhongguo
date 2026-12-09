@@ -66,10 +66,28 @@ internal object RuntimeStatus {
         return at>=0L && age>=0L && wall>0L &&
             kotlin.math.abs(System.currentTimeMillis()-wall-age)<=120_000L
     }
-    fun accept(ctx: Context, data: Bundle?): Bundle {
+    fun transferBundles(ctx:Context):ArrayList<Bundle> {
+        val result=ArrayList<Bundle>()
+        if(Application.getProcessName()!=ctx.packageName)return result
+        val pkg=ctx.packageName
+        val id=identity(ctx,pkg) ?: return result
+        val stored=prefs(ctx)
+        for(key in keys) {
+            if(stored.getString("$pkg:$key:identity",null)!=id)continue
+            val elapsed=stored.getLong("$pkg:$key",-1L)
+            val wall=stored.getLong("$pkg:$key:wall",0L)
+            if(!validObservation(elapsed,wall))continue
+            result.add(Bundle().apply {
+                putString("key",key);putString("package",pkg);putString("identity",id)
+                putLong("observed_elapsed",elapsed);putLong("observed_wall",wall)
+            })
+        }
+        return result
+    }
+    fun accept(ctx: Context, data: Bundle?,callerUid:Int=android.os.Binder.getCallingUid()): Bundle {
         val key = data?.getString("key").orEmpty()
         val pkg = data?.getString("package").orEmpty()
-        val callers = ctx.packageManager.getPackagesForUid(android.os.Binder.getCallingUid()).orEmpty()
+        val callers = ctx.packageManager.getPackagesForUid(callerUid).orEmpty()
         val ok = key in keys && pkg in setOf("com.phoenix.read", "com.phoenix.read.oversea.gp") &&
             pkg in callers
         if (ok) {
