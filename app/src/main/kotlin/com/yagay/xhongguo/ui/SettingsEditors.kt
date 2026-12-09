@@ -67,7 +67,7 @@ internal class SettingsEditors(
         val initial=policy.percent(floatValue(policy.VALUE,1f))
         var selectedMode=policy.mode(rawEnabled(policy.ENABLED),rawEnabled(policy.LOCK))
         var updating=false
-        val modes=RadioGroup(theme.dialogContext()).apply { orientation=RadioGroup.VERTICAL }
+        val modes=RadioGroup(theme.dialogContext()).apply { orientation=LinearLayout.VERTICAL }
         if(combined) {
             for((i,label) in policy.labels.withIndex())modes.addView(RadioButton(theme.dialogContext()).apply {
                 id=i+1;text=label;setTextColor(theme.text)
@@ -134,7 +134,7 @@ internal class SettingsEditors(
             for(value in group) {
                 val button=Button(theme.dialogContext()).apply {
                     text=policy.format(value)+"×";isAllCaps=false
-                    setPadding(0,0,0,0);minWidth=0;minimumWidth=0
+                    setPadding(0,0,0,0);setMinWidth(0);minimumWidth=0
                     setOnClickListener { setPercent(policy.percent(value)) }
                 }
                 buttons.add(button)
