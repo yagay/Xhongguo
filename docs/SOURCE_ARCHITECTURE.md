@@ -108,3 +108,6 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 
 ### 右侧操作组
 `PlayerControlPolicy.actionAliases` 将历史数字键统一映射为整组清理；`RightActionGroup` 在已验证右侧根内根据原生类型、语义标签和真实资源名解析完整操作槽位。优先使用已验证互连布局链的直接子项，拒绝混合、重复或未知角色，沿用可逆可见性及紧凑排列机制。不会按序号或屏幕坐标猜测。
+
+### Independent shared dashboard migration (test branch)
+When `useSharedUi` and `useIndependentCommon` are enabled, YCommon 0.2.21 renders the common tools sections, responsive evidence metrics and shared navigation surface color. Original source and older overlay mode remain intact. Existing host-specific update, multi-client evidence, configuration storage and playback hooks are not replaced.
