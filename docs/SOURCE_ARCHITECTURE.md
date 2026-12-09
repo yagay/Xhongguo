@@ -116,3 +116,6 @@ The 0.2.22 independent test overlay now also delegates the complete home page la
 
 ### Unified independent dashboard shell (0.2.26)
 The independent overlay uses CommonCatalogHost for the standalone root, four routes, status/navigation insets, theme-aware rebuilds, tab motion, retained offsets, shared evidence accordion/details and restore previews. Specialized SettingsSurface is attached as a feature extension; the same existing feature storage, composite playback widgets, host diagnostics and write validation remain in place. The raw legacy source and legacy build remain available for rollback.
+
+### Shared icon migration (0.2.30)
+The independent test overlay maps navigation, settings categories, tool actions and status to CommonIcons semantic IDs. Existing red-fruit launcher identity and raw fallback source remain intact. Standard and compact glyph geometry/tints are owned by YCommon.

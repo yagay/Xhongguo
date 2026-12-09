@@ -1185,6 +1185,222 @@
       "before": "                        val palette=theme()\n                        val preview=UiDialogs.content(palette)\n                        val cards=DashboardCards(palette,preview)\n                        if(changes.isEmpty())cards.note(\"没有配置差异\") else changes.groupBy { it.page }.forEach { (page,items)->\n                            cards.heading(page.title)\n                            val group=cards.card()\n                            items.forEach { change->cards.line(group,change.name,change.before+\" → \"+change.after,\"tune\") }\n                        }\n                        AlertDialog.Builder(palette.dialogContext()).setTitle(\"恢复配置 · ${changes.size} 项变化\")\n                            .setView(UiDialogs.scrollable(palette,preview)).setNegativeButton(\"取消\", null).setPositiveButton(\"确认恢复\") { _, _ ->\n                                val ok = runCatching { SettingsBackup.apply(this, values) }\n                                Toast.makeText(this, if (ok.isSuccess) \"配置已恢复\" else \"恢复失败\", Toast.LENGTH_LONG).show()\n                                settings.refresh(); showTab(tab)\n                            }.showStyled(theme())",
       "after": "                        val rows=changes.map{change->com.yagay.xhongguo.ui.CommonDetailDialogs.Detail(change.page.title,change.name,change.before+\" → \"+change.after)}\n                        if(rows.isEmpty())Toast.makeText(this,\"没有配置差异\",Toast.LENGTH_SHORT).show()\n                        else com.yagay.xhongguo.ui.CommonDetailDialogs.confirm(theme(),\"恢复配置 · \"+rows.size+\" 项变化\",\"未包含的设置保持不变。\",rows,Runnable{\n                            if(SettingsBackup.changes(this,values)!=changes){\n                                Toast.makeText(this,\"配置已变化，请重新预览\",Toast.LENGTH_SHORT).show()\n                            }else{\n                                val ok=runCatching{SettingsBackup.apply(this,values)}\n                                Toast.makeText(this,if(ok.isSuccess)\"配置已恢复\" else \"恢复失败\",Toast.LENGTH_SHORT).show()\n                                settings.refresh();showTab(tab)\n                            }\n                        })",
       "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            listOf(action(\"当前安装版本\",installed?.let{it+\" · \"+VerifiedVersionDisplay.state(it)}?:\"尚未安装红果国版\",\"file\"),",
+      "after": "            listOf(action(\"当前安装版本\",installed?.let{it+\" · \"+VerifiedVersionDisplay.state(it)}?:\"尚未安装红果国版\",\"info\"),",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "                action(\"下载正式版\",OfficialHongguoDownloadPolicy.VERSION+\" · 官方发布渠道\",\"file\"){OfficialHongguoDownload.show(this)}),",
+      "after": "                action(\"下载正式版\",OfficialHongguoDownloadPolicy.VERSION+\" · 官方发布渠道\",\"download\"){OfficialHongguoDownload.show(this)}),",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            listOf(action(\"备份设置\",\"\",\"file\"){SettingsBackup.choose(this,false)},",
+      "after": "            listOf(action(\"备份设置\",\"\",\"archive\"){SettingsBackup.choose(this,false)},",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "                action(\"恢复设置\",\"导入前预览差异\",\"refresh\"){SettingsBackup.choose(this,true)},",
+      "after": "                action(\"恢复设置\",\"导入前预览差异\",\"restore\"){SettingsBackup.choose(this,true)},",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "                action(\"恢复默认设置\",\"重置模块功能配置\",\"refresh\",true){settings.confirmReset()}),",
+      "after": "                action(\"恢复默认设置\",\"重置模块功能配置\",\"reset\",true){settings.confirmReset()}),",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "                action(\"诊断设置\",\"官方播放接口诊断\",\"tune\"){showTab(FEATURES);settings.open(SettingsCatalog.Page.TOOLS)}),",
+      "after": "                action(\"诊断设置\",\"官方播放接口诊断\",\"scan\"){showTab(FEATURES);settings.open(SettingsCatalog.Page.TOOLS)}),",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            listOf(action(\"强制停止红果\",if(stopResult.isBlank())\"停止进程，不清除账号或缓存\" else stopResult,\"status\",true){stopTarget(false)}),",
+      "after": "            listOf(action(\"强制停止红果\",if(stopResult.isBlank())\"停止进程，不清除账号或缓存\" else stopResult,\"power\",true){stopTarget(false)}),",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "                action(\"导出日志\",\"\",\"file\"){ModuleDiagnostics.chooseDestination(this)}),",
+      "after": "                action(\"导出日志\",\"\",\"export\"){ModuleDiagnostics.chooseDestination(this)}),",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            action(\"检查更新\",UpdateChecker.statusText(),\"refresh\"){",
+      "after": "            action(\"检查更新\",UpdateChecker.statusText(),\"update\"){",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/MainActivity.kt",
+      "before": "            c.line(group,\"功能检测详情\",\"逐项支持状态及原因\",\"grid\"){",
+      "after": "            c.line(group,\"功能检测详情\",\"逐项支持状态及原因\",\"status\"){",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "AUDIO(\"音频中断与恢复\", \"其他应用音频、通话、音频焦点\", \"audio\"",
+      "after": "AUDIO(\"音频中断与恢复\", \"其他应用音频、通话、音频焦点\", \"headphones\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "CONTENT(\"界面清理\", \"播放器、底部导航、我的页面、菜单\", \"grid\"",
+      "after": "CONTENT(\"界面清理\", \"播放器、底部导航、我的页面、菜单\", \"eye-off\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "ADS(\"广告与内容过滤\", \"视频广告、推广组件、直播过滤\", \"scan\"",
+      "after": "ADS(\"广告与内容过滤\", \"视频广告、推广组件、直播过滤\", \"filter\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "ADVANCED(\"高级兼容设置\", \"旧版清理规则、历史功能\", \"status\"",
+      "after": "ADVANCED(\"高级兼容设置\", \"旧版清理规则、历史功能\", \"shield\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "TOOLS(\"工具与诊断\", \"工具与诊断\", \"file\"",
+      "after": "TOOLS(\"工具与诊断\", \"工具与诊断\", \"scan\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "GESTURES(\"手势操作\", \"双击、下拉刷新、顶部手势\", \"tune\"",
+      "after": "GESTURES(\"手势操作\", \"双击、下拉刷新、顶部手势\", \"hand\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
+      "before": "MENUS(\"播放器菜单\", \"长按菜单、弹幕点击菜单\", \"file\"",
+      "after": "MENUS(\"播放器菜单\", \"长按菜单、弹幕点击菜单\", \"menu\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "AUDIO(\"音频中断与恢复\",\"audio\"",
+      "after": "AUDIO(\"音频中断与恢复\",\"headphones\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "GESTURE(\"手势操作\",\"tune\"",
+      "after": "GESTURE(\"手势操作\",\"hand\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "SYSTEM_MEDIA(\"系统后台播放\",\"audio\"",
+      "after": "SYSTEM_MEDIA(\"系统后台播放\",\"headphones\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "MINI(\"小窗与播放条\",\"display\"",
+      "after": "MINI(\"小窗与播放条\",\"window\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "PROGRESS(\"进度条隐藏\",\"play\"",
+      "after": "PROGRESS(\"进度条隐藏\",\"panel-bottom\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "TIME(\"播放时间\",\"play\"",
+      "after": "TIME(\"播放时间\",\"clock\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "TIME_STYLE(\"时间样式\",\"tune\"",
+      "after": "TIME_STYLE(\"时间样式\",\"clock\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "EXTRA(\"暂停与浮层控件\",\"display\"",
+      "after": "EXTRA(\"暂停与浮层控件\",\"window\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "DRAWER(\"侧边菜单\",\"panel-right\"",
+      "after": "DRAWER(\"侧边菜单\",\"panel-left\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "LONG_PRESS(\"播放器长按菜单\",\"grid\"",
+      "after": "LONG_PRESS(\"播放器长按菜单\",\"menu\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "DANMAKU(\"弹幕点击菜单\",\"grid\"",
+      "after": "DANMAKU(\"弹幕点击菜单\",\"message-circle\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "ADS_VIDEO(\"视频广告\",\"scan\"",
+      "after": "ADS_VIDEO(\"视频广告\",\"shield-off\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "ADS_PROMO(\"推广组件\",\"scan\"",
+      "after": "ADS_PROMO(\"推广组件\",\"megaphone\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "LIVE(\"直播内容\",\"play\"",
+      "after": "LIVE(\"直播内容\",\"radio\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "ADS_MINE(\"我的页面推广\",\"scan\"",
+      "after": "ADS_MINE(\"我的页面推广\",\"megaphone\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "APPEARANCE(\"模块外观\",\"display\"",
+      "after": "APPEARANCE(\"模块外观\",\"palette\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "ENTRY(\"模块入口\",\"grid\"",
+      "after": "ENTRY(\"模块入口\",\"bell\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "DIAGNOSTIC(\"诊断\",\"file\"",
+      "after": "DIAGNOSTIC(\"诊断\",\"scan\"",
+      "expectedCount": 1
+    },
+    {
+      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
+      "before": "ADS_MASTER(\"广告与推广\",\"scan\"",
+      "after": "ADS_MASTER(\"广告与推广\",\"shield-off\"",
+      "expectedCount": 1
     }
   ],
   "independentExclude": [
