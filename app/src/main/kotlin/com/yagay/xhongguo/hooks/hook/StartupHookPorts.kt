@@ -18,6 +18,11 @@ internal class StartupHookPorts(private val handler:Handler,private val audit:Ho
     }
     fun port(id:String,work:()->Unit)=run(id,Port(null,work))
     fun port(id:String,ready:()->Boolean,work:()->Unit)=run(id,Port(ready,work))
+    /** DEX publication may complete after the bounded startup window. Retry only
+     * still-pending ports with explicit readiness; the registrar prevents duplicates. */
+    fun retryDiscovered() {
+        for((id,port) in pending.toList())if(port.ready!=null)run(id,port)
+    }
     fun finish(updated:()->Unit) {
         if(armed || pending.isEmpty())return
         armed=true
