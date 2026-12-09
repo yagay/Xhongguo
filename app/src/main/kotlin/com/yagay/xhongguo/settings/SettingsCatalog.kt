@@ -62,7 +62,7 @@ internal object SettingsCatalog {
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.PLAYER
-        SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value", PlaybackSpeedPolicy.LOCK -> Page.PLAYER
+        SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value", PlaybackSpeedPolicy.LOCK, PlaybackSpeedPolicy.EXPERIMENTAL -> Page.PLAYER
         SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "top_zone", "pull_refresh" -> Page.PLAYER
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,
         "status_bar", SettingsKeys.HIDE_SYSTEM_NAVIGATION, "series_current_episode_label", "oled_protect" -> Page.DISPLAY
@@ -106,7 +106,7 @@ internal object SettingsCatalog {
             "audio_call_auto_resume" -> listOf("audio_call_pause")
             "mini_window_ratio", "mini_fallback_bar" -> listOf("in_app_mini_player")
             "timeline_home", "timeline_series", in TimelinePreferences.keys -> listOf("timeline_enabled")
-            "default_speed_value", PlaybackSpeedPolicy.LOCK -> listOf("default_speed")
+            "default_speed_value", PlaybackSpeedPolicy.LOCK, PlaybackSpeedPolicy.EXPERIMENTAL -> listOf("default_speed")
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
         }
@@ -143,6 +143,7 @@ internal object SettingsCatalog {
         "default_speed" -> 20
         "default_speed_value" -> 21
         PlaybackSpeedPolicy.LOCK -> 22
+        PlaybackSpeedPolicy.EXPERIMENTAL -> 23
         SettingsKeys.DISABLE_DOUBLE_TAP -> 30
         VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU -> 31
         "pull_refresh" -> 40
