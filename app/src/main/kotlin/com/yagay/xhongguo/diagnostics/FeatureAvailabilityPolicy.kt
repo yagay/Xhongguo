@@ -11,7 +11,7 @@ internal object FeatureAvailabilityPolicy {
         "auto_hide_unsupported", "show_unsupported", "show_experimental", "vip_icon", PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER) + PanelPreferences.keys
     val retired = SettingsConsolidation.retired
     val experimental = setOf("oled_protect", "in_app_mini_player", "continuity_protect_unknown_stop","system_media_playback","app_playback_mode")
-    val dependencies = mapOf("default_speed_value" to "default_speed",
+    val dependencies = mapOf("default_speed_value" to "default_speed",PlaybackSpeedPolicy.LOCK to "default_speed",
         "continuity_protect_unknown_pause" to "app_playback_mode",
         "continuity_protect_unknown_stop" to "app_playback_mode",
         "mini_fallback_bar" to "app_playback_mode",
