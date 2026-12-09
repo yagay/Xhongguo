@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -72,6 +73,17 @@ jobs:
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
       - name: Audit repository naming
         run: python3 tools/verify_brand_identity.py
+      - name: Assign shared signed versionCode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CREATED=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')
+          EPOCH=$(date -u -d "$CREATED" +%s)
+          CODE=$(( EPOCH - 1500000000 ))
+          test "$CODE" -gt 100000035 && test "$CODE" -le 2100000000
+          echo "XHONGGUO_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "Signed versionCode: $CODE"
       - name: Verify source and build signed APK
         env:
           XHONGGUO_PUBLIC_RELEASE: '1'
