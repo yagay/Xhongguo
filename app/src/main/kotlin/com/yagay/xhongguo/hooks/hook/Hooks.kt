@@ -225,7 +225,7 @@ object Hooks {
     }
 
     private val speedController=PlayerSpeedController(
-        { defaultSpeedEnabledNow() },{ gDefaultSpeed },{ gCurrentActivity }
+        { defaultSpeedEnabledNow() },{ gDefaultSpeed },{ gCurrentActivity },{ runtimeSettings.lockSpeed }
     )
     private fun defaultSpeedPercent()=PlayerSpeedController.percent(gDefaultSpeed)
     private fun defaultSpeedEnabledNow()=gMasterOn && gDefaultSpeedOn
