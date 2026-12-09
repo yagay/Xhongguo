@@ -30,7 +30,8 @@ internal data class RuntimeFeatureSettings(
     val dailySeries:Int,
     val totalSeries:Int,
     val doubleTapReveal:Boolean=false,
-    val menuReveal:Boolean=true
+    val menuReveal:Boolean=true,
+    val lockSpeed:Boolean=true
 ) {
     companion object {
         fun read(values:Map<String,*>):RuntimeFeatureSettings = read(RuntimeSettingsValues(values))
@@ -62,7 +63,8 @@ internal data class RuntimeFeatureSettings(
                 dailyEpisode=i("download_limit_one_day_episode"),
                 dailySeries=i("download_limit_one_day_series"),
                 totalSeries=i("download_limit_total_series"),
-                doubleTapReveal=b(com.yagay.xhongguo.VideoGesturePolicy.REVEAL),menuReveal=b(com.yagay.xhongguo.VideoGesturePolicy.MENU))
+                doubleTapReveal=b(com.yagay.xhongguo.VideoGesturePolicy.REVEAL),menuReveal=b(com.yagay.xhongguo.VideoGesturePolicy.MENU),
+                lockSpeed=b(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK))
         }
     }
 }
