@@ -62,7 +62,7 @@ internal object SettingsCatalog {
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
         "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.PLAYER
-        SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value" -> Page.PLAYER
+        SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value", PlaybackSpeedPolicy.LOCK -> Page.PLAYER
         SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "top_zone", "pull_refresh" -> Page.PLAYER
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,
         "status_bar", SettingsKeys.HIDE_SYSTEM_NAVIGATION, "series_current_episode_label", "oled_protect" -> Page.DISPLAY
@@ -74,7 +74,7 @@ internal object SettingsCatalog {
     data class Definition(val key: String, val page: Page, val order: Int,
         val defaultEnabled: Boolean, val parentKeys: List<String>, val restartRequired: Boolean)
 
-    private val defaultOn = setOf(VideoGesturePolicy.MENU,"video_longpress_settings", "disable_shopping_mall",
+    private val defaultOn = setOf(PlaybackSpeedPolicy.LOCK,VideoGesturePolicy.MENU,"video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "continuity_protect_unknown_pause", "mini_fallback_bar")
     private var definitions=mutableMapOf<String,Definition>()
@@ -106,7 +106,7 @@ internal object SettingsCatalog {
             "audio_call_auto_resume" -> listOf("audio_call_pause")
             "mini_window_ratio", "mini_fallback_bar" -> listOf("in_app_mini_player")
             "timeline_home", "timeline_series", in TimelinePreferences.keys -> listOf("timeline_enabled")
-            "default_speed_value" -> listOf("default_speed")
+            "default_speed_value", PlaybackSpeedPolicy.LOCK -> listOf("default_speed")
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
         }
@@ -142,6 +142,7 @@ internal object SettingsCatalog {
         "native_swipe_delayed_release" -> 13
         "default_speed" -> 20
         "default_speed_value" -> 21
+        PlaybackSpeedPolicy.LOCK -> 22
         SettingsKeys.DISABLE_DOUBLE_TAP -> 30
         VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU -> 31
         "pull_refresh" -> 40
