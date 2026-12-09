@@ -57,6 +57,7 @@ internal class HostSettingsMirror(private val main:Handler,private val reconcile
         val prefs=preferences ?: ModuleSettingsStore.prefs(app).also { preferences=it }
         if(app.packageName==TargetNames.CN_PACKAGE || app.packageName==TargetNames.OVERSEA_PACKAGE) {
             register(app)
+            com.yagay.xhongguo.DiagnosticEvidenceBridge.bindHost(app)
             if(mirror && !running) {
                 val wasReady=ready
                 ready=applyFramework(prefs)
