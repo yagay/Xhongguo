@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.*
 import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.TimelinePreferences
+import com.yagay.xhongguo.PlaybackSpeedPolicy
 
 /** Parameter editing is independent of navigation and row creation. */
 internal class SettingsEditors(
@@ -34,22 +35,12 @@ internal class SettingsEditors(
             SettingsSchema.Kind.QUALITY_MODE -> choices(item.title,com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray(),qualityMode()) {
                 save(com.yagay.xhongguo.QualityModePolicy.values(it))
             }
-            SettingsSchema.Kind.SPEED_MODE -> {
-                val options=SettingsSchema.speedOptions
-                val selected=if(!rawEnabled("default_speed"))0 else 1+(options.indices.minByOrNull { kotlin.math.abs(options[it]-floatValue("default_speed_value",1f)) } ?: 1)
-                choices(item.title,arrayOf("关闭")+options.map { "${it}×" }.toTypedArray(),selected) { i ->
-                    save(if(i==0)mapOf("default_speed" to false) else mapOf("default_speed" to true,"default_speed_value" to options[i-1]))
-                }
-            }
+            SettingsSchema.Kind.SPEED_MODE -> editSpeed(item.title,true)
             SettingsSchema.Kind.DOWNLOAD_MODE -> editLimits(true)
             SettingsSchema.Kind.MODE -> choices(item.title,com.yagay.xhongguo.AppPlaybackModePolicy.labels.toTypedArray(),mode()) { i ->
                 save(com.yagay.xhongguo.AppPlaybackModePolicy.values(i))
             }
-            SettingsSchema.Kind.SPEED -> {
-                val options = SettingsSchema.speedOptions
-                val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - floatValue(item.key, 1f)) } ?: 1
-                choices(item.title, options.map { "${it}×" }.toTypedArray(), selected) { i -> save(mapOf(item.key to options[i])) }
-            }
+            SettingsSchema.Kind.SPEED -> editSpeed(item.title,false)
             SettingsSchema.Kind.DELAY -> {
                 val options = ModuleSettingsStore.EXTERNAL_RESUME_DELAYS
                 val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - ModuleSettingsStore.externalResumeDelay(prefs)) } ?: 0
@@ -68,6 +59,114 @@ internal class SettingsEditors(
             SettingsSchema.Kind.CUSTOM_COLOR -> editCustomColor()
             SettingsSchema.Kind.LIMITS -> editLimits()
             else -> Unit
+        }
+    }
+    private fun editSpeed(title:String,combined:Boolean) {
+        val policy=PlaybackSpeedPolicy
+        val box=UiDialogs.content(theme)
+        val initial=policy.percent(floatValue(policy.VALUE,1f))
+        var selectedMode=policy.mode(rawEnabled(policy.ENABLED),rawEnabled(policy.LOCK))
+        var updating=false
+        val modes=RadioGroup(theme.dialogContext()).apply { orientation=RadioGroup.VERTICAL }
+        if(combined) {
+            for((i,label) in policy.labels.withIndex())modes.addView(RadioButton(theme.dialogContext()).apply {
+                id=i+1;text=label;setTextColor(theme.text)
+                buttonTintList=ColorStateList.valueOf(theme.accent)
+            })
+            modes.check(selectedMode+1)
+            box.addView(modes)
+        }
+        val note=theme.label("",12,theme.secondary)
+        box.addView(note)
+        val input=EditText(theme.dialogContext()).apply {
+            inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true);setText(policy.format(initial/100f));setTextColor(theme.text)
+            hint="0.75 – 3.00"
+        }
+        val controls=theme.row().apply { gravity=Gravity.CENTER_VERTICAL }
+        val minus=Button(theme.dialogContext()).apply { text="−";contentDescription="减少 0.01 倍速" }
+        val plus=Button(theme.dialogContext()).apply { text="+";contentDescription="增加 0.01 倍速" }
+        controls.addView(minus,LinearLayout.LayoutParams(theme.dp(48),-2))
+        controls.addView(input,LinearLayout.LayoutParams(0,-2,1f))
+        controls.addView(plus,LinearLayout.LayoutParams(theme.dp(48),-2))
+        box.addView(controls)
+        val slider=SeekBar(theme.dialogContext()).apply {
+            max=policy.MAX_PERCENT-policy.MIN_PERCENT
+            progress=initial-policy.MIN_PERCENT
+            contentDescription="自定义播放倍速"
+            progressTintList=ColorStateList.valueOf(theme.accent)
+            thumbTintList=ColorStateList.valueOf(theme.accent)
+        }
+        box.addView(slider)
+        val buttons=mutableListOf<Button>()
+        fun parsed():Float? {
+            val raw=input.text.toString().trim().replace(',','.')
+            return raw.toFloatOrNull()?.takeIf(policy::valid)
+        }
+        fun setPercent(percent:Int) {
+            val value=percent.coerceIn(policy.MIN_PERCENT,policy.MAX_PERCENT)
+            updating=true
+            slider.progress=value-policy.MIN_PERCENT
+            input.setText(policy.format(value/100f))
+            input.setSelection(input.text.length)
+            input.error=null
+            updating=false
+        }
+        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar,progress:Int,fromUser:Boolean) {
+                if(fromUser && !updating)setPercent(progress+policy.MIN_PERCENT)
+            }
+            override fun onStartTrackingTouch(bar:SeekBar) {}
+            override fun onStopTrackingTouch(bar:SeekBar) {}
+        })
+        input.addTextChangedListener(object:TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {
+                if(updating)return
+                parsed()?.let { slider.progress=policy.percent(it)-policy.MIN_PERCENT;input.error=null }
+            }
+            override fun afterTextChanged(s:Editable?) {}
+        })
+        minus.setOnClickListener { setPercent((parsed()?.let(policy::percent) ?: (slider.progress+policy.MIN_PERCENT))-1) }
+        plus.setOnClickListener { setPercent((parsed()?.let(policy::percent) ?: (slider.progress+policy.MIN_PERCENT))+1) }
+        for(group in policy.presets.chunked(4)) {
+            val row=theme.row()
+            for(value in group) {
+                val button=Button(theme.dialogContext()).apply {
+                    text=policy.format(value)+"×";isAllCaps=false
+                    setPadding(0,0,0,0);minWidth=0;minimumWidth=0
+                    setOnClickListener { setPercent(policy.percent(value)) }
+                }
+                buttons.add(button)
+                row.addView(button,LinearLayout.LayoutParams(0,-2,1f))
+            }
+            box.addView(row)
+        }
+        fun updateMode() {
+            val active=!combined || selectedMode!=0
+            input.isEnabled=active;minus.isEnabled=active;plus.isEnabled=active;slider.isEnabled=active
+            buttons.forEach { it.isEnabled=active }
+            note.text=if(!combined)"范围 0.75×–3.00×，精度 0.01×" else when(selectedMode) {
+                0->"由官方播放器控制倍速；保留自定义数值。"
+                1->"每个已确认的播放会话应用一次，允许播放中手动修改。"
+                else->"阻止官方倍速设置覆盖自定义值；长按加速也可能被锁定。"
+            }
+        }
+        modes.setOnCheckedChangeListener { _,id->selectedMode=(id-1).coerceIn(0,2);updateMode() }
+        updateMode()
+        val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(title)
+            .setView(UiDialogs.scrollable(theme,box)).setNegativeButton("取消",null)
+            .setPositiveButton("保存",null).create()
+        dialog.show();UiDialogs.style(dialog,theme)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value=parsed()
+            if(combined && selectedMode==0) {
+                save(policy.values(0,initial/100f)) { if(dialog.isShowing)dialog.dismiss() }
+            } else if(value==null)input.error="请输入 0.75 至 3.00"
+            else {
+                val values=if(combined)policy.values(selectedMode,value) else mapOf(policy.VALUE to policy.normalize(value))
+                save(values) { if(dialog.isShowing)dialog.dismiss() }
+            }
         }
     }
     private fun choosePalette(title:String) {
