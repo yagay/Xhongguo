@@ -64,7 +64,8 @@ internal class SettingsEditors(
     private fun editSpeed(title:String,combined:Boolean) {
         val policy=PlaybackSpeedPolicy
         val box=UiDialogs.content(theme)
-        val initial=policy.percent(floatValue(policy.VALUE,1f))
+        var experimental=rawEnabled(policy.EXPERIMENTAL)
+        val initial=policy.percent(policy.normalizeFor(floatValue(policy.VALUE,1f),experimental))
         var selectedMode=policy.mode(rawEnabled(policy.ENABLED),rawEnabled(policy.LOCK))
         var updating=false
         val modes=RadioGroup(theme.dialogContext()).apply { orientation=LinearLayout.VERTICAL }
@@ -76,12 +77,16 @@ internal class SettingsEditors(
             modes.check(selectedMode+1)
             box.addView(modes)
         }
+        val experimentalToggle=theme.checkBox().apply {
+            text="实验性超高倍速（最高 10×）";setTextColor(theme.text);isChecked=experimental
+        }
+        box.addView(experimentalToggle)
         val note=theme.label("",12,theme.secondary)
         box.addView(note)
         val input=EditText(theme.dialogContext()).apply {
             inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setSingleLine(true);setText(policy.format(initial/100f));setTextColor(theme.text)
-            hint="0.75 – 3.00"
+            hint="0.25 – "+if(experimental)"10.00" else "4.00"
         }
         val controls=theme.row().apply { gravity=Gravity.CENTER_VERTICAL }
         val minus=Button(theme.dialogContext()).apply { text="−";contentDescription="减少 0.01 倍速" }
@@ -91,7 +96,7 @@ internal class SettingsEditors(
         controls.addView(plus,LinearLayout.LayoutParams(theme.dp(48),-2))
         box.addView(controls)
         val slider=SeekBar(theme.dialogContext()).apply {
-            max=policy.MAX_PERCENT-policy.MIN_PERCENT
+            max=policy.maxPercent(experimental)-policy.MIN_PERCENT
             progress=initial-policy.MIN_PERCENT
             contentDescription="自定义播放倍速"
             progressTintList=ColorStateList.valueOf(theme.accent)
@@ -99,12 +104,13 @@ internal class SettingsEditors(
         }
         box.addView(slider)
         val buttons=mutableListOf<Button>()
+        var extraRow:LinearLayout?=null
         fun parsed():Float? {
             val raw=input.text.toString().trim().replace(',','.')
-            return raw.toFloatOrNull()?.takeIf(policy::valid)
+            return raw.toFloatOrNull()?.takeIf { policy.validFor(it,experimental) }
         }
         fun setPercent(percent:Int) {
-            val value=percent.coerceIn(policy.MIN_PERCENT,policy.MAX_PERCENT)
+            val value=percent.coerceIn(policy.MIN_PERCENT,policy.maxPercent(experimental))
             updating=true
             slider.progress=value-policy.MIN_PERCENT
             input.setText(policy.format(value/100f))
@@ -129,7 +135,7 @@ internal class SettingsEditors(
         })
         minus.setOnClickListener { setPercent((parsed()?.let(policy::percent) ?: (slider.progress+policy.MIN_PERCENT))-1) }
         plus.setOnClickListener { setPercent((parsed()?.let(policy::percent) ?: (slider.progress+policy.MIN_PERCENT))+1) }
-        for(group in policy.presets.chunked(4)) {
+        for(group in (policy.presets+policy.experimentalPresets).chunked(4)) {
             val row=theme.row()
             for(value in group) {
                 val button=Button(theme.dialogContext()).apply {
@@ -140,17 +146,28 @@ internal class SettingsEditors(
                 buttons.add(button)
                 row.addView(button,LinearLayout.LayoutParams(0,-2,1f))
             }
+            if(group==policy.experimentalPresets)extraRow=row
             box.addView(row)
         }
         fun updateMode() {
             val active=!combined || selectedMode!=0
             input.isEnabled=active;minus.isEnabled=active;plus.isEnabled=active;slider.isEnabled=active
             buttons.forEach { it.isEnabled=active }
-            note.text=if(!combined)"范围 0.75×–3.00×，精度 0.01×" else when(selectedMode) {
+            experimentalToggle.isEnabled=active
+            extraRow?.visibility=if(experimental)View.VISIBLE else View.GONE
+            val range=if(experimental)"0.25×–10.00×；4×以上可能不支持、跳帧或无声。" else "0.25×–4.00×，精度 0.01×。"
+            note.text=range+"\n"+if(!combined)"" else when(selectedMode) {
                 0->"由官方播放器控制倍速；保留自定义数值。"
                 1->"每个已确认的播放会话应用一次，允许播放中手动修改。"
                 else->"阻止官方倍速设置覆盖自定义值；长按加速也可能被锁定。"
             }
+        }
+        experimentalToggle.setOnCheckedChangeListener { _,checked->
+            val old=parsed()?.let(policy::percent) ?: (slider.progress+policy.MIN_PERCENT)
+            experimental=checked
+            slider.max=policy.maxPercent(experimental)-policy.MIN_PERCENT
+            input.hint="0.25 – "+if(experimental)"10.00" else "4.00"
+            setPercent(old);updateMode()
         }
         modes.setOnCheckedChangeListener { _,id->selectedMode=(id-1).coerceIn(0,2);updateMode() }
         updateMode()
@@ -161,10 +178,10 @@ internal class SettingsEditors(
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val value=parsed()
             if(combined && selectedMode==0) {
-                save(policy.values(0,initial/100f)) { if(dialog.isShowing)dialog.dismiss() }
-            } else if(value==null)input.error="请输入 0.75 至 3.00"
+                save(policy.values(0,initial/100f,experimental)) { if(dialog.isShowing)dialog.dismiss() }
+            } else if(value==null)input.error="请输入 0.25 至 "+if(experimental)"10.00" else "4.00"
             else {
-                val values=if(combined)policy.values(selectedMode,value) else mapOf(policy.VALUE to policy.normalize(value))
+                val values=if(combined)policy.values(selectedMode,value,experimental) else mapOf(policy.VALUE to policy.normalizeFor(value,experimental),policy.EXPERIMENTAL to experimental)
                 save(values) { if(dialog.isShowing)dialog.dismiss() }
             }
         }
