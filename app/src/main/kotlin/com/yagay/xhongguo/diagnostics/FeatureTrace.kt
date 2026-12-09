@@ -149,7 +149,7 @@ internal object FeatureTrace {
             val f=catalog[key]
             val enabled=current[key] ?: f?.defaults?.get(key)
             val parentOff=f?.parents?.any { parent->(current[parent] ?: ModuleSettingsStore.defaultBoolean(parent))==false }==true
-            val masterOff=current["master_on"]==false
+            val masterOff=(current["master_on"] ?: ModuleSettingsStore.defaultBoolean("master_on"))==false
             val direct=linkedSetOf<String>();val route=linkedSetOf<String>();val shared=linkedSetOf<String>()
             for(i in 0 until arr.length()) {
                 val e=arr.optJSONObject(i) ?: continue
@@ -164,11 +164,11 @@ internal object FeatureTrace {
             when {
                 masterOff || enabled==false -> "未启用"
                 parentOff -> "依赖未启用"
-                configured!=null && f!=null && f.defaults.keys.any { k->configured.has(k) && configured.opt(k)!=(current[k] ?: f.defaults[k]) } -> "配置已变化 · 等待新证据"
-                "APPLIED" in direct -> "已生效 · 功能专属执行证据"
+                configured!=null && f!=null && f.defaults.keys.any { k->configured.has(k) && (current[k] ?: f.defaults[k]) is Boolean && configured.opt(k)!=(current[k] ?: f.defaults[k]) } -> "配置已变化 · 等待新证据"
+                "APPLIED" in direct -> "已观察生效 · 本会话功能专属证据"
                 "ERROR" in specific && specific.any { it in setOf("REGISTERED","TRIGGERED","APPLIED") } -> "部分生效待核实 · 同时存在异常"
                 "ERROR" in specific -> "执行异常 · 查看 FEATURES.txt"
-                "APPLIED" in route -> "已生效 · 独立路由执行证据"
+                "APPLIED" in route -> "已观察生效 · 本会话独立路由证据"
                 "TRIGGERED" in specific -> "已触发 · 效果待验证"
                 "REGISTERED" in specific && "MISSING" in specific -> "部分注册 · 仍有缺失目标"
                 "REGISTERED" in specific -> "已注册 · 效果待验证"
