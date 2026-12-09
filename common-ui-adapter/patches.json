@@ -1248,158 +1248,44 @@
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "AUDIO(\"音频中断与恢复\", \"其他应用音频、通话、音频焦点\", \"audio\"",
-      "after": "AUDIO(\"音频中断与恢复\", \"其他应用音频、通话、音频焦点\", \"headphones\"",
+      "before": "        PLAYER(\"播放与阅读增强\", \"画质、倍速与手势\", \"play\", \"播放体验\"),",
+      "after": "        PLAYER(com.yagay.xhongguo.ui.CommonCategories.get(\"playback\").title, \"画质、倍速与手势\", com.yagay.xhongguo.ui.CommonCategories.get(\"playback\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"playback\").section),",
       "expectedCount": 1
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "CONTENT(\"界面清理\", \"播放器、底部导航、我的页面、菜单\", \"grid\"",
-      "after": "CONTENT(\"界面清理\", \"播放器、底部导航、我的页面、菜单\", \"eye-off\"",
+      "before": "        BACKGROUND(\"后台与音频\", \"系统媒体、持续播放、小窗与音频控制\", \"headphones\", \"播放体验\"),",
+      "after": "        BACKGROUND(com.yagay.xhongguo.ui.CommonCategories.get(\"audio\").title, \"系统媒体、持续播放、小窗与音频控制\", com.yagay.xhongguo.ui.CommonCategories.get(\"audio\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"audio\").section),",
       "expectedCount": 1
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "ADS(\"广告与内容过滤\", \"视频广告、推广组件、直播过滤\", \"scan\"",
-      "after": "ADS(\"广告与内容过滤\", \"视频广告、推广组件、直播过滤\", \"filter\"",
+      "before": "        DISPLAY(\"播放器显示\", \"播放时间、显示与亮度\", \"display\", \"播放体验\"),",
+      "after": "        DISPLAY(com.yagay.xhongguo.ui.CommonCategories.get(\"display\").title, \"播放时间、显示与亮度\", com.yagay.xhongguo.ui.CommonCategories.get(\"display\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"display\").section),",
       "expectedCount": 1
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "ADVANCED(\"高级兼容设置\", \"旧版清理规则、历史功能\", \"status\"",
-      "after": "ADVANCED(\"高级兼容设置\", \"旧版清理规则、历史功能\", \"shield\"",
+      "before": "        CONTENT(\"界面清理\", \"播放器、底部导航、我的页面、菜单\", \"eye-off\", \"界面与内容\"),",
+      "after": "        CONTENT(com.yagay.xhongguo.ui.CommonCategories.get(\"cleanup\").title, \"播放器、底部导航、我的页面、菜单\", com.yagay.xhongguo.ui.CommonCategories.get(\"cleanup\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"cleanup\").section),",
       "expectedCount": 1
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "TOOLS(\"工具与诊断\", \"工具与诊断\", \"file\"",
-      "after": "TOOLS(\"工具与诊断\", \"工具与诊断\", \"scan\"",
+      "before": "        ADS(\"广告与推广\", \"视频广告、推广组件、直播过滤\", \"shield-off\", \"界面与内容\"),",
+      "after": "        ADS(com.yagay.xhongguo.ui.CommonCategories.get(\"ads\").title, \"视频广告、推广组件、直播过滤\", com.yagay.xhongguo.ui.CommonCategories.get(\"ads\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"ads\").section),",
       "expectedCount": 1
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "GESTURES(\"手势操作\", \"双击、下拉刷新、顶部手势\", \"tune\"",
-      "after": "GESTURES(\"手势操作\", \"双击、下拉刷新、顶部手势\", \"hand\"",
+      "before": "        MEDIA(\"媒体与下载\", \"原有下载数量设置\", \"download\", \"模块管理\"),",
+      "after": "        MEDIA(com.yagay.xhongguo.ui.CommonCategories.get(\"media\").title, \"原有下载数量设置\", com.yagay.xhongguo.ui.CommonCategories.get(\"media\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"media\").section),",
       "expectedCount": 1
     },
     {
       "file": "com/yagay/xhongguo/settings/SettingsCatalog.kt",
-      "before": "MENUS(\"播放器菜单\", \"长按菜单、弹幕点击菜单\", \"file\"",
-      "after": "MENUS(\"播放器菜单\", \"长按菜单、弹幕点击菜单\", \"menu\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "AUDIO(\"音频中断与恢复\",\"audio\"",
-      "after": "AUDIO(\"音频中断与恢复\",\"headphones\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "GESTURE(\"手势操作\",\"tune\"",
-      "after": "GESTURE(\"手势操作\",\"hand\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "SYSTEM_MEDIA(\"系统后台播放\",\"audio\"",
-      "after": "SYSTEM_MEDIA(\"系统后台播放\",\"headphones\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "MINI(\"小窗与播放条\",\"display\"",
-      "after": "MINI(\"小窗与播放条\",\"window\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "PROGRESS(\"进度条隐藏\",\"play\"",
-      "after": "PROGRESS(\"进度条隐藏\",\"panel-bottom\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "TIME(\"播放时间\",\"play\"",
-      "after": "TIME(\"播放时间\",\"clock\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "TIME_STYLE(\"时间样式\",\"tune\"",
-      "after": "TIME_STYLE(\"时间样式\",\"clock\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "EXTRA(\"暂停与浮层控件\",\"display\"",
-      "after": "EXTRA(\"暂停与浮层控件\",\"window\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "DRAWER(\"侧边菜单\",\"panel-right\"",
-      "after": "DRAWER(\"侧边菜单\",\"panel-left\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "LONG_PRESS(\"播放器长按菜单\",\"grid\"",
-      "after": "LONG_PRESS(\"播放器长按菜单\",\"menu\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "DANMAKU(\"弹幕点击菜单\",\"grid\"",
-      "after": "DANMAKU(\"弹幕点击菜单\",\"message-circle\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "ADS_VIDEO(\"视频广告\",\"scan\"",
-      "after": "ADS_VIDEO(\"视频广告\",\"shield-off\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "ADS_PROMO(\"推广组件\",\"scan\"",
-      "after": "ADS_PROMO(\"推广组件\",\"megaphone\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "LIVE(\"直播内容\",\"play\"",
-      "after": "LIVE(\"直播内容\",\"radio\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "ADS_MINE(\"我的页面推广\",\"scan\"",
-      "after": "ADS_MINE(\"我的页面推广\",\"megaphone\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "APPEARANCE(\"模块外观\",\"display\"",
-      "after": "APPEARANCE(\"模块外观\",\"palette\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "ENTRY(\"模块入口\",\"grid\"",
-      "after": "ENTRY(\"模块入口\",\"bell\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "DIAGNOSTIC(\"诊断\",\"file\"",
-      "after": "DIAGNOSTIC(\"诊断\",\"scan\"",
-      "expectedCount": 1
-    },
-    {
-      "file": "com/yagay/xhongguo/ui/SettingsGroups.kt",
-      "before": "ADS_MASTER(\"广告与推广\",\"scan\"",
-      "after": "ADS_MASTER(\"广告与推广\",\"shield-off\"",
+      "before": "        MODULE(\"模块设置\", \"模块外观、设置面板、入口与兼容\", \"tune\", \"模块管理\"),",
+      "after": "        MODULE(com.yagay.xhongguo.ui.CommonCategories.get(\"module\").title, \"模块外观、设置面板、入口与兼容\", com.yagay.xhongguo.ui.CommonCategories.get(\"module\").icon, com.yagay.xhongguo.ui.CommonCategories.get(\"module\").section),",
       "expectedCount": 1
     }
   ],

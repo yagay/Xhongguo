@@ -119,3 +119,6 @@ The independent overlay uses CommonCatalogHost for the standalone root, four rou
 
 ### Shared icon migration (0.2.30)
 The independent test overlay maps navigation, settings categories, tool actions and status to CommonIcons semantic IDs. Existing red-fruit launcher identity and raw fallback source remain intact. Standard and compact glyph geometry/tints are owned by YCommon.
+
+### Category taxonomy (0.2.31)
+Primary categories follow CommonCategories in independent builds; local metadata keeps identical titles in fallback builds. Audio settings are grouped with background playback; progress visibility uses player-control cleanup; download settings are a separate category; module appearance, entry, panel, compatibility and diagnostic groups are distinct. All preference keys, stored defaults and host contracts are retained. Old AUDIO and GESTURES route names canonicalize to their respective current destinations.

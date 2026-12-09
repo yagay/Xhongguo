@@ -4,23 +4,24 @@ package com.yagay.xhongguo
 internal object SettingsCatalog {
     enum class Page(val title: String, val summary: String, val icon:String, val section:String) {
         HOME("X红果设置", "", "home", ""),
-        BACKGROUND("后台与小窗", "系统媒体、持续播放、小窗设置", "layers", "播放体验"),
-        AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点", "audio", "播放体验"),
-        PLAYER("播放设置", "画质、倍速、音频、手势", "play", "播放体验"),
-        DISPLAY("播放器显示", "进度条、播放信息、显示与亮度", "display", "界面与内容"),
+        BACKGROUND("后台与音频", "系统媒体、持续播放、小窗与音频控制", "headphones", "播放体验"),
+        AUDIO("音频中断与恢复", "其他应用音频、通话、音频焦点", "headphones", "播放体验"),
+        PLAYER("播放与阅读增强", "画质、倍速与手势", "play", "播放体验"),
+        DISPLAY("播放器显示", "播放时间、显示与亮度", "display", "播放体验"),
         CONTROLS("播放器控件", "首页刷剧、全集播放、清屏预设", "panel-right", "界面与内容"),
-        CONTENT("界面清理", "播放器、底部导航、我的页面、菜单", "grid", "界面与内容"),
-        ADS("广告与内容过滤", "视频广告、推广组件、直播过滤", "scan", "界面与内容"),
-        MODULE("其他设置", "红果设置、模块外观与入口", "tune", "模块管理"),
-        ADVANCED("高级兼容设置", "旧版清理规则、历史功能", "status", "模块管理"),
-        TOOLS("工具与诊断", "工具与诊断", "file", "模块管理"),
-        GESTURES("手势操作", "双击、下拉刷新、顶部手势", "tune", "播放体验"),
-        MENUS("播放器菜单", "长按菜单、弹幕点击菜单", "file", "界面与内容"),
+        CONTENT("界面清理", "播放器、底部导航、我的页面、菜单", "eye-off", "界面与内容"),
+        ADS("广告与推广", "视频广告、推广组件、直播过滤", "shield-off", "界面与内容"),
+        MODULE("模块设置", "模块外观、设置面板、入口与兼容", "tune", "模块管理"),
+        MEDIA("媒体与下载", "原有下载数量设置", "download", "模块管理"),
+        ADVANCED("高级兼容设置", "旧版清理规则、历史功能", "shield", "模块管理"),
+        TOOLS("工具与诊断", "工具与诊断", "scan", "模块管理"),
+        GESTURES("手势操作", "双击、下拉刷新、顶部手势", "hand", "播放体验"),
+        MENUS("播放器菜单", "长按菜单、弹幕点击菜单", "menu", "界面与内容"),
         UNCLASSIFIED("未分类", "仅用于未注册配置的内部检查", "status", "")
     }
 
     // Root destinations follow the user's purpose; only large cleanup lists have child pages.
-    val categories = listOf(Page.PLAYER,Page.BACKGROUND,Page.DISPLAY,Page.CONTENT,Page.ADS,Page.MODULE)
+    val categories = listOf(Page.PLAYER,Page.BACKGROUND,Page.DISPLAY,Page.CONTENT,Page.ADS,Page.MEDIA,Page.MODULE)
     val sections = categories.groupBy { it.section }.map { it.key to it.value }
     fun children(page:Page):List<Page> = when(page) {
         Page.CONTENT -> listOf(Page.CONTROLS,Page.MENUS)
@@ -32,7 +33,8 @@ internal object SettingsCatalog {
     }
     // Preserve old deep links and saved page names, not obsolete navigation rows.
     fun canonical(page:Page):Page = when(page) {
-        Page.GESTURES,Page.AUDIO -> Page.PLAYER
+        Page.GESTURES -> Page.PLAYER
+        Page.AUDIO -> Page.BACKGROUND
         Page.ADVANCED -> Page.MODULE
         else -> page
     }
@@ -46,7 +48,7 @@ internal object SettingsCatalog {
     fun page(key: String): Page = when (key) {
         PlayerControlPolicy.NAVIGATION_MASTER, in navigationKeys -> Page.CONTENT
         SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> Page.CONTROLS
-        SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.DISPLAY
+        SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.CONTROLS
         PlayerControlPolicy.MASTER, in PlayerControlPolicy.keys, "restore_controls_pause" -> Page.CONTROLS
         AdCleanupPolicy.MASTER, in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> Page.ADS
         VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys, in DanmakuMenuPolicy.keys -> Page.MENUS
@@ -56,12 +58,12 @@ internal object SettingsCatalog {
         "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "notification_menu", "video_longpress_settings",
         "auto_hide_unsupported", "show_unsupported", "show_experimental", in PanelPreferences.keys -> Page.MODULE
         "official_playback_probe" -> Page.TOOLS
-        "download_limit_unlimit", "download_limit_values", "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series" -> Page.MODULE
+        "download_limit_unlimit", "download_limit_values", "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series" -> Page.MEDIA
         "in_app_continuous_playback", "in_app_mini_player", "in_app_audio_bar", "app_playback_mode", "mini_window_ratio", "mini_audio_bar_theme",
         "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
         "audio_call_pause", "audio_call_auto_resume", "audio_external_pause",
-        "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.PLAYER
+        "audio_external_auto_resume", "audio_external_resume_delay_ms" -> Page.BACKGROUND
         SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value" -> Page.PLAYER
         SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "top_zone", "pull_refresh" -> Page.PLAYER
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,

@@ -10,16 +10,16 @@ import com.yagay.xhongguo.VideoMenuPolicy
 internal object SettingsGroups {
     data class Group(val id:String,val title:String,val icon:String,val items:List<SettingsSchema.Item>)
     private enum class Category(val title:String,val icon:String) {
-        PLAY("基本播放","play"), AUDIO("音频中断与恢复","audio"), GESTURE("手势操作","tune"),
-        SYSTEM_MEDIA("系统后台播放","audio"), CONTINUITY("应用内持续播放","layers"), MINI("小窗与播放条","display"),
-        PROGRESS("进度条隐藏","play"), TIME("播放时间","play"), TIME_STYLE("时间样式","tune"), EPISODE("集数显示","info"), IMMERSIVE("显示与亮度","display"),
+        PLAY("基本播放","play"), AUDIO("音频中断与恢复","headphones"), GESTURE("手势操作","hand"),
+        SYSTEM_MEDIA("系统后台播放","headphones"), CONTINUITY("应用内持续播放","layers"), MINI("小窗与播放条","window"),
+        PROGRESS("进度条隐藏","panel-bottom"), TIME("播放时间","clock"), TIME_STYLE("时间样式","clock"), EPISODE("集数显示","info"), IMMERSIVE("显示与亮度","display"),
         TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
-        BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
-        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
-        LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
-        ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
-        HOST_FEATURES("红果功能","grid"), APPEARANCE("模块外观","display"), ENTRY("模块入口","grid"),
-        DIAGNOSTIC("诊断","file"), COMMON("常用功能","home"), CLEANUP_MASTER("控件隐藏","panel-right"), ADS_MASTER("广告与推广","scan"), OTHER("未分类","status")
+        BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","window"), LEGACY("清屏兼容设置","layers"),
+        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-left"),
+        LONG_PRESS("播放器长按菜单","menu"), DANMAKU("弹幕点击菜单","message-circle"),
+        ADS_VIDEO("视频广告","shield-off"), ADS_PROMO("推广组件","megaphone"), LIVE("直播内容","radio"), ADS_MINE("我的页面推广","megaphone"),
+        HOST_FEATURES("历史兼容设置","shield"), DOWNLOAD("下载与缓存","download"), APPEARANCE("模块外观与交互","palette"), ENTRY("模块入口","bell"), PANEL("设置面板","panel-bottom"), COMPATIBILITY("高级兼容设置","shield"),
+        DIAGNOSTIC("诊断","scan"), COMMON("常用功能","home"), CLEANUP_MASTER("控件隐藏","panel-right"), ADS_MASTER("广告与推广","shield-off"), OTHER("未分类","status")
     }
     val sections=SettingsCatalog.sections
     val scopes=PlayerControlPolicy.Scope.entries
@@ -75,9 +75,13 @@ internal object SettingsGroups {
             item.page==SettingsCatalog.Page.BACKGROUND -> Category.CONTINUITY
             item.page==SettingsCatalog.Page.DISPLAY -> Category.IMMERSIVE
             item.page==SettingsCatalog.Page.TOOLS -> Category.DIAGNOSTIC
-            key in setOf("vip_unlock","vip_icon","download_limit_unlimit","download_limit_values") -> Category.HOST_FEATURES
-            key in setOf("ui_theme","ui_density","ui_color","ui_custom_rgb") -> Category.APPEARANCE
-            key in setOf("notification_menu","video_longpress_settings") || key in com.yagay.xhongguo.PanelPreferences.keys -> Category.ENTRY
+            key.startsWith("download_limit_") -> Category.DOWNLOAD
+            key in setOf("vip_unlock","vip_icon") -> Category.HOST_FEATURES
+            key in setOf("ui_theme","ui_density","ui_color","ui_custom_rgb",com.yagay.xhongguo.PanelPreferences.POSITION) -> Category.APPEARANCE
+            key==com.yagay.xhongguo.PanelPreferences.STATUS -> Category.DIAGNOSTIC
+            key in setOf("auto_hide_unsupported","show_unsupported","show_experimental") -> Category.COMPATIBILITY
+            key in setOf("notification_menu","video_longpress_settings") -> Category.ENTRY
+            key in com.yagay.xhongguo.PanelPreferences.keys -> Category.PANEL
             else -> Category.OTHER
         }
     }
@@ -132,7 +136,11 @@ internal object SettingsGroups {
         "drawer" -> "我的页面侧边菜单"
         "long_press" -> "原生长按菜单项目"
         "danmaku" -> "弹幕点击操作"
-        "host_features" -> "会员、下载数量上限"
+        "host_features" -> "历史会员配置，效果待验证"
+        "download" -> "下载数量与缓存上限"
+        "panel" -> "面板位置、高度、遮罩、密度及拖动"
+        "compatibility" -> "不支持及实验性功能的显示策略"
+        "diagnostic" -> "功能检测与兼容状态"
         "appearance" -> "主题、密度、配色"
         "entry" -> "通知栏与长按菜单入口"
         else -> ""
