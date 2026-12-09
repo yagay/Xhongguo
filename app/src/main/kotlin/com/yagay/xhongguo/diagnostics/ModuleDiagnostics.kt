@@ -202,7 +202,7 @@ object ModuleDiagnostics {
         files["FEATURE_MANIFEST.json"]=FeatureTrace.manifest()
         files["FEATURES.txt"]=FeatureTrace.report(ctx,files.filterKeys { it.startsWith("features/") })
         files["REPORT.txt"] = FeatureDiagnostics.analyze(ctx, evidence,
-            files["root/status.txt"] == "ROOT GRANTED")
+            files["root/status.txt"] == "ROOT GRANTED", files.filterKeys { it.startsWith("features/") })
         val output = ctx.contentResolver.openOutputStream(uri, "w")
             ?: error("Cannot open destination ZIP")
         output.use { target ->
