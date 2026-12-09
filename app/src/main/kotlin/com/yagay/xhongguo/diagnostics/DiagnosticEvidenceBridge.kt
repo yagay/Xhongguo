@@ -42,7 +42,7 @@ internal object DiagnosticEvidenceBridge {
                     try {
                         val reply=Intent(replyAction).setPackage(ModuleIdentity.PACKAGE).putExtra("nonce",token)
                         FeatureAvailabilityRegistry.transferBundle(app)?.let { reply.putExtra("availability",it) }
-                        reply.putExtra("runtime",RuntimeStatus.transferBundles(app))
+                        reply.putParcelableArrayListExtra("runtime",RuntimeStatus.transferBundles(app))
                         send(app,reply)
                     } catch(e:Exception) { LogUtil.warn("诊断证据回传失败: "+e.javaClass.name) }
                     finally { pending.finish() }
@@ -74,7 +74,8 @@ internal object DiagnosticEvidenceBridge {
                         if(availability?.getString("package")==pkg)FeatureAvailabilityRegistry.accept(app,availability,uid)
                         for(data in runtime.take(RuntimeStatus.keys.size))if(data.getString("package")==pkg)
                             RuntimeStatus.accept(app,data,uid)
-                    } finally { pending.finish() }
+                    } catch(e:Exception) { LogUtil.warn("诊断证据接收失败: "+e.javaClass.name) }
+                    finally { pending.finish() }
                 }
             }
         }
