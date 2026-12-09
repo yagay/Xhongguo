@@ -1,0 +1,93 @@
+name: Signed LSPosed Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rewrite]
+    paths:
+      - '.github/workflows/signed-test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  signed-test:
+    if: github.ref == 'refs/heads/rewrite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Enforce universal and dynamic Hook policy
+        run: python3 tools/verify_hook_policy.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 37.0
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eu
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing signing secret $name"; exit 1; fi
+          done
+          if [ "$KEYSTORE_PASSWORD" = 'storePassword' ] || [ "$KEY_PASSWORD" = 'keyPassword' ] || [ "$KEYSTORE_PASSWORD" = 'FILL_ME' ] || [ "$KEY_PASSWORD" = 'FILL_ME' ]; then
+            echo "::error::Signing secrets must contain actual password values, not property names or placeholders."
+            exit 1
+          fi
+          umask 077
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/xhongguo-release.jks"; then
+            echo "::error::KEYSTORE_BASE64 is not valid Base64."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/xhongguo-release.jks" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > "$RUNNER_TEMP/xhongguo-keytool.log" 2>&1; then
+            echo "::error::Cannot open signing key: check KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS against the original signing package."
+            exit 1
+          fi
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+      - name: Build signed LSPosed test APK
+        run: |
+          python3 tools/verify_universal_mapping.py
+          python3 tools/verify_module_identity.py
+          bash ./gradlew :app:testLsposedDebugUnitTest :app:assembleLsposedDebug --stacktrace
+      - name: Verify package and pinned release certificate
+        run: |
+          set -euo pipefail
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$AAPT" && test -n "$APKSIGNER"
+          mkdir -p signed-test-artifacts
+          cp app/build/outputs/apk/lsposed/debug/*.apk signed-test-artifacts/Xhongguo-lsposed-test.apk
+          APK=signed-test-artifacts/Xhongguo-lsposed-test.apk
+          PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["lsposed"], sys.argv[2])' "$APK" "$AAPT"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/test-signer.txt"
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          cert = Path("signing/release-certificate.sha256").read_text().strip().lower()
+          info = (Path(os.environ["RUNNER_TEMP"])/"test-signer.txt").read_text()
+          actual = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", info)
+          assert [x.lower() for x in actual] == [cert], "Signing certificate does not match pinned release certificate"
+          print("Verified pinned release certificate: "+cert)
+          PY
+          sha256sum "$APK" > signed-test-artifacts/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xhongguo-lsposed-signed-test
+          path: signed-test-artifacts/
+          if-no-files-found: error
+      - name: Remove signing materials
+        if: always()
+        run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log" "$RUNNER_TEMP/test-signer.txt"
