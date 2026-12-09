@@ -30,7 +30,10 @@ internal object HookPortResult {
                 ready==null -> Result(State.EXECUTED_UNCONFIRMED,"installer returned; no explicit readiness")
                 else -> Result(State.WAITING,"required role not yet bound")
             }
-        } catch(error:Throwable) { Result(State.FAILED,error.javaClass.simpleName) }
+        } catch(error:Throwable) {
+            val frames=error.stackTrace.take(5).joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+            Result(State.FAILED,(error.javaClass.name+" "+frames).take(320))
+        }
     }
     fun report(id:String,result:Result) {
         val stage=when(result.state) {
