@@ -8,6 +8,7 @@ on:
       - '.github/workflows/signed-test.yml'
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -57,6 +58,17 @@ jobs:
             exit 1
           fi
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/xhongguo-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+      - name: Assign shared signed versionCode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CREATED=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')
+          EPOCH=$(date -u -d "$CREATED" +%s)
+          CODE=$(( EPOCH - 1500000000 ))
+          test "$CODE" -gt 100000035 && test "$CODE" -le 2100000000
+          echo "XHONGGUO_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "Signed versionCode: $CODE"
       - name: Build signed LSPosed test APK
         run: |
           python3 tools/verify_universal_mapping.py
@@ -72,15 +84,22 @@ jobs:
           cp app/build/outputs/apk/lsposed/debug/*.apk signed-test-artifacts/Xhongguo-lsposed-test.apk
           APK=signed-test-artifacts/Xhongguo-lsposed-test.apk
           PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["lsposed"], sys.argv[2])' "$APK" "$AAPT"
-          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/test-signer.txt"
-          python3 - <<'PY'
+          "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/test-signer.txt"
+          "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/test-badging.txt"
+          PYTHONPATH=tools python3 - <<'PY'
           import os, re
           from pathlib import Path
+          from create_update_manifest import signing_certificate
+          temp = Path(os.environ["RUNNER_TEMP"])
           cert = Path("signing/release-certificate.sha256").read_text().strip().lower()
-          info = (Path(os.environ["RUNNER_TEMP"])/"test-signer.txt").read_text()
-          actual = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", info)
-          assert [x.lower() for x in actual] == [cert], "Signing certificate does not match pinned release certificate"
+          actual = signing_certificate((temp/"test-signer.txt").read_text())
+          assert actual == cert, "Signing certificate does not match pinned release certificate"
+          badging = (temp/"test-badging.txt").read_text()
+          match = re.search(r"^package: name='io\.github\.yagay\.xhongguo' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
+          assert match and int(match[1]) == int(os.environ["XHONGGUO_VERSION_CODE"]), "Incorrect signed Test versionCode"
+          assert match[2] == "1.1.0-test."+os.environ["GITHUB_RUN_NUMBER"], "Incorrect Test versionName"
           print("Verified pinned release certificate: "+cert)
+          print("Verified signed Test versionCode: "+match[1])
           PY
           sha256sum "$APK" > signed-test-artifacts/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -90,4 +109,4 @@ jobs:
           if-no-files-found: error
       - name: Remove signing materials
         if: always()
-        run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log" "$RUNNER_TEMP/test-signer.txt"
+        run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log" "$RUNNER_TEMP/test-signer.txt" "$RUNNER_TEMP/test-badging.txt"
