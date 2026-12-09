@@ -18,6 +18,8 @@ internal class HostSettingsMirror(private val main:Handler,private val reconcile
     @Volatile private var remote:SharedPreferences?=null
     private var observer:ContentObserver?=null
     private var evidenceObserver:ContentObserver?=null
+    private var observerDenied=false
+    private var evidenceObserverDenied=false
     private var ready=false
     private var pending=false
     private var providerPending=false
@@ -75,16 +77,19 @@ internal class HostSettingsMirror(private val main:Handler,private val reconcile
         return prefs
     }
     private fun register(ctx:Context) {
-        if(observer==null) {
+        if(observer==null && !observerDenied) {
             val candidate=object:ContentObserver(main) {
                 override fun onChange(selfChange:Boolean) { schedule(true) }
             }
             runCatching {
                 ctx.contentResolver.registerContentObserver(ModuleSettingsStore.URI,false,candidate)
                 observer=candidate
-            }.onFailure { LogUtil.warn("兼容设置监听不可用: "+it.javaClass.simpleName) }
+            }.onFailure {
+                if(it is SecurityException)observerDenied=true
+                LogUtil.warn("兼容设置监听不可用: "+it.javaClass.name+"；继续使用框架配置")
+            }
         }
-        if(evidenceObserver==null) {
+        if(evidenceObserver==null && !evidenceObserverDenied && android.app.Application.getProcessName()==ctx.packageName) {
             val candidate=object:ContentObserver(main) {
                 override fun onChange(selfChange:Boolean) {
                     if(android.app.Application.getProcessName()!=ctx.packageName)return
@@ -96,6 +101,9 @@ internal class HostSettingsMirror(private val main:Handler,private val reconcile
             runCatching {
                 ctx.contentResolver.registerContentObserver(ModuleSettingsStore.DIAGNOSTIC_REQUEST_URI,false,candidate)
                 evidenceObserver=candidate
+            }.onFailure {
+                if(it is SecurityException)evidenceObserverDenied=true
+                LogUtil.warn("诊断请求监听不可用: "+it.javaClass.name+"；本地快照仍保留")
             }
         }
     }
