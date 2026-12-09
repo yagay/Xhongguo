@@ -154,7 +154,7 @@ internal object SettingsSchema {
         .map { item ->
             when {
                 item.key in PlayerControlPolicy.rightKeys -> item.copy(aliases="隐藏 图标 数字 文字")
-                item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="关闭或选择默认倍速")
+                item.key=="default_speed" -> item.copy(kind=Kind.SPEED_MODE,summary="跟随官方、默认或锁定自定义倍速（0.75×–3.00×）")
                 item.key=="download_limit_unlimit" -> item.copy(kind=Kind.DOWNLOAD_MODE,summary="修改客户端本地下载数量配置；不代表服务端权限变化")
                 item.key=="disable_shopping_mall" -> item.copy(summary="隐藏商城入口并阻止商城跳转；独立于导航总开关",aliases="底部导航 隐藏商城 首页功能")
                 item.key==AdCleanupPolicy.Category.LIVE.key -> item.copy(title="过滤刷剧列表中的直播",summary="仅过滤已适配的刷剧直播数据；纯直播页保守放行",aliases="内容过滤 直播 隐藏刷剧直播")
@@ -174,7 +174,8 @@ internal object SettingsSchema {
         Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
         Kind.DOUBLE_TAP_MODE -> com.yagay.xhongguo.VideoGesturePolicy.values(0)
         Kind.SPEED_MODE -> mapOf("default_speed" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("default_speed"),
-            "default_speed_value" to com.yagay.xhongguo.SettingsRegistry.defaultFloat("default_speed_value"))
+            "default_speed_value" to com.yagay.xhongguo.SettingsRegistry.defaultFloat("default_speed_value"),
+             com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK to com.yagay.xhongguo.SettingsRegistry.defaultBoolean(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK))
         Kind.DOWNLOAD_MODE -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt) +
             mapOf("download_limit_unlimit" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("download_limit_unlimit"))
         Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.values(0)
