@@ -652,6 +652,8 @@ object Hooks {
                     methods.forEach { installDoubleTap(it,"dex") }
                     doubleTapBindingReady=installedDoubleTaps.isNotEmpty()
                 }
+                // A late DEX result can satisfy startup ports after their original retry window.
+                startup.retryDiscovered()
                 // Status publication is not a native hook registration.
                 if(hookInitializationObserved)com.yagay.xhongguo.FeatureAvailabilityRegistry.updateLocal(ctx,currentAvailability())
                 publication.finish()
