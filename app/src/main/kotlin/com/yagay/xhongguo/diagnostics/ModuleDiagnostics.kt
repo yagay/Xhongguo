@@ -126,7 +126,8 @@ object ModuleDiagnostics {
                 }
             }
             val featureNames=asRoot(ctx,"ls -1t '"+dir+"'").orEmpty().lines().map { it.trim() }
-                .filter { it.matches(Regex("[A-Za-z0-9._-]+\\.xhfeatures")) && it.take(8) in recentDates }.take(3)
+                .filter { it.matches(Regex("[A-Za-z0-9._-]+\\.xhfeatures")) && it.take(8) in recentDates }
+                .let { recent->(recent.filter { it.contains("_"+pkg+"_") }.take(2)+recent.take(3)).distinct() }
             for(name in featureNames) {
                 val raw=asRoot(ctx,"cat '"+dir+"/"+name+"'",cap=1_500_000)
                 if(!raw.isNullOrBlank())files["features/"+pkg+"/"+name+".json"]=raw
