@@ -52,8 +52,8 @@ internal object NativeHomeNavigation {
                 dot.takeIf { it.javaClass==View::class.java && UiTraversalEngine.contains(root,it) &&
                     !it.isClickable && !it.isFocusable }
             }.distinct().toList()
-            val plain=fields.filter { it.javaClass==View::class.java && !it.isClickable && !it.isFocusable && it.background!=null }
-            val confirmed=candidates.singleOrNull() ?: plain.singleOrNull()
+            // A generic background-bearing leaf is not sufficient badge evidence.
+            val confirmed=candidates.singleOrNull()
             if(confirmed==null) {
                 val detail=cls.name+" fields="+fields.joinToString(",") { it.javaClass.name+":"+ResourceNameIndex.entry(it) }+" children="+children.joinToString(",") { it.javaClass.name+":"+ResourceNameIndex.entry(it) }
                 if(lastStructure!=detail) { lastStructure=detail;LogUtil.info("我的导航角标结构: "+detail) }

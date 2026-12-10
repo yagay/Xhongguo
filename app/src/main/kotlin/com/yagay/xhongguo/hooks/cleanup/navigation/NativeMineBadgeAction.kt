@@ -30,7 +30,7 @@ internal object NativeMineBadgeAction {
         require(match.owner==OWNER)
         val owner=Class.forName(match.owner,false,loader)
         val model=Class.forName(match.model,false,loader)
-        val method=owner.getDeclaredMethod(match.method,model)
+        val method=ContractResolver.verifiedDeclared(owner,match.method,Void.TYPE,arrayOf(model),false) ?:return@runCatching false
         require(Activity::class.java.isAssignableFrom(owner) && !model.isPrimitive &&
             method.returnType==Void.TYPE && !Modifier.isStatic(method.modifiers) &&
             !Modifier.isAbstract(method.modifiers) && !method.isBridge && !method.isSynthetic)
@@ -48,9 +48,12 @@ internal object NativeMineBadgeAction {
         val method=discovered ?:return
         if(installed==method)return
         if(r.exact(method,ROUTE,"xh_mine_badge_native_presentation") { chain->
-            val owner=chain.thisObject as? Activity
-            if(owner==null || owner.isDestroyed || owner.isFinishing ||
-                MessagePageBoundary.protected(owner) || !enabled() || chain.getArg(0)==null)chain.proceed()
+            val suppress=FeatureFaultGuard.prepare(ROUTE) {
+                val owner=chain.thisObject as? Activity
+                owner!=null && !owner.isDestroyed && !owner.isFinishing &&
+                    !MessagePageBoundary.protected(owner) && enabled() && chain.getArg(0)!=null
+            }==true
+            if(!suppress)chain.proceed()
             else {
                 val result=chain.proceed(arrayOf<Any?>(null))
                 FeatureTrace.featureBatched(KEY,FeatureTrace.Stage.TRIGGERED,"native Mine badge presentation cleared",ROUTE)

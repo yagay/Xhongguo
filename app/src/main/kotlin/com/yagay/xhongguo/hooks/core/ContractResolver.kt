@@ -102,6 +102,26 @@ internal object ContractResolver {
             else require(!Modifier.isAbstract(m.modifiers))
             m.apply { isAccessible=true }
         } as? Method
+    /** Nearest concrete implementation, with exact signature and no guessed overload. */
+    fun concreteInHierarchy(owner:Class<*>,name:String,result:Class<*>,vararg args:Class<*>):Method? =
+        resolve(Key(owner,"hierarchy-concrete:"+name,listOf(result)+args)) {
+            generateSequence<Class<*>>(owner) { it.superclass }.mapNotNull { type->
+                ClassMemberIndex.declaredMethods(type).filter { m->
+                    m.name==name && m.returnType==result && m.parameterTypes.toList()==args.toList() &&
+                        !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) &&
+                        !m.isSynthetic && !m.isBridge
+                }.singleOrNull()
+            }.firstOrNull()?.apply { isAccessible=true }
+        } as? Method
+    /** Unique shape only; caller must supply independent business evidence. */
+    fun uniqueShape(owner:Class<*>,result:Class<*>,vararg args:Class<*>):Method? =
+        resolve(Key(owner,"unique-concrete-shape",listOf(result)+args)) {
+            ClassMemberIndex.declaredMethods(owner).filter { m->
+                m.returnType==result && m.parameterTypes.toList()==args.toList() &&
+                    !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) &&
+                    !m.isSynthetic && !m.isBridge
+            }.singleOrNull()?.apply { isAccessible=true }
+        } as? Method
     fun enumAccessor(owner:Class<*>,enum:Class<*>):Method? =
         resolve(Key(owner,"enum-getter",listOf(enum))) {
             ClassMemberIndex.declaredMethods(owner).filter { m->m.returnType==enum && m.parameterCount==0 &&

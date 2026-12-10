@@ -347,6 +347,10 @@ internal object DexContractDiscovery {
         fun <T:Any> resolveUnique(role:String,pool:DexCandidatePool<T>,validate:(T)->Boolean):T? {
             val match=pool.unique(failed,validate)
             complete(role,pool.size()!=1 || match!=null,pool.size(),match!=null)
+            if(match==null && pool.size()>0) {
+                LogUtil.info("DEX role evidence: role="+role+" outcome="+outcomes[role]+
+                    " candidates="+pool.diagnosticCandidates())
+            }
             return match
         }
         if("gesture" in requested) {

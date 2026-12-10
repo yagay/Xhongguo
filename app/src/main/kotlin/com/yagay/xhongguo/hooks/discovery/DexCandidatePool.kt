@@ -16,6 +16,9 @@ internal class DexCandidatePool<T:Any>(val id:String,private val limit:Int,
         }
     }
     fun size()=candidates.size
+    // Diagnostic only: never choose the first ambiguous target.
+    fun diagnosticCandidates():String=candidates.asSequence().take(8)
+        .map { it.toString().replace('\n',' ').replace('\r',' ').take(200) }.joinToString(" ; ")
     fun unique(failed:Set<String>,validate:(T)->Boolean):T? =
         if(id in failed)null else candidates.singleOrNull()?.takeIf(validate)
 }
