@@ -100,6 +100,7 @@ internal object NativeHomeNavigation {
         UiTraversalEngine.collect(activity.window.decorView,1500).filter { NativeMetadataAccess.extendsType(it.javaClass,BAR) }.forEach { applyBadge(it,true) }
     }
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,read:()->Map<String,*>,badgeEnabled:()->Boolean) {
+        NativeMineBadgeAction.install(registrar,badgeEnabled)
         NativeHomePagerFilter.install(loader,registrar,read)
         NativeHomeHeaderCleaner.install(loader,registrar)
         NativeBottomTabCleaner.install(loader,registrar)
