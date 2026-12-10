@@ -67,3 +67,5 @@ jobs:
 # Rebuild after correcting Kotlin generic declaration
 
 # Rebuild after updating independent badge regression tests
+
+# Verify independent portrait and landscape double-tap modes
