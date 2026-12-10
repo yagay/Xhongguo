@@ -242,6 +242,7 @@ internal object DexContractDiscovery {
         var videoShopRead=cached(videoShopReadCached,VideoShopEngineRead.ROUTE,VideoShopEngineRead.Match::decode) { VideoShopEngineRead.accept(loader,it) }
         val downloadCached=encoded(NativeDownloadConfig.ROUTE)
         var downloadConfig=cached(downloadCached,NativeDownloadConfig.ROUTE,NativeDownloadConfig.Match::decode) { NativeDownloadConfig.accept(loader,it) }
+        var commentAction=cached(encoded(NativeCommentAction.ROUTE),NativeCommentAction.ROUTE,NativeCommentAction.Match::decode) { NativeCommentAction.accept(loader,it) }
         var composeCatalog=cached(encoded(NativeComposeCatalog.ROUTE),NativeComposeCatalog.ROUTE,NativeComposeCatalog.Match::decode) { NativeComposeCatalog.accept(loader,it) }
         var pauseIcon=cached(encoded(NativePauseIcon.ROUTE),NativePauseIcon.ROUTE,{ it.toIntOrNull() }) { NativePauseIcon.accept(ctx,it) }
         val reused=DexRoleCache.reusable(completed,invalid)
@@ -296,13 +297,14 @@ internal object DexContractDiscovery {
         val renderModes=rolePool("renderer-modes","renderModes") { it.rendererModes }
         val surfaceFlags=rolePool("surface-flag","surfaceFlags") { it.surfaceFlags }
         val radioModes=rolePool("radio-mode","radioModes") { it.radioModes }
+        val commentActions=rolePool(NativeCommentAction.ROUTE,"commentActions") { it.commentActions }
         val composeCatalogs=rolePool(NativeComposeCatalog.ROUTE,"composeCatalogs") { it.composeCatalogs }
         val pauseIcons=rolePool(NativePauseIcon.ROUTE,"pauseIcons") { it.pauseIcons }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs)
+            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -488,6 +490,7 @@ internal object DexContractDiscovery {
         if(NativeDownloadConfig.ROUTE in requested) {
             downloadConfig=resolveUnique(NativeDownloadConfig.ROUTE,downloads) { NativeDownloadConfig.accept(loader,it) }
         }
+        if(NativeCommentAction.ROUTE in requested)commentAction=resolveUnique(NativeCommentAction.ROUTE,commentActions) { NativeCommentAction.accept(loader,it) }
         if(NativeComposeCatalog.ROUTE in requested)composeCatalog=resolveUnique(NativeComposeCatalog.ROUTE,composeCatalogs) { NativeComposeCatalog.accept(loader,it) }
         if(NativePauseIcon.ROUTE in requested)pauseIcon=resolveUnique(NativePauseIcon.ROUTE,pauseIcons) { NativePauseIcon.accept(ctx,it) }
         val editor=prefs.edit()
@@ -508,6 +511,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .putString(DexRoleCache.storageKey(NativePauseIcon.ROUTE),pauseIcon?.toString())
             .putString(DexRoleCache.storageKey(NativeComposeCatalog.ROUTE),composeCatalog?.encode())
+            .putString(DexRoleCache.storageKey(NativeCommentAction.ROUTE),commentAction?.encode())
             .remove("native_settings_row")
             .putString(DexRoleCache.storageKey(NativeFeedRefresh.ROUTE),feedRefresh?.encode())
             .putString(DexRoleCache.storageKey(NativeTabSwitchContract.ROUTE),nativeTab?.encode())

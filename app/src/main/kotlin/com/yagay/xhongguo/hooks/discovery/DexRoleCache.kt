@@ -43,6 +43,7 @@ internal object DexRoleCache {
         "same-product-hotspots" to Descriptor("same_product_hotspots",emptySet(),Owner.NONE,mapOf("hotspotRoutes" to 8)),
         "extra-surface-output" to Descriptor("extra_surface_output",emptySet(),Owner.NONE,mapOf("extraOutputs" to 8,"extraSdk" to 4)),
         "feed-ad" to Descriptor("feed_ad",emptySet(),Owner.NONE,mapOf("feedAds" to 8)),
+        NativeCommentAction.ROUTE to Descriptor("native_comment_event",emptySet(),Owner.NONE,mapOf("commentActions" to 8)),
         NativeComposeCatalog.ROUTE to Descriptor("native_compose_catalog",emptySet(),Owner.NONE,mapOf("composeCatalogs" to 8)),
         NativePauseIcon.ROUTE to Descriptor("native_pause_icon",emptySet(),Owner.NONE,mapOf("pauseIcons" to 8)),
         "pause-ad-request" to Descriptor("pause_ad_request",emptySet(),Owner.NONE,mapOf("pauseAds" to 8)),

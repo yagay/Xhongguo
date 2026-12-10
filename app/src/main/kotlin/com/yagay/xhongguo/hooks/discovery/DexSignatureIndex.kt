@@ -399,6 +399,30 @@ internal object DexSignatureIndex {
             }
             return result.toList()
         }
+        /** Legacy receivers directly compare the native event literal.
+         * The new stable delegate is resolved separately by its typed API. */
+        fun commentActions():List<NativeCommentAction.Match> {
+            val event=findString("show_comment_dialog") ?:return emptyList()
+            val signature=listOf("Landroid/os/Bundle;","Ljava/lang/String;")
+            val protos=(0 until this.protos).filter { i->val (ret,args)=proto(i);ret=="V" && args==signature }
+            val out=linkedSetOf<NativeCommentAction.Match>()
+            for(index in methodsForProtos(protos)) {
+                val m=call(index)
+                if(!m.owner.startsWith("Lcom/dragon/read/component/shortvideo/impl/inject/view/"))continue
+                val off=declaredAt(m.owner) ?:continue
+                val d=declaredMembers(off)?.declarations?.singleOrNull { it.index==index && it.code>0 &&
+                    it.access and (8 or 0x400 or 0x1000 or 0x40)==0 } ?:continue
+                var literal=false;var comparison=false
+                if(walkCode(d.code,12000) { at,_,op->
+                    if(stringOperand(at,op)==event)literal=true
+                    invokeOperand(at,op)?.let { if(it.name in setOf("equals","areEqual"))comparison=true }
+                } && literal && comparison) {
+                    out.add(NativeCommentAction.Match(javaName(m.owner),m.name))
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
         private data class SwipeCode(val calls:List<Call>,val fields:List<FieldUse>)
         private fun swipeCode(code:Int):SwipeCode? {
             if(code<=0 || code.toLong()+16>bytes.size || u32(code+12) !in 1..8192)return null
@@ -2695,7 +2719,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2742,7 +2766,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
