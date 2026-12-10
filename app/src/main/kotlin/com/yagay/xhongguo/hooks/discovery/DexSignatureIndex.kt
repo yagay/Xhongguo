@@ -349,6 +349,56 @@ internal object DexSignatureIndex {
             }
             return found.toList()
         }
+        /** Find the Compose catalogue render function by its Kotlin trace marker,
+         * exact render signature and the model constructor parameter-to-field stores.
+         * No field names or resource numbers are pinned to an APK version. */
+        fun composeCatalogs():List<NativeComposeCatalog.Match> {
+            val marker="com.dragon.read.kmp.playerui.bottomview.KmpShortSeriesCatalogScreen ("
+            val markers=(0 until strings).filter { i->
+                val start=stringStart(i)
+                start.toLong()+marker.length<bytes.size && marker.indices.all { u8(start+it)==marker[it].code }
+            }.toSet()
+            if(markers.isEmpty())return emptyList()
+            val tail=listOf("Lkotlin/jvm/functions/Function0;","Landroidx/compose/ui/Modifier;","Landroidx/compose/runtime/Composer;","I","I")
+            val ids=(0 until protos).filter { i->val (ret,args)=proto(i);ret=="V" && args.size==6 && args.drop(1)==tail }
+            val result=linkedSetOf<NativeComposeCatalog.Match>()
+            for(index in methodsForProtos(ids)) {
+                val m=call(index)
+                val owner=declaredAt(m.owner) ?:continue
+                val d=declaredMembers(owner)?.declarations?.singleOrNull { it.index==index && it.code>0 && it.access and 8!=0 } ?:continue
+                var trace=false;var compose=false
+                if(!walkCode(d.code,8192) { at,_,op->
+                    if(stringOperand(at,op) in markers)trace=true
+                    invokeOperand(at,op)?.let { if(it.owner=="Landroidx/compose/runtime/Composer;" && it.name=="startRestartGroup")compose=true }
+                } || !trace || !compose)continue
+                val model=m.args[0]
+                val modelOff=declaredAt(model) ?:continue
+                val members=declaredMembers(modelOff) ?:continue
+                val args=listOf("Z","Z","Z","Z","Z","Ljava/lang/String;","Ljava/lang/String;","I","I","Z","Z")
+                val ctor=members.declarations.singleOrNull { item->
+                    val sig=call(item.index)
+                    sig.name=="<init>" && sig.result=="V" && sig.args.size==12 && sig.args.take(11)==args && item.code>0
+                } ?:continue
+                val ctorArgs=call(ctor.index).args
+                val first=u16(ctor.code)-u16(ctor.code+2)
+                if(first<0 || first+12>15)continue
+                val fields= arrayOfNulls<String>(12)
+                val valid=walkCode(ctor.code,1024) { at,word,op->
+                    if(op in setOf(0x59,0x5b,0x5c)) {
+                        val dest=(word ushr 12) and 15
+                        val src=(word ushr 8) and 15
+                        val pos=src-first-1
+                        val field=fieldUse(u16(at+2),op)
+                        if(dest==first && pos in fields.indices && field.owner==model && field.type==ctorArgs[pos])
+                            fields[pos]=field.name
+                    }
+                }
+                if(!valid || fields.any { it==null } || fields.filterNotNull().distinct().size!=12 || members.instanceFields.size!=12)continue
+                result.add(NativeComposeCatalog.Match(javaName(m.owner),m.name,javaName(model),fields.filterNotNull()))
+                require(result.size<=8)
+            }
+            return result.toList()
+        }
         private data class SwipeCode(val calls:List<Call>,val fields:List<FieldUse>)
         private fun swipeCode(code:Int):SwipeCode? {
             if(code<=0 || code.toLong()+16>bytes.size || u32(code+12) !in 1..8192)return null
@@ -2645,7 +2695,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2692,7 +2742,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

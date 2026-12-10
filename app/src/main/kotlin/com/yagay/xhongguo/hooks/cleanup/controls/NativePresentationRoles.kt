@@ -116,6 +116,7 @@ internal object NativePresentationRoles {
     }
     /** Bind notifications use proven method signatures rather than obfuscated names. */
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,changed:(View)->Unit) {
+        NativeComposeCatalog.install(loader,registrar)
         val owners=listOf(CATALOG,PANEL,
             "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView",
             "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView",

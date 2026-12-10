@@ -109,6 +109,7 @@ internal object PlayerControlCleaner {
         val rights=NativeRightControls.managedRoots().filter { inside(it,root) }
         if(rights.isNotEmpty())RightControlPacking.update(rights,emptySet(),scoped=true)
     }
+    fun selected(scope:Scope,item:Item)=!ControlRevealController.revealed() && PlayerControlPolicy.Option(scope,item) in selection
     fun active(): Boolean = (!ControlRevealController.revealed() && selection.isNotEmpty()) || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
     private val earlyClasses=listOf(RIGHT,HEADER,BOTTOM,INFO_PANEL,PUGC_INFO,SERIES_TITLE_BAR,SPEED_ENTRY,
         HOT_COMMENT,CATALOG,NAV,PUBLISH_DANMAKU)
