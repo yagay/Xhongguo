@@ -190,7 +190,8 @@ class ModuleSettingsProvider : ContentProvider() {
             "mine_shortcut_discovery" -> {
                 val labels = extras?.getStringArrayList("labels").orEmpty().take(100)
                 val keys = labels.map(MineMenuPolicy::shortcutKey).filter(MineMenuPolicy::isShortcutKey)
-                    .distinct().filterNot(prefs::contains)
+                    .distinctBy { MineMenuPolicy.token(it) ?: it }.filterNot { key->prefs.contains(key) ||
+                        MineMenuPolicy.token(key)?.let { token->prefs.all.keys.any { MineMenuPolicy.token(it)==token } }==true }
                     .take((100 - prefs.all.keys.count(MineMenuPolicy::isShortcutKey)).coerceAtLeast(0))
                 val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,keys.associateWith { false },SettingsTransaction.Mode.UPDATE)
                 Bundle().apply { putBoolean("ok", ok) }
@@ -199,7 +200,8 @@ class ModuleSettingsProvider : ContentProvider() {
                 val labels = extras?.getStringArrayList("labels").orEmpty().take(200)
                 val keys = labels.map(MineMenuPolicy::dynamicKey).filter(MineMenuPolicy::isDynamicKey)
                     .filter { it.removePrefix("mine_drawer_item:") !in MineMenuPolicy.legacyDrawer.values }
-                    .distinct().filterNot(prefs::contains)
+                    .distinctBy { MineMenuPolicy.token(it) ?: it }.filterNot { key->prefs.contains(key) ||
+                        MineMenuPolicy.token(key)?.let { token->prefs.all.keys.any { MineMenuPolicy.token(it)==token } }==true }
                     .take((500 - prefs.all.keys.count(MineMenuPolicy::isDynamicKey)).coerceAtLeast(0))
                 val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,keys.associateWith { false },SettingsTransaction.Mode.UPDATE)
                 Bundle().apply { putBoolean("ok", ok) }

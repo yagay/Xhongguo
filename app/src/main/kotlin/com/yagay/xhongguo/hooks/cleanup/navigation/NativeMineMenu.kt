@@ -178,7 +178,7 @@ internal object NativeMineMenu {
     @Synchronized fun installShortcuts(module: MainHook, loader: ClassLoader, audit: HookBindingAudit): Boolean {
         if (!shortcutsBound) {
             shortcutsBound = MineShortcutCleaner.install(module, loader, audit, { shortcuts }, ::discoverShortcuts)
-            if (!shortcutsBound)LogUtil.info("我的快捷入口: 未匹配当前 Compose 展示合同，保留界面兜底")
+            if (!shortcutsBound)LogUtil.info("我的快捷入口: 未匹配当前 Compose 展示合同，保留官方入口")
         }
         return shortcutsBound
     }

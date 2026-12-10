@@ -22,6 +22,8 @@ jobs:
         env:
           HOOK_POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 tools/verify_hook_policy.py
+      - name: Check migrated cleanup recognition policy
+        run: python3 tools/verify_cleanup_policy.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -74,3 +76,5 @@ jobs:
 
 # Verify native bottom tabs, right action roles, catalogue and info presentation rebinds
 # Build trigger: native cleanup evidence and pause icon contract 2026-12-10
+
+# Original Debug: unified native cleanup, stable Mine IDs and Compose catalogue contract

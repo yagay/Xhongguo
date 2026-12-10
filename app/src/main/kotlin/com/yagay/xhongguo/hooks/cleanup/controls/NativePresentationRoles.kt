@@ -52,6 +52,19 @@ internal object NativePresentationRoles {
         return runCatching { ContractResolver.typedField(v.javaClass,t)?.get(v) }.getOrNull()
     }
     fun actor(v:View)=isType(v,ACTOR)
+    /** Exact official UGC video shade accessors. Do not infer gradients from
+     * their drawable, color, size or position on screen. */
+    fun shadeRoles(v:View):Map<View,Item> {
+        if(!isType(v,"com.dragon.read.social.ui.UgcVideoViewV3"))return emptyMap()
+        return listOf("getTopShade" to Item.TOP_MASK,"getBottomShade" to Item.BOTTOM_MASK).mapNotNull { (name,role)->
+            runCatching {
+                val getter=v.javaClass.methods.single { it.name==name && it.parameterCount==0 &&
+                    View::class.java.isAssignableFrom(it.returnType) }
+                val child=getter.invoke(v) as? View ?:return@runCatching null
+                if(child!==v && UiTraversalEngine.contains(v,child))child to role else null
+            }.getOrNull()
+        }.toMap()
+    }
     private const val PUGC="com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcMainInfoView"
     private const val USER="com.dragon.read.component.shortvideo.data.ugc.SaaSPostUserInfo"
     /** 74767 classes18: PugcMainInfoView has one native TextView field;

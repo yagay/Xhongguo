@@ -440,8 +440,11 @@ internal object PlayerControlCleaner {
                 if (type(v,"com.dragon.read.component.shortvideo.api.scale.specialview.ShortSeriesScaleTagLayout") ||
                     type(v,"com.dragon.read.component.shortvideo.impl.seriesdetail.SeriesWithAppScaleTagLayout")) {
                     // Do not hide an actor together with unrelated tags.
-                    val tags = children(v).filterIsInstance<TextView>().filter { ownText(it).isNotBlank() }
-                    for (tag in tags) if (!ownText(tag).startsWith("演员")) add(tag, Item.TAGS)
+                    // The native tag layout owns these labels. Actor layouts are separate.
+                    val tags=children(v).filterIsInstance<TextView>().filter { tag->
+                        UiTraversalEngine.ancestor(tag,8,NativePresentationRoles::actor)==null
+                    }
+                    for(tag in tags)add(tag,Item.TAGS)
                 }
             }
         }
@@ -481,7 +484,7 @@ internal object PlayerControlCleaner {
             episodeSelector(decor,nodes,progress,::children)?.let { (entry,label)->
                 add(entry,Item.SERIES_SELECTOR)
                 if(label!=null)uniqueLabel(entry,setOf("展开选集","收起选集","选集展开","选集收起"))?.let { arrow->
-                    if(arrow!==entry && arrow!==label)add(arrow,Item.SERIES_SELECTOR_ARROW)
+                    if(arrow!==entry && arrow!==label && resourceRole(arrow,"episode_selector_arrow","catalog_arrow"))add(arrow,Item.SERIES_SELECTOR_ARROW)
                 }
             }
         }
@@ -501,8 +504,8 @@ internal object PlayerControlCleaner {
                 it!==label && ownText(it).isNotBlank() && !AlbumControlText.isCount(ownText(it)) &&
                     ownText(it)!="合集" && !AiDeclarationPolicy.matches(ownText(it))
             }.singleOrNull()?.let { add(it,Item.ALBUM_NAME) }
-            val icon=uniqueLabel(row,setOf("合集图标","合集标识"))?.takeIf { it!==row && it!==label && children(it).none(progress) }
-            val arrow=uniqueLabel(row,setOf("展开合集","收起合集","进入合集","合集箭头","展开选集","收起选集"))?.takeIf { it!==row && it!==label && children(it).none(progress) }
+            val icon=children(row).singleOrNull { resourceRole(it,"album_icon","catalog_icon") && it!==row && it!==label && children(it).none(progress) }
+            val arrow=children(row).singleOrNull { resourceRole(it,"album_arrow","catalog_arrow") && it!==row && it!==label && children(it).none(progress) }
             add(icon,Item.ALBUM_ICON);add(arrow,Item.ALBUM_ARROW)
             if(sharedProgress && Item.ALBUM_ENTRY in chosen) { add(icon,Item.ALBUM_ENTRY);add(arrow,Item.ALBUM_ENTRY) }
         }
@@ -521,6 +524,7 @@ internal object PlayerControlCleaner {
             add(entry.fullscreen,Item.WATCH_FULLSCREEN)
         }
         for (v in nodes) {
+            for((shade,role) in NativePresentationRoles.shadeRoles(v))add(shade,role)
             if (Item.FULL_SERIES in chosen && fullSeries(v) && nativeEntries.none { inside(it.episode,v) || inside(it.fullscreen,v) }) add(v, Item.FULL_SERIES)
             if (Item.PROGRESS in chosen && progress(v)) add(v, Item.PROGRESS)
             // No text-only fullscreen fallback: native entry roles above are authoritative.

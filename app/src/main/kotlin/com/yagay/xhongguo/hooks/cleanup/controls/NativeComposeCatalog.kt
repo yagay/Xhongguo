@@ -29,6 +29,8 @@ internal object NativeComposeCatalog {
     }
     private data class Binding(val render:Method,val constructor:Constructor<*>,val fields:List<Field>)
     @Volatile private var binding:Binding?=null
+    @Volatile private var restorePause=false
+    fun configure(pause:Boolean) { restorePause=pause }
     private var registrar:NativeHookRegistrar?=null
     private var registered:Method?=null
     private val owner=ThreadLocal<View>()
@@ -81,7 +83,7 @@ internal object NativeComposeCatalog {
                 if(view==null || original==null || original.javaClass!=b.constructor.declaringClass ||
                     Looper.myLooper()!=Looper.getMainLooper() || !view.isAttachedToWindow)return@prepare null
                 val activity=MessagePageBoundary.activity(view.context) ?:return@prepare null
-                if(MessagePageBoundary.protected(activity))return@prepare null
+                if(MessagePageBoundary.protected(activity) || (restorePause && NativePlaybackSession.pausedFor(activity)==true))return@prepare null
                 val scope=when(NativeBusinessResolver.knownPage(activity.javaClass)) {
                     NativeBusinessResolver.Page.FEED->Scope.HOME
                     NativeBusinessResolver.Page.SERIES->Scope.SERIES

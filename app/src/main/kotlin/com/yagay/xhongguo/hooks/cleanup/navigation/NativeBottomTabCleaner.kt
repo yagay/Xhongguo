@@ -52,9 +52,7 @@ internal object NativeBottomTabCleaner {
             val type=(a.role.invoke(item) as? Enum<*>)?.name ?: return@mapNotNull null
             val view=a.view.invoke(item) as? View ?: return@mapNotNull null
             if(view===bar || !UiTraversalEngine.contains(bar,view))return@mapNotNull null
-            val title=runCatching { a.title?.invoke(item) as? TextView }.getOrNull()?.takeIf { UiTraversalEngine.contains(view,it) }?.text?.toString()?.trim()
-            val observed=(listOfNotNull(title)+UiTraversalEngine.collect(view,64).filterIsInstance<TextView>().map { it.text.toString().trim() })
-                .filter { it in labelKeys || it=="商城" || it=="赚钱" }.distinct().singleOrNull()
+            // Display title is not read when deciding native navigation identity.
             val known=when(type) {"MyProfile"->"我的";"ShopMall"->"商城";"LuckyBenefit"->"赚钱";"VideoSeriesFeedTab"->"首页";"BookStore"->"剧场";else->null}
             // BookStore/VideoSeriesFeedTab roles may be relabeled by official experiments.
             // Bind the live native enum to its own title, never infer from position or count.
