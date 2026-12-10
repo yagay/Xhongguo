@@ -71,7 +71,8 @@ internal object PlayerGuideCleaner {
             label(anchor) in setOf("收藏","取消收藏","添加收藏")
         val search=anchored && anchor!=null && label(anchor) in setOf("搜索","搜索按钮","搜图","图片搜索")
         val kind=PlayerGuidePolicy.popupKind(labels,explicit,right||search,nodes.count { it.isClickable && it!==root }) ?: return null
-        if(!explicit && !(kind=="collect" && right || kind=="image-search" && search))return null
+        // Anchor wording is never sufficient to suppress a popup.
+        if(!explicit)return null
         return kind
     }
     fun blockPopup(popup:PopupWindow,anchor:View?,anchored:Boolean):Boolean {

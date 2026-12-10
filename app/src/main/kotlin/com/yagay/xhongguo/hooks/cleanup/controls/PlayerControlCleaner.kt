@@ -190,6 +190,7 @@ internal object PlayerControlCleaner {
     private fun ownText(v:View):String=UiTraversalEngine.nodeLabels(v).text
     private fun desc(v:View):String=UiTraversalEngine.nodeLabels(v).description
     private fun entry(v:View):String=ResourceNameIndex.entry(v)
+    private fun resourceRole(v:View,vararg names:String):Boolean=entry(v) in names
     private fun matches(v: View, vararg labels: String): Boolean =
         ownText(v) in labels || desc(v) in labels
     private fun children(root:View):List<View> = UiTraversalEngine.collect(root)
@@ -434,12 +435,12 @@ internal object PlayerControlCleaner {
                         }
                     }
                 }
-                if (text == "红果首发") add(v, Item.PREMIERE)
-                if ((text in titles && text !in descriptions) || desc(v) == "短剧标题") add(v, Item.TITLE)
-                if ((text in descriptions && text !in titles) || desc(v) == "剧情介绍") add(v, Item.DESCRIPTION)
-                if (Regex("^第[0-9]+集$").matches(text) || desc(v) == "集数") add(v, Item.EPISODE)
-                if (matches(v,"展开","收起") && exactAncestor(v,HOT_COMMENT)==null) add(v, Item.EXPAND)
-                if (text.startsWith("演员·") || text.startsWith("演员：") || text.startsWith("演员:")) add(v, Item.ACTORS)
+                if (text == "红果首发" && resourceRole(v,"premiere","premiere_tag","first_publish_tag")) add(v, Item.PREMIERE)
+                if (v is TextView && ((text in titles && text !in descriptions) || resourceRole(v,"series_title","episode_title"))) add(v, Item.TITLE)
+                if (v is TextView && ((text in descriptions && text !in titles) || resourceRole(v,"series_intro","video_desc","episode_intro"))) add(v, Item.DESCRIPTION)
+                if (v is TextView && resourceRole(v,"episode_number","episode_index","episode_count")) add(v, Item.EPISODE)
+                if (matches(v,"展开","收起") && resourceRole(v,"expand_button","collapse_button","expand_intro") && exactAncestor(v,HOT_COMMENT)==null) add(v, Item.EXPAND)
+                // Actor visibility is based on the native celebrity layout, not an actor-shaped title.
                 if (type(v,"com.dragon.read.component.shortvideo.api.scale.specialview.ShortSeriesScaleTagLayout") ||
                     type(v,"com.dragon.read.component.shortvideo.impl.seriesdetail.SeriesWithAppScaleTagLayout")) {
                     // Do not hide an actor together with unrelated tags.
@@ -467,14 +468,14 @@ internal object PlayerControlCleaner {
             // compatibility path, without touching unrelated image siblings.
             for(panel in nodes.filter { type(it,BOTTOM) || type(it,HEADER) || type(it,INFO_PANEL) }) {
                 val labels=children(panel).filterIsInstance<TextView>().filter { label ->
-                    covered.none { inside(label,it) } && AiDeclarationPolicy.matches(ownText(label))
+                    covered.none { inside(label,it) } && resourceRole(label,"ai_statement","ai_declaration","ai_generated_label") && AiDeclarationPolicy.matches(ownText(label))
                 }
                 add(labels.singleOrNull(),Item.AI_DECLARATION)
             }
         }
         for(hot in nodes.filter { type(it,HOT_COMMENT) }) {
             add(hot,Item.HOT_COMMENT)
-            uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }
+            uniqueLabel(hot,setOf("展开","收起"))?.takeIf { resourceRole(it,"hot_comment_expand","comment_expand_button") }?.let { add(it,Item.HOT_COMMENT_EXPAND) }
         }
         // Native Compose catalogue exposes an actual bound album/series model; no text/layout guessing.
         for(v in nodes)NativePresentationRoles.catalog(v)?.let { role ->
@@ -527,15 +528,15 @@ internal object PlayerControlCleaner {
             if (Item.FULL_SERIES in chosen && fullSeries(v) && nativeEntries.none { inside(it.episode,v) || inside(it.fullscreen,v) }) add(v, Item.FULL_SERIES)
             if (Item.PROGRESS in chosen && progress(v)) add(v, Item.PROGRESS)
             // No text-only fullscreen fallback: native entry roles above are authoritative.
-            if(desc(v) in setOf("清屏","进入清屏","退出清屏","清屏按钮") && v.isClickable) add(v,Item.CLEAR_SCREEN_ENTRY)
+            if(resourceRole(v,"clean_screen_enter","clean_screen_exit","clean_screen_button") && exactAncestor(v,CATALOG)!=null && v.isClickable) add(v,Item.CLEAR_SCREEN_ENTRY)
             if (Item.BOTTOM_MASK in chosen && bottomMask(v)) add(v, Item.BOTTOM_MASK)
             // Strict semantic markers only. No generic ImageView/gradient matching.
             // Native publish entry is an image-based custom View; it has no reliable label.
             // Hide the entire entry, not its icon or the separate danmaku renderer/switch.
             if (type(v, PUBLISH_DANMAKU)) add(v, Item.DANMAKU)
             if(NativePauseIcon.matches(v))add(v,Item.PAUSE_ICON)
-            if (desc(v) == "顶部渐变遮罩") add(v,Item.TOP_MASK)
-            if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
+            if (resourceRole(v,"top_gradient_mask","player_top_mask") && exactEarlyRegion(v)!=null) add(v,Item.TOP_MASK)
+            if (resourceRole(v,"bottom_gradient_mask","player_bottom_mask") && exactEarlyRegion(v)!=null) add(v,Item.BOTTOM_MASK)
         }
         // Native bottom navigation has independent per-tab ownership.
         // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
@@ -577,10 +578,13 @@ internal object PlayerControlCleaner {
         for(label in nodes.filterIsInstance<TextView>()) {
             val labelText=SeriesEpisodeLabel.nativeText(label)
             if(!AlbumControlText.albumPrefix(labelText))continue
+            val native=exactAncestor(label,CATALOG) ?:continue
+            if(NativePresentationRoles.catalog(native)!=Item.ALBUM_ENTRY)continue
             var current:View?=label
             repeat(6) {
                 val v=current ?: return@repeat
                 current=v.parent as? View
+                if(!inside(v,native))return@repeat
                 val children=subtree(v)
                 if(children.any { type(it,RIGHT) || type(it,HEADER) || type(it,HOT_COMMENT) })return@repeat
                 val semantic=AlbumControlText.hasCombined(labelText) || children.any { AlbumControlText.isCount(ownText(it)) }
@@ -610,6 +614,9 @@ internal object PlayerControlCleaner {
         val rootTop=loc[1]
         val density=decor.resources.displayMetrics.density
         for(label in nodes.filterIsInstance<TextView>()) {
+            val nativeOwner=exactAncestor(label,CATALOG) ?:continue
+            val nativeRole=NativePresentationRoles.catalog(nativeOwner)
+            if(nativeRole!=Item.SERIES_SELECTOR && nativeRole!=Item.ALBUM_ENTRY)continue
             val raw=SeriesEpisodeLabel.nativeText(label)
             if(SeriesEpisodeLabelPolicy.prefixRange(raw)==null ||
                 (album!=null && SeriesEpisodeLabelPolicy.album(raw)!=album))continue
@@ -617,6 +624,7 @@ internal object PlayerControlCleaner {
             repeat(6) {
                 val candidate=node ?: return@repeat
                 node=candidate.parent as? View
+                if(!inside(candidate,nativeOwner))return@repeat
                 val children=subtree(candidate)
                 val detail=children.filterIsInstance<TextView>().joinToString(" ") { SeriesEpisodeLabel.nativeText(it) }
                 if(!SeriesEpisodeLabelPolicy.hasDetail(detail))return@repeat

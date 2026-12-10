@@ -71,7 +71,8 @@ internal object AuthorControlGroup {
         val binding=snapshot.authorBinding
         fun matches(v:View,labels:Set<String>)=snapshot.matches(v,labels)
         val anchors=(listOfNotNull(binding?.avatar)+nodes.filter {
-            type(it,AVATAR) || (it is ImageView && matches(it,avatarLabels))
+            type(it,AVATAR) || (it is ImageView && matches(it,avatarLabels) &&
+                RightActionGroup.nativeRoles(it).contains(com.yagay.xhongguo.PlayerControlPolicy.Item.AUTHOR_CARD))
         }).distinct().filter { it!==right && inside(it,right) }
         // The native author delegate applies visibility to the avatar and
         // PugcSubscribeView separately. Its badge can be unlabelled, outside
@@ -89,7 +90,7 @@ internal object AuthorControlGroup {
         fun safe(v:View)=v!==right && !RightControlPacking.isPackingGroup(right,v) &&
             index.children(v).none(::foreign)
         fun explicit(v:View)=AuthorGroupPolicy.isNativeSubscribe(v.javaClass.name) || type(v,FOLLOW) ||
-            (matches(v,followLabels) && !matches(v,plusLabels))
+            (v in related && matches(v,followLabels) && !matches(v,plusLabels))
         for(anchor in anchors) {
             targets.add(anchor)
             // Search only the immediate avatar ancestry, stopping at the
@@ -119,7 +120,7 @@ internal object AuthorControlGroup {
                     // overlap (not merely a '+' label) is required there.
                     val inferred=(geometry && (!boundary || nativeAnchor)) ||
                         (delegated && nativeBadgeLayout(anchor,sibling)) ||
-                        (!boundary && explicitPlus)
+                        (!boundary && nativeAnchor && geometry && explicitPlus)
                     if(labelled || prior || inferred)accepted.add(sibling)
                 }
                 // A non-labelled geometric candidate must be unique: never
