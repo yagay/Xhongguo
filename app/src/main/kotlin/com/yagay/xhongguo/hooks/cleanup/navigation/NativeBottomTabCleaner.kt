@@ -55,10 +55,10 @@ internal object NativeBottomTabCleaner {
             val title=runCatching { a.title?.invoke(item) as? TextView }.getOrNull()?.takeIf { UiTraversalEngine.contains(view,it) }?.text?.toString()?.trim()
             val observed=(listOfNotNull(title)+UiTraversalEngine.collect(view,64).filterIsInstance<TextView>().map { it.text.toString().trim() })
                 .filter { it in labelKeys || it=="商城" || it=="赚钱" }.distinct().singleOrNull()
-            val known=when(type) {"MyProfile"->"我的";"ShopMall"->"商城";"LuckyBenefit"->"赚钱";else->null}
+            val known=when(type) {"MyProfile"->"我的";"ShopMall"->"商城";"LuckyBenefit"->"赚钱";"VideoSeriesFeedTab"->"首页";"BookStore"->"剧场";else->null}
             // BookStore/VideoSeriesFeedTab roles may be relabeled by official experiments.
             // Bind the live native enum to its own title, never infer from position or count.
-            val label=known ?: observed ?: remembered[type]
+            val label=known
             if(label!=null)remembered[type]=label
             Button(type,view,label)
         }

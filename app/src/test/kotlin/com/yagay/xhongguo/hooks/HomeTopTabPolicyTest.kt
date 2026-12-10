@@ -2,8 +2,8 @@ package com.yagay.xhongguo.hooks
 import org.junit.Assert.*
 import org.junit.Test
 class HomeTopTabPolicyTest {
-    private val tabs=listOf(HomeTopTabPolicy.Tab(10,"合集",null),HomeTopTabPolicy.Tab(20,"关注",null),
-        HomeTopTabPolicy.Tab(30,"真人剧",null),HomeTopTabPolicy.Tab(40,"漫剧",null),HomeTopTabPolicy.Tab(50,"推荐",null))
+    private val tabs=listOf(HomeTopTabPolicy.Tab(10,"合集","video_episode"),HomeTopTabPolicy.Tab(20,"关注","follow"),
+        HomeTopTabPolicy.Tab(30,"真人剧","real_person_feed"),HomeTopTabPolicy.Tab(40,"漫剧","motion_comic_feed"),HomeTopTabPolicy.Tab(50,"推荐","video_feed"))
     @Test fun multipleCategoriesAreRemovedAndIndexRemapped() {
         val p=HomeTopTabPolicy.plan(tabs,2,setOf("player_control_home_real_tab","player_control_home_follow_tab"))!!
         assertEquals(listOf(0,3,4),p.kept);assertEquals(40,p.selectedId);assertEquals(1,p.selectedIndex)
@@ -16,6 +16,9 @@ class HomeTopTabPolicyTest {
     }
     @Test fun nativeEnumWinsOverConflictingDisplayName() {
         assertEquals("player_control_home_real_tab",HomeTopTabPolicy.key(HomeTopTabPolicy.Tab(1,"推荐","real_person_feed")))
+    }
+    @Test fun unknownTypeCannotBeHiddenByDisplayName() {
+        assertNull(HomeTopTabPolicy.key(HomeTopTabPolicy.Tab(60,"推荐","unknown_tab_type")))
     }
     @Test fun matchesRenamedKnownEnum() {
         assertEquals("player_control_home_real_tab",HomeTopTabPolicy.key(HomeTopTabPolicy.Tab(1,"新名称","real_person_feed")))

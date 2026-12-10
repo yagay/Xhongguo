@@ -384,19 +384,14 @@ internal object PlayerControlCleaner {
             val episodeText = titleBarChild(bar, "getTitleText", "android.widget.TextView")
             // Only the dedicated title-bar text is eligible, never video info or
             // the episode selector. Allow recycled blank text to become a number.
-            if (episodeText != null && (ownText(episodeText).isBlank() ||
-                Regex("^第\\s*[0-9]+\\s*[集话期](?:\\s*[/／]\\s*(?:共)?[0-9]+\\s*[集话期]?)?$").matches(ownText(episodeText)) ||
-                saved[episodeText]?.item == Item.SERIES_EPISODE))
-                add(episodeText, Item.SERIES_EPISODE)
+            add(episodeText, Item.SERIES_EPISODE)
             // Separate native SDK speed implementation, not the clean-screen bar.
             add(titleBarChild(bar, "getVideoSpeedLayout", SERIES_SPEED_LAYOUT), Item.SPEED_ENTRY)
         }
         for (speed in speedEntries) {
             // Only collapse a dedicated single-child FrameLayout wrapper, never
             // the entire action bar or a container with other controls.
-            val wrapper = speed.parent as? android.widget.FrameLayout
-            val target = if (wrapper != null && wrapper.childCount == 1 && wrapper.getChildAt(0) === speed) wrapper else speed
-            add(target, Item.SPEED_ENTRY)
+            add(speed, Item.SPEED_ENTRY)
         }
         // The right-side author group is independent of the bottom author
         // name and PUGC info panel. Do not hide their follow entry globally.
@@ -435,11 +430,11 @@ internal object PlayerControlCleaner {
                         }
                     }
                 }
-                if (text == "红果首发" && resourceRole(v,"premiere","premiere_tag","first_publish_tag")) add(v, Item.PREMIERE)
+                if (resourceRole(v,"premiere","premiere_tag","first_publish_tag")) add(v, Item.PREMIERE)
                 if (v is TextView && ((text in titles && text !in descriptions) || resourceRole(v,"series_title","episode_title"))) add(v, Item.TITLE)
                 if (v is TextView && ((text in descriptions && text !in titles) || resourceRole(v,"series_intro","video_desc","episode_intro"))) add(v, Item.DESCRIPTION)
                 if (v is TextView && resourceRole(v,"episode_number","episode_index","episode_count")) add(v, Item.EPISODE)
-                if (matches(v,"展开","收起") && resourceRole(v,"expand_button","collapse_button","expand_intro") && exactAncestor(v,HOT_COMMENT)==null) add(v, Item.EXPAND)
+                if (resourceRole(v,"expand_button","collapse_button","expand_intro") && exactAncestor(v,HOT_COMMENT)==null) add(v, Item.EXPAND)
                 // Actor visibility is based on the native celebrity layout, not an actor-shaped title.
                 if (type(v,"com.dragon.read.component.shortvideo.api.scale.specialview.ShortSeriesScaleTagLayout") ||
                     type(v,"com.dragon.read.component.shortvideo.impl.seriesdetail.SeriesWithAppScaleTagLayout")) {
@@ -475,7 +470,7 @@ internal object PlayerControlCleaner {
         }
         for(hot in nodes.filter { type(it,HOT_COMMENT) }) {
             add(hot,Item.HOT_COMMENT)
-            uniqueLabel(hot,setOf("展开","收起"))?.takeIf { resourceRole(it,"hot_comment_expand","comment_expand_button") }?.let { add(it,Item.HOT_COMMENT_EXPAND) }
+            children(hot).filter { resourceRole(it,"hot_comment_expand","comment_expand_button") }.singleOrNull()?.let { add(it,Item.HOT_COMMENT_EXPAND) }
         }
         // Native Compose catalogue exposes an actual bound album/series model; no text/layout guessing.
         for(v in nodes)NativePresentationRoles.catalog(v)?.let { role ->

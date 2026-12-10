@@ -48,7 +48,7 @@ internal object MineMenuPolicy {
             "Appointment" -> "预约"
             "Withdraw" -> "提现"
             "Gold" -> if (text == "福利") "福利" else "金币"
-            else -> text
+            else -> return null
         }
         return label.takeIf { it in shortcuts.values || isShortcutKey(shortcutKey(it)) }
     }

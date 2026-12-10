@@ -158,7 +158,7 @@ internal object NativeMineMenu {
                             val filtered=NativeMenuFilter.filter(list,{ item->
                                 val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
                                 // Verified native type wins over server/locale display title.
-                                (ids[typeId.get(item) as? Int] ?: text).takeIf { it.isNotBlank() }
+                                ids[typeId.get(item) as? Int]
                             },{ it in selected }) { _,label->discovered.add(label) }
                             discover(discovered)
                             report(true,list.size,filtered.removed)

@@ -28,7 +28,7 @@ class MineMenuPolicyTest {
     @Test fun shortcutLabelsPreserveUnrelatedBusinessEntries() {
         assertEquals("订单", MineMenuPolicy.shortcutLabel("Order", ""))
         assertEquals("消息", MineMenuPolicy.shortcutLabel("Message", "新消息"))
-        assertEquals("福利", MineMenuPolicy.shortcutLabel("Unknown", "福 利"))
+        assertNull(MineMenuPolicy.shortcutLabel("Unknown", "福 利"))
         assertEquals("金币", MineMenuPolicy.shortcutLabel("Gold", "金币"))
         assertEquals("提现", MineMenuPolicy.shortcutLabel("Withdraw", "提现"))
         assertEquals("预约", MineMenuPolicy.shortcutLabel("Appointment", "追更"))

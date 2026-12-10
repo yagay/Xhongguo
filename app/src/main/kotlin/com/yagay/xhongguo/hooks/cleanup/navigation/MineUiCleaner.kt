@@ -192,11 +192,7 @@ internal object MineUiCleaner {
             lastShortcutSignature = signature
             LogUtil.info("我的页面精简: 快捷入口识别=" + signature)
         }
-        if(NativeMineMenu.shortcutsBound)return
-        val candidates = inside.filter { normalized(it.text) in shortcutSelection }.mapNotNull { label ->
-            shortcutCell(label, container)?.let { it to normalized(label.text) }
-        }.distinctBy { it.first }
-        for ((view, label) in candidates) hideRow(view, label, false)
+        // Native presentation filtering is authoritative. No text/geometry mutation fallback.
     }
     private fun findDrawer(screen: android.graphics.Rect, labels: List<TextView>): ViewGroup? {
         val known = labels.filter { policy.drawerLabel(it.text) in policy.protectedDrawer || policy.drawerLabel(it.text) in policy.drawer.values }
@@ -238,16 +234,7 @@ internal object MineUiCleaner {
             lastDrawerSignature = signature
             LogUtil.info("我的页面精简: 右侧菜单识别=" + signature + " panel=" + panel.javaClass.name)
         }
-        if(NativeMineMenu.drawerBound)return
-        for (label in inside.filter { policy.drawerLabel(it.text) in drawerSelection }) {
-            val text = policy.drawerLabel(label.text)
-            val row = drawerRow(label, panel)
-            if (row != null) hideRow(row, text, true)
-            else if (SystemClock.uptimeMillis() - lastDiagnosticAt > 3000L) {
-                lastDiagnosticAt = SystemClock.uptimeMillis()
-                LogUtil.warn("我的页面精简: 右侧菜单未确认整行 " + text + " parent=" + label.parent?.javaClass?.name)
-            }
-        }
+        // Native model filtering is authoritative. Unknown rows stay visible.
     }
 
     private fun adLabel(text: String): Boolean {
