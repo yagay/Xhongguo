@@ -87,7 +87,8 @@ internal object DexContractDiscovery {
         }
         if(retry)Handler(Looper.getMainLooper()).postDelayed({ attach(app) },15100L)
     }
-    private fun resolve(ctx:Context,loader:ClassLoader):Result {
+    private data class ApkIdentity(val fingerprint:String,val entries:List<Entry>)
+    private fun apkIdentity(ctx:Context):ApkIdentity {
         val info=ctx.applicationInfo
         val files=(listOf(info.sourceDir)+info.splitSourceDirs.orEmpty()).distinct().sortedBy { File(it).name }
         val entries=ArrayList<Entry>()
@@ -106,8 +107,31 @@ internal object DexContractDiscovery {
         }
         require(entries.isNotEmpty())
         val id=fingerprint.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        return ApkIdentity(id,entries)
+    }
+    private fun cache(ctx:Context)=ctx.getSharedPreferences(if (com.yagay.xhongguo.ModuleIdentity.original) "xhongguo_dex_contract_cache" else "xhongguo_dex_contract_cache_lsposed",Context.MODE_PRIVATE)
+    private var shortcutBootstrapAttempted=false
+    /** Revalidate a previously discovered physical contract before native UI construction. */
+    fun bootstrapShortcuts(ctx:Context,loader:ClassLoader,module:com.yagay.xhongguo.MainHook,audit:HookBindingAudit) {
+        if(Looper.myLooper()!=Looper.getMainLooper() || ctx.packageName!=TargetNames.CN_PACKAGE ||
+            Application.getProcessName()!=ctx.packageName || shortcutBootstrapAttempted || NativeMineMenu.shortcutsBound)return
+        shortcutBootstrapAttempted=true
+        runCatching {
+            val prefs=cache(ctx)
+            val saved=prefs.getString(DexRoleCache.storageKey("mine-shortcuts"),null) ?: return
+            if("mine-shortcuts" !in prefs.getStringSet("complete_roles",emptySet()).orEmpty())return
+            if(prefs.getString("fingerprint",null)!=apkIdentity(ctx).fingerprint)return
+            val match=MineShortcutRoles.Match.decode(saved) ?: return
+            if(MineShortcutCleaner.accept(loader,match) && NativeMineMenu.installShortcuts(module,loader,audit))
+                LogUtil.info("我的快捷入口: verified warm-cache contract registered before host UI")
+        }.onFailure { LogUtil.warn("我的快捷入口: warm-cache validation failed "+it.javaClass.simpleName) }
+    }
+    private fun resolve(ctx:Context,loader:ClassLoader):Result {
+        val identity=apkIdentity(ctx)
+        val id=identity.fingerprint
+        val entries=identity.entries
         FeatureTrace.fingerprint(id)
-        val prefs=ctx.getSharedPreferences(if (com.yagay.xhongguo.ModuleIdentity.original) "xhongguo_dex_contract_cache" else "xhongguo_dex_contract_cache_lsposed",Context.MODE_PRIVATE)
+        val prefs=cache(ctx)
         val menuOwner=MoreMenuContract.resolve(loader)?.model?.name
         val hostOwner=NativeHostContractResolver.resolve(loader)?.wrapper?.name
         val same=prefs.getString("fingerprint",null)==id
