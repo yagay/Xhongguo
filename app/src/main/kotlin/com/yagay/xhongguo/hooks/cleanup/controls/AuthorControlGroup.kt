@@ -71,8 +71,7 @@ internal object AuthorControlGroup {
         val binding=snapshot.authorBinding
         fun matches(v:View,labels:Set<String>)=snapshot.matches(v,labels)
         val anchors=(listOfNotNull(binding?.avatar)+nodes.filter {
-            type(it,AVATAR) || (it is ImageView && matches(it,avatarLabels) &&
-                RightActionGroup.nativeRoles(it).contains(com.yagay.xhongguo.PlayerControlPolicy.Item.AUTHOR_CARD))
+            type(it,AVATAR) || (it is ImageView && RightActionGroup.nativeRoles(it).contains(com.yagay.xhongguo.PlayerControlPolicy.Item.AUTHOR_CARD))
         }).distinct().filter { it!==right && inside(it,right) }
         // The native author delegate applies visibility to the avatar and
         // PugcSubscribeView separately. Its badge can be unlabelled, outside
@@ -89,8 +88,7 @@ internal object AuthorControlGroup {
         val nextRetained=ArrayList<Retained>()
         fun safe(v:View)=v!==right && !RightControlPacking.isPackingGroup(right,v) &&
             index.children(v).none(::foreign)
-        fun explicit(v:View)=AuthorGroupPolicy.isNativeSubscribe(v.javaClass.name) || type(v,FOLLOW) ||
-            (v in related && matches(v,followLabels) && !matches(v,plusLabels))
+        fun explicit(v:View)=AuthorGroupPolicy.isNativeSubscribe(v.javaClass.name) || type(v,FOLLOW)
         for(anchor in anchors) {
             targets.add(anchor)
             // Search only the immediate avatar ancestry, stopping at the
@@ -114,13 +112,8 @@ internal object AuthorControlGroup {
                     }
                     val geometry=compactBadge(anchor,sibling)
                     val nativeAnchor=binding?.avatar===anchor || type(anchor,AVATAR)
-                    val explicitPlus=contents.any { matches(it,plusLabels) }
-                    // A verified native avatar and a unique small overlapping
-                    // sibling may share the action-chain parent; the actual
-                    // overlap (not merely a '+' label) is required there.
-                    val inferred=(geometry && (!boundary || nativeAnchor)) ||
-                        (delegated && nativeBadgeLayout(anchor,sibling)) ||
-                        (!boundary && nativeAnchor && geometry && explicitPlus)
+                    // Only a field-owned delegate may supply an unlabelled badge.
+                    val inferred=nativeAnchor && delegated && (geometry || nativeBadgeLayout(anchor,sibling))
                     if(labelled || prior || inferred)accepted.add(sibling)
                 }
                 // A non-labelled geometric candidate must be unique: never

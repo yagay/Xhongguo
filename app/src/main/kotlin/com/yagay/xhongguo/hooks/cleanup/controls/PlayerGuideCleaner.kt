@@ -59,21 +59,20 @@ internal object PlayerGuideCleaner {
     private fun applied(scope:Scope,detail:String) {
         FeatureTrace.featureBatched(feature(scope),FeatureTrace.Stage.APPLIED,detail,ROUTE)
     }
-    private fun label(v:View):String=if(v is TextView)v.text.toString().trim() else v.contentDescription?.toString()?.trim().orEmpty()
-    private fun marker(v:View)=PlayerGuidePolicy.marker(v.javaClass.name) || PlayerGuidePolicy.marker(ResourceNameIndex.entry(v))
-    private fun candidate(root:View,anchor:View?,anchored:Boolean):String? {
+    private fun nativeKind(v:View):String? {
+        val names=listOf(v.javaClass.name.substringAfterLast('.'),ResourceNameIndex.entry(v))
+        val normalized=names.map { it.lowercase(Locale.ROOT).replace("_","") }
+        return when {
+            normalized.any { "collectguide" in it } -> "collect"
+            normalized.any { "imagesearchguide" in it || "imagesearchtip" in it } -> "image-search"
+            else -> null
+        }
+    }
+    private fun marker(v:View)=nativeKind(v)!=null
+    private fun candidate(root:View):String? {
         val nodes=UiTraversalEngine.collect(root,25)
-        if(nodes.size>=25)return null
-        val texts=nodes.filterIsInstance<TextView>().map(::label).filter { it.isNotBlank() }
-        val labels=if(texts.isEmpty())nodes.map(::label).filter { it.isNotBlank() } else texts
-        val explicit=nodes.any(::marker)
-        val right=anchored && anchor!=null && PlayerControlCleaner.rightRegion(anchor)!=null &&
-            label(anchor) in setOf("收藏","取消收藏","添加收藏")
-        val search=anchored && anchor!=null && label(anchor) in setOf("搜索","搜索按钮","搜图","图片搜索")
-        val kind=PlayerGuidePolicy.popupKind(labels,explicit,right||search,nodes.count { it.isClickable && it!==root }) ?: return null
-        // Anchor wording is never sufficient to suppress a popup.
-        if(!explicit)return null
-        return kind
+        if(nodes.size>=25 || nodes.count { it.isClickable && it!==root }>1)return null
+        return nodes.mapNotNull(::nativeKind).distinct().singleOrNull()
     }
     fun blockPopup(popup:PopupWindow,anchor:View?,anchored:Boolean):Boolean {
         if(selected.isEmpty() || popup.isShowing || Looper.myLooper()!=Looper.getMainLooper())return false
@@ -81,7 +80,7 @@ internal object PlayerGuideCleaner {
         val scope=scope(a) ?: return false
         if(scope !in selected || anchor==null || !NativeWindowRoots.acceptsHotView(a,anchor))return false
         val root=popup.contentView ?: return false
-        val kind=candidate(root,anchor,anchored) ?: return false
+        val kind=candidate(root) ?: return false
         applied(scope,"popup-before-show "+kind)
         return true
     }
@@ -99,7 +98,7 @@ internal object PlayerGuideCleaner {
         val a=current?.invoke() ?: return
         val scope=scope(a) ?: return
         if(!NativeWindowRoots.acceptsHotView(a,root))return
-        val kind=candidate(root,null,false)
+        val kind=candidate(root)
         if(scope !in selected || kind==null) {
             if(owned.containsKey(root))release(root)
             return

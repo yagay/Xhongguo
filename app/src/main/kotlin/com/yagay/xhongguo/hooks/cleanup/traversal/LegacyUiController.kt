@@ -340,13 +340,8 @@ internal class LegacyUiController(
         if(!gMasterOn || ViewMutationRegistry.isMutating())return false
         if(PlayerControlCleaner.firstDrawCandidate(view))return true
         if(activeLegacyMask()!=0 && (view is ViewGroup || NativeUiContract.isVideoSeekBar(view)))return true
-        if(view is TextView && (MineUiCleaner.active() || isShoppingMallDisabled())) {
-            val label=view.text.toString()
-            if(label=="商城" && isShoppingMallDisabled())return true
-            val mine=MineUiCleaner.selection
-            if(com.yagay.xhongguo.MineMenuPolicy.normalize(label) in mine.shortcuts ||
-                com.yagay.xhongguo.MineMenuPolicy.drawerLabel(label) in mine.drawer)return true
-        }
+        if(MineUiCleaner.active() && MineUiCleaner.isBoundSurface(view))return true
+        if(isShoppingMallDisabled() && NativeMetadataAccess.extendsType(view.javaClass,"com.dragon.read.widget.BottomTabFrameLayout"))return true
         return false
     }
     private fun requestFirstDraw(view:View?,force:Boolean=false) {
@@ -384,13 +379,13 @@ internal class LegacyUiController(
             // Model filters remain primary for menus. Only run the existing
             // view fallback on a small verified window, not every text bind.
             if(MineUiCleaner.active() && MineUiCleaner.isMain(owner) &&
-                (full || root!==decor || dirty.any { it is TextView && firstDrawCandidate(it) }) &&
+                (full || root!==decor || dirty.any { MineUiCleaner.isBoundSurface(it) }) &&
                 index.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1).size<=FirstDrawPolicy.MAX_PAGE_NODES &&
                 (root===decor || index.walk(root,FirstDrawPolicy.MAX_REGION_NODES+1).size<=FirstDrawPolicy.MAX_REGION_NODES)) {
                 index.nextPhase()
                 scanMineUiIfNeeded(force=true,roots=listOf(root))
             }
-            if(root===decor && isShoppingMallDisabled() && (full || dirty.any { it is TextView && it.text.toString()=="商城" }))
+            if(root===decor && isShoppingMallDisabled() && (full || dirty.any { NativeMetadataAccess.extendsType(it.javaClass,"com.dragon.read.widget.BottomTabFrameLayout") }))
                 scanShoppingTabIfNeeded(owner,true)
         }
         // Unknown or late contracts still converge through the original
@@ -646,6 +641,7 @@ internal class LegacyUiController(
             }
         }
         PlayerGuideCleaner.install(classLoader,registrar,current)
+        MineUiCleaner.install(classLoader,registrar)
     }
 
     private fun onContentChanged(view:View?) {
