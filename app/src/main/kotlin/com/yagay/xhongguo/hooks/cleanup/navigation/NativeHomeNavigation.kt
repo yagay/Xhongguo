@@ -21,14 +21,21 @@ internal object NativeHomeNavigation {
             val getter=cls.methods.filter { it.parameterCount==0 && it.returnType.name==TAB }.singleOrNull() ?: return@mapNotNull null
             if((getter.invoke(button) as? Enum<*>)?.name!="MyProfile")return@mapNotNull null
             val root=cls.getMethod("getView").invoke(button) as? View ?: return@mapNotNull null
-            // DEX classes13: ex7.j.b() reads n visibility, p(boolean) writes n visibility.
-            // Require the complete verified physical shape, not a generic red View.
-            val declaring=generateSequence(cls) { it.superclass }.firstOrNull { it.name=="ex7.j" } ?: return@mapNotNull null
-            require(declaring.getDeclaredMethod("b").returnType==Boolean::class.javaPrimitiveType &&
-                declaring.getDeclaredMethod("p",Boolean::class.javaPrimitiveType!!).returnType==Void.TYPE)
-            val field=declaring.getDeclaredField("n").apply { require(type==View::class.java && !Modifier.isStatic(modifiers));isAccessible=true }
-            val badge=field.get(button) as? View ?: return@mapNotNull null
-            badge.takeIf { it!==root && UiTraversalEngine.contains(root,it) && !it.isClickable }
+            // Resolve the native bottom-button shape without obfuscated names.
+            // Require one root View field and one non-clickable plain leaf.
+            val candidates=generateSequence<Class<*>>(cls) { it.superclass }.mapNotNull { owner->
+                val fs=owner.declaredFields.filter { !Modifier.isStatic(it.modifiers) }
+                val views=fs.filter { it.type==View::class.java }
+                if(views.size!=2 || fs.count { it.type==android.widget.ImageView::class.java }<2 ||
+                    fs.none { it.type==android.widget.FrameLayout::class.java } ||
+                    fs.none { android.widget.TextView::class.java.isAssignableFrom(it.type) })return@mapNotNull null
+                val values=views.map { it.isAccessible=true;it.get(button) as? View }
+                if(values.count { it===root }!=1)return@mapNotNull null
+                val dot=values.singleOrNull { it!=null && it!==root } ?: return@mapNotNull null
+                dot.takeIf { it.javaClass==View::class.java && UiTraversalEngine.contains(root,it) &&
+                    !it.isClickable && !it.isFocusable }
+            }.distinct().toList()
+            candidates.singleOrNull()
         }
     }.getOrDefault(emptyList())
     private fun applyBadge(bar:View,enabled:Boolean) {
@@ -37,8 +44,13 @@ internal object NativeHomeNavigation {
             ViewMutationRegistry.snapshot(BADGE).forEach { v->ViewMutationRegistry.release(v,BADGE) { v.visibility=it } }
             return
         }
-        for(v in badgeViews(bar)) {
-            if(v.visibility==View.VISIBLE) {
+        val matches=badgeViews(bar)
+        if(matches.isEmpty()) {
+            FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.MISSING,"native MyProfile badge shape not confirmed",BADGE)
+            return
+        }
+        for(v in matches) {
+            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v,BADGE)) {
                 ViewMutationRegistry.hide(v,BADGE) { v.visibility=it }
                 if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.APPLIED,"MyProfile native badge hidden",BADGE)
             }
