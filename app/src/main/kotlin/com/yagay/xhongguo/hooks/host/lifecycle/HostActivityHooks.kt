@@ -39,6 +39,7 @@ internal object HostActivityHooks {
                 try {
                     if (a != null) {
 
+                        MessagePageBoundary.entered(a,"create")
                         entering(a,true)
                     }
                 } catch (_: Exception) {}
@@ -60,6 +61,7 @@ internal object HostActivityHooks {
                 val a = chain.thisObject as? Activity
                 val revision=a?.let(lifecycle::resume)
                 foreground(a)
+                if(a!=null)MessagePageBoundary.entered(a,"resume")
                 resumeTasks.cancel()
                 pauseTasks.cancel()
                 if(a!=null)UiWorkBudget.navigation("activity-resume")
@@ -153,6 +155,7 @@ internal object HostActivityHooks {
                 NativeHookRegistrar.install(module,c.getDeclaredMethod("onDestroy"),"inAppMiniActivityDestroy",Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
                             lifecycle.destroy(activity)
+                            MessagePageBoundary.left(activity)
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
                             FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }
                             FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }

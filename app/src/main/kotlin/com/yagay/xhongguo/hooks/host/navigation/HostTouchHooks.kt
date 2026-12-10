@@ -32,7 +32,7 @@ internal object HostTouchHooks {
         val first=event!=null && previous!==event
         if(first)activeEvent.set(event)
         try {
-            if(first && event!=null && activity!=null) {
+            if(first && event!=null && activity!=null && !MessagePageBoundary.protected(activity)) {
                 val state=settings()
                 val decision=decision(activity,event,state.master && state.topZone)
                 if(decision==TopZoneGesture.Decision.CONSUME)return true
@@ -72,7 +72,11 @@ internal object HostTouchHooks {
         try {
             val c=Class.forName("androidx.swiperefreshlayout.widget.SwipeRefreshLayout",false,classLoader)
             swipe=registrar.exact(c.getDeclaredMethod("onInterceptTouchEvent",MotionEvent::class.java),"sw","sw") { chain ->
-                if(settings().master && settings().refresh)false else chain.proceed()
+                val view=chain.thisObject as? android.view.View
+                val owner=view?.context?.let(MessagePageBoundary::activity)
+                if(settings().master && settings().refresh && owner!=null &&
+                    NativeBusinessResolver.knownPage(owner.javaClass)==NativeBusinessResolver.Page.FEED &&
+                    !MessagePageBoundary.protected(owner))false else chain.proceed()
             }
         } catch(e:Exception) { LogUtil.warn("SwipeRefreshLayout 未找到: $e") }
 

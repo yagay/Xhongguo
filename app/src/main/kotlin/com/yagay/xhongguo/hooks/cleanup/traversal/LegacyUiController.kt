@@ -152,6 +152,7 @@ internal class LegacyUiController(
             controlRecognition,::requestFullScan)
     }
     private fun activeLegacyMask():Int {
+        if(MessagePageBoundary.protected(gCurrentActivity))return 0
         val s=settings()
         return UiRuleActivation.mask(s.master,gVideoPaused,s.restorePause,gControlOn,gPlayerOn,gProgressOff,s.refresh)
     }
@@ -346,7 +347,7 @@ internal class LegacyUiController(
         return false
     }
     private fun requestFirstDraw(view:View?,force:Boolean=false) {
-        if(view==null || !gMasterOn || ViewMutationRegistry.isMutating())return
+        if(view==null || !gMasterOn || ViewMutationRegistry.isMutating() || MessagePageBoundary.protected(gCurrentActivity))return
         if(force || firstDrawCandidate(view)) {
             firstDraw.request(PlayerControlCleaner.firstDrawRegion(view))
         }
@@ -405,7 +406,7 @@ internal class LegacyUiController(
     private fun scanDirtyRoots(owner:Activity,roots:List<View>):Boolean =
         UiTraversalEngine.scoped { index->scanDirtyRootsIndexed(owner,roots,index) }
     private fun scanDirtyRootsIndexed(owner:Activity,roots:List<View>,index:UiTraversalEngine):Boolean {
-        if(!gMasterOn || gCurrentActivity!==owner)return false
+        if(!gMasterOn || gCurrentActivity!==owner || MessagePageBoundary.protected(owner))return false
         val started=android.os.SystemClock.uptimeMillis()
         var fallback=false
         val stillCurrent=captureUiRevision()
@@ -444,7 +445,7 @@ internal class LegacyUiController(
         current={gCurrentActivity},valid={ !it.isDestroyed && !it.isFinishing },
         isolate={ route,work->FeatureFaultGuard.run(route,work) })
     private fun performFullScan(owner:Activity) {
-        if(gCurrentActivity!==owner)return
+        if(gCurrentActivity!==owner || MessagePageBoundary.protected(owner))return
         val scanStarted=android.os.SystemClock.uptimeMillis()
         val passCurrent=captureUiRevision()
         try {
@@ -538,6 +539,7 @@ internal class LegacyUiController(
         LogUtil.incr(if(show)"controlRevealShown" else "controlRevealHidden")
     }
     fun startPeriodicScan() {
+        if(MessagePageBoundary.protected(gCurrentActivity))return
         firstDraw.request(full=true)
         uiScanScheduler.start(gCurrentActivity)
     }
@@ -635,7 +637,7 @@ internal class LegacyUiController(
     }
 
     private fun onContentChanged(view:View?) {
-        if(Looper.myLooper()!=Looper.getMainLooper() || !gMasterOn || ViewMutationRegistry.isMutating())return
+        if(Looper.myLooper()!=Looper.getMainLooper() || !gMasterOn || ViewMutationRegistry.isMutating() || MessagePageBoundary.protected(gCurrentActivity))return
         if(view!=null) {
             UiTraversalEngine.current()?.labelsChanged(view)
             PlayerGuideCleaner.observe(view)
@@ -644,7 +646,7 @@ internal class LegacyUiController(
     }
 
     private fun onViewInflated(result:Any?) {
-        if (result is ViewGroup && gMasterOn) {
+        if (result is ViewGroup && gMasterOn && !MessagePageBoundary.protected(gCurrentActivity)) {
             if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return }
             val stillCurrent=captureHotViewRevision(result)
             if(!stillCurrent()) { requestFullScan();return }
@@ -677,7 +679,7 @@ internal class LegacyUiController(
 
         if (!gMasterOn) return chain.proceed()
         if(targetVisibility!=View.VISIBLE || view==null)return chain.proceed()
-        if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view))return chain.proceed()
+        if(MessagePageBoundary.protected(gCurrentActivity) || !NativeWindowRoots.acceptsHotView(gCurrentActivity,view))return chain.proceed()
         if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
             !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
             !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&
@@ -719,6 +721,7 @@ internal class LegacyUiController(
     }
 
     private fun onViewAdded(parent:View?,v:View?) {
+        if(MessagePageBoundary.protected(gCurrentActivity))return
         if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(v);return }
         try {
             if(v!=null) {

@@ -1,0 +1,14 @@
+package com.yagay.xhongguo.hooks
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MessagePageBoundaryTest {
+    @Test fun messageAndImHostsAreProtectedButPlaybackIsNot() {
+        assertTrue(MessagePageBoundary.protectedName("com.dragon.read.component.biz.messagecenter.impl.host.MessageCenterActivity"))
+        assertTrue(MessagePageBoundary.protectedName("com.dragon.read.component.biz.impl.mine.mymessage.MyMessageActivity"))
+        assertTrue(MessagePageBoundary.protectedName("com.dragon.read.component.biz.im.impl.host.IMGroupNotificationSettingsActivity"))
+        assertFalse(MessagePageBoundary.protectedName(NativeBusinessResolver.MAIN))
+        assertFalse(MessagePageBoundary.protectedName(NativeBusinessResolver.SERIES))
+    }
+}
