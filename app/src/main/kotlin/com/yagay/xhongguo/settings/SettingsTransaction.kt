@@ -21,6 +21,18 @@ internal object SettingsTransaction {
             }
             writes[key]=value!!
         }
+        // Native ID aliases may retain an old title in a backup. Editing any
+        // one alias must update the same identity atomically; reject conflicts.
+        if(mode==Mode.UPDATE) {
+            val groups=writes.keys.filter { MineMenuPolicy.isDynamicKey(it) || MineMenuPolicy.isShortcutKey(it) }
+                .mapNotNull { key->MineMenuPolicy.token(key)?.takeIf { it.startsWith("@id:") || it.startsWith("@enum:") }?.let { it to key } }
+                .groupBy({it.first},{it.second})
+            for((token,keys) in groups) {
+                val value=keys.map { writes[it] }.distinct().singleOrNull() ?:return null
+                for(alias in current.keys)if((MineMenuPolicy.isDynamicKey(alias) || MineMenuPolicy.isShortcutKey(alias)) &&
+                    MineMenuPolicy.token(alias)==token)writes[alias]=value
+            }
+        }
         // Old installs/backup files inherit the previous shared master until
         // it is changed. Freeze that old value atomically before separating it.
         if(freezeNavigation && mode==Mode.UPDATE && PlayerControlPolicy.MASTER in writes &&

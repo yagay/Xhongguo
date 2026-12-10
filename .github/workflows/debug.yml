@@ -96,3 +96,5 @@ jobs:
 # Debug: native badge display ports and factory-stage navigation reconciliation
 
 # Debug validation: message isolation and passive WebView diagnostics fa766d1
+
+# Debug validation: authoritative native drawer selection and identity migration

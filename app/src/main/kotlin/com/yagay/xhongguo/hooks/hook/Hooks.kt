@@ -147,6 +147,7 @@ object Hooks {
         FeatureTrace.initialize(ctx,prefs)
         val changed=if(previous==null)emptySet() else RuntimeSettingsDelta.changed(previous.values,snapshot.values)
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
+        com.yagay.xhongguo.MineMenuPolicy.remember(snapshot.values.keys)
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
         NativeHomeHeaderCleaner.restoreOnPause(runtimeSettings.restorePause)

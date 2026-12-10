@@ -14,7 +14,7 @@ import com.yagay.xhongguo.LogUtil
  * actual Mine fragment root and an explicitly identified native ad surface.
  * Never discover the Mine page from visible labels, or hide a guessed ancestor. */
 internal object MineUiCleaner {
-    data class Selection(val shortcuts:Set<String>,val drawer:Set<String>,val ads:Boolean)
+    data class Selection(val shortcuts:Set<String>,val drawer:Set<String>,val ads:Boolean,val drawerConfiguredIds:Set<String> = emptySet())
     @Volatile var selection=Selection(emptySet(),emptySet(),false)
         private set
     private val roots=WeakIdentityStore<Any,WeakReference<View>>()
@@ -28,8 +28,8 @@ internal object MineUiCleaner {
     fun active()=selection.ads
     fun isMain(activity:Activity?)=activity!=null && !activity.isFinishing && !activity.isDestroyed &&
         NativeMetadataAccess.extendsType(activity.javaClass,NativeBusinessResolver.MAIN)
-    fun configure(shortcuts:Set<String>,drawer:Set<String>,ads:Boolean) {
-        selection=Selection(shortcuts.toSet(),drawer.toSet(),ads)
+    fun configure(shortcuts:Set<String>,drawer:Set<String>,ads:Boolean,drawerConfiguredIds:Set<String> = emptySet()) {
+        selection=Selection(shortcuts.toSet(),drawer.toSet(),ads,drawerConfiguredIds.toSet())
         if(!ads) {
             val restore=Runnable { if(!selection.ads)adOwner.restoreAll() }
             if(Looper.myLooper()==Looper.getMainLooper())restore.run() else Handler(Looper.getMainLooper()).post(restore)

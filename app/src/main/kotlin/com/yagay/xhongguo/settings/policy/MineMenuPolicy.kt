@@ -44,8 +44,48 @@ internal object MineMenuPolicy {
     fun dynamicKey(label: String): String = PREFIX + label
     fun isDynamicKey(key: String): Boolean = key.startsWith(PREFIX) &&
         key.removePrefix(PREFIX).let { identity(it)!=null && it.startsWith("@id:") || (it.isNotBlank() && it.length <= 80 && it.none { c -> c.isISOControl() } && drawerLabel(it) == it && !it.startsWith("@")) }
-    private fun buildDrawer(values:Set<String>)=legacyDrawer+(protectedDrawer+values)
-        .filter { it !in legacyDrawer.values }.sorted().associate { dynamicKey(it) to display(it) }
+    // The catalog is for presentation only; native identity is authoritative.
+    private fun buildDrawer(values:Set<String>):Map<String,String> {
+        val native=values.filter { identity(it)?.startsWith("@id:")==true }
+            .sorted().distinctBy(::recordToken)
+        val uniqueTitles=native.groupBy(::display).filterValues { it.size==1 }.keys
+        val legacy=(protectedDrawer+values.filter { identity(it)==null })
+            .filter { it !in legacyDrawer.values && it !in uniqueTitles }.sorted()
+        return legacyDrawer+(legacy+native).associate { dynamicKey(it) to display(it) }
+    }
+    data class DrawerSelection(val selected:Set<String>,val configuredIds:Set<String>)
+    /** Derive active identities from the actual captured preference keys, not
+     * a UI catalog that can lag behind a remote snapshot or a process restart. */
+    fun drawerSelection(keys:Set<String>,read:(String)->Boolean):DrawerSelection {
+        val candidates=legacyDrawer.keys+protectedDrawer.map(::dynamicKey)+keys.filter(::isDynamicKey)
+        val grouped=candidates.mapNotNull { key->token(key)?.let { it to key } }.groupBy({it.first},{it.second})
+        val selected=grouped.filterValues { aliases->aliases.all(read) }.keys
+        return DrawerSelection(selected,grouped.keys.filterTo(linkedSetOf()) { it.startsWith("@id:") })
+    }
+    fun shortcutSelection(keys:Set<String>,read:(String)->Boolean):Set<String> =
+        (legacyShortcuts.keys+extraShortcuts.keys+keys.filter(::isShortcutKey))
+            .mapNotNull { key->token(key)?.let { it to key } }.groupBy({it.first},{it.second})
+            .filterValues { aliases->aliases.all(read) }.keys
+    fun drawerToken(nativeId:Int,known:String?,configuredIds:Set<String>):String? {
+        val id=if(nativeId>0)"@id:"+nativeId else null
+        return if(id!=null && id in configuredIds)id else known ?: id
+    }
+    /** A newly discovered native ID inherits an old setting only if the
+     * exact display metadata has one distinct observed native identity.
+     * Labels are never used by the runtime filter. Explicit IDs always win. */
+    fun discoveryDrawerValues(keys:Collection<String>,current:Map<String,*>):Map<String,Boolean> {
+        val native=(current.keys+keys).filter(::isDynamicKey)
+            .map { it.removePrefix(PREFIX) }.filter { identity(it)?.startsWith("@id:")==true }
+        val idsByTitle=native.groupBy(::display).mapValues { (_,records)->records.map(::recordToken).toSet() }
+        return keys.associateWith { key->
+            val record=key.removePrefix(PREFIX)
+            val id=identity(record)
+            val title=display(record)
+            if(id!=null && idsByTitle[title]==setOf(id))
+                (current[dynamicKey(title)] as? Boolean) ?: false
+            else false
+        }
+    }
     @Volatile private var drawerMap:Map<String,String> = buildDrawer(emptySet())
     @Synchronized fun remember(keys:Collection<String>) {
         val nextShortcuts=keys.filter(::isShortcutKey).map { it.removePrefix(SHORTCUT_PREFIX) }.toSet()

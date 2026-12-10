@@ -159,7 +159,8 @@ internal object NativeMineMenu {
                             val binding=SidebarModelContract.current(loader) ?: fallback ?: return@prepare null
                             if(list.any { it==null || it.javaClass!=binding.model })return@prepare null
                             val title=binding.title;val typeId=binding.id
-                            val selected=drawer
+                            val snapshot=MineUiCleaner.selection
+                            val selected=snapshot.drawer
                             val discovered=linkedSetOf<String>()
                             val duplicateIds=list.mapNotNull { typeId.get(it) as? Int }.groupingBy { it }.eachCount().filterValues { it>1 }.keys
                             val evidence=ArrayList<String>()
@@ -171,10 +172,11 @@ internal object NativeMineMenu {
                                     evidence.add("id=$nativeId result=ambiguous")
                                     return@filter null
                                 }
-                                val token=ids[nativeId] ?: MineMenuPolicy.nativeDrawerRecord(nativeId,text)?.let { record->
-                                    discovered.add(record);MineMenuPolicy.recordToken(record)
-                                }
-                                evidence.add("id=$nativeId recognized=${token!=null} selected=${token!=null && token in selected}")
+                                val known=ids[nativeId]
+                                val record=MineMenuPolicy.nativeDrawerRecord(nativeId,text)
+                                if(known==null && record!=null)discovered.add(record)
+                                val token=MineMenuPolicy.drawerToken(nativeId,known,snapshot.drawerConfiguredIds)
+                                evidence.add("id=$nativeId recognized=${known!=null || record!=null || token in snapshot.drawerConfiguredIds} selected=${token!=null && token in selected} source=${if(token in snapshot.drawerConfiguredIds) "native-id" else if(known!=null) "native-enum" else "discovered-id"}")
                                 token
                             },{ it in selected }) { _,label->if(!label.startsWith("@"))discovered.add(label) }
                             val signature=evidence.joinToString(";")

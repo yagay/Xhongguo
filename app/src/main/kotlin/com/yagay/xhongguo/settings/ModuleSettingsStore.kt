@@ -203,7 +203,7 @@ class ModuleSettingsProvider : ContentProvider() {
                     .distinctBy { MineMenuPolicy.token(it) ?: it }.filterNot { key->prefs.contains(key) ||
                         MineMenuPolicy.token(key)?.let { token->prefs.all.keys.any { MineMenuPolicy.token(it)==token } }==true }
                     .take((500 - prefs.all.keys.count(MineMenuPolicy::isDynamicKey)).coerceAtLeast(0))
-                val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,keys.associateWith { false },SettingsTransaction.Mode.UPDATE)
+                val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,MineMenuPolicy.discoveryDrawerValues(keys,prefs.all),SettingsTransaction.Mode.UPDATE)
                 Bundle().apply { putBoolean("ok", ok) }
             }
             "snapshot" -> {

@@ -91,15 +91,17 @@ internal object RuntimeSettingsEngine {
             NativeAdLayerViews.applySettings { category -> AdCleanupSettings.enabled(settings.master,settings.ads,category) }
         }
         RuntimeSettingsDelta.Feature.MINE -> {
-            val shortcutSelection = if (settings.master)
-                com.yagay.xhongguo.MineMenuPolicy.shortcuts.filterKeys { key ->
-                    val parentEnabled = if (key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys) settings.ads else settings.mineShortcuts
-                    parentEnabled && prefs.getBoolean(key)
-                }.keys.mapNotNull(com.yagay.xhongguo.MineMenuPolicy::token).toSet() else emptySet()
-            val drawerSelection = if (settings.master && prefs.getBoolean("hide_mine_drawer"))
-                com.yagay.xhongguo.MineMenuPolicy.drawer.filterKeys { prefs.getBoolean(it, ModuleSettingsStore.defaultBoolean(it)) }.keys.mapNotNull(com.yagay.xhongguo.MineMenuPolicy::token).toSet() else emptySet()
+            val policy=com.yagay.xhongguo.MineMenuPolicy
+            val shortcutSelection = if (settings.master)policy.shortcutSelection(prefs.keys) { key->
+                val parentEnabled=if(key in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys)settings.ads else settings.mineShortcuts
+                parentEnabled && prefs.getBoolean(key)
+            } else emptySet()
+            val drawerSelection=policy.drawerSelection(prefs.keys) { key->prefs.getBoolean(key,ModuleSettingsStore.defaultBoolean(key)) }
+            val drawerEnabled=settings.master && prefs.getBoolean("hide_mine_drawer")
             NativeMineMenu.bindContext(ctx.applicationContext)
-            MineUiCleaner.configure(shortcutSelection, drawerSelection, AdCleanupSettings.enabled(settings.master,settings.ads,com.yagay.xhongguo.AdCleanupPolicy.Category.MINE))
+            MineUiCleaner.configure(shortcutSelection,if(drawerEnabled)drawerSelection.selected else emptySet(),
+                AdCleanupSettings.enabled(settings.master,settings.ads,com.yagay.xhongguo.AdCleanupPolicy.Category.MINE),
+                drawerSelection.configuredIds)
         }
         RuntimeSettingsDelta.Feature.QUALITY ->
             NativePlaybackQuality.configure(settings.master,settings.maxQuality,prefs.getBoolean("quality_smooth"),prefs.getBoolean("quality_balanced"))
