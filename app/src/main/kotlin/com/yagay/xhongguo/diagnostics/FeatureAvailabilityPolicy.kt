@@ -3,7 +3,7 @@ package com.yagay.xhongguo
 /** Pure policy: absence of an observation never means unsupported. */
 internal object FeatureAvailabilityPolicy {
     enum class State(val title: String) {
-        READY("已注册 · 效果待验证"), PARTIAL("部分支持 / 条件适用"),
+        READY("已注册 · 效果待验证"), VERIFIED("已观察生效"), TRIGGERED("已触发 · 等待效果证据"), MATCHED("已匹配 · 等待注册"), MISSING("等待匹配 · 目标缺失"), ERROR("执行异常"), PARTIAL("部分支持 / 条件适用"),
         UNSUPPORTED("不支持"), UNKNOWN("尚未检测"), LOCAL("模块自身功能")
     }
     data class Evidence(val state: State, val reason: String)
@@ -32,11 +32,12 @@ internal object FeatureAvailabilityPolicy {
         if (values.size == 1) return values.single()
         if (values.all { it.state == State.UNSUPPORTED })
             return Evidence(State.UNSUPPORTED, values.map { it.reason }.distinct().joinToString("；"))
-        if (values.all { it.state == State.READY }) return Evidence(State.READY, values.map { it.reason }.distinct().joinToString("；"))
-        if (values.any { it.state == State.PARTIAL || it.state == State.READY } ||
+        if (values.all { it.state == values.first().state }) return Evidence(values.first().state, values.map { it.reason }.distinct().joinToString("；"))
+        if (values.any { it.state in setOf(State.PARTIAL, State.READY, State.VERIFIED, State.TRIGGERED, State.MATCHED, State.MISSING, State.ERROR) } ||
             values.any { it.state == State.UNSUPPORTED })
             return Evidence(State.PARTIAL, "各客户端支持情况不同或仍需验证")
         return Evidence(State.UNKNOWN, "等待目标进程报告")
     }
+    fun inherited(value:Evidence):Evidence = if(value.state==State.VERIFIED) Evidence(State.PARTIAL,"上级功能有执行证据；此项仍需独立验证") else value
     fun key(key: String): String = if(key==VideoGesturePolicy.REVEAL)SettingsKeys.DISABLE_DOUBLE_TAP else AdCleanupPolicy.parent(key) ?: MineMenuPolicy.parent(key) ?: dependencies[key] ?: key
 }

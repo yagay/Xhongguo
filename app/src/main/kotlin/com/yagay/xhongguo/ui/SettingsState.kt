@@ -52,7 +52,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
             com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
         else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
     fun int(key: String, fallback: Int = 0) = revision.getInt(key, fallback)
-    fun state(key: String) = (availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)])?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
+    fun state(key: String) = (availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)]?.let(FeatureAvailabilityPolicy::inherited))?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
     fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
     // Availability and dependencies affect interaction, never visibility.
     fun dependencyReady(item: SettingsSchema.Item): Boolean =

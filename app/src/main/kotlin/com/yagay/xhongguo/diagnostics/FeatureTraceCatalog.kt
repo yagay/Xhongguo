@@ -40,6 +40,16 @@ internal object FeatureTraceCatalog {
     }
     fun routeFeatures(route:String):Set<String> = when {
         route.startsWith("player-guide-")->PlayerControlPolicy.options.filter { it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }.map { it.key }.toSet()
+        route.startsWith("startup:")->when(route.substringAfter(':')) {
+            "quality"->setOf(SettingsKeys.MAX_QUALITY)
+            "speed"->setOf("default_speed","default_speed_value",PlaybackSpeedPolicy.LOCK)
+            "system-bars"->setOf("status_bar","nav_bar_off")
+            "navigation"->setOf("top_zone","pull_refresh",PlayerControlPolicy.NAVIGATION_MASTER)
+            "view-hooks"->PlayerControlPolicy.keys+MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys
+            "audio-focus"->setOf("audio_focus_pause")
+            "runtime-config-bootstrap"->setOf("master_on")
+            else->if(route.startsWith("startup:native-install:"))routeFeatures(route.removePrefix("startup:")) else emptySet()
+        }
         route.startsWith("native-install:")->when(route.substringAfter(':')) {
             "host-observe","render-host","normal-observe","series-page","page-mini","series-mini","surface-contract"->setOf("in_app_mini_player","in_app_continuous_playback","in_app_audio_bar")
             "feed-entry","continuity","main-drawer","continuity-visibility"->setOf("in_app_continuous_playback")

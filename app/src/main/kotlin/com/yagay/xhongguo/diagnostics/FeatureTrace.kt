@@ -23,15 +23,24 @@ internal object FeatureTrace {
     private var revision=0L
     private var scheduled=false
     private var dropped=0L
+    @Volatile private var runtimeContext:Context?=null
+    @Volatile private var configStamp=""
+    private data class RuntimeEvent(val route:String,val feature:String,val stage:Stage)
+    private val runtimeEvents=linkedSetOf<RuntimeEvent>()
     private fun clean(s:String,n:Int)=s.take(n).replace('\r',' ').replace('\n',' ').replace('\t',' ')
     fun initialize(ctx:Context,prefs:SharedPreferences) {
         runCatching {
             val pi=ctx.packageManager.getPackageInfo(ctx.packageName,0)
             val next=ctx.packageName+":"+pi.versionName+":"+pi.longVersionCode+":"+pi.lastUpdateTime+":"+BuildConfig.BUILD_REVISION
             val values=prefs.all
+            val stamp=FeatureRuntimeEvidence.configStamp(values)
+            if(android.app.Application.getProcessName()==ctx.packageName && ctx.packageName in FeatureAvailabilityRegistry.packages)runtimeContext=ctx.applicationContext ?: ctx
             val keys=FeatureTraceCatalog.features().flatMap { it.defaults.entries }.associate { it.key to it.value }
             val config=keys.mapValues { (key,default)->values[key]?.takeIf { it is Boolean || it is Number } ?: default }
             synchronized(lock) {
+                if(identity!=next || configStamp!=stamp) {
+                    configStamp=stamp;runtimeEvents.clear()
+                }
                 if(identity!=next || configuration!=config) {
                     identity=next;target=ctx.packageName
                     configuration.clear();configuration.putAll(config)
@@ -41,7 +50,7 @@ internal object FeatureTrace {
         }
     }
     fun fingerprint(value:String) { synchronized(lock) { if(value!=fingerprint) { fingerprint=clean(value,128);revision++;scheduleLocked() } } }
-    private data class CounterKey(val route:String,val feature:String,val stage:Stage,val detail:String)
+    private data class CounterKey(val route:String,val feature:String,val stage:Stage,val detail:String,val stamp:String?=null)
     private val counters=java.util.concurrent.ConcurrentHashMap<CounterKey,java.util.concurrent.atomic.AtomicLong>()
     private val drainStarted=java.util.concurrent.atomic.AtomicBoolean()
     /** Register once at binding; hot calls only increment a counter. The
@@ -51,7 +60,7 @@ internal object FeatureTrace {
             runCatching {
                 for((key,value) in counters) {
                     val n=value.getAndSet(0L)
-                    if(n>0L)record(key.route,key.feature,key.stage,key.detail,n)
+                    if(n>0L)record(key.route,key.feature,key.stage,key.detail,n,key.stamp)
                 }
             }
         },1,1,TimeUnit.SECONDS)
@@ -62,19 +71,22 @@ internal object FeatureTrace {
     }
     fun featureBatched(id:String,stage:Stage,detail:String="",route:String=id) {
         startDrain()
-        val key=CounterKey(route,id,stage,detail)
+        val key=CounterKey(route,id,stage,detail,configStamp)
         val existing=counters[key]
         if(existing!=null)existing.incrementAndGet()
         else if(counters.size<1200)counters.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
-        else record(route,id,stage,detail)
+        else record(route,id,stage,detail,stamp=key.stamp)
     }
     fun route(route:String,stage:Stage,detail:String="")=record(route,"",stage,detail)
     fun feature(id:String,stage:Stage,detail:String="",route:String=id)=record(route,id,stage,detail)
-    private fun record(route:String,id:String,stage:Stage,detail:String,amount:Long=1L) {
+    private fun record(route:String,id:String,stage:Stage,detail:String,amount:Long=1L,stamp:String?=null) {
         try {
             val safeRoute=clean(route,120);val safeId=clean(id,120);val safe=clean(detail,320)
             val key=safeRoute+"|"+safeId+"|"+stage.name+"|"+safe
             synchronized(lock) {
+                if(configStamp.isNotEmpty() && (stamp==null || stamp==configStamp) && stage in setOf(Stage.REGISTERED,Stage.MATCHED,Stage.MISSING,Stage.TRIGGERED,Stage.APPLIED,Stage.ERROR)) {
+                    if(runtimeEvents.size<1800)runtimeEvents.add(RuntimeEvent(safeRoute,safeId,stage))
+                }
                 val old=events[key]
                 if(old!=null) { old.count+=amount;old.last=System.currentTimeMillis() }
                 else if(events.size<900)events[key]=Entry(safeRoute,safeId,stage,safe,count=amount)
@@ -88,7 +100,23 @@ internal object FeatureTrace {
         scheduled=true
         executor.schedule({ flush() },3,TimeUnit.SECONDS)
     }
+    fun publishRuntimeEvidence() {
+        val ctx=runtimeContext ?: return
+        val (stamp,entries)=synchronized(lock) { configStamp to runtimeEvents.toList() }
+        if(stamp.isBlank() || entries.isEmpty())return
+        runCatching {
+            val pi=ctx.packageManager.getPackageInfo(ctx.packageName,0)
+            val id=FeatureAvailabilityRegistry.fingerprint(pi)
+            val stages=linkedMapOf<String,MutableSet<Stage>>()
+            for(e in entries) {
+                val key=e.feature.takeIf { it.isNotBlank() } ?: FeatureTraceCatalog.routeFeatures(e.route).singleOrNull() ?: continue
+                stages.getOrPut(key){linkedSetOf()}.add(e.stage)
+            }
+            FeatureRuntimeEvidence.save(ctx,ctx.packageName,id,stamp,stages.mapValues { FeatureRuntimeEvidence.classify(it.value) })
+        }.onFailure { LogUtil.warn("运行证据保存失败: "+it.javaClass.simpleName) }
+    }
     private fun flush() {
+        publishRuntimeEvidence()
         data class Ledger(val revision:Long,val identity:String,val target:String,val fingerprint:String,
             val dropped:Long,val configuration:Map<String,Any>,val events:List<Entry>)
         // Only bounded value copies while holding the event lock. JSON
@@ -145,6 +173,7 @@ internal object FeatureTrace {
         val current=ModuleSettingsStore.prefs(ctx).all
         val configured=doc.optJSONObject("settings")
         val catalog=FeatureTraceCatalog.features().associateBy { it.id }
+        val historical=runCatching { FeatureRuntimeEvidence.read(ctx,pkg,FeatureAvailabilityRegistry.fingerprint(ctx.packageManager.getPackageInfo(pkg,0))) }.getOrDefault(emptyMap())
         return FeatureAvailabilityRegistry.features.associateWith { key->
             val f=catalog[key]
             val enabled=current[key] ?: f?.defaults?.get(key)
@@ -165,10 +194,12 @@ internal object FeatureTrace {
                 masterOff || enabled==false -> "未启用"
                 parentOff -> "依赖未启用"
                 configured!=null && f!=null && f.defaults.keys.any { k->configured.has(k) && (current[k] ?: f.defaults[k]) is Boolean && configured.opt(k)!=(current[k] ?: f.defaults[k]) } -> "配置已变化 · 等待新证据"
-                "APPLIED" in direct -> "已观察生效 · 本会话功能专属证据"
                 "ERROR" in specific && specific.any { it in setOf("REGISTERED","TRIGGERED","APPLIED") } -> "部分生效待核实 · 同时存在异常"
                 "ERROR" in specific -> "执行异常 · 查看 FEATURES.txt"
+                "APPLIED" in specific && "MISSING" in specific -> "部分生效 · 同时存在缺失目标"
+                "APPLIED" in direct -> "已观察生效 · 本会话功能专属证据"
                 "APPLIED" in route -> "已观察生效 · 本会话独立路由证据"
+                historical[key]?.state==FeatureAvailabilityPolicy.State.VERIFIED && "MISSING" !in specific -> "已观察生效 · 相同版本及配置历史证据"
                 "TRIGGERED" in specific -> "已触发 · 效果待验证"
                 "REGISTERED" in specific && "MISSING" in specific -> "部分注册 · 仍有缺失目标"
                 "REGISTERED" in specific -> "已注册 · 效果待验证"

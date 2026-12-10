@@ -13,14 +13,14 @@ import com.yagay.xhongguo.FeatureAvailabilityPolicy.Evidence
 /** Version-scoped capability evidence. No user configuration is overwritten. */
 internal object FeatureAvailabilityRegistry {
     val packages = listOf(TargetNames.CN_PACKAGE)
-    val features = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
+    val features: Set<String> get() = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
         "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "native_swipe_delayed_release", "default_speed",
         "double_tap_comment", VideoGesturePolicy.MENU, "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
         "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock",
         "timeline_enabled","series_current_episode_label",VideoMenuPolicy.MASTER,DanmakuMenuPolicy.DISABLE) +
-        AdCleanupPolicy.keys + PlayerControlPolicy.keys + VideoMenuPolicy.keys + DanmakuMenuPolicy.keys
+        AdCleanupPolicy.keys + PlayerControlPolicy.keys + VideoMenuPolicy.keys + DanmakuMenuPolicy.keys + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys
     val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("availability").build()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     @Volatile private var live: Map<String, Evidence> = emptyMap()
@@ -35,7 +35,7 @@ internal object FeatureAvailabilityRegistry {
     @Suppress("DEPRECATION")
     private fun info(ctx: Context, pkg: String): PackageInfo? =
         runCatching { ctx.packageManager.getPackageInfo(pkg, 0) }.getOrNull()
-    private fun fingerprint(pi: PackageInfo): String {
+    internal fun fingerprint(pi: PackageInfo): String {
         val ai = pi.applicationInfo
         val paths = listOfNotNull(ai?.sourceDir) + ai?.splitSourceDirs.orEmpty()
         // PackageManager metadata is identical in both processes, unlike
@@ -59,17 +59,26 @@ internal object FeatureAvailabilityRegistry {
     fun snapshot(ctx: Context, pkg: String): Map<String, Evidence> {
         val pi = info(ctx, pkg) ?: return emptyMap()
         val id = fingerprint(pi)
+        MineMenuPolicy.remember(ModuleSettingsStore.prefs(ctx).all.keys)
+        val runtime = FeatureRuntimeEvidence.read(ctx,pkg,id)
         val pref = if (ctx.packageName == pkg) null else storage(ctx)
         val cached = pref?.getString("$pkg:identity", null) == id
         val current = if (ctx.packageName == pkg && reportIdentity == id) live else emptyMap()
-        return features.associateWith { key ->
+        val base = features.associateWith { key ->
             val stored = if (cached && pref != null) runCatching {
                 val state = State.valueOf(pref.getString("$pkg:$key:state", "")!!)
                 Evidence(state, pref.getString("$pkg:$key:reason", "").orEmpty())
             }.getOrNull() else null
             if (key == "nav_bar_off") navigation(ctx) ?: current[key] ?: stored ?: baseline(pkg, pi, key)
             else current[key] ?: stored ?: baseline(pkg, pi, key)
+        }.toMutableMap()
+        for((key,value) in runtime) if(key in base && base[key]?.state!=State.UNSUPPORTED)base[key]=value
+        for((key,value) in runtime) if(value.state==State.VERIFIED) {
+            val parent=MineMenuPolicy.parent(key) ?: AdCleanupPolicy.parent(key)
+            if(parent!=null && parent in base && base[parent]?.state !in setOf(State.VERIFIED,State.ERROR,State.UNSUPPORTED))
+                base[parent]=Evidence(State.PARTIAL,"已有子功能执行证据；未验证所有启用项")
         }
+        return base
     }
     fun forUi(ctx: Context): Map<String, Evidence> {
         val targets = if (ctx.packageName in packages) listOf(ctx.packageName) else VerifiedVersionDisplay.clients.map { it.second }
@@ -82,7 +91,7 @@ internal object FeatureAvailabilityRegistry {
         FeatureAvailabilityPolicy.retired.forEach { all[it] = Evidence(State.UNSUPPORTED, "已停用的历史选项") }
         all["app_playback_mode"] = FeatureAvailabilityPolicy.aggregate(listOfNotNull(
             all["in_app_continuous_playback"], all["in_app_mini_player"]))
-        FeatureAvailabilityPolicy.dependencies.forEach { (key, parent) -> if(all[key]==null || all[key]?.state==State.UNKNOWN)all[parent]?.let { all[key] = it } }
+        FeatureAvailabilityPolicy.dependencies.forEach { (key, parent) -> if(all[key]==null || all[key]?.state==State.UNKNOWN)all[parent]?.let { all[key] = FeatureAvailabilityPolicy.inherited(it) } }
         return all
     }
     @Synchronized fun publishLocal(values: Map<String, Evidence>) {
@@ -129,6 +138,7 @@ internal object FeatureAvailabilityRegistry {
             executor.execute {
                 val data=Bundle().apply {
                     putString("package",app.packageName);putString("identity",identity)
+                    FeatureRuntimeEvidence.transfer(app,app.packageName,identity)?.let { putBundle("execution",it) }
                     for((key,value) in values) {
                         putString("$key:state",value.state.name);putString("$key:reason",value.reason.take(240))
                     }
@@ -155,9 +165,11 @@ internal object FeatureAvailabilityRegistry {
         val pi=info(ctx,ctx.packageName) ?: return null
         val id=fingerprint(pi)
         val values=live
+        FeatureTrace.publishRuntimeEvidence()
         if(values.isEmpty() || reportIdentity!=id)return null
         return Bundle().apply {
             putString("package",ctx.packageName);putString("identity",id)
+            FeatureRuntimeEvidence.transfer(ctx,ctx.packageName,id)?.let { putBundle("execution",it) }
             for((key,value) in values) {
                 putString("$key:state",value.state.name);putString("$key:reason",value.reason.take(240))
             }
@@ -170,6 +182,8 @@ internal object FeatureAvailabilityRegistry {
         val id = data?.getString("identity")
         val valid = pi != null && id == fingerprint(pi) && data != null
         if (!valid || data == null) return Bundle().apply { putBoolean("ok", false) }
+        MineMenuPolicy.remember(ModuleSettingsStore.prefs(ctx).all.keys)
+        FeatureRuntimeEvidence.accept(ctx,pkg,id!!,data.getBundle("execution"))
         val edit = storage(ctx).edit().putString("$pkg:identity", id)
         for (key in features) {
             val state = runCatching { State.valueOf(data.getString("$key:state").orEmpty()) }.getOrNull()

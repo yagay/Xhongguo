@@ -2,7 +2,7 @@ package com.yagay.xhongguo
 
 /** Semantics of stored configuration; never infer successful native execution from registration. */
 internal object SettingsFeaturePolicy {
-    enum class State { OFF, LOCAL, MASTER_OFF, PARENT_OFF, CONFLICT, RESTART_REQUIRED, CONDITIONAL, REGISTERED, UNKNOWN, UNSUPPORTED }
+    enum class State { OFF, LOCAL, MASTER_OFF, PARENT_OFF, CONFLICT, RESTART_REQUIRED, CONDITIONAL, REGISTERED, VERIFIED, TRIGGERED, MATCHED, MISSING, ERROR, UNKNOWN, UNSUPPORTED }
     data class Status(val state:State,val message:String)
     private val previous=mapOf(
         "continuity_protect_unknown_pause" to "防止自动暂停",
@@ -70,6 +70,11 @@ internal object SettingsFeaturePolicy {
         conflict!=null -> Status(State.CONFLICT,conflict)
         availability==FeatureAvailabilityPolicy.State.LOCAL -> Status(State.LOCAL,"")
         restart -> Status(State.RESTART_REQUIRED,"保存后可能需要重启红果")
+        availability==FeatureAvailabilityPolicy.State.VERIFIED -> Status(State.VERIFIED,"已观察生效 · 当前配置有执行证据")
+        availability==FeatureAvailabilityPolicy.State.TRIGGERED -> Status(State.TRIGGERED,"已触发 · 等待实际效果证据")
+        availability==FeatureAvailabilityPolicy.State.MATCHED -> Status(State.MATCHED,"已匹配 · 等待 Hook 注册")
+        availability==FeatureAvailabilityPolicy.State.MISSING -> Status(State.MISSING,"等待匹配 · 存在缺失目标")
+        availability==FeatureAvailabilityPolicy.State.ERROR -> Status(State.ERROR,"执行异常 · 请导出日志")
         availability==FeatureAvailabilityPolicy.State.PARTIAL -> Status(State.CONDITIONAL,"部分适配 · 效果待验证")
         availability==FeatureAvailabilityPolicy.State.READY -> Status(State.REGISTERED,"已配置 · Hook 已注册，效果待验证")
         else -> Status(State.UNKNOWN,"已配置 · 尚未验证")

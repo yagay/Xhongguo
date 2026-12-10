@@ -51,11 +51,16 @@ internal class DashboardCards(val theme: UiTheme, private val hostContainer: Lin
         }
     }
     fun counts(group: LinearLayout, counts: Map<State, Int>) {
-        for(pair in listOf(State.READY,State.PARTIAL,State.UNSUPPORTED,State.UNKNOWN).chunked(if(t.metricsStacked)1 else 2)) {
+        for(pair in listOf(State.VERIFIED,State.READY,State.TRIGGERED,State.MATCHED,State.PARTIAL,State.MISSING,State.ERROR,State.UNSUPPORTED,State.UNKNOWN).chunked(if(t.metricsStacked)1 else 2)) {
             val row=t.row()
             for(state in pair) {
                 val (label,color)=when(state) {
-                    State.READY -> "已注册" to t.success
+                    State.VERIFIED -> "已观察生效" to t.success
+                    State.READY -> "已注册" to t.secondary
+                    State.TRIGGERED -> "已触发" to t.secondary
+                    State.MATCHED -> "已匹配" to t.secondary
+                    State.MISSING -> "目标缺失" to t.warning
+                    State.ERROR -> "执行异常" to t.danger
                     State.PARTIAL -> "部分支持" to t.warning
                     State.UNSUPPORTED -> "不支持" to t.danger
                     else -> "待检测" to t.secondary
