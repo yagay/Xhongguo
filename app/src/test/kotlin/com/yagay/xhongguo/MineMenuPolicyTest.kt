@@ -57,6 +57,7 @@ class MineMenuPolicyTest {
             assertNull(MineMenuPolicy.token(MineMenuPolicy.dynamicKey("新名称")))
         } finally { MineMenuPolicy.remember(emptyList()) }
     }
+
     @Test fun bothGroupsIndependentAndDefaultsOn() {
         for (key in MineMenuPolicy.shortcuts.keys) {
             assertEquals(listOf(if (key in AdCleanupPolicy.minePromotionKeys) AdCleanupPolicy.MASTER else "hide_mine_shortcuts"), SettingsCatalog.definition(key).parentKeys)

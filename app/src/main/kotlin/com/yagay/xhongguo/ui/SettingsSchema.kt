@@ -69,7 +69,7 @@ internal object SettingsSchema {
         Item("mine_hide_messages", "隐藏消息", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_games", "隐藏游戏", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_following", "隐藏追更", "隐藏对应快捷入口", "我的 · 快捷入口"),
-        Item("hide_mine_drawer", "清理右侧菜单", "原生列表过滤；修改后重启红果", "我的 · 右侧菜单"),
+        Item("hide_mine_drawer", "清理右侧菜单", "按原生业务身份过滤完整菜单项；重新打开菜单，必要时重启红果；保护及隐私入口保留", "我的 · 右侧菜单"),
         Item("mine_hide_creator", "隐藏创作者中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_wallet", "隐藏我的钱包", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_membership", "隐藏会员中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
@@ -152,7 +152,10 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
     }.distinctBy { it.key }.map(::renamed)
-    private fun buildVisible(items:List<Item>):List<Item> = items.filter { it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" }
+    private fun buildVisible(items:List<Item>):List<Item> = items.filter {
+        it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" &&
+            (it.key !in MineMenuPolicy.drawer || MineMenuPolicy.token(it.key)!=null)
+    }
         .map { item ->
             when {
                 item.key in PlayerControlPolicy.rightKeys -> item.copy(aliases="隐藏 图标 数字 文字")

@@ -80,3 +80,5 @@ jobs:
 # Original Debug: unified native cleanup, stable Mine IDs and Compose catalogue contract
 
 # Original Debug: full native-action migration, scoped Mine cleanup and regression guard
+
+# Original Debug: native drawer identity and snapshot regression tests
