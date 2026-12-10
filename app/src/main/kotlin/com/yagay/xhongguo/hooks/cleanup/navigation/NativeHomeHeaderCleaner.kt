@@ -26,6 +26,40 @@ internal object NativeHomeHeaderCleaner {
     private const val SEARCH="com.dragon.read.component.biz.impl.bookmall.search.SearchWordDisplayView"
     private const val GRADIENT="com.dragon.read.base.skin.SkinGradientChangeMgr"
     private const val ROUTE="native-home-header"
+    private const val TABS="com.dragon.read.widget.tab.SlidingTabLayout"
+    private data class TabAlignment(val strip:WeakReference<android.widget.LinearLayout>,val gravity:Int,val fillViewport:Boolean)
+    private val tabAlignment=WeakIdentityStore<android.widget.HorizontalScrollView,TabAlignment>()
+    private val tabOwners=WeakIdentityStore<View,WeakReference<View>>()
+    private fun restoreTabs(root:View) {
+        for((scroll,record) in tabAlignment.snapshot()) {
+            if(tabOwners[scroll]?.get()!==root)continue
+            record.strip.get()?.let { strip->
+                if(strip.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK==android.view.Gravity.CENTER_HORIZONTAL)
+                    strip.gravity=record.gravity
+            }
+            if(scroll.isFillViewport)scroll.isFillViewport=record.fillViewport
+            tabAlignment.remove(scroll);tabOwners.remove(scroll)
+        }
+    }
+    private fun alignTabs(root:View) {
+        val scroll=UiTraversalEngine.collect(root,1200).filterIsInstance<android.widget.HorizontalScrollView>()
+            .filter { NativeMetadataAccess.extendsType(it.javaClass,TABS) }.singleOrNull() ?: return
+        if(scroll.childCount!=1)return
+        val strip=scroll.getChildAt(0) as? android.widget.LinearLayout ?:return
+        if(strip.orientation!=android.widget.LinearLayout.HORIZONTAL)return
+        // Preserve native child widths, weights, margins and indicator geometry.
+        // A full viewport lets the compact strip center its children; overflow still scrolls.
+        val existing=tabAlignment[scroll]
+        if(existing!=null && existing.strip.get()!==strip)restoreTabs(root)
+        if(tabAlignment[scroll]==null) {
+            tabAlignment[scroll]=TabAlignment(WeakReference(strip),strip.gravity,scroll.isFillViewport)
+            tabOwners[scroll]=WeakReference(root)
+            LogUtil.info("首页顶部分类: native compact center applied "+scroll.javaClass.name)
+        }
+        val gravity=(strip.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK.inv()) or android.view.Gravity.CENTER_HORIZONTAL
+        if(strip.gravity!=gravity)strip.gravity=gravity
+        if(!scroll.isFillViewport)scroll.isFillViewport=true
+    }
     private fun token(key:String)=ROUTE+":"+key
     private data class Shape(val menu:Field?,val expanded:Field?,val compact:Pair<Field,Field>?,val directViews:List<Field>)
     private data class Binding(val root:WeakReference<View>,val shape:Shape)
@@ -100,10 +134,12 @@ internal object NativeHomeHeaderCleaner {
         }
     }
     private fun apply(owner:Any,binding:Binding) {
-        if(!main() || (!menuEnabled && !searchEnabled))return
+        if(!main())return
         val root=binding.root.get() ?: return
+        if(!menuEnabled && !searchEnabled) { restoreTabs(root);return }
         val paused=restoreOnPause && NativePlaybackSession.pausedFor(MessagePageBoundary.activity(root.context))==true
         if(paused || ControlRevealController.revealed()) {
+            restoreTabs(root)
             for(key in keys)ViewMutationRegistry.snapshot(token(key)).filter { UiTraversalEngine.contains(root,it) }.forEach { release(key,it) }
             return
         }
@@ -130,9 +166,12 @@ internal object NativeHomeHeaderCleaner {
                 }
             }
         }
+        if(keys.any { enabled(it) && targets[it].orEmpty().any { v->ViewMutationRegistry.owns(v,token(it)) } })alignTabs(root)
+        else restoreTabs(root)
     }
     private fun retire(owner:Any) {
         val root=bindings.remove(owner)?.root?.get() ?: return
+        restoreTabs(root)
         for(key in keys)ViewMutationRegistry.snapshot(token(key))
             .filter { UiTraversalEngine.contains(root,it) }.forEach { release(key,it) }
     }
