@@ -37,7 +37,9 @@ internal data class RuntimeFeatureSettings(
     val landscapeReverse:Boolean=false,
     val portraitFill:Int=0,
     val landscapeFill:Int=0,
-    val hideMineBadge:Boolean=false
+    val hideMineBadge:Boolean=false,
+    val portraitDoubleTapMode:Int=0,
+    val landscapeDoubleTapMode:Int=0
 ) {
     companion object {
         fun read(values:Map<String,*>):RuntimeFeatureSettings = read(RuntimeSettingsValues(values))
@@ -76,7 +78,9 @@ internal data class RuntimeFeatureSettings(
                 landscapeReverse=b("landscape_reverse_rotation"),
                 portraitFill=i(com.yagay.xhongguo.VideoFillPolicy.PORTRAIT),
                 landscapeFill=i(com.yagay.xhongguo.VideoFillPolicy.LANDSCAPE),
-                hideMineBadge=b("player_control_home_red_dot"))
+                hideMineBadge=b("player_control_home_red_dot"),
+                portraitDoubleTapMode=prefs.doubleTapMode(com.yagay.xhongguo.VideoGesturePolicy.PORTRAIT),
+                landscapeDoubleTapMode=prefs.doubleTapMode(com.yagay.xhongguo.VideoGesturePolicy.LANDSCAPE))
         }
     }
 }

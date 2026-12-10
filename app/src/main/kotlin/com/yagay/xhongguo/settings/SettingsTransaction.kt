@@ -27,6 +27,12 @@ internal object SettingsTransaction {
             PlayerControlPolicy.NAVIGATION_MASTER !in current && PlayerControlPolicy.NAVIGATION_MASTER !in writes) {
             writes[PlayerControlPolicy.NAVIGATION_MASTER]=current[PlayerControlPolicy.MASTER] as? Boolean ?: false
         }
+        // A restore uses only incoming settings, never stale values from the previous backup.
+        // When editing a new orientation for the first time, freeze the other orientation from the old settings.
+        if(mode==Mode.RESTORE || writes.keys.any { it in VideoGesturePolicy.keys }) {
+            val source=if(mode==Mode.RESTORE)writes.toMap() else current+writes
+            for((key,value) in VideoGesturePolicy.migrate(source))if(key !in writes && (mode==Mode.RESTORE || key !in current))writes[key]=value
+        }
         val allKeys=(current.keys.filter(::known)+writes.keys).toSet()
         if(allKeys.count(MineMenuPolicy::isShortcutKey)>100 && mode!=Mode.RESTORE)return null
         if(allKeys.count(MineMenuPolicy::isDynamicKey)>500 && mode!=Mode.RESTORE)return null

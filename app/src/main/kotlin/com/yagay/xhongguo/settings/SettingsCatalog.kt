@@ -65,7 +65,7 @@ internal object SettingsCatalog {
         SettingsKeys.MAX_QUALITY, SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release", "default_speed", "default_speed_value", PlaybackSpeedPolicy.LOCK, PlaybackSpeedPolicy.EXPERIMENTAL -> Page.PLAYER
         SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "top_zone", "pull_refresh",
         "double_tap_open_comment_portrait", "double_tap_open_comment_landscape", "landscape_reverse_rotation",
-        in VideoFillPolicy.keys -> Page.PLAYER
+        in VideoFillPolicy.keys, in VideoGesturePolicy.keys -> Page.PLAYER
         "timeline_enabled", "timeline_home", "timeline_series", in TimelinePreferences.keys,
         "status_bar", SettingsKeys.HIDE_SYSTEM_NAVIGATION, "series_current_episode_label", "oled_protect" -> Page.DISPLAY
         "disable_shopping_mall", "hide_mine_shortcuts", "ad_block" -> Page.CONTENT
@@ -149,6 +149,8 @@ internal object SettingsCatalog {
         "default_speed_value" -> 21
         PlaybackSpeedPolicy.LOCK -> 22
         PlaybackSpeedPolicy.EXPERIMENTAL -> 23
+        VideoGesturePolicy.PORTRAIT -> 30
+        VideoGesturePolicy.LANDSCAPE -> 31
         SettingsKeys.DISABLE_DOUBLE_TAP -> 30
         VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU -> 31
         "pull_refresh" -> 40
