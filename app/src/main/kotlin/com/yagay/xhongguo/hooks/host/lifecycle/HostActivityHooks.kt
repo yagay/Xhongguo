@@ -31,6 +31,7 @@ internal object HostActivityHooks {
         val pauseTasks=runtime.pauseTasks
         val lifecycle=runtime.lifecycle
         try {
+            MessageWebDiagnostics.install(registrar,current)
             val c = Class.forName("android.app.Activity", false, classLoader)
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onCreate", android.os.Bundle::class.java),"oc",Hooker { chain ->
                 LogUtil.incr("onCreate")
@@ -44,7 +45,7 @@ internal object HostActivityHooks {
                     }
                 } catch (_: Exception) {}
                 val result = chain.proceed()
-                try { BackgroundSeriesTransitionGuard.onActivityCreated(a) }
+                try { if(!MessagePageBoundary.protected(a))BackgroundSeriesTransitionGuard.onActivityCreated(a) }
                 catch (e: Throwable) {
                     LogUtil.warn("后台切集守护: onCreate 诊断失败 " + e.message)
                 }
@@ -68,7 +69,7 @@ internal object HostActivityHooks {
 
 
                 try {
-                    if (a != null) {
+                    if (a != null && !MessagePageBoundary.protected(a)) {
                         UpdateChecker.showUpdateDialogIfNeeded(a)
                         pollUpdate(a)
                     }
@@ -84,12 +85,17 @@ internal object HostActivityHooks {
                 try {
                     if (a != null) {
                         val preserveBackground =
-                            BackgroundSeriesTransitionGuard.onActivityResumed(a)
+                            if(MessagePageBoundary.protected(a))false else BackgroundSeriesTransitionGuard.onActivityResumed(a)
                         PlaybackEventHub.resumed(a,preserveBackground) { lifecycle.valid(revision,current()) }
                         if(lifecycle.valid(revision,current()))entered(a,false)
                     }
                 } catch (_: Exception) {}
                 if(!lifecycle.valid(revision,current()))return@Hooker result
+                if(MessagePageBoundary.protected(a)) {
+                    stopPeriodicScan()
+                    MessageWebDiagnostics.inspect(a)
+                    return@Hooker result
+                }
                 val owner=java.lang.ref.WeakReference(a)
                 resumeTasks.postDelayed({
                     val activity=owner.get() ?: return@postDelayed
@@ -115,7 +121,7 @@ internal object HostActivityHooks {
                     val owner=java.lang.ref.WeakReference(a)
                     pauseTasks.postDelayed({
                         val activity=owner.get() ?: return@postDelayed
-                        if(lifecycle.valid(revision,current()) && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
+                        if(!MessagePageBoundary.protected(activity) && lifecycle.valid(revision,current()) && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
                             FeatureFaultGuard.run("activity-pause-refresh") { refreshPause("activity-onPause") }
                     },120L)
                 }
@@ -188,14 +194,16 @@ internal object HostActivityHooks {
             for((name,id) in listOf("startActivity" to "shoppingStartActivity",
                     "startActivityForResult" to "shoppingStartForResult"))registrar.methods(c,name,id) { chain->
                 val intent=chain.getArg(0) as? Intent
-                if(blockLaunch(intent)) {
+                val source=chain.thisObject as? Activity
+                if(MessagePageBoundary.protected(source)) {
+                    FeatureFaultGuard.run("message-launch-observation") { MessagePageBoundary.beforeLaunch(source,intent) }
+                    chain.proceed()
+                } else if(blockLaunch(intent)) {
                     LogUtil.incr("shoppingActivityIntentBlocked")
                     null
                 } else {
                     FeatureFaultGuard.run("activity-launch-observation") {
-                        val source=chain.thisObject as? Activity
-                        MessagePageBoundary.beforeLaunch(source,intent)
-                        if(!MessagePageBoundary.protected(source))InAppPlaybackContinuity.beforeLaunch(source,intent)
+                        InAppPlaybackContinuity.beforeLaunch(source,intent)
                         BackgroundSeriesTransitionGuard.onLaunchRequested(source,intent)
                     }
                     chain.proceed()

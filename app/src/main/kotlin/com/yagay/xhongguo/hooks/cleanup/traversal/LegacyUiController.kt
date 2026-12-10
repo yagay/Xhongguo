@@ -673,6 +673,8 @@ internal class LegacyUiController(
         if (ViewMutationRegistry.isMutating() || Looper.myLooper()!=Looper.getMainLooper()) return chain.proceed()
         val view = chain.thisObject as? View
         val targetVisibility = chain.getArg(0) as? Int
+        // The business boundary must precede existing visibility leases too.
+        if(MessagePageBoundary.protectedView(view,gCurrentActivity))return chain.proceed()
         if(view!=null && targetVisibility!=null) {
             val replacement=ViewMutationRegistry.hostVisibility(view,targetVisibility)
             if(replacement!=null && replacement!=targetVisibility) {
@@ -691,7 +693,7 @@ internal class LegacyUiController(
 
         if (!gMasterOn) return chain.proceed()
         if(targetVisibility!=View.VISIBLE || view==null)return chain.proceed()
-        if(MessagePageBoundary.protected(gCurrentActivity) || !NativeWindowRoots.acceptsHotView(gCurrentActivity,view))return chain.proceed()
+        if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view))return chain.proceed()
         if(!(gControlOn || gPlayerOn || gProgressOff || gRefreshOff) &&
             !PlayerControlCleaner.active() && !SeriesEpisodeLabel.active() &&
             !PlayerTimelineOverlay.active() && !MineUiCleaner.active() && !gAdOn &&

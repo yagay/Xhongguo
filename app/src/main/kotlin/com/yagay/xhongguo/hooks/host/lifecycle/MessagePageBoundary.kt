@@ -27,15 +27,19 @@ internal object MessagePageBoundary {
         pending.addLast(Launch(source.taskId,target.className,now))
         LogUtil.info("消息业务保护: web detail launch "+target.className)
     }
-    fun protectedName(name:String)=packages.any { name.startsWith(it) }
+    fun protectedName(name:String)=packages.any { name.startsWith(it) } || (name.startsWith("com.dragon.read.") && web(name))
     fun protected(owner:Activity?):Boolean {
         if(owner!=null && descendants.containsKey(owner))return true
         var type:Class<*>?=owner?.javaClass
         while(type!=null) {
-            if(protectedName(type.name) || (type.name.startsWith("com.dragon.read.") && web(type.name)))return true
+            if(protectedName(type.name))return true
             type=type.superclass
         }
         return false
+    }
+    fun protectedView(view:android.view.View?,foreground:Activity?):Boolean {
+        val owner=view?.let { activity(it.context) }
+        return protected(owner) || protected(foreground)
     }
     fun activity(context:Context):Activity? {
         var cursor:Context?=context

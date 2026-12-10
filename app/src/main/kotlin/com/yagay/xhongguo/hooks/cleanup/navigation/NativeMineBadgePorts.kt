@@ -91,7 +91,14 @@ internal object NativeMineBadgePorts {
         if(kind in installed || n>=4)return
         attempts[kind]=n+1
         if(r.exact(method,kind.route,"xh_mine_badge_"+kind.name.lowercase(java.util.Locale.ROOT)) { chain->
-            val active=FeatureFaultGuard.prepare(kind.route) { enabled() && (kind.static || mine(chain.thisObject)) }==true
+            // Until the message data flow is proven presentation-only, keep shared
+            // static gate/model routes observational. Receiver-scoped bottom-tab
+            // display routes remain active; never affect message business state.
+            if(kind.static) {
+                FeatureTrace.featureBatched(KEY,FeatureTrace.Stage.OBSERVED,"shared badge port pass-through "+kind.name,kind.route)
+                return@exact chain.proceed()
+            }
+            val active=FeatureFaultGuard.prepare(kind.route) { enabled() && mine(chain.thisObject) }==true
             if(!active)chain.proceed()
             else {
                 val replacement=FeatureFaultGuard.prepare(kind.route) {

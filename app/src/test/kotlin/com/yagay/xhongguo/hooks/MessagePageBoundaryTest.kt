@@ -4,6 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MessagePageBoundaryTest {
+    @Test fun nativeWebHostsAreProtected() {
+        assertTrue(MessagePageBoundary.protectedName("com.dragon.read.pages.web.WebViewActivity"))
+        assertFalse(MessagePageBoundary.protectedName("com.example.WebViewActivity"))
+    }
     @Test fun messageAndImHostsAreProtectedButPlaybackIsNot() {
         assertTrue(MessagePageBoundary.protectedName("com.dragon.read.component.biz.messagecenter.impl.host.MessageCenterActivity"))
         assertTrue(MessagePageBoundary.protectedName("com.dragon.read.component.biz.impl.mine.mymessage.MyMessageActivity"))

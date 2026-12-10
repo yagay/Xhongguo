@@ -436,10 +436,16 @@ object Hooks {
         ensureReceiver(a.applicationContext)
     }
     private fun applyHostBars(a:Activity) {
+        if(MessagePageBoundary.protected(a))return
         if(gMasterOn && gStatusOn)applyCleanTop(a) else showStatusBar(a)
         if(gMasterOn && gNavBarOff)applyNavBar(a) else showNavBar(a)
     }
     private fun afterHostEnter(a:Activity,created:Boolean) {
+        if(MessagePageBoundary.protected(a)) {
+            InAppAudioBar.hideWindow()
+            // Keep system media/notification state managed by the playback event hub.
+            return
+        }
         VideoFillController.refreshLater()
         LandscapePlaybackControls.reconcile(a,runtimeSettings.master && runtimeSettings.landscapeReverse)
         NativeHomeNavigation.refreshBadge(a,runtimeSettings.master && runtimeSettings.hideMineBadge)
