@@ -56,7 +56,9 @@ internal object PlayerControlCleaner {
             Item.DANMAKU->type(v,PUBLISH_DANMAKU)
             Item.HOT_COMMENT->type(v,HOT_COMMENT)
             Item.PROGRESS->NativeUiContract.isVideoSeekBar(v)
-            Item.AI_DECLARATION->type(v,BOTTOM)
+            Item.AI_DECLARATION->aiDeclarationHost(v)!=null
+            Item.ALBUM_ENTRY->NativePresentationRoles.catalog(v)==Item.ALBUM_ENTRY
+            Item.SERIES_SELECTOR->NativePresentationRoles.catalog(v)==Item.SERIES_SELECTOR
             Item.SPEED_ENTRY->type(v,SPEED_ENTRY) || type(v,SERIES_SPEED_LAYOUT)
             else->false
         }
@@ -160,7 +162,7 @@ internal object PlayerControlCleaner {
             type(view,PUBLISH_DANMAKU)->Item.DANMAKU
             type(view,HOT_COMMENT)->Item.HOT_COMMENT
             NativeUiContract.isVideoSeekBar(view)->Item.PROGRESS
-            else->return null
+            else->NativePresentationRoles.catalog(view)?.takeIf { it!=Item.SERIES_SELECTOR || scope==Scope.SERIES } ?: return null
         }
         if(PlayerControlPolicy.Option(scope,item) !in selection || !stillCurrent())return null
         val next=capture(scope,item,view)
@@ -185,14 +187,10 @@ internal object PlayerControlCleaner {
     private fun children(root:View):List<View> = UiTraversalEngine.collect(root)
     private fun inside(v:View,root:View)=UiTraversalEngine.contains(root,v)
     private fun exactAncestor(v:View,name:String)=UiTraversalEngine.ancestor(v) { type(it,name) }
-    private fun nativeText(owner: View, field: String, model: String, member: String): String =
+    private fun nativeText(owner: View, model: String, member: String): String =
         runCatching {
             val modelType=Class.forName(model,false,owner.javaClass.classLoader)
-            val f=ContractResolver.typedField(owner.javaClass,modelType)
-                ?: owner.javaClass.getDeclaredField(field).takeIf { it.type==modelType &&
-                    !java.lang.reflect.Modifier.isStatic(it.modifiers) }?.apply { isAccessible=true }
-                ?: return@runCatching ""
-            val obj=f.get(owner) ?: return@runCatching ""
+            val obj=NativePresentationRoles.model(owner,modelType) ?: return@runCatching ""
             val value = obj.javaClass.getDeclaredField(member).apply { isAccessible = true }
             if (value.type != String::class.java) "" else (value.get(obj) as? String).orEmpty().trim()
         }.getOrDefault("")
@@ -224,7 +222,9 @@ internal object PlayerControlCleaner {
     /** Strict native statement layout; class names and child roles survive
      * resource ID obfuscation. No coordinate or global icon matching. */
     private fun aiDeclarationHost(v: View): View? {
-        if(!type(v,BOTTOM) || v !is android.widget.FrameLayout || v.childCount!=1)return null
+        if(!type(v,BOTTOM))return null
+        if(NativePresentationRoles.statement(v))return v
+        if(v !is android.widget.FrameLayout || v.childCount!=1)return null
         val row=v.getChildAt(0) as? ViewGroup ?: return null
         if(row.javaClass.name!="androidx.constraintlayout.widget.ConstraintLayout" || row.childCount!=2)return null
         val parts=(0 until row.childCount).map { row.getChildAt(it) }
@@ -357,7 +357,7 @@ internal object PlayerControlCleaner {
         // no safe identification of a visible feed.
         if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
-            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { if(!early)deferScan("native-regions-not-ready"); return }
+            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown } && nodes.none { NativePresentationRoles.catalog(it)!=null }) { if(!early)deferScan("native-regions-not-ready"); return }
         val targets = LinkedHashMap<View, Item>()
         if(!early)for(item in chosen)FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
         val textTargets=linkedMapOf<TextView,List<IntRange>>()
@@ -399,8 +399,9 @@ internal object PlayerControlCleaner {
         for(right in rights)collectRight(right,chosen,traversal,::add)
         val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
         val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
-        if(chosen.any { it in setOf(Item.AUTHOR_NAME,Item.TITLE,Item.DESCRIPTION,Item.EPISODE,Item.PREMIERE,Item.EXPAND,Item.ACTORS,Item.TAGS) })for (header in headers) {
-            val sub = children(header)
+        if(chosen.any { it in setOf(Item.AUTHOR_NAME,Item.TITLE,Item.DESCRIPTION,Item.EPISODE,Item.PREMIERE,Item.EXPAND,Item.ACTORS,Item.TAGS) })for (header in (headers+infoPanels).distinct()) {
+            val regions=NativePresentationRoles.infoRegions(header)
+            val sub = regions.flatMap { children(it) }.distinct()
             val post=runCatching {
                 val t=Class.forName(POST,false,header.javaClass.classLoader)
                 ContractResolver.typedField(header.javaClass,t)?.get(header)
@@ -409,10 +410,11 @@ internal object PlayerControlCleaner {
                 val user=post?.javaClass?.getField("userInfo")?.get(post) ?: return@runCatching null
                 user.javaClass.getField("userName").get(user) as? String
             }.getOrNull()?.trim().orEmpty()
-            val titles = setOf(nativeText(header,"j",detailClass,"episodesTitle"), nativeText(header,"l",dataClass,"seriesName")).filter { it.isNotBlank() }.toSet()
-            val descriptions = setOf(nativeText(header,"j",detailClass,"episodesIntroduction"),nativeText(header,"j",detailClass,"seriesIntro"),
-                nativeText(header,"l",dataClass,"videoDesc")).filter { it.isNotBlank() }.toSet()
+            val titles = setOf(nativeText(header,detailClass,"episodesTitle"), nativeText(header,dataClass,"seriesName")).filter { it.isNotBlank() }.toSet()
+            val descriptions = setOf(nativeText(header,detailClass,"episodesIntroduction"),nativeText(header,detailClass,"seriesIntro"),
+                nativeText(header,dataClass,"videoDesc")).filter { it.isNotBlank() }.toSet()
             for (v in sub) {
+                if(NativePresentationRoles.actor(v)) { add(v,Item.ACTORS);continue }
                 val text = ownText(v)
                 if(post!=null && v is TextView) {
                     if(userName.isNotBlank() && text in setOf(userName,"@$userName"))add(v,Item.AUTHOR_NAME)
@@ -429,8 +431,8 @@ internal object PlayerControlCleaner {
                     }
                 }
                 if (text == "红果首发") add(v, Item.PREMIERE)
-                if (text in titles || desc(v) == "短剧标题") add(v, Item.TITLE)
-                if (text in descriptions || desc(v) == "剧情介绍") add(v, Item.DESCRIPTION)
+                if ((text in titles && text !in descriptions) || desc(v) == "短剧标题") add(v, Item.TITLE)
+                if ((text in descriptions && text !in titles) || desc(v) == "剧情介绍") add(v, Item.DESCRIPTION)
                 if (Regex("^第[0-9]+集$").matches(text) || desc(v) == "集数") add(v, Item.EPISODE)
                 if (matches(v,"展开","收起") && exactAncestor(v,HOT_COMMENT)==null) add(v, Item.EXPAND)
                 if (text.startsWith("演员·") || text.startsWith("演员：") || text.startsWith("演员:")) add(v, Item.ACTORS)
@@ -469,6 +471,10 @@ internal object PlayerControlCleaner {
         for(hot in nodes.filter { type(it,HOT_COMMENT) }) {
             add(hot,Item.HOT_COMMENT)
             uniqueLabel(hot,setOf("展开","收起"))?.let { add(it,Item.HOT_COMMENT_EXPAND) }
+        }
+        // Native Compose catalogue exposes an actual bound album/series model; no text/layout guessing.
+        for(v in nodes)NativePresentationRoles.catalog(v)?.let { role ->
+            if(role!=Item.SERIES_SELECTOR || scope==Scope.SERIES)add(v,role)
         }
         if(!partial && scope==Scope.SERIES && (Item.SERIES_SELECTOR in chosen || Item.SERIES_SELECTOR_ARROW in chosen)) {
             episodeSelector(decor,nodes,progress,::children)?.let { (entry,label)->
@@ -541,7 +547,11 @@ internal object PlayerControlCleaner {
                 for(item in roles.intersect(chosen))FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.APPLIED,view.javaClass.name+" compound text")
             }
         }
-        if(!early)for(item in chosen)if(item !in targets.values && textTargets.isEmpty() &&
+        val textRoles=textTargets.keys.flatMap { view ->
+            if(AlbumControlText.hasCombined(PlaybackTextCleanup.original(view).toString()))listOf(Item.ALBUM_NAME,Item.ALBUM_COUNT)
+            else listOf(Item.DESCRIPTION,Item.EPISODE)
+        }.toSet()
+        if(!early)for(item in chosen)if(item !in targets.values && item !in textRoles &&
             saved.snapshot().none { (v,s)->s.scope==scope && s.item==item && retained(v,s) && inside(v,decor) })
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         if(valid()) {
@@ -582,6 +592,10 @@ internal object PlayerControlCleaner {
     /** The same selector boundary drives explicit cleanup and the pause reveal. */
     private fun episodeSelector(decor:View,nodes:List<View>,progress:(View)->Boolean,
         subtree:(View)->List<View>,album:Boolean?=null):Pair<View,TextView?>? {
+        val native=nodes.filter { v-> NativePresentationRoles.catalog(v)?.let { role ->
+            (album==null || (role==Item.ALBUM_ENTRY)==album) && !subtree(v).any(progress)
+        }==true }.singleOrNull()
+        if(native!=null)return native to null
         val candidates=linkedMapOf<View,TextView>()
         val loc=IntArray(2)
         decor.getLocationOnScreen(loc)

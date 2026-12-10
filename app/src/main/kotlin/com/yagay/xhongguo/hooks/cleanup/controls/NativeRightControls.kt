@@ -65,7 +65,6 @@ internal object NativeRightControls {
         val manager=managers[root]?.get() ?: return emptyMap()
         val result=linkedMapOf<View,com.yagay.xhongguo.PlayerControlPolicy.Item>()
         val base="com.dragon.read.component.shortvideo.ssbiz.ui.StoreBackedFeatureHandle"
-        val ui="com.dragon.read.component.shortvideo.ssbiz.ui.a"
         fun fields(owner:Any)=ClassMemberIndex.fields(owner.javaClass).filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
         for(field in fields(manager)) {
             if(field.type.isPrimitive || !field.type.isInterface)continue
@@ -73,10 +72,8 @@ internal object NativeRightControls {
             val role=RightActionRole.nativeClass(presenter.javaClass.name) ?: continue
             if(!NativeMetadataAccess.extendsType(presenter.javaClass,base))continue
             // The official presenter exposes one dedicated UI through asView.
-            val uiInterface=runCatching { Class.forName(ui,false,presenter.javaClass.classLoader) }.getOrNull() ?: continue
-            if(uiInterface.methods.none { it.name=="getView" && it.parameterCount==0 && it.returnType==View::class.java })continue
             if(presenter.javaClass.methods.none { it.name=="asView" && it.parameterCount==0 && it.returnType==View::class.java })continue
-            val candidates=fields(presenter).filter { uiInterface.isAssignableFrom(it.type) }.mapNotNull { f->
+            val candidates=fields(presenter).filter { field -> field.type.isInterface && field.type.methods.any { it.name=="getView" && it.parameterCount==0 && it.returnType==View::class.java } }.mapNotNull { f->
                 runCatching { f.isAccessible=true;f.get(presenter) as? View }.getOrNull()
             }.filter { it!==root && UiTraversalEngine.contains(root,it) }.distinct()
             val v=candidates.singleOrNull() ?: continue
