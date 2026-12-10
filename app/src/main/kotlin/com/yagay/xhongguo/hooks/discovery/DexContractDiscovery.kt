@@ -242,6 +242,7 @@ internal object DexContractDiscovery {
         var videoShopRead=cached(videoShopReadCached,VideoShopEngineRead.ROUTE,VideoShopEngineRead.Match::decode) { VideoShopEngineRead.accept(loader,it) }
         val downloadCached=encoded(NativeDownloadConfig.ROUTE)
         var downloadConfig=cached(downloadCached,NativeDownloadConfig.ROUTE,NativeDownloadConfig.Match::decode) { NativeDownloadConfig.accept(loader,it) }
+        var tabFactory=cached(encoded(NativeBottomTabFactory.ROUTE),NativeBottomTabFactory.ROUTE,NativeBottomTabFactory.Match::decode) { NativeBottomTabFactory.accept(loader,it) }
         var mineBadgeDot=cached(encoded(NativeMineBadgePorts.Kind.DOT.route),NativeMineBadgePorts.Kind.DOT.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.DOT && NativeMineBadgePorts.accept(loader,it) }
         var mineBadgeText=cached(encoded(NativeMineBadgePorts.Kind.TEXT.route),NativeMineBadgePorts.Kind.TEXT.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.TEXT && NativeMineBadgePorts.accept(loader,it) }
         var mineBadgeGate=cached(encoded(NativeMineBadgePorts.Kind.GATE.route),NativeMineBadgePorts.Kind.GATE.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.GATE && NativeMineBadgePorts.accept(loader,it) }
@@ -302,6 +303,7 @@ internal object DexContractDiscovery {
         val renderModes=rolePool("renderer-modes","renderModes") { it.rendererModes }
         val surfaceFlags=rolePool("surface-flag","surfaceFlags") { it.surfaceFlags }
         val radioModes=rolePool("radio-mode","radioModes") { it.radioModes }
+        val tabFactories=rolePool(NativeBottomTabFactory.ROUTE,"bottomTabFactories") { it.bottomTabFactories }
         val mineBadgeDotPool=rolePool(NativeMineBadgePorts.Kind.DOT.route,"mineBadgeDot") { it.mineBadgeDot }
         val mineBadgeTextPool=rolePool(NativeMineBadgePorts.Kind.TEXT.route,"mineBadgeText") { it.mineBadgeText }
         val mineBadgeGatePool=rolePool(NativeMineBadgePorts.Kind.GATE.route,"mineBadgeGate") { it.mineBadgeGate }
@@ -314,7 +316,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions)
+            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -504,6 +506,7 @@ internal object DexContractDiscovery {
         if(NativeDownloadConfig.ROUTE in requested) {
             downloadConfig=resolveUnique(NativeDownloadConfig.ROUTE,downloads) { NativeDownloadConfig.accept(loader,it) }
         }
+        if(NativeBottomTabFactory.ROUTE in requested)tabFactory=resolveUnique(NativeBottomTabFactory.ROUTE,tabFactories) { NativeBottomTabFactory.accept(loader,it) }
         if(NativeMineBadgePorts.Kind.DOT.route in requested)mineBadgeDot=resolveUnique(NativeMineBadgePorts.Kind.DOT.route,mineBadgeDotPool) { NativeMineBadgePorts.accept(loader,it) }
         if(NativeMineBadgePorts.Kind.TEXT.route in requested)mineBadgeText=resolveUnique(NativeMineBadgePorts.Kind.TEXT.route,mineBadgeTextPool) { NativeMineBadgePorts.accept(loader,it) }
         if(NativeMineBadgePorts.Kind.GATE.route in requested)mineBadgeGate=resolveUnique(NativeMineBadgePorts.Kind.GATE.route,mineBadgeGatePool) { NativeMineBadgePorts.accept(loader,it) }
@@ -530,6 +533,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .putString(DexRoleCache.storageKey(NativePauseIcon.ROUTE),pauseIcon?.toString())
             .putString(DexRoleCache.storageKey(NativeComposeCatalog.ROUTE),composeCatalog?.encode())
+            .putString(DexRoleCache.storageKey(NativeBottomTabFactory.ROUTE),tabFactory?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.DOT.route),mineBadgeDot?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.TEXT.route),mineBadgeText?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.GATE.route),mineBadgeGate?.encode())

@@ -111,7 +111,26 @@ internal object NativeBottomTabCleaner {
         for(key in keys)if(ViewMutationRegistry.owns(view,token(key)))
             FeatureTrace.featureBatched(key,Stage.APPLIED,"native tab rebind constrained",ROUTE)
     }
+    /** Apply only to a proven factory result and only if another visible native
+     * destination already exists. Full reconciliation before measure stays authoritative. */
+    fun created(parent:ViewGroup,type:Enum<*>,item:Any) {
+        if(!main() || !NativeMetadataAccess.extendsType(parent.javaClass,BAR) || !allowed(parent) ||
+            MessagePageBoundary.protected(MessagePageBoundary.activity(parent.context)))return
+        val key=enumKeys[type.name] ?:return
+        if(key !in selection)return
+        val access=resolve(item.javaClass) ?:return
+        if((access.role.invoke(item) as? Enum<*>)?.name!=type.name)return
+        val view=access.view.invoke(item) as? View ?:return
+        if(view===parent || (view.parent!=null && !UiTraversalEngine.contains(parent,view)))return
+        if(buttons(parent).none { it.root!==view && it.root.visibility==View.VISIBLE && enumKeys[it.type] !in selection })return
+        bars[parent]=Unit;owners[view]=java.lang.ref.WeakReference(parent)
+        val before=view.visibility
+        ViewMutationRegistry.hide(view,token(key)) { view.visibility=it }
+        if(before==View.VISIBLE && view.visibility==View.GONE)
+            FeatureTrace.featureBatched(key,Stage.APPLIED,"native factory result hidden before layout",ROUTE)
+    }
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar) {
+        NativeBottomTabFactory.install(registrar)
         runCatching {
             val c=Class.forName(BAR,false,loader)
             require(c.getMethod("getTabButtonList").returnType==List::class.java)

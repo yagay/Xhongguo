@@ -94,12 +94,17 @@ internal object DexSignatureIndex {
             var at=start
             for(c in value) {
                 val n=c.code
-                val units=when {
-                    n in 1..127->intArrayOf(n)
-                    n<=0x7ff->intArrayOf(0xc0 or (n shr 6),0x80 or (n and 63))
-                    else->intArrayOf(0xe0 or (n shr 12),0x80 or ((n shr 6) and 63),0x80 or (n and 63))
+                when {
+                    n in 1..127->if(at>=bytes.size || u8(at++)!=n)return false
+                    n<=0x7ff-> {
+                        if(at.toLong()+2>bytes.size || u8(at++)!=(0xc0 or (n shr 6)) ||
+                            u8(at++)!=(0x80 or (n and 63)))return false
+                    }
+                    else-> {
+                        if(at.toLong()+3>bytes.size || u8(at++)!=(0xe0 or (n shr 12)) ||
+                            u8(at++)!=(0x80 or ((n shr 6) and 63)) || u8(at++)!=(0x80 or (n and 63)))return false
+                    }
                 }
-                for(unit in units) { if(at>=bytes.size || u8(at++)!=unit)return false }
             }
             return at<bytes.size && u8(at)==0
         }
@@ -415,6 +420,27 @@ internal object DexSignatureIndex {
          * The new stable delegate is resolved separately by its typed API. */
         // Presentation-only aggregate, as used by the related native app.
         // Require all internal DEX markers and the exact host owner.
+        /** Native tab factory candidate: exact stable parameter types and native
+         * main-page owner. The live return object must also prove its role. */
+        fun bottomTabFactories():List<NativeBottomTabFactory.Match> {
+            val args=listOf("Landroid/view/ViewGroup;","Lcom/dragon/read/rpc/model/BottomTabBarItemType;")
+            val protos=(0 until this.protos).filter { i->val (ret,p)=proto(i);ret.startsWith("L") && p==args }
+            val out=linkedSetOf<NativeBottomTabFactory.Match>()
+            for(index in methodsForProtos(protos)) {
+                val m=call(index)
+                if(!m.owner.startsWith("Lcom/dragon/read/pages/main/"))continue
+                val off=declaredAt(m.owner) ?:continue
+                val d=declaredMembers(off)?.declarations?.singleOrNull { it.index==index && it.code>0 &&
+                    it.access and (0x400 or 0x1000 or 0x40)==0 } ?:continue
+                if(u32(d.code+12) !in 1..12000)continue
+                var creates=false
+                if(walkCode(d.code,12000) { _,_,op->if(op==0x22)creates=true } && creates) {
+                    out.add(NativeBottomTabFactory.Match(javaName(m.owner),m.name,javaName(m.result)))
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
         fun mineBadgePorts(kind:NativeMineBadgePorts.Kind):List<NativeMineBadgePorts.Match> {
             val markers=when(kind) {
                 NativeMineBadgePorts.Kind.DOT->listOf("red_point")
@@ -2806,7 +2832,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2853,7 +2879,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

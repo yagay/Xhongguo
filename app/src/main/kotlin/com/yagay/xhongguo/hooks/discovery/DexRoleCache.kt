@@ -43,6 +43,7 @@ internal object DexRoleCache {
         "same-product-hotspots" to Descriptor("same_product_hotspots",emptySet(),Owner.NONE,mapOf("hotspotRoutes" to 8)),
         "extra-surface-output" to Descriptor("extra_surface_output",emptySet(),Owner.NONE,mapOf("extraOutputs" to 8,"extraSdk" to 4)),
         "feed-ad" to Descriptor("feed_ad",emptySet(),Owner.NONE,mapOf("feedAds" to 8)),
+        NativeBottomTabFactory.ROUTE to Descriptor("native_bottom_tab_factory",emptySet(),Owner.NONE,mapOf("bottomTabFactories" to 8)),
         NativeMineBadgePorts.Kind.DOT.route to Descriptor("native_mine_badge_dot",emptySet(),Owner.NONE,mapOf("mineBadgeDot" to 8)),
         NativeMineBadgePorts.Kind.TEXT.route to Descriptor("native_mine_badge_text",emptySet(),Owner.NONE,mapOf("mineBadgeText" to 8)),
         NativeMineBadgePorts.Kind.GATE.route to Descriptor("native_mine_badge_gate",emptySet(),Owner.NONE,mapOf("mineBadgeGate" to 8)),

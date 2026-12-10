@@ -129,7 +129,7 @@ internal object FeatureTraceCatalog {
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")
         route=="native-video-fill" || route=="native-install:video-fill"->VideoFillPolicy.keys
         route in setOf("native-home-top-tabs","native-home-pager-filter")->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
-        route.startsWith("native-bottom-tab-cleanup")->com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys
+        route.startsWith("native-bottom-tab")->com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys
         route.startsWith("native-home-header")->com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys
         route.startsWith("native-mine-badge")->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->VideoGesturePolicy.keys

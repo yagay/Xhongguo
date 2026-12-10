@@ -92,3 +92,5 @@ jobs:
 # Debug build: compact native home tabs and background series return (86d2a62)
 
 # Debug validation: native contract recovery and runtime isolation 32b35ee
+
+# Debug: native badge display ports and factory-stage navigation reconciliation
