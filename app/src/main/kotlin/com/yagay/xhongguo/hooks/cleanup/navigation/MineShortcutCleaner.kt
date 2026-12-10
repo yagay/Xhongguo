@@ -128,7 +128,12 @@ internal object MineShortcutCleaner {
                                     }
                                 }
                                 discover(observed.toSet())
-                                if (removed.isEmpty()) null else {
+                                // Do not pass an empty native presentation to Compose. Keep the original if every group was removed;
+                                // the view-only fallback may still hide individually resolved entries without replacing its routing model.
+                                if(filtered.isEmpty() && source.isNotEmpty()) {
+                                    FeatureTrace.route(ROUTE,Stage.BLOCKED,"all groups removed; preserve original presentation")
+                                    null
+                                } else if (removed.isEmpty()) null else {
                                     val copy = presentationCopy.copy(original, filtered)
                                     require(chain.args.size == ctor.parameterCount) { "constructor argument count=" + chain.args.size }
                                     val args = chain.args.toTypedArray()
