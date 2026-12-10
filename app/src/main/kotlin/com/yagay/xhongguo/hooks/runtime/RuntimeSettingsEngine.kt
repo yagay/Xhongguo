@@ -73,7 +73,7 @@ internal object RuntimeSettingsEngine {
             PlayerGuideCleaner.configure(settings.master,selection)
             PlayerControlCleaner.configure(selection.filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,
                 com.yagay.xhongguo.PlayerControlPolicy.Item.GUIDE_BUBBLES,com.yagay.xhongguo.PlayerControlPolicy.Item.MENU,
-                com.yagay.xhongguo.PlayerControlPolicy.Item.SEARCH) && it.key !in NativeBottomTabCleaner.keys }.toSet())
+                com.yagay.xhongguo.PlayerControlPolicy.Item.SEARCH) || it.key in NativeBottomTabCleaner.keys }.toSet())
         }
         RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
         RuntimeSettingsDelta.Feature.VIDEO_MENU ->

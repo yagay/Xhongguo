@@ -15,4 +15,5 @@ internal class RightControlSnapshot(val root:View,val nodes:List<View>,private v
     fun subtree(v:View)=index.children(v)
     fun unique(values:Set<String>)=nodes.asSequence().filter { matches(it,values) }.take(2).toList().singleOrNull()
     val authorBinding by lazy { NativeRightControls.authorBinding(root) }
+    val actionBindings by lazy { NativeRightControls.actionBindings(root) }
 }

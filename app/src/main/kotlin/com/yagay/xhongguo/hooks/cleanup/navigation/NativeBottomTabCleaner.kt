@@ -78,10 +78,11 @@ internal object NativeBottomTabCleaner {
         if(!main())return
         val items=buttons(bar)
         val active=if(allowed(bar))selection else emptySet()
-        val targets=items.mapNotNull { button->labelKeys[button.label]?.takeIf { it in active }?.let { button.root to it } }.toMap()
+        val targets=items.mapNotNull { button->button.label?.let(labelKeys::get)?.takeIf { it in active }?.let { button.root to it } }.toMap()
         // Never remove the last accessible navigation destination.
         val allHidden=items.isNotEmpty() && items.all { it.root in targets || (it.root.visibility!=View.VISIBLE && !ViewMutationRegistry.owns(it.root)) }
-        val effective=if(allHidden)targets.filterKeys { it!==items.firstOrNull { b->b.label=="首页" }?.root && it!==items.first().root } else targets
+        val retained=if(allHidden)(items.firstOrNull { it.label=="首页" } ?: items.firstOrNull { it.root in targets })?.root else null
+        val effective=if(retained!=null)targets.filterKeys { it!==retained } else targets
         for(key in keys) {
             val owned=ViewMutationRegistry.snapshot(token(key)).filter { UiTraversalEngine.contains(bar,it) }
             owned.filter { effective[it]!=key }.forEach { release(key,it) }

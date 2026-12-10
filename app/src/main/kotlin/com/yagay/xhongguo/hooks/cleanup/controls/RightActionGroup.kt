@@ -39,6 +39,7 @@ internal object RightActionGroup {
         val root=snapshot.root
         val evidence=java.util.IdentityHashMap<View,Set<Item>>()
         fun roles(v:View):Set<Item> = evidence.getOrPut(v) {
+            snapshot.actionBindings[v]?.let { return@getOrPut setOf(it) }
             val label=UiTraversalEngine.nodeLabels(v)
             val found=linkedSetOf<Item>()
             found.addAll(nativeRoles(v))
@@ -52,10 +53,21 @@ internal object RightActionGroup {
         fun branchRoles(v:View)=nodes(v).flatMap { roles(it) }.toSet()
         val slots=RightControlPacking.actionSlots(root)
         val candidates=linkedMapOf<View,Item>()
+        // Native presenter bindings are authoritative even if a Compose view has no text or accessibility label.
+        val proven=linkedMapOf<View,Item>()
+        for((anchor,role) in snapshot.actionBindings) {
+            if(role !in requestedActions)continue
+            val containing=slots.filter { it===anchor || UiTraversalEngine.contains(it,anchor) }
+            val slot=containing.singleOrNull()
+            val target=if(slot!=null && snapshot.actionBindings.none { (other,otherRole)->otherRole!=role && UiTraversalEngine.contains(slot,other) } &&
+                branchRoles(slot).all { it==role })slot else anchor
+            proven[target]=role
+        }
+        candidates.putAll(proven)
         for(slot in slots) {
             val found=branchRoles(slot)
             val role=found.singleOrNull() ?: continue
-            if(role in requestedActions)candidates[slot]=role
+            if(role in requestedActions && role !in proven.values && proven.keys.none { UiTraversalEngine.contains(slot,it) || UiTraversalEngine.contains(it,slot) })candidates[slot]=role
         }
         // Outside a verified native slot, require a dedicated action view or
         // a unique clickable container. Never claim a standalone text label.
@@ -85,7 +97,7 @@ internal object RightActionGroup {
         // Do not hide two ambiguous action slots for the same role. Different
         // native roots are scanned separately; each gets its own validation.
         val result=candidates.filter { (slot,role)->
-            candidates.values.count { it==role }==1 &&
+            (slot in proven || candidates.values.count { it==role }==1) &&
                 candidates.keys.none { other->other!==slot && UiTraversalEngine.contains(other,slot) }
         }.toMutableMap()
         if(Item.AUTHOR_CARD in requested) {
@@ -122,8 +134,9 @@ internal object RightActionRole {
         val prefix="com.dragon.read.component.shortvideo.ssbiz."
         if(!name.startsWith(prefix))return null
         val parts=name.removePrefix(prefix).split('.')
-        if(parts.size<3 || parts[1]!="ui")return null
-        return when(parts[0]) {
+        val role=if(parts.size>=4 && parts[0]=="rightinteraction" && parts[2]=="ui")parts[1]
+            else if(parts.size>=3 && parts[1]=="ui")parts[0] else return null
+        return when(role) {
             "like" -> Item.LIKE
             "collect" -> Item.COLLECT
             "comment" -> Item.COMMENT

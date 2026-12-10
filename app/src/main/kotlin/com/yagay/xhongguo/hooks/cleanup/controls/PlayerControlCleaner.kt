@@ -38,18 +38,33 @@ internal object PlayerControlCleaner {
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
     private data class Saved(val scope:Scope,val item: Item,val parent:java.lang.ref.WeakReference<View>,
-        val root:java.lang.ref.WeakReference<View>,val text:String,val description:String) {
+        val root:java.lang.ref.WeakReference<View>,val text:String,val description:String,val nativeRole:Boolean) {
         val owner get()="player-control:"+PlayerControlPolicy.Option(scope,item).key
     }
     private val saved = WeakIdentityStore<View, Saved>()
     private val logged = mutableSetOf<String>()
     private var scanRevision=0L
     private fun capture(scope:Scope,item:Item,v:View)=Saved(scope,item,java.lang.ref.WeakReference(v.parent as? View),
-        java.lang.ref.WeakReference(v.rootView),ownText(v),desc(v))
+        java.lang.ref.WeakReference(v.rootView),ownText(v),desc(v),stableNativeRole(v,item))
+    private fun stableNativeRole(v:View,item:Item):Boolean {
+        if(item in PlayerControlPolicy.rightItems) {
+            val root=rightRegion(v) ?: return false
+            return NativeRightControls.actionBindings(root).any { (anchor,role)->role==item && (anchor===v || inside(anchor,v)) } ||
+                item in RightActionGroup.nativeRoles(v)
+        }
+        return when(item) {
+            Item.DANMAKU->type(v,PUBLISH_DANMAKU)
+            Item.HOT_COMMENT->type(v,HOT_COMMENT)
+            Item.PROGRESS->NativeUiContract.isVideoSeekBar(v)
+            Item.AI_DECLARATION->type(v,BOTTOM)
+            Item.SPEED_ENTRY->type(v,SPEED_ENTRY) || type(v,SERIES_SPEED_LAYOUT)
+            else->false
+        }
+    }
     private fun retained(v:View,s:Saved):Boolean =
         PlayerControlPolicy.Option(s.scope,s.item) in selection && v.isAttachedToWindow &&
             s.parent.get()!=null && v.parent===s.parent.get() && v.rootView===s.root.get() &&
-            ViewMutationRegistry.owns(v,s.owner) && ownText(v)==s.text && desc(v)==s.description
+            ViewMutationRegistry.owns(v,s.owner) && (if(s.nativeRole)stableNativeRole(v,s.item) else ownText(v)==s.text && desc(v)==s.description)
     fun configure(value: Set<PlayerControlPolicy.Option>) {
         val before=selection
         val next=value.toSet()
@@ -639,13 +654,13 @@ internal object PlayerControlCleaner {
             val featureId=PlayerControlPolicy.Option(scope,item).key
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
-            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD) {
+            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD || stableNativeRole(v,item)) {
                 val next=capture(scope,item,v)
                 val old=saved.put(v,next)
                 ViewMutationRegistry.hide(v,next.owner) { state -> setVisibility(v,state) }
                 if(old!=null && saved[v]?.owner!=old.owner)release(v,old,"role-changed")
                 if(!valid())return
-                if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
+                if(ViewMutationRegistry.desired(v)==View.VISIBLE && v.visibility==View.GONE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)
             }
             val key = scope.prefix + ":" + item.name

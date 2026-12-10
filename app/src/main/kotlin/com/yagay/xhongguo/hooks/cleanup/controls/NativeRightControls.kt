@@ -55,6 +55,36 @@ internal object NativeRightControls {
             AuthorBinding(avatar,related)
         }.getOrNull()
     }
+    /** Newer official APK stores four presenter instances in the native right
+     * manager. Each StoreBackedFeatureHandle owns one typed UI delegate.
+     * The delegate implements the shared native getView interface and is itself
+     * the actual View (including AbstractComposeView). Read its field only;
+     * never call asView/getView to inflate lazy or hidden branches. */
+    fun actionBindings(root:View):Map<View,com.yagay.xhongguo.PlayerControlPolicy.Item> {
+        if(Looper.myLooper()!=Looper.getMainLooper())return emptyMap()
+        val manager=managers[root]?.get() ?: return emptyMap()
+        val result=linkedMapOf<View,com.yagay.xhongguo.PlayerControlPolicy.Item>()
+        val base="com.dragon.read.component.shortvideo.ssbiz.ui.StoreBackedFeatureHandle"
+        val ui="com.dragon.read.component.shortvideo.ssbiz.ui.a"
+        fun fields(owner:Any)=ClassMemberIndex.fields(owner.javaClass).filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+        for(field in fields(manager)) {
+            if(field.type.isPrimitive || !field.type.isInterface)continue
+            val presenter=runCatching { field.isAccessible=true;field.get(manager) }.getOrNull() ?: continue
+            val role=RightActionRole.nativeClass(presenter.javaClass.name) ?: continue
+            if(!NativeMetadataAccess.extendsType(presenter.javaClass,base))continue
+            // The official presenter exposes one dedicated UI through asView.
+            val uiInterface=runCatching { Class.forName(ui,false,presenter.javaClass.classLoader) }.getOrNull() ?: continue
+            if(uiInterface.methods.none { it.name=="getView" && it.parameterCount==0 && it.returnType==View::class.java })continue
+            if(presenter.javaClass.methods.none { it.name=="asView" && it.parameterCount==0 && it.returnType==View::class.java })continue
+            val candidates=fields(presenter).filter { uiInterface.isAssignableFrom(it.type) }.mapNotNull { f->
+                runCatching { f.isAccessible=true;f.get(presenter) as? View }.getOrNull()
+            }.filter { it!==root && UiTraversalEngine.contains(root,it) }.distinct()
+            val v=candidates.singleOrNull() ?: continue
+            val previous=result[v]
+            if(previous==null || previous==role)result[v]=role else result.remove(v)
+        }
+        return result
+    }
     fun avatarView(root:View):View?=authorBinding(root)?.avatar
     fun isRoot(v:View)=NativeMetadataAccess.extendsType(v.javaClass,TYPE) ||
         (Looper.myLooper()==Looper.getMainLooper() && managers.containsKey(v))
