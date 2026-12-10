@@ -71,3 +71,5 @@ jobs:
 # Verify independent portrait and landscape double-tap modes
 
 # Verify native home header menu and search cleanup
+
+# Verify native bottom tabs, right action roles, catalogue and info presentation rebinds
