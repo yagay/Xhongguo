@@ -53,67 +53,17 @@ internal class LegacyBottomNavigationCleaner(private val pkg:()->String,private 
         release(gKnownMainBottomNavViews,LegacyVisibilityRole.NAVIGATION)
         release(gKnownBottomBackdropViews,LegacyVisibilityRole.NAVIGATION)
     }
-    fun isHomeFullSeriesEntry(v: View?): Boolean {
-        if (keepNavigation()) return false
-        if (pkg() != TargetNames.CN_PACKAGE ||
-            v !is ViewGroup || !inDecor(v)) return false
-        if(isKnownFullSeriesEntry(v))return true
-        if (v.javaClass.name != "android.widget.FrameLayout") return false
-        if (ResourceNameIndex.entry(v) != "root_layout") return false
-
-        val dm = try { v.resources.displayMetrics } catch (_: Throwable) { return false }
-        val density = dm.density.coerceAtLeast(0.1f)
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 41f..47.5f) return false
-        if (width.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() < 0.94f) return false
-
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-
-        if (loc[1] < dm.heightPixels * 0.68f) return false
-
-        val texts = texts(v, 5)
-        val matchedByText = texts.any { raw ->
-            val text = raw.replace(" ", "")
-            val lower = text.lowercase()
-            text.contains("观看完整漫剧") || text.contains("观看完整短剧") ||
-                text.contains("观看全集") || text.contains("完整剧集") ||
-                lower.contains("watchall") || lower.contains("allepisodes") || lower.contains("fullseries") ||
-                (text.contains("观看") && Regex("全\\d+集").containsMatchIn(text))
-        }
-        val matched = matchedByText
-        if (!matched) return false
-
+    fun isHomeFullSeriesEntry(v:View?):Boolean {
+        if(keepNavigation() || pkg()!=TargetNames.CN_PACKAGE || v==null || !inDecor(v))return false
+        if(NativePresentationRoles.entryRole(v)!=com.yagay.xhongguo.PlayerControlPolicy.Item.FULL_SERIES)return false
         remember(gKnownFullSeriesEntryViews,v)
-        LogUtil.info("home full-series entry recognized: root_layout, h=${"%.1f".format(hDp)}dp")
         return true
     }
+    fun isKnownFullSeriesEntry(v:View?):Boolean = v!=null && !keepNavigation() &&
+        known(gKnownFullSeriesEntryViews,v) && NativePresentationRoles.entryRole(v)==com.yagay.xhongguo.PlayerControlPolicy.Item.FULL_SERIES
 
-    fun isKnownFullSeriesEntry(v: View?): Boolean = v!=null && !keepNavigation() &&
-        ResourceNameIndex.entry(v)=="root_layout" && known(gKnownFullSeriesEntryViews,v)
-
-    fun isHomeBottomBackdropMarker(v: View?): Boolean {
-        if (keepNavigation()) return false
-        if (pkg() != TargetNames.CN_PACKAGE ||
-            v == null || !inDecor(v)) return false
-        val markerName = ResourceNameIndex.entry(v)
-        val markerMatched = markerName == "bottom_tab_mask"
-        if (!markerMatched) return false
-        val dm = try { v.resources.displayMetrics } catch (_: Throwable) { return false }
-        val density = dm.density.coerceAtLeast(0.1f)
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 50f..61f) return false
-        if (width.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() < 0.94f) return false
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-        return loc[1] + height >= dm.heightPixels * 0.94f
-    }
+    fun isHomeBottomBackdropMarker(v:View?):Boolean = v!=null && !keepNavigation() &&
+        pkg()==TargetNames.CN_PACKAGE && inDecor(v) && ResourceNameIndex.entry(v)=="bottom_tab_mask"
 
     fun isKnownBottomBackdrop(v: View?): Boolean = if (v == null || keepNavigation()) false else
         known(gKnownBottomBackdropViews,v)
@@ -208,50 +158,10 @@ internal class LegacyBottomNavigationCleaner(private val pkg:()->String,private 
         }
     }
 
-    private val mainBottomNavLabels=NativeNavigationIndex.labels
-
-    fun isMainBottomNavContainer(v: View?): Boolean {
-        if (keepNavigation()) return false
-        if (pkg() != TargetNames.CN_PACKAGE || v !is ViewGroup || !inDecor(v)) return false
-        if(isKnownMainBottomNav(v))return true
-        if(NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.widget.BottomTabBarLayout")) {
-            rememberNavigation(v)
-            return true
-        }
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 38f..105f) return false
-        val dm = try { v.resources.displayMetrics } catch (_: Throwable) { null } ?: return false
-        if (width.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat() < 0.90f) return false
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-        if (loc[1] < dm.heightPixels * 0.55f) return false
-        val labels = texts(v, 5).map { it.trim() }.toSet()
-        val hitCount = mainBottomNavLabels.count { target -> labels.any { it == target } }
-
-        var structuralSlots = 0
-        if (v.childCount in 4..7) {
-            for (i in 0 until v.childCount) {
-                val child = v.getChildAt(i) ?: continue
-                val cw = if (child.width > 0) child.width else child.measuredWidth
-                val ch = if (child.height > 0) child.height else child.measuredHeight
-                val cwRatio = cw.toFloat() / dm.widthPixels.coerceAtLeast(1).toFloat()
-                val chDp = ch / density
-                if (cwRatio in 0.12f..0.30f && chDp >= 24f) structuralSlots++
-            }
-        }
-        val nearBottom = loc[1] + height >= dm.heightPixels * 0.90f
-        val structuralMatch = nearBottom && (
-            structuralSlots >= 4 ||
-
-                (v.childCount == 5 && hDp in 48f..88f)
-            )
-        if (hitCount < 4 && !structuralMatch) return false
+    fun isMainBottomNavContainer(v:View?):Boolean {
+        if(keepNavigation() || pkg()!=TargetNames.CN_PACKAGE || v !is ViewGroup || !inDecor(v))return false
+        if(!NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.widget.BottomTabBarLayout"))return false
         rememberNavigation(v)
-        LogUtil.info("main bottom nav recognized: ${v.javaClass.name}, h=${"%.1f".format(hDp)}dp, labels=$hitCount, slots=$structuralSlots")
         return true
     }
 

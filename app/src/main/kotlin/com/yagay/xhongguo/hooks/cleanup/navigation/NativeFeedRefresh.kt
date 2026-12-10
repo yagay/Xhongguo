@@ -35,6 +35,8 @@ internal object NativeFeedRefresh {
             val original=chain.proceed()
             val view=chain.thisObject as? View
             if(original!=true || view?.isAttachedToWindow!=true || !enabled())return@exact original
+            val activity=MessagePageBoundary.activity(view.context) ?:return@exact original
+            if(MessagePageBoundary.protected(activity) || NativeBusinessResolver.knownPage(activity.javaClass)!=NativeBusinessResolver.Page.FEED)return@exact original
             FeatureTrace.featureBatched("pull_refresh",FeatureTrace.Stage.APPLIED,"native manual refresh declined",ROUTE)
             false
         }

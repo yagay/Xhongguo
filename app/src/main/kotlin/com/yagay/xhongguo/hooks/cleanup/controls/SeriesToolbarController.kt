@@ -69,84 +69,14 @@ internal class SeriesToolbarController(private val current:()->Activity?,private
         if(view.isAttachedToWindow && inDecor(view)) { remember(view,kind);hideMatched(view,kind) }
     }
 
-    fun installGuard(v: View?) {
-        if (v !is ViewGroup) return
-        if (v.javaClass.name != "androidx.constraintlayout.widget.ConstraintLayout") return
-        try { if (v.id > 0) return } catch (_: Throwable) {}
-        synchronized(gSeriesGuardedViews) {
-            if (gSeriesGuardedViews.containsKey(v)) return
-            gSeriesGuardedViews[v] = true
-        }
-        try {
-            v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                if (!enabled()) return@addOnLayoutChangeListener
-                val kind = kind(view)
-                if (kind != 0) remember(view, kind)
-                if (kind != 0 && view.visibility == View.VISIBLE) {
-
-                    visibility.hide(view,LegacyVisibilityRole.TOOLBAR,View.INVISIBLE)
-                    LogUtil.incr("seriesLayoutGuardHide")
-                }
-            }
-        } catch (_: Throwable) {}
-    }
-
-    fun guardMask():Int =
-        if(configured())LegacyUiRules.TOOLBAR_GUARD else 0
-
-    fun kind(v: View?): Int {
-        if (v !is ViewGroup) return 0
-        if (!inDecor(v)) return 0
+    // Native views register their own attachment lifecycle in installNative.
+    fun installGuard(v:View?) { if(v!=null && kind(v)!=0)remember(v,kind(v)) }
+    fun guardMask():Int=0
+    fun kind(v:View?):Int {
+        if(v !is ViewGroup || !inDecor(v))return 0
+        if(NativeBusinessResolver.knownPage(current()?.javaClass)!=NativeBusinessResolver.Page.SERIES)return 0
         nativeViews[v]?.let { return it }
-        if(
-            NativeBusinessResolver.knownPage(current()?.javaClass)==NativeBusinessResolver.Page.SERIES &&
-            NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"))
-            return 1
-        if (v.javaClass.name != "androidx.constraintlayout.widget.ConstraintLayout") return 0
-        try { if (v.id > 0) return 0 } catch (_: Throwable) {}
-        if (v.paddingLeft != 0 || v.paddingTop != 0 || v.paddingRight != 0 || v.paddingBottom != 0) return 0
-        try {
-            val lp = v.layoutParams
-            if (lp is ViewGroup.MarginLayoutParams &&
-                (lp.leftMargin != 0 || lp.topMargin != 0 || lp.rightMargin != 0 || lp.bottomMargin != 0)) return 0
-        } catch (_: Throwable) {}
-
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return 0
-        val heightDp = height / density
-        val parentWidth = ((v.parent as? View)?.width ?: 0).takeIf { it > 0 }
-            ?: try { v.resources.displayMetrics.widthPixels } catch (_: Throwable) { width }
-        val widthRatio = if (parentWidth > 0) width.toFloat() / parentWidth.toFloat() else 1f
-
-        run {
-                val act = current()
-                if (act?.javaClass?.name !=
-                    "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity")
-                    return 0
-                val loc = IntArray(2)
-                try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return 0 }
-                val screenHeight = act.resources.displayMetrics.heightPixels
-                val validShape = heightDp in 33f..58f &&
-                    widthRatio >= 0.82f && v.childCount in 2..16
-                if (!validShape) return 0
-                val labels = texts(v, 4).map { it.replace(" ", "") }
-                val contentEvidence = labels.any { t ->
-                    t.contains("全集") || t.contains("选集") ||
-                        t.contains("第") && t.contains("集") ||
-                        t.contains("播放") || t.contains("返回")
-                } || (0 until v.childCount).any { idx ->
-                    v.getChildAt(idx) is android.widget.SeekBar
-                }
-                // Do not hide a fullscreen dialog or a random panel just
-                // because it happens to have the same size as a toolbar.
-                if (!contentEvidence) return 0
-                if (loc[1] >= 0 && loc[1] < screenHeight * 0.17f) return 1
-                if (loc[1] > screenHeight * 0.62f &&
-                    loc[1] < screenHeight * 0.97f) return 2
-        }
-        return 0
+        return if(NativeMetadataAccess.extendsType(v.javaClass,"com.dragon.read.component.seriessdk.ui.titlebar.CommonTitleBar"))1 else 0
     }
 
     fun remember(v: View?, kind: Int) {

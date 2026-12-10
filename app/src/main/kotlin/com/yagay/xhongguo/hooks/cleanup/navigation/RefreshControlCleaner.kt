@@ -12,31 +12,14 @@ internal class RefreshControlCleaner(
     private val known=WeakIdentityStore<View,Boolean>()
     fun matches(v:View)=synchronized(known) { known.containsKey(v) } || isRefreshAccessoryContainer(v)
     fun remember(v:View) { synchronized(known) { known[v]=true } }
-    private fun isRefreshText(text: String): Boolean {
-        val t = text.lowercase()
-        return text.contains("下拉刷新") || text.contains("刷新内容") || text.contains("松开刷新") ||
-            text.contains("正在刷新") || t.contains("pull to refresh") || t.contains("release to refresh") ||
-            t.contains("refreshing")
-    }
-
-    private fun isRefreshAccessoryContainer(v: View?): Boolean {
-        if (v !is ViewGroup || !inDecor(v)) return false
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val hDp = height / density
-        if (hDp !in 39f..56f) return false
-        val screenW = try { v.resources.displayMetrics.widthPixels } catch (_: Throwable) { width }
-        if (screenW > 0 && width.toFloat() / screenW.toFloat() < 0.93f) return false
-
-        if (texts(v, 4).any(::isRefreshText)) return true
-        val idName = ResourceNameIndex.entry(v)
-        if (idName == "root_layout") {
-            val parent = v.parent as? View
-            if (texts(parent, 3).any(::isRefreshText)) return true
-        }
-        return false
+    // Only a dedicated accessory resource within the native manual-refresh layout.
+    // The native admission gate prevents the gesture; never hide a feed container.
+    private fun isRefreshAccessoryContainer(v:View?):Boolean {
+        if(v !is ViewGroup || !inDecor(v))return false
+        if(ResourceNameIndex.entry(v) !in setOf("pull_refresh_header","refresh_header","refresh_hint"))return false
+        return UiTraversalEngine.ancestor(v,8) { node ->
+            node!==v && NativeMetadataAccess.extendsType(node.javaClass,NativeFeedRefresh.LAYOUT)
+        }!=null
     }
 
     fun hide(v: View?) {

@@ -36,44 +36,15 @@ internal class NativeControlRecognition(
         return QuickMatch(QuickKind.CONTROL,LegacyVisibilityRole.CONTROLS,if(collapse)View.GONE else View.INVISIBLE)
     }
 
-    private fun isFullscreenWatchControl(v: View?): Boolean {
-        if (v !is LinearLayout || !isInsideCurrentActivityDecor(v)) return false
-        try { if (v.id > 0) return false } catch (_: Throwable) {}
-        val density = try { v.resources.displayMetrics.density.coerceAtLeast(0.1f) } catch (_: Throwable) { 1f }
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width <= 0 || height <= 0) return false
-        val widthDp = width / density
-        val heightDp = height / density
-        val leftDp = v.paddingLeft / density
-        val topDp = v.paddingTop / density
-        val rightDp = v.paddingRight / density
-        val bottomDp = v.paddingBottom / density
-        val bgOk = try { v.background?.javaClass?.name == "android.graphics.drawable.GradientDrawable" } catch (_: Throwable) { false }
-        return bgOk && widthDp in 84f..94f && heightDp in 25f..32f &&
-            leftDp in 8f..12f && rightDp in 8f..12f &&
-            topDp in 4f..8f && bottomDp in 4f..8f
-    }
+    private fun isFullscreenWatchControl(v:View?):Boolean =
+        v!=null && isInsideCurrentActivityDecor(v) &&
+            NativePresentationRoles.entryRole(v)==com.yagay.xhongguo.PlayerControlPolicy.Item.WATCH_FULLSCREEN
 
     fun isProgressBar(v: View?): Boolean {
         if (v == null) return false
         val activity = current() ?: return false
-        // Only plausible progress candidates require a parent walk or live engine
-        // check. Timeline anchoring continues to require the exact native class.
-        val exact=NativeUiContract.isVideoSeekBar(v)
-        if(!exact && v !is android.widget.SeekBar)return false
-        if(!isInsideCurrentActivityDecor(v))return false
+        if(!NativeUiContract.isVideoSeekBar(v) || !isInsideCurrentActivityDecor(v))return false
         val engine=NativePlaybackSession.currentFor(activity)
-        if(NativeBusinessResolver.page(activity,engine)==NativeBusinessResolver.Page.UNKNOWN)return false
-        if(exact)return true
-        if(engine==null)return false
-        val dm = activity.resources.displayMetrics
-        val w = if (v.width > 0) v.width else v.measuredWidth
-        val h = if (v.height > 0) v.height else v.measuredHeight
-        if (w < dm.widthPixels * 0.62f || h > dm.density * 42f) return false
-        val loc = IntArray(2)
-        try { v.getLocationOnScreen(loc) } catch (_: Throwable) { return false }
-        return loc[1] > dm.heightPixels * 0.50f &&
-            loc[1] < dm.heightPixels * 0.96f
+        return NativeBusinessResolver.page(activity,engine)!=NativeBusinessResolver.Page.UNKNOWN
     }
 }
