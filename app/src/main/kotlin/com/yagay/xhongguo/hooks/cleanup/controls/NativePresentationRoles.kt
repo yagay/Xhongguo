@@ -18,21 +18,57 @@ internal object NativePresentationRoles {
     private fun methods(t:Class<*>,result:String)=t.methods.filter {
         it.parameterCount==0 && !Modifier.isStatic(it.modifiers) && it.returnType.name==result
     }
-    fun catalog(v:View):Item? {
+    data class CatalogBinding(val role:Item,val model:Any,val video:Any?)
+    fun catalogBinding(v:View):CatalogBinding? {
         if(!isType(v,CATALOG))return null
         return runCatching {
             val provider=ClassMemberIndex.fields(v.javaClass).filter { field ->
                 !Modifier.isStatic(field.modifiers) && field.type.isInterface &&
                     methods(field.type,ALBUM).size==1 && methods(field.type,DETAIL).size==1
-            }.singleOrNull() ?: return@runCatching null
+            }.singleOrNull() ?:return@runCatching null
             provider.isAccessible=true
-            val bound=provider.get(v) ?: return@runCatching null
+            val bound=provider.get(v) ?:return@runCatching null
             val album=methods(provider.type,ALBUM).single().invoke(bound)
-            if(album!=null)Item.ALBUM_ENTRY
-            else if(methods(provider.type,DETAIL).single().invoke(bound)!=null)Item.SERIES_SELECTOR
-            else null
+            val detail=if(album==null)methods(provider.type,DETAIL).single().invoke(bound) else null
+            val model=album ?: detail ?:return@runCatching null
+            val dataProvider=provider.type.methods.singleOrNull { it.name=="getDataProvider" && it.parameterCount==0 }?.invoke(bound)
+            val video=dataProvider?.let { source ->
+                methods(source.javaClass,DATA).singleOrNull { it.name=="getVideoData" }?.invoke(source)
+            }
+            CatalogBinding(if(album!=null)Item.ALBUM_ENTRY else Item.SERIES_SELECTOR,model,video)
         }.getOrNull()
     }
+    fun catalog(v:View):Item?=catalogBinding(v)?.role
+    fun videoId(binding:CatalogBinding):String?=runCatching {
+        binding.video?.let { it.javaClass.getField("vid").get(it) as? String }
+    }.getOrNull()
+    fun episodeIndex(binding:CatalogBinding):Int?=runCatching {
+        binding.video?.let { (it.javaClass.getField("vidIndex").get(it) as? Number)?.toInt() }
+    }.getOrNull()?.takeIf { it in 1..5000 }
+    /** Verify the actual native AlbumDetailModel list before changing any
+     * composed detail. Unknown server text remains unchanged. */
+    fun albumDetail(binding:CatalogBinding,rendered:String,hideName:Boolean,hideCount:Boolean):Pair<String,Set<Item>>?=runCatching {
+        if(binding.role!=Item.ALBUM_ENTRY)return@runCatching null
+        val m=binding.model
+        val raw=m.javaClass.getField("episodeEntranceText").get(m) as? List<*> ?:return@runCatching null
+        if(raw.isEmpty() || raw.size>20 || raw.any { it !is String })return@runCatching null
+        val list=raw.filterIsInstance<String>()
+        if(list.joinToString(" · ")!=rendered)return@runCatching null
+        val title=m.javaClass.getField("title").get(m) as? String
+        val counts=listOf("episodeCount","episodeTotalCount").mapNotNull { name->
+            (m.javaClass.getField(name).get(m) as? Number)?.toInt()?.takeIf { it>0 }
+        }.toSet()
+        val nameIndexes=if(hideName && !title.isNullOrBlank())list.indices.filter { list[it]==title } else emptyList()
+        val countIndexes=if(hideCount)list.indices.filter { index->
+            val value=list[index]
+            val nums=Regex("[0-9]+").findAll(value).mapNotNull { it.value.toIntOrNull() }.toList()
+            AlbumControlText.isCount(value) && nums.size==1 && nums[0] in counts
+        } else emptyList()
+        val removed=linkedSetOf<Int>();val roles=linkedSetOf<Item>()
+        nameIndexes.singleOrNull()?.let { removed.add(it);roles.add(Item.ALBUM_NAME) }
+        countIndexes.singleOrNull()?.let { removed.add(it);roles.add(Item.ALBUM_COUNT) }
+        if(roles.isEmpty())null else list.filterIndexed { index,_->index !in removed }.joinToString(" · ") to roles
+    }.getOrNull()
     fun infoRegions(v:View):List<View> {
         if(!isType(v,PANEL))return listOf(v)
         return listOf("getMainInfoContainer","getSubTitleTextContainer","getSecondaryInfoContainer").mapNotNull { name ->

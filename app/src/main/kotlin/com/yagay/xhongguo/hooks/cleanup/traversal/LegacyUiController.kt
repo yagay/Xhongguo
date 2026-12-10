@@ -249,6 +249,7 @@ internal class LegacyUiController(
         }
         NativeHomeHeaderCleaner.refresh()
         NativeBottomTabCleaner.refresh()
+        NativeComposeCatalog.refresh()
         val owner=gCurrentActivity
         val generation=NativePlaybackSession.generation()
         val previous=pauseState.current()
@@ -535,6 +536,7 @@ internal class LegacyUiController(
         val show=ControlRevealController.toggle(owner)
         NativeHomeHeaderCleaner.refresh()
         NativeBottomTabCleaner.refresh()
+        NativeComposeCatalog.refresh()
         if(show)restoreAllControls()
         else reconcilePauseRestore()
         requestFullScan()

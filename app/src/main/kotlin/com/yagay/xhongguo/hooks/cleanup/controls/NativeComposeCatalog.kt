@@ -30,7 +30,19 @@ internal object NativeComposeCatalog {
     private data class Binding(val render:Method,val constructor:Constructor<*>,val fields:List<Field>)
     @Volatile private var binding:Binding?=null
     @Volatile private var restorePause=false
-    fun configure(pause:Boolean) { restorePause=pause }
+    fun configure(pause:Boolean) { restorePause=pause;refresh() }
+    private val main=Handler(Looper.getMainLooper())
+    private var revisionState:Any?=null
+    private var stateGet:Method?=null
+    private var stateSet:Method?=null
+    private var revision=0
+    private val refreshTask=Runnable {
+        val state=revisionState ?:return@Runnable
+        runCatching { stateSet?.invoke(state,++revision) }
+    }
+    fun refresh() { main.removeCallbacks(refreshTask);main.post(refreshTask) }
+    private val modelOwners=WeakIdentityStore<Any,java.lang.ref.WeakReference<View>>()
+    private val originals=WeakIdentityStore<Any,java.lang.ref.WeakReference<Any>>()
     private var registrar:NativeHookRegistrar?=null
     private var registered:Method?=null
     private val owner=ThreadLocal<View>()
@@ -55,6 +67,14 @@ internal object NativeComposeCatalog {
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar) {
         this.registrar=registrar
         runCatching {
+            val state=Class.forName("androidx.compose.runtime.MutableState",false,loader)
+            val policy=Class.forName("androidx.compose.runtime.SnapshotMutationPolicy",false,loader)
+            val factory=Class.forName("androidx.compose.runtime.SnapshotStateKt",false,loader).getDeclaredMethod("mutableStateOf\$default",Any::class.java,policy,Integer.TYPE,Any::class.java)
+            val get=state.getMethod("getValue");val set=state.getMethod("setValue",Any::class.java)
+            require(state.isAssignableFrom(factory.returnType) && set.returnType==Void.TYPE)
+            revisionState=factory.invoke(null,0,null,2,null);stateGet=get;stateSet=set
+        }.onFailure { FeatureTrace.route(ROUTE,FeatureTrace.Stage.MISSING,"native recomposition state unavailable") }
+        runCatching {
             val c=Class.forName(OWNER,false,loader)
             val composer=Class.forName("androidx.compose.runtime.Composer",false,loader)
             val content=c.declaredMethods.single { m->
@@ -77,8 +97,13 @@ internal object NativeComposeCatalog {
         val r=registrar ?:return
         if(registered==b.render)return
         if(r.exact(b.render,ROUTE,"xh_compose_catalog_render") { chain->
-            val view=owner.get()
-            val original=chain.getArg(0)
+            val incoming=chain.getArg(0)
+            val original=incoming?.let { originals[it]?.get() ?:it }
+            val view=owner.get() ?: original?.let { modelOwners[it]?.get() }
+            if(view!=null && original!=null && Looper.myLooper()==Looper.getMainLooper()) {
+                modelOwners[original]=java.lang.ref.WeakReference(view)
+                runCatching { revisionState?.let { stateGet?.invoke(it) } }
+            }
             val replacement=FeatureFaultGuard.prepare(ROUTE) {
                 if(view==null || original==null || original.javaClass!=b.constructor.declaringClass ||
                     Looper.myLooper()!=Looper.getMainLooper() || !view.isAttachedToWindow)return@prepare null
@@ -89,25 +114,51 @@ internal object NativeComposeCatalog {
                     NativeBusinessResolver.Page.SERIES->Scope.SERIES
                     else->return@prepare null
                 }
-                if(NativePresentationRoles.catalog(view)!=Item.ALBUM_ENTRY)return@prepare null
+                val catalogue=NativePresentationRoles.catalogBinding(view) ?:return@prepare null
                 val values=b.fields.map { it.get(original) }.toTypedArray()
                 val changed=linkedSetOf<Item>()
+                var episodeChanged=false
+                val album=catalogue.role==Item.ALBUM_ENTRY
+                val engine=NativePlaybackSession.currentFor(activity)
+                val vid=engine?.let(NativePlaybackSession::videoId)
+                if(SeriesEpisodeLabel.active() && values[3]==true && vid!=null && NativePresentationRoles.videoId(catalogue)==vid &&
+                    (album || scope==Scope.SERIES)) {
+                    val number=NativePresentationRoles.episodeIndex(catalogue)
+                    if(number!=null && values[5]!="第"+number+"集") { values[5]="第"+number+"集";episodeChanged=true }
+                }
                 // Constructor slot 2 controls the catalogue icon branch.
-                if(PlayerControlCleaner.selected(scope,Item.ALBUM_ICON) && values[2]==true) {
+                if(album && PlayerControlCleaner.selected(scope,Item.ALBUM_ICON) && values[2]==true) {
                     values[2]=false;changed.add(Item.ALBUM_ICON)
                 }
                 // Slot 4 gates the combined detail content. Do not erase
                 // one semantic part of an inseparable model when only one is selected.
-                if(PlayerControlCleaner.selected(scope,Item.ALBUM_NAME) && PlayerControlCleaner.selected(scope,Item.ALBUM_COUNT) && values[4]==true) {
-                    values[4]=false;changed.add(Item.ALBUM_NAME);changed.add(Item.ALBUM_COUNT)
+                if(album && values[4]==true) {
+                    val name=PlayerControlCleaner.selected(scope,Item.ALBUM_NAME)
+                    val count=PlayerControlCleaner.selected(scope,Item.ALBUM_COUNT)
+                    if(name && count) { values[4]=false;changed.add(Item.ALBUM_NAME);changed.add(Item.ALBUM_COUNT) }
+                    else if(name || count) {
+                        val detail=NativePresentationRoles.albumDetail(catalogue,values[6] as? String ?: "",name,count)
+                        if(detail!=null) {
+                            values[6]=detail.first;values[7]=0;values[8]=0
+                            if(detail.first.isEmpty())values[4]=false
+                            changed.addAll(detail.second)
+                        } else FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,if(name)Item.ALBUM_NAME else Item.ALBUM_COUNT).key,
+                            FeatureTrace.Stage.MISSING,"native album detail components are not separable",ROUTE)
+                    }
                 }
-                if(changed.isEmpty())return@prepare null
+                if(changed.isEmpty() && !episodeChanged && incoming===original)return@prepare null
                 val args=chain.args.toTypedArray()
-                args[0]=b.constructor.newInstance(*values)
+                val copied=if(changed.isEmpty() && !episodeChanged)original else b.constructor.newInstance(*values)
+                if(copied!==original)originals[copied]=java.lang.ref.WeakReference(original)
+                args[0]=copied
                 args[4]=(args[4] as Int) and 14.inv()
-                args to changed.map { PlayerControlPolicy.Option(scope,it).key }
+                args to (changed.map { PlayerControlPolicy.Option(scope,it).key }+if(episodeChanged)listOf("series_current_episode_label") else emptyList())
             }
-            if(replacement==null)chain.proceed() else {
+            if(replacement==null) {
+                if(incoming!=null && original!=null && incoming!==original) {
+                    val args=chain.args.toTypedArray();args[0]=original;args[4]=(args[4] as Int) and 14.inv();chain.proceed(args)
+                } else chain.proceed()
+            } else {
                 val result=chain.proceed(replacement.first)
                 for(key in replacement.second)FeatureTrace.featureBatched(key,FeatureTrace.Stage.OBSERVED,"native Compose render state copied; visual confirmation pending",ROUTE)
                 result
