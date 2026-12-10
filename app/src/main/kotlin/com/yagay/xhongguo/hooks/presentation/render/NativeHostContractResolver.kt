@@ -134,14 +134,29 @@ internal object NativeHostContractResolver {
                 revisions.settled(it,record.revision) }
         }.getOrNull()
     }
-    /** Only the currently committed native renderer; no view-tree guesses. */
+    /** Do not re-own the decoder just for geometry. Landscape has a separate
+     * native Activity, not a subclass of the ordinary series Activity. */
     fun activeRenderer(activity:android.app.Activity):View? {
-        val engine=NativePlaybackSession.currentFor(activity) ?: return null
-        val wrapper=observedWrapper(engine) ?: return null
-        val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
-        val host=existingHost(wrapper,engine) ?: return null
-        if(InAppMiniPlayer.isMiniHost(host) || InAppMiniPlayer.hasLease(engine))return null
-        return runCatching { rendererWithin(c,wrapper,host)?.takeIf { it.rootView===activity.window.peekDecorView() } }.getOrNull()
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        val root=activity.window.peekDecorView() ?: return null
+        fun confirmed(engine:Any):View? {
+            val wrapper=observedWrapper(engine) ?: return null
+            val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
+            val host=existingHost(wrapper,engine) ?: return null
+            if(InAppMiniPlayer.isMiniHost(host) || InAppMiniPlayer.hasLease(engine))return null
+            return runCatching { rendererWithin(c,wrapper,host)?.takeIf {
+                it.rootView===root && it.isAttachedToWindow && it.isShown
+            } }.getOrNull()
+        }
+        NativePlaybackSession.currentFor(activity)?.let { confirmed(it)?.let { v->return v } }
+        if(!LandscapePlaybackControls.isLandscape(activity))return null
+        // A preloaded decoder is not authorized: require a visible native host
+        // in this exact window, valid playback state, and a unique renderer.
+        return observed.snapshot().asSequence().filter { (engine,record)->
+            record.host.get()?.rootView===root &&
+                NativePlaybackSession.state(engine) in setOf(1,2) &&
+                !NativePlaybackSession.videoId(engine).isNullOrBlank()
+        }.mapNotNull { (engine,_)->confirmed(engine) }.distinct().take(2).toList().singleOrNull()
     }
     fun existingHost(value:Any?,engine:Any):FrameLayout? {
         if(value==null || Looper.myLooper()!=Looper.getMainLooper())return null

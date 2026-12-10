@@ -48,9 +48,9 @@ internal object VideoFillController {
     private fun active(owner:Activity):View? {
         if(owner.isDestroyed || owner.isFinishing || owner.isInPictureInPictureMode ||
             PlaybackCoordinator.isAppBackground())return null
-        val engine=NativePlaybackSession.currentFor(owner) ?: return null
-        if(NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.UNKNOWN &&
-            !LandscapePlaybackControls.isLandscape(owner))return null
+        val engine=NativePlaybackSession.currentFor(owner)
+        if(!LandscapePlaybackControls.isLandscape(owner) &&
+            (engine==null || NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.UNKNOWN))return null
         return NativeHostContractResolver.activeRenderer(owner)
     }
     fun refreshLater() {
@@ -119,7 +119,10 @@ internal object VideoFillController {
                 })hooked.add(measure)
             }.onFailure { LogUtil.warn("视频比例: renderer contract missing "+it.javaClass.simpleName) }
         }
-        if(hooked.isNotEmpty())refreshLater()
+        if(hooked.isNotEmpty()) {
+            VideoFillPolicy.keys.forEach { FeatureTrace.feature(it,FeatureTrace.Stage.REGISTERED,"native geometry contract",ROUTE) }
+            refreshLater()
+        }
     }
     private fun bindGeometry(type:Class<*>,registrar:NativeHookRegistrar):Class<*>?=runCatching {
         val video=type.getMethod("getVideoSize").apply { require(returnType==Size::class.java && concrete(this)) }

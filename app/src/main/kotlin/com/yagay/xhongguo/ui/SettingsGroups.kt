@@ -67,7 +67,7 @@ internal object SettingsGroups {
             key in setOf("timeline_enabled","timeline_home","timeline_series") -> Category.TIME
             key=="series_current_episode_label" -> Category.EPISODE
             key=="status_bar" || key==com.yagay.xhongguo.SettingsKeys.HIDE_SYSTEM_NAVIGATION -> Category.IMMERSIVE
-            key in setOf(com.yagay.xhongguo.SettingsKeys.DISABLE_DOUBLE_TAP,com.yagay.xhongguo.VideoGesturePolicy.REVEAL,com.yagay.xhongguo.VideoGesturePolicy.MENU,"top_zone","pull_refresh") -> Category.GESTURE
+            key in setOf(com.yagay.xhongguo.SettingsKeys.DISABLE_DOUBLE_TAP,com.yagay.xhongguo.VideoGesturePolicy.REVEAL,com.yagay.xhongguo.VideoGesturePolicy.MENU,"top_zone","pull_refresh","double_tap_open_comment_portrait","double_tap_open_comment_landscape","landscape_reverse_rotation") -> Category.GESTURE
             key.startsWith("audio_") -> Category.AUDIO
             key=="system_media_playback" -> Category.SYSTEM_MEDIA
             key.startsWith("mini_") -> Category.MINI
