@@ -11,8 +11,8 @@ import java.lang.ref.WeakReference
 
 /** APK 74767: RightViewAgencyProductDelegateImpl receives (Bundle,String);
  * the show_comment_dialog constant is dispatched to the normal comment helper.
- * The currently bound SaasVideoData and manager must agree with the active
- * playback session. No scan of displayed text and no synthetic click. */
+ * Select the most recently observed native agency in the focused window.
+ * Playback metadata is a preference, not a prerequisite. No synthetic click. */
 internal object NativeCommentAction {
     private const val OWNER="com.dragon.read.component.shortvideo.impl.inject.view.RightViewAgencyProductDelegateImpl"
     private const val DATA="com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
@@ -26,7 +26,7 @@ internal object NativeCommentAction {
             }
         }
     }
-    private data class Binding(val event:Method,val manager:Field,val data:Field,val vid:Field)
+    private data class Binding(val event:Method,val manager:Field?,val data:Field?,val vid:Field?,val roots:List<Field>)
     private var binding:Binding?=null
     private var registrar:NativeHookRegistrar?=null
     private var registered:Method?=null
@@ -44,9 +44,11 @@ internal object NativeCommentAction {
         val manager=Class.forName(NativeRightControls.TYPE,false,loader)
         val data=Class.forName(DATA,false,loader)
         val fields=ClassMemberIndex.fields(owner).filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
-        val managerField=fields.single { it.type==manager }.apply { isAccessible=true }
-        val dataField=fields.single { it.type==data }.apply { isAccessible=true }
-        val vid=data.getField("vid").apply { require(type==String::class.java && !Modifier.isStatic(modifiers));isAccessible=true }
+        val managerField=fields.singleOrNull { it.type==manager }?.apply { isAccessible=true }
+        val dataField=fields.singleOrNull { it.type==data }?.apply { isAccessible=true }
+        val vid=runCatching { data.getField("vid").apply { require(type==String::class.java && !Modifier.isStatic(modifiers));isAccessible=true } }.getOrNull()
+        val roots=fields.filter { android.view.View::class.java.isAssignableFrom(it.type) }.onEach { it.isAccessible=true }
+        require(managerField!=null || roots.isNotEmpty())
         if(match==null) {
             val helper=Class.forName(HELPER,false,loader)
             require(owner.declaredMethods.any { it.parameterCount==0 && it.returnType==helper })
@@ -56,7 +58,7 @@ internal object NativeCommentAction {
             !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers) && !it.isSynthetic && !it.isBridge &&
                 it.returnType==Void.TYPE && it.parameterTypes.toList()==listOf(Bundle::class.java,String::class.java)
         }.apply { isAccessible=true }
-        return Binding(event,managerField,dataField,vid)
+        return Binding(event,managerField,dataField,vid,roots)
     }
     /** Older agencies are accepted only if the DEX method contains the
      * internal event constant and the live typed fields validate. */
@@ -99,31 +101,39 @@ internal object NativeCommentAction {
     fun open(activity:Activity):Result {
         if(Looper.myLooper()!=Looper.getMainLooper() || !activity.hasWindowFocus() || activity.isDestroyed ||
             MessagePageBoundary.protected(activity))return Result.MISSING
-        val b=binding ?:return Result.MISSING
-        val engine=NativePlaybackSession.currentFor(activity) ?:return Result.MISSING
-        val identity=NativePlaybackSession.identity(engine) ?:return Result.MISSING
-        val vid=identity.videoId ?:return Result.MISSING
+        val b=binding ?:run { LogUtil.info("双击评论: native binding unavailable");return Result.MISSING }
+        val engine=NativePlaybackSession.currentFor(activity)
+        val vid=engine?.let { NativePlaybackSession.identity(it)?.videoId }
         val decor=activity.window.decorView
+        val token=decor.windowToken ?:return Result.MISSING
         receivers.removeAll { it.get()==null }
-        val candidates=receivers.mapNotNull { it.get() }.filter { receiver->
+        fun inWindow(root:android.view.View)=root.isAttachedToWindow &&
+            root.rootView===decor.rootView && root.windowToken===token
+        data class Candidate(val receiver:Any,val exact:Boolean,val visible:Boolean)
+        val candidates=receivers.asReversed().mapNotNull { it.get() }.mapNotNull { receiver->
             runCatching {
-                val model=b.data.get(receiver) ?:return@runCatching false
-                if(b.vid.get(model)!=vid)return@runCatching false
-                val manager=b.manager.get(receiver) ?:return@runCatching false
-                val root=NativeRightControls.rootFor(manager) ?:return@runCatching false
-                root.isAttachedToWindow && root.rootView===decor.rootView &&
-                    root.windowToken===decor.windowToken
-            }.getOrDefault(false)
+                if(!b.event.declaringClass.isInstance(receiver))return@runCatching null
+                val manager=b.manager?.get(receiver)
+                val managed=manager?.let { NativeRightControls.rootFor(it) }
+                val direct=b.roots.mapNotNull { it.get(receiver) as? android.view.View }
+                val root=(listOfNotNull(managed)+direct).distinct().firstOrNull(::inWindow) ?:return@runCatching null
+                val model=b.data?.get(receiver)
+                val boundVid=if(model!=null)b.vid?.get(model) as? String else null
+                Candidate(receiver,vid!=null && boundVid==vid,root.isShown && root.width>0 && root.height>0)
+            }.getOrNull()
+        }.sortedWith(compareByDescending<Candidate> { it.exact }.thenByDescending { it.visible })
+        LogUtil.info("双击评论: agencies=${receivers.size} windowCandidates=${candidates.size} playbackVidAvailable=${vid!=null} exactMatches=${candidates.count { it.exact }}")
+        if(candidates.isEmpty())return Result.MISSING
+        for(candidate in candidates) {
+            if(!activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed)return Result.MISSING
+            try {
+                b.event.invoke(candidate.receiver,Bundle(),"show_comment_dialog")
+                LogUtil.info("双击评论: native event sent exactVid=${candidate.exact} visibleRoot=${candidate.visible}")
+                return Result.SENT
+            } catch(e:Throwable) {
+                LogUtil.warn("原生评论事件调用失败: "+(e.cause ?: e).javaClass.simpleName)
+            }
         }
-        val receiver=candidates.singleOrNull() ?:return Result.MISSING
-        if(NativePlaybackSession.currentFor(activity)!==engine ||
-            !NativePlaybackSession.matches(engine,engine,vid,identity.generation))return Result.MISSING
-        return runCatching {
-            b.event.invoke(receiver,Bundle(),"show_comment_dialog")
-            Result.SENT
-        }.getOrElse {
-            LogUtil.warn("原生评论事件调用失败: "+it.javaClass.simpleName)
-            Result.FAILED
-        }
+        return Result.FAILED
     }
 }
