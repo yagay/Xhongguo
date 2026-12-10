@@ -5,7 +5,7 @@ import com.yagay.xhongguo.LogUtil
 /** One checked transport entry for module-owned requests. Native callbacks,
  * not a successful reflection invocation, confirm playback. */
 internal object PlaybackTransport {
-    enum class Reason { MINI, AUDIO_BAR, MEDIA, INTERRUPTION, RECOVERY, HANDOFF, BACKGROUND }
+    enum class Reason { MINI, AUDIO_BAR, MEDIA, INTERRUPTION, RECOVERY, HANDOFF, BACKGROUND, GESTURE }
     private val executing = ThreadLocal<Boolean>()
     fun inProgress() = executing.get() == true
     fun authoritative()=true

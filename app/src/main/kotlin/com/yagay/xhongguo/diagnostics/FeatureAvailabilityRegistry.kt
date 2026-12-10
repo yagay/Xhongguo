@@ -15,12 +15,12 @@ internal object FeatureAvailabilityRegistry {
     val packages = listOf(TargetNames.CN_PACKAGE)
     val features: Set<String> get() = setOf("system_media_playback", "in_app_continuous_playback", "in_app_mini_player",
         "audio_external_pause", "audio_call_pause", "audio_focus_pause", "max_quality", "native_swipe_delayed_release", "default_speed",
-        "double_tap_comment", VideoGesturePolicy.MENU, "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
+        VideoGesturePolicy.MENU, "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
         "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock",
         "timeline_enabled","series_current_episode_label",VideoMenuPolicy.MASTER,DanmakuMenuPolicy.DISABLE,
-        "double_tap_open_comment_portrait","double_tap_open_comment_landscape","landscape_reverse_rotation") + VideoFillPolicy.keys +
+        "landscape_reverse_rotation") + VideoGesturePolicy.keys + VideoFillPolicy.keys +
         AdCleanupPolicy.keys + PlayerControlPolicy.keys + VideoMenuPolicy.keys + DanmakuMenuPolicy.keys + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys
     val URI get() = ModuleSettingsStore.URI.buildUpon().appendPath("availability").build()
     private val executor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }

@@ -56,7 +56,7 @@ internal object RuntimeCapabilities {
         all["official_playback_probe"] = evidence(partial, "独立诊断入口；按需启用，不以零请求判定失效")
         all["audio_call_pause"] = evidence(partial, "通话模式监听按设置注册；需要实际通话验证")
         all["audio_focus_pause"] = evidence(if(audit.portResult("startup:audio-focus")?.state==HookPortResult.State.REGISTERED)partial else unknown, "焦点注册="+audit.portResult("startup:audio-focus")?.state+"；依赖实际音频焦点回调和播放会话")
-        all["double_tap_comment"] = if (comment) evidence(partial, "原生视频双击 Hook 已注册；实际拦截及各播放页面需验证") else evidence(unknown, "等待原生视频双击动态合同检测")
+        for(key in com.yagay.xhongguo.VideoGesturePolicy.keys)all[key] = if (comment) evidence(partial, "原生视频双击 Hook 已注册；独立方向及动作需验证") else evidence(unknown, "等待原生视频双击动态合同检测")
         all["oled_protect"] = evidence(if(oled)ready else unknown, if (oled) "亮度 Hook 已注册" else "亮度 Hook 尚未绑定")
         all["pull_refresh"] = evidence(if (swipeHook) partial else unknown, "刷新手势 Hook=$swipeHook；原生判定="+audit.count(NativeFeedRefresh.ROUTE)+"；效果待验证")
         if (universal) {

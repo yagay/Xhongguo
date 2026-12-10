@@ -62,7 +62,6 @@ object Hooks {
 
     private val gDefaultSpeedOn get()=runtimeSettings.defaultSpeedOn
     private val gDefaultSpeed get()=runtimeSettings.speed
-    private val gDisableDoubleTapOn get()=runtimeSettings.doubleTap || runtimeSettings.doubleTapReveal
 
     private val gOledProtectOn get()=runtimeSettings.oled && oledBindingReady
 
@@ -605,11 +604,12 @@ object Hooks {
             val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"disableVideoDoubleTap_"+installedDoubleTaps.size,Hooker { chain->
                         val activity=gCurrentActivity
-                        val landscape=LandscapePlaybackControls.isLandscape(activity)
-                        val comment=if(landscape)runtimeSettings.landscapeDoubleComment else runtimeSettings.portraitDoubleComment
-                        if(gMasterOn && (comment || gDisableDoubleTapOn)) {
+                        val config=runtimeSettings
+                        val landscape=VideoDoubleTapDispatch.isLandscape(activity)
+                        val mode=if(landscape)config.landscapeDoubleTapMode else config.portraitDoubleTapMode
+                        if(config.master && mode!=com.yagay.xhongguo.VideoGesturePolicy.OFFICIAL && !MessagePageBoundary.protected(activity)) {
                             val event=chain.getArg(0) as? android.view.MotionEvent
-                            VideoDoubleTapDispatch.consume(method,event,runtimeSettings.doubleTapReveal && !comment,if(comment)activity else null,comment)
+                            VideoDoubleTapDispatch.consume(method,event,mode,activity,landscape)
                             true
                         } else chain.proceed()
                     })

@@ -17,7 +17,7 @@ internal object FeatureTraceCatalog {
         key in MineMenuPolicy.drawer.keys || key=="hide_mine_drawer"->"mine.sidebar.enum.v1"
         key in MineMenuPolicy.shortcuts.keys || key=="hide_mine_shortcuts"->"mine.shortcut.model.v1"
         key in AdCleanupPolicy.keys || key==AdCleanupPolicy.MASTER->"ad.native.gate.v1"
-        key==SettingsKeys.DISABLE_DOUBLE_TAP->"gesture.doubletap.dex.v2"
+        key in VideoGesturePolicy.keys || key in VideoGesturePolicy.legacyKeys->"gesture.doubletap.dex.v2"
         key in setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar","app_playback_mode","mini_window_ratio")->"player.host.session.v2"
         key in setOf(SettingsKeys.MAX_QUALITY,SettingsKeys.QUALITY_BALANCED,SettingsKeys.QUALITY_SMOOTH)->"player.stream.v4"
         key=="native_swipe_delayed_release"->"player.swipe.native.v1"
@@ -123,12 +123,12 @@ internal object FeatureTraceCatalog {
         route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series",SettingsKeys.LEGACY_HIDE_PROGRESS)
         route=="series-episode-label"->setOf("series_current_episode_label")
         route=="runtime-config-bootstrap" || route=="startup:runtime-config-bootstrap"->setOf("master_on")
-        route=="double-tap-comment-dialog"->setOf("double_tap_open_comment_portrait","double_tap_open_comment_landscape")
+        route=="double-tap-comment-dialog"->VideoGesturePolicy.keys
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")
         route=="native-video-fill" || route=="native-install:video-fill"->VideoFillPolicy.keys
         route in setOf("native-home-top-tabs","native-home-pager-filter")->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
         route=="native-mine-badge"->setOf("player_control_home_red_dot")
-        route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf(SettingsKeys.DISABLE_DOUBLE_TAP)
+        route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->VideoGesturePolicy.keys
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys
         route.startsWith("adPause")->setOf("ad_hide_pause")
@@ -148,7 +148,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("right-control-manager") || route=="player-control-scan"->(PlayerControlPolicy.keys-com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys-"player_control_home_red_dot")+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
         else->if(route in ModuleSettingsStore.BOOLEANS || route in ModuleSettingsStore.INTS || route in ModuleSettingsStore.FLOATS)setOf(route) else emptySet()
     }
-    val appliedCounters=setOf("maxQualityVerified","videoDoubleTapConsumed","shoppingTabHide",
+    val appliedCounters=setOf("maxQualityVerified","shoppingTabHide",
         "shoppingActivityBlocked","shoppingActivityIntentBlocked","progressHide","oledBrightBlock",
         "systemMediaNotificationPosted","systemMediaArtworkApplied","systemMediaEpisodeConfirmed",
         "audioExternalResumeConfirmed","seriesMiniHostAttached","seriesMiniNativeTransfer")
