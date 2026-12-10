@@ -95,7 +95,7 @@ object ModuleSettingsStore {
         pushBatch(ctx,values) && pullIntoTarget(ctx,local)
 
     fun pushBatch(ctx: Context, values: Map<String, Any>): Boolean {
-        val plan=SettingsTransaction.plan(emptyMap<String,Any>(),values,SettingsTransaction.Mode.UPDATE,freezeNavigation=false) ?: return false
+        val plan=SettingsTransaction.plan(emptyMap<String,Any>(),values,SettingsTransaction.Mode.UPDATE,freezeNavigation=false,freezeGestures=false) ?: return false
         val data=bundle(plan.writes)
         return runCatching { ctx.contentResolver.call(URI, "set_batch", null, data)?.getBoolean("ok") == true }.getOrDefault(false)
     }

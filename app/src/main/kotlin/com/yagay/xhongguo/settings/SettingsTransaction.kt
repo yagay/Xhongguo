@@ -12,7 +12,7 @@ internal object SettingsTransaction {
         values.mapNotNull { (key,value)->
             if(value!=null && SettingsRegistry.validValue(key,value,strictSpeed,true))key to value else null
         }.toMap()
-    fun plan(current:Map<String,*>,incoming:Map<String,*>,mode:Mode,strictSpeed:Boolean=true,freezeNavigation:Boolean=true):Plan? {
+    fun plan(current:Map<String,*>,incoming:Map<String,*>,mode:Mode,strictSpeed:Boolean=true,freezeNavigation:Boolean=true,freezeGestures:Boolean=true):Plan? {
         val writes=linkedMapOf<String,Any>()
         for((key,value) in incoming) {
             if(!SettingsRegistry.validValue(key,value,strictSpeed,true)) {
@@ -29,7 +29,7 @@ internal object SettingsTransaction {
         }
         // A restore uses only incoming settings, never stale values from the previous backup.
         // When editing a new orientation for the first time, freeze the other orientation from the old settings.
-        if(mode==Mode.RESTORE || writes.keys.any { it in VideoGesturePolicy.keys }) {
+        if(mode==Mode.RESTORE || (freezeGestures && writes.keys.any { it in VideoGesturePolicy.keys })) {
             val source=if(mode==Mode.RESTORE)writes.toMap() else current+writes
             for((key,value) in VideoGesturePolicy.migrate(source))if(key !in writes && (mode==Mode.RESTORE || key !in current))writes[key]=value
         }

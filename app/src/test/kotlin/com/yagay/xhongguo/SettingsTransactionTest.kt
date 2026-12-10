@@ -27,6 +27,27 @@ class SettingsTransactionTest {
         assertFalse(n in SettingsTransaction.plan(old,mapOf(m to true),SettingsTransaction.Mode.RESTORE)!!.writes)
         assertFalse(n in SettingsTransaction.plan(mapOf(m to true,n to false),mapOf(m to false),SettingsTransaction.Mode.UPDATE)!!.writes)
     }
+    @Test fun targetPreflightDoesNotResetOtherOrientation() {
+        val p=VideoGesturePolicy.PORTRAIT
+        val l=VideoGesturePolicy.LANDSCAPE
+        val mode=SettingsTransaction.Mode.UPDATE
+        val initial=mapOf(p to VideoGesturePolicy.COMMENT,l to VideoGesturePolicy.TOGGLE)
+        for((key,other) in listOf(p to l,l to p)) {
+            for(action in VideoGesturePolicy.labels.indices) {
+                val incoming=mapOf(key to action)
+                val transport=SettingsTransaction.plan(empty,incoming,mode,freezeNavigation=false,freezeGestures=false)!!
+                assertEquals(incoming,transport.writes)
+                val saved=SettingsTransaction.plan(initial,transport.writes,mode)!!
+                val merged=initial+saved.writes
+                assertEquals(action,merged[key])
+                assertEquals(initial[other],merged[other])
+            }
+        }
+        val old=mapOf(VideoGesturePolicy.OLD_LANDSCAPE to true)
+        val transport=SettingsTransaction.plan(empty,mapOf(p to VideoGesturePolicy.PLAY_PAUSE),mode,freezeGestures=false)!!
+        val saved=SettingsTransaction.plan(old,transport.writes,mode)!!
+        assertEquals(VideoGesturePolicy.COMMENT,saved.writes[l])
+    }
     @Test fun backupAndMirrorKeepDynamicKeysAndRemoveOnlySettings() {
         val key=MineMenuPolicy.shortcutKey("测试入口")
         val old=mapOf("master_on" to true,key to true,"internal_marker" to true)
