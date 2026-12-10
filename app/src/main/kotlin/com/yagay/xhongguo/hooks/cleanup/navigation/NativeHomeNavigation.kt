@@ -13,14 +13,29 @@ internal object NativeHomeNavigation {
     private const val BADGE_KEY="player_control_home_red_dot"
     private const val BAR="com.dragon.read.widget.BottomTabBarLayout"
     private const val TAB="com.dragon.read.rpc.model.BottomTabBarItemType"
+    private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
+    private var lastEvidence=""
     private fun badgeViews(bar:View):List<View> = runCatching {
         val list=bar.javaClass.getMethod("getTabButtonList").invoke(bar) as? List<*> ?: return@runCatching emptyList()
         list.mapNotNull { button ->
             if(button==null)return@mapNotNull null
             val cls=button.javaClass
-            val getter=cls.methods.filter { it.parameterCount==0 && it.returnType.name==TAB }.singleOrNull() ?: return@mapNotNull null
+            val getter=cls.methods.filter { it.parameterCount==0 && it.returnType.name==TAB && !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic }.singleOrNull() ?: return@mapNotNull null
             if((getter.invoke(button) as? Enum<*>)?.name!="MyProfile")return@mapNotNull null
             val root=cls.getMethod("getView").invoke(button) as? View ?: return@mapNotNull null
+            if(root===bar || !UiTraversalEngine.contains(bar,root))return@mapNotNull null
+            // Prefer explicit semantic badge resources/types bound to this native tab.
+            val fields=generateSequence<Class<*>>(cls) { it.superclass }.flatMap { it.declaredFields.asSequence() }
+                .filter { !Modifier.isStatic(it.modifiers) && View::class.java.isAssignableFrom(it.type) }
+                .mapNotNull { field->runCatching { field.isAccessible=true;field.get(button) as? View }.getOrNull() }
+                .filter { it!==root && UiTraversalEngine.contains(root,it) }.distinct().toList()
+            val semantic=fields.filter { v->
+                val name=ResourceNameIndex.entry(v).orEmpty().lowercase(java.util.Locale.ROOT)
+                val type=v.javaClass.simpleName.lowercase(java.util.Locale.ROOT)
+                listOf("badge","red_dot","reddot","red_point","redpoint","unread_dot","unread_count").any { name.contains(it) || type.contains(it.replace("_","")) }
+                    && !v.isClickable && !v.isFocusable
+            }
+            if(semantic.isNotEmpty())return@mapNotNull semantic
             // Resolve the native bottom-button shape without obfuscated names.
             // Require one root View field and one non-clickable plain leaf.
             val candidates=generateSequence<Class<*>>(cls) { it.superclass }.mapNotNull { owner->
@@ -35,8 +50,8 @@ internal object NativeHomeNavigation {
                 dot.takeIf { it.javaClass==View::class.java && UiTraversalEngine.contains(root,it) &&
                     !it.isClickable && !it.isFocusable }
             }.distinct().toList()
-            candidates.singleOrNull()
-        }
+            listOfNotNull(candidates.singleOrNull())
+        }.flatten().distinct()
     }.getOrDefault(emptyList())
     private fun applyBadge(bar:View,enabled:Boolean) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
@@ -45,11 +60,20 @@ internal object NativeHomeNavigation {
             return
         }
         val matches=badgeViews(bar)
+        ViewMutationRegistry.snapshot(BADGE).filter { owners[it]?.get()===bar && it !in matches }.forEach { v->
+            ViewMutationRegistry.release(v,BADGE) { v.visibility=it };owners.remove(v)
+        }
+        val evidence=matches.joinToString(";") { it.javaClass.name+":"+ResourceNameIndex.entry(it) }
+        if(lastEvidence!=(if(matches.isEmpty())"missing" else evidence)) {
+            lastEvidence=if(matches.isEmpty())"missing" else evidence
+            LogUtil.info("我的导航红点: native matches="+matches.size+" components="+evidence)
+        }
         if(matches.isEmpty()) {
             FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.MISSING,"native MyProfile badge shape not confirmed",BADGE)
             return
         }
         for(v in matches) {
+            owners[v]=java.lang.ref.WeakReference(bar)
             ViewMutationRegistry.hide(v,BADGE) { v.visibility=it }
             if(ViewMutationRegistry.desired(v)==View.VISIBLE && v.visibility==View.GONE)
                 FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.APPLIED,"MyProfile native badge hidden",BADGE)
@@ -73,6 +97,11 @@ internal object NativeHomeNavigation {
         NativeBottomTabCleaner.install(loader,registrar)
         runCatching {
             val bar=Class.forName(BAR,false,loader)
+            val measure=bar.getDeclaredMethod("onMeasure",Integer.TYPE,Integer.TYPE)
+            registrar.exact(measure,BADGE,"xh_mine_badge_measure") { chain ->
+                FeatureFaultGuard.run(BADGE) { (chain.thisObject as? View)?.let { applyBadge(it,badgeEnabled()) } }
+                chain.proceed()
+            }
             val layout=bar.getDeclaredMethod("onLayout",Boolean::class.javaPrimitiveType!!,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
             require(bar.getMethod("getTabButtonList").returnType==List::class.java)
             registrar.exact(layout,BADGE,"xh_mine_badge_layout") { chain ->
