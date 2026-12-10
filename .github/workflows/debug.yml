@@ -94,3 +94,5 @@ jobs:
 # Debug validation: native contract recovery and runtime isolation 32b35ee
 
 # Debug: native badge display ports and factory-stage navigation reconciliation
+
+# Debug validation: message isolation and passive WebView diagnostics fa766d1
