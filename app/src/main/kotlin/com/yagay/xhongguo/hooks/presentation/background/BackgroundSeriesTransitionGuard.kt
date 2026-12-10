@@ -36,6 +36,9 @@ internal object BackgroundSeriesTransitionGuard {
     private val relocationTasks=EpochTaskGroup(main)
     private var relocationOwner=WeakReference<Activity>(null)
     private var pendingRelocation = false
+    private var automaticSeries = WeakReference<Activity>(null)
+    private var automaticFeed = WeakReference<Activity>(null)
+    private var automaticTaskId = -1
     private var launchTaskId = -1
     private var launchAt = 0L
 
@@ -144,7 +147,7 @@ internal object BackgroundSeriesTransitionGuard {
             " caller=" + activity.javaClass.simpleName +
             " taskVisible=" + visibility +
             " importance=" + processImportance() +
-            " previouslyBackground=" + taskBackgrounded)
+            " previouslyBackground=" + taskBackgrounded + " flags=0x" + intent.flags.toString(16) + " taskId=" + activity.taskId)
         LogUtil.incr("systemMediaSeriesBackgroundLaunchObserved")
     }
 
@@ -179,6 +182,10 @@ internal object BackgroundSeriesTransitionGuard {
         }
         launchTaskId = -1
         launchAt = 0L
+        automaticSeries=WeakReference(activity)
+        automaticFeed=WeakReference(source)
+        automaticTaskId=activity.taskId
+        LogUtil.info("后台切集返回: 已记录刷剧来源 taskId="+automaticTaskId)
         pendingSeriesActivity = WeakReference(activity)
         pendingSeriesAt = SystemClock.uptimeMillis()
         pendingRelocation = true
@@ -201,6 +208,11 @@ internal object BackgroundSeriesTransitionGuard {
             SystemClock.uptimeMillis() - pendingSeriesAt in 0L..10_000L
 
         if (!sameAutoSeries) {
+            if(automaticFeed.get()===activity) {
+                LogUtil.info("后台切集返回: 原刷剧 Activity 已恢复 taskId="+activity.taskId)
+                LogUtil.incr("systemMediaSeriesReturnConfirmed")
+                automaticSeries.clear();automaticFeed.clear();automaticTaskId=-1
+            }
             cancelProbes()
             if (taskBackgrounded) {
                 taskBackgrounded = false
@@ -255,7 +267,38 @@ internal object BackgroundSeriesTransitionGuard {
         return true
     }
 
+    /** Only an explicit foreground Back on a proven automatic series launch
+     * may close that page. Keep the original task and feed instance intact. */
+    fun onExplicitBack(activity:Activity?):Boolean {
+        if(activity==null || Looper.myLooper()!=Looper.getMainLooper() ||
+            automaticSeries.get()!==activity || activity.taskId!=automaticTaskId ||
+            activity.isDestroyed || activity.isFinishing || !activity.hasWindowFocus())return false
+        val feed=automaticFeed.get()
+        if(feed==null || feed.isDestroyed || feed.isFinishing || feed.taskId!=activity.taskId) {
+            LogUtil.info("后台切集返回: 来源刷剧不可用，交给官方返回")
+            return false
+        }
+        cancelRelocation()
+        cancelProbes()
+        taskBackgrounded=false
+        pendingRelocation=false
+        LogUtil.info("后台切集返回: 用户主动返回原刷剧任务 taskId="+activity.taskId)
+        return try {
+            activity.finish()
+            if(activity.isFinishing) {
+                LogUtil.incr("systemMediaSeriesReturnRequested")
+                true
+            } else false
+        } catch(e:Throwable) {
+            LogUtil.warn("后台切集返回: 原生 finish 失败 "+e.javaClass.simpleName)
+            false
+        }
+    }
     fun onDestroyed(activity:Activity) {
+        if(automaticSeries.get()===activity) {
+            automaticSeries.clear();automaticFeed.clear();automaticTaskId=-1
+        } else if(automaticFeed.get()===activity)automaticFeed.clear()
+
         if(relocationOwner.get()===activity)cancelRelocation()
         if(pendingSeriesActivity.get()===activity) {
             pendingSeriesActivity.clear()

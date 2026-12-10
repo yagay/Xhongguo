@@ -170,6 +170,20 @@ internal object HostActivityHooks {
             } catch (e: Throwable) {
                 LogUtil.warn("应用内小窗生命周期清理 Hook 未命中: " + e.message)
             }
+            // Scope the explicit Back route to the native series Activity.
+            // Keep ordinary Back handling for all other screens.
+            try {
+                val series=Class.forName(NativeHookContract.SERIES,false,classLoader)
+                val back=generateSequence<Class<*>>(series) { it.superclass }
+                    .mapNotNull { type->runCatching { type.getDeclaredMethod("onBackPressed") }.getOrNull() }
+                    .firstOrNull { it.returnType==Void.TYPE }
+                if(back!=null)registrar.exact(back,"background-series-return","xh_background_series_back") { chain->
+                    val owner=chain.thisObject as? Activity
+                    if(BackgroundSeriesTransitionGuard.onExplicitBack(owner))null else chain.proceed()
+                }
+            } catch(e:Throwable) {
+                LogUtil.warn("后台切集返回 Hook 未匹配 "+e.javaClass.simpleName)
+            }
             // Preserve both platform overload families, share the decision and event path.
             for((name,id) in listOf("startActivity" to "shoppingStartActivity",
                     "startActivityForResult" to "shoppingStartForResult"))registrar.methods(c,name,id) { chain->
