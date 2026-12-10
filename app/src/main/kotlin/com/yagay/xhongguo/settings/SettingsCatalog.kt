@@ -96,6 +96,7 @@ internal object SettingsCatalog {
     private fun buildDefinition(key: String): Definition {
         val parents = when (key) {
             in PanelPreferences.keys -> listOf(PanelPreferences.ENTRY)
+            "player_control_home_red_dot" -> emptyList()
             in navigationKeys -> listOf(PlayerControlPolicy.NAVIGATION_MASTER)
             in PlayerControlPolicy.keys -> listOf(PlayerControlPolicy.MASTER)
             in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> listOf(AdCleanupPolicy.MASTER)

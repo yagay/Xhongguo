@@ -65,6 +65,7 @@ internal object MineShortcutCleaner {
             val failures = AtomicInteger()
             val seenUnknown = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             var lastSignature = ""
+            data class Replacement(val args:Array<Any?>,val removed:Set<String>)
             fun unknown(stage: String, item: Any?) {
                 val type = item?.javaClass?.name ?: "null"
                 if (seenUnknown.add("$stage:$type"))
@@ -128,12 +129,9 @@ internal object MineShortcutCleaner {
                                     }
                                 }
                                 discover(observed.toSet())
-                                // Do not pass an empty native presentation to Compose. Keep the original if every group was removed;
-                                // the view-only fallback may still hide individually resolved entries without replacing its routing model.
-                                if(filtered.isEmpty() && source.isNotEmpty()) {
-                                    FeatureTrace.route(ROUTE,Stage.BLOCKED,"all groups removed; preserve original presentation")
-                                    null
-                                } else if (removed.isEmpty()) null else {
+                                // Empty entries are a valid presentation; only the captured UI list is copied.
+                                // Preserve the prompt, metadata and original routing model (including messages).
+                                if (removed.isEmpty()) null else {
                                     val copy = presentationCopy.copy(original, filtered)
                                     require(chain.args.size == ctor.parameterCount) { "constructor argument count=" + chain.args.size }
                                     val args = chain.args.toTypedArray()
@@ -146,7 +144,7 @@ internal object MineShortcutCleaner {
                                         }
                                     }
                                     LogUtil.incr("mineShortcutPresentationPrepared")
-                                    args
+                                    Replacement(args,removed.toSet())
                                 }
                             }
                         } catch (e: Throwable) {
@@ -162,7 +160,12 @@ internal object MineShortcutCleaner {
                         // Call original constructor exactly once. Its final capture
                         // owns the independent model for all subsequent recompositions.
                         if (replacement == null) chain.proceed() else {
-                            val result = chain.proceed(replacement)
+                            val result = chain.proceed(replacement.args)
+                            replacement.removed.forEach { label ->
+                                MineMenuPolicy.shortcuts.filterValues { it==label }.keys.forEach { key ->
+                                    FeatureTrace.featureBatched(key,Stage.APPLIED,"native captured presentation excludes "+label,ROUTE)
+                                }
+                            }
                             failures.set(0)
                             applied.incrementAndGet()
                             LogUtil.incr("mineShortcutPresentationFiltered")

@@ -145,7 +145,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("unified-native-host") || route.startsWith("native-series-mini")->setOf("in_app_mini_player")
         route=="native-series-page-contract" || route=="dex-contract:series-page"->setOf("in_app_mini_player","in_app_continuous_playback")
         route=="media-native-render-model"->setOf("system_media_playback","in_app_audio_bar")
-        route.startsWith("right-control-manager") || route=="player-control-scan"->(PlayerControlPolicy.keys-com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys)+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
+        route.startsWith("right-control-manager") || route=="player-control-scan"->(PlayerControlPolicy.keys-com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys-"player_control_home_red_dot")+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
         else->if(route in ModuleSettingsStore.BOOLEANS || route in ModuleSettingsStore.INTS || route in ModuleSettingsStore.FLOATS)setOf(route) else emptySet()
     }
     val appliedCounters=setOf("maxQualityVerified","videoDoubleTapConsumed","shoppingTabHide",

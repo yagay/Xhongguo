@@ -86,6 +86,11 @@ internal object NativeMineMenu {
     }
     private fun report(drawerMode: Boolean, original: Int, removed: List<String>) {
         val signature = "$original:" + removed.sorted().joinToString(",")
+        // Per-feature evidence must survive repeated identical lists and a settings revision.
+        removed.forEach { label ->
+            val keys=if(drawerMode)MineMenuPolicy.drawer else MineMenuPolicy.shortcuts
+            keys.filterValues { it==label }.keys.forEach { FeatureTrace.featureBatched(it,Stage.APPLIED,"native list filtered",if(drawerMode)"mine-native-drawer" else "mine-native-shortcuts") }
+        }
         synchronized(this) {
             if (drawerMode) {
                 if (signature == lastDrawer) return
@@ -98,8 +103,6 @@ internal object NativeMineMenu {
         val kind = if (drawerMode) "右侧菜单" else "快捷入口"
         LogUtil.info("我的页面精简: 原生" + kind + "列表 size=$original removed=${removed.size}")
         removed.forEach { label->
-            val keys=if(drawerMode)MineMenuPolicy.drawer else MineMenuPolicy.shortcuts
-            keys.filterValues { it==label }.keys.forEach { FeatureTrace.feature(it,Stage.APPLIED,"native list filtered",if(drawerMode)"mine-native-drawer" else "mine-native-shortcuts") }
             LogUtil.info("我的页面精简: $kind 已隐藏 $label source=native-list")
         }
         if (removed.isNotEmpty()) LogUtil.incr(if (drawerMode) "mineNativeDrawerFiltered" else "mineNativeShortcutFiltered")

@@ -76,7 +76,7 @@ internal data class RuntimeFeatureSettings(
                 landscapeReverse=b("landscape_reverse_rotation"),
                 portraitFill=i(com.yagay.xhongguo.VideoFillPolicy.PORTRAIT),
                 landscapeFill=i(com.yagay.xhongguo.VideoFillPolicy.LANDSCAPE),
-                hideMineBadge=prefs.navigationEnabled() && b("player_control_home_red_dot"))
+                hideMineBadge=b("player_control_home_red_dot"))
         }
     }
 }
