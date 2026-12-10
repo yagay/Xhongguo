@@ -131,7 +131,7 @@ internal object FeatureTraceCatalog {
         route in setOf("native-home-top-tabs","native-home-pager-filter")->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
         route.startsWith("native-bottom-tab-cleanup")->com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys
         route.startsWith("native-home-header")->com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys
-        route in setOf("native-mine-badge","native-mine-badge-action")->setOf("player_control_home_red_dot")
+        route.startsWith("native-mine-badge")->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->VideoGesturePolicy.keys
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys

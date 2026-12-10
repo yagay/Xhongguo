@@ -242,6 +242,10 @@ internal object DexContractDiscovery {
         var videoShopRead=cached(videoShopReadCached,VideoShopEngineRead.ROUTE,VideoShopEngineRead.Match::decode) { VideoShopEngineRead.accept(loader,it) }
         val downloadCached=encoded(NativeDownloadConfig.ROUTE)
         var downloadConfig=cached(downloadCached,NativeDownloadConfig.ROUTE,NativeDownloadConfig.Match::decode) { NativeDownloadConfig.accept(loader,it) }
+        var mineBadgeDot=cached(encoded(NativeMineBadgePorts.Kind.DOT.route),NativeMineBadgePorts.Kind.DOT.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.DOT && NativeMineBadgePorts.accept(loader,it) }
+        var mineBadgeText=cached(encoded(NativeMineBadgePorts.Kind.TEXT.route),NativeMineBadgePorts.Kind.TEXT.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.TEXT && NativeMineBadgePorts.accept(loader,it) }
+        var mineBadgeGate=cached(encoded(NativeMineBadgePorts.Kind.GATE.route),NativeMineBadgePorts.Kind.GATE.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.GATE && NativeMineBadgePorts.accept(loader,it) }
+        var mineBadgeSidebar=cached(encoded(NativeMineBadgePorts.Kind.SIDEBAR.route),NativeMineBadgePorts.Kind.SIDEBAR.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.SIDEBAR && NativeMineBadgePorts.accept(loader,it) }
         var mineBadge=cached(encoded(NativeMineBadgeAction.ROUTE),NativeMineBadgeAction.ROUTE,NativeMineBadgeAction.Match::decode) { NativeMineBadgeAction.accept(loader,it) }
         var commentAction=cached(encoded(NativeCommentAction.ROUTE),NativeCommentAction.ROUTE,NativeCommentAction.Match::decode) { NativeCommentAction.accept(loader,it) }
         var composeCatalog=cached(encoded(NativeComposeCatalog.ROUTE),NativeComposeCatalog.ROUTE,NativeComposeCatalog.Match::decode) { NativeComposeCatalog.accept(loader,it) }
@@ -298,6 +302,10 @@ internal object DexContractDiscovery {
         val renderModes=rolePool("renderer-modes","renderModes") { it.rendererModes }
         val surfaceFlags=rolePool("surface-flag","surfaceFlags") { it.surfaceFlags }
         val radioModes=rolePool("radio-mode","radioModes") { it.radioModes }
+        val mineBadgeDotPool=rolePool(NativeMineBadgePorts.Kind.DOT.route,"mineBadgeDot") { it.mineBadgeDot }
+        val mineBadgeTextPool=rolePool(NativeMineBadgePorts.Kind.TEXT.route,"mineBadgeText") { it.mineBadgeText }
+        val mineBadgeGatePool=rolePool(NativeMineBadgePorts.Kind.GATE.route,"mineBadgeGate") { it.mineBadgeGate }
+        val mineBadgeSidebarPool=rolePool(NativeMineBadgePorts.Kind.SIDEBAR.route,"mineBadgeSidebar") { it.mineBadgeSidebar }
         val mineBadgeActions=rolePool(NativeMineBadgeAction.ROUTE,"mineBadgeActions") { it.mineBadgeActions }
         val commentActions=rolePool(NativeCommentAction.ROUTE,"commentActions") { it.commentActions }
         val composeCatalogs=rolePool(NativeComposeCatalog.ROUTE,"composeCatalogs") { it.composeCatalogs }
@@ -306,7 +314,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeActions)
+            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -496,6 +504,10 @@ internal object DexContractDiscovery {
         if(NativeDownloadConfig.ROUTE in requested) {
             downloadConfig=resolveUnique(NativeDownloadConfig.ROUTE,downloads) { NativeDownloadConfig.accept(loader,it) }
         }
+        if(NativeMineBadgePorts.Kind.DOT.route in requested)mineBadgeDot=resolveUnique(NativeMineBadgePorts.Kind.DOT.route,mineBadgeDotPool) { NativeMineBadgePorts.accept(loader,it) }
+        if(NativeMineBadgePorts.Kind.TEXT.route in requested)mineBadgeText=resolveUnique(NativeMineBadgePorts.Kind.TEXT.route,mineBadgeTextPool) { NativeMineBadgePorts.accept(loader,it) }
+        if(NativeMineBadgePorts.Kind.GATE.route in requested)mineBadgeGate=resolveUnique(NativeMineBadgePorts.Kind.GATE.route,mineBadgeGatePool) { NativeMineBadgePorts.accept(loader,it) }
+        if(NativeMineBadgePorts.Kind.SIDEBAR.route in requested)mineBadgeSidebar=resolveUnique(NativeMineBadgePorts.Kind.SIDEBAR.route,mineBadgeSidebarPool) { NativeMineBadgePorts.accept(loader,it) }
         if(NativeMineBadgeAction.ROUTE in requested)mineBadge=resolveUnique(NativeMineBadgeAction.ROUTE,mineBadgeActions) { NativeMineBadgeAction.accept(loader,it) }
         if(NativeCommentAction.ROUTE in requested)commentAction=resolveUnique(NativeCommentAction.ROUTE,commentActions) { NativeCommentAction.accept(loader,it) }
         if(NativeComposeCatalog.ROUTE in requested)composeCatalog=resolveUnique(NativeComposeCatalog.ROUTE,composeCatalogs) { NativeComposeCatalog.accept(loader,it) }
@@ -518,6 +530,10 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .putString(DexRoleCache.storageKey(NativePauseIcon.ROUTE),pauseIcon?.toString())
             .putString(DexRoleCache.storageKey(NativeComposeCatalog.ROUTE),composeCatalog?.encode())
+            .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.DOT.route),mineBadgeDot?.encode())
+            .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.TEXT.route),mineBadgeText?.encode())
+            .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.GATE.route),mineBadgeGate?.encode())
+            .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.SIDEBAR.route),mineBadgeSidebar?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgeAction.ROUTE),mineBadge?.encode())
             .putString(DexRoleCache.storageKey(NativeCommentAction.ROUTE),commentAction?.encode())
             .remove("native_settings_row")

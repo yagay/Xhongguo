@@ -91,15 +91,27 @@ internal object DexSignatureIndex {
         }
         private fun equalString(i:Int,value:String):Boolean {
             val start=stringStart(i)
-            if(start.toLong()+value.length>=bytes.size)return false
-            return value.indices.all { u8(start+it)==value[it].code } && u8(start+value.length)==0
+            var at=start
+            for(c in value) {
+                val n=c.code
+                val units=when {
+                    n in 1..127->intArrayOf(n)
+                    n<=0x7ff->intArrayOf(0xc0 or (n shr 6),0x80 or (n and 63))
+                    else->intArrayOf(0xe0 or (n shr 12),0x80 or ((n shr 6) and 63),0x80 or (n and 63))
+                }
+                for(unit in units) { if(at>=bytes.size || u8(at++)!=unit)return false }
+            }
+            return at<bytes.size && u8(at)==0
         }
         private val stringMatches=HashMap<String,Int?>()
         private val typeMatches=HashMap<String,Int?>()
         private fun findStrings(values:List<String>):List<Int> {
             val missing=values.distinct().filterNot { stringMatches.containsKey(it) }.toMutableSet()
             if(missing.isNotEmpty()) {
-                val byFirst=missing.groupBy { it.firstOrNull()?.code ?: 0 }
+                val byFirst=missing.groupBy {
+                    val n=it.firstOrNull()?.code
+                    when { n==null->0;n in 1..127->n;n<=0x7ff->0xc0 or (n shr 6);else->0xe0 or (n shr 12) }
+                }
                 for(i in 0 until strings) {
                     if(missing.isEmpty())break
                     val first=u8(stringStart(i))
@@ -403,6 +415,59 @@ internal object DexSignatureIndex {
          * The new stable delegate is resolved separately by its typed API. */
         // Presentation-only aggregate, as used by the related native app.
         // Require all internal DEX markers and the exact host owner.
+        fun mineBadgePorts(kind:NativeMineBadgePorts.Kind):List<NativeMineBadgePorts.Match> {
+            val markers=when(kind) {
+                NativeMineBadgePorts.Kind.DOT->listOf("red_point")
+                NativeMineBadgePorts.Kind.TEXT->listOf("开宝箱","赚钱","签到")
+                NativeMineBadgePorts.Kind.GATE->listOf("命中新用户保护策略，不展示红点","命中老用户保护策略，不展示红点")
+                NativeMineBadgePorts.Kind.SIDEBAR->emptyList()
+            }
+            val wanted=findStrings(markers).toSet()
+            if(wanted.size!=markers.size)return emptyList()
+            val (ret,args)=when(kind) {
+                NativeMineBadgePorts.Kind.DOT->"V" to listOf("Z")
+                NativeMineBadgePorts.Kind.TEXT->"V" to listOf("I","Ljava/lang/String;")
+                NativeMineBadgePorts.Kind.GATE->"Z" to listOf("Z")
+                NativeMineBadgePorts.Kind.SIDEBAR->"Ljava/util/List;" to listOf("Ljava/util/List;")
+            }
+            val protos=(0 until this.protos).filter { proto(it)==(ret to args) }
+            val out=linkedSetOf<NativeMineBadgePorts.Match>()
+            for(index in methodsForProtos(protos)) {
+                val m=call(index)
+                if(kind==NativeMineBadgePorts.Kind.GATE && m.owner!="Lcom/dragon/read/kmp/mine/reddot/KmpMineRedDotManager;")continue
+                if(kind==NativeMineBadgePorts.Kind.SIDEBAR && m.owner!="Lcom/dragon/read/component/biz/impl/mine/sidebar/SidebarPageDataManager;")continue
+                val off=declaredAt(m.owner) ?:continue
+                val d=declaredMembers(off)?.declarations?.singleOrNull { it.index==index && it.code>0 && it.access and (0x400 or 0x1000 or 0x40)==0 } ?:continue
+                if((d.access and 8!=0)!=kind.static)continue
+                if(u32(d.code+12) !in 1..12000)continue
+                val seen=linkedSetOf<Int>()
+                val fieldsRead=linkedSetOf<String>()
+                var fieldWrite=false;var visibility=false;var text=false
+                if(!walkCode(d.code,12000) { at,_,op->
+                    stringOperand(at,op)?.let { if(it in wanted)seen.add(it) }
+                    invokeOperand(at,op)?.let { c->
+                        if(c.owner=="Lcom/dragon/read/util/UiUtils;" && c.name=="setVisibility" && c.args==listOf("Landroid/view/View;","I"))visibility=true
+                        if(c.owner=="Landroid/widget/TextView;" && c.name=="setText" && c.args==listOf("Ljava/lang/CharSequence;"))text=true
+                    }
+                    if(op in 0x52..0x5f) {
+                        val field=fieldUse(u16(at+2),op)
+                        if(field.owner=="Lcom/dragon/read/rpc/model/MsgGroup;") {
+                            if(op in 0x59..0x5f)fieldWrite=true
+                            else if((field.name=="unreadCount" && field.type=="I") || (field.name=="showUnreadCount" && field.type=="Z"))fieldsRead.add(field.name)
+                        }
+                    }
+                })continue
+                val valid=when(kind) {
+                    NativeMineBadgePorts.Kind.DOT->visibility && seen==wanted
+                    NativeMineBadgePorts.Kind.TEXT->visibility && text && seen==wanted
+                    NativeMineBadgePorts.Kind.GATE->seen==wanted
+                    NativeMineBadgePorts.Kind.SIDEBAR->!fieldWrite && fieldsRead==setOf("unreadCount","showUnreadCount")
+                }
+                if(valid)out.add(NativeMineBadgePorts.Match(kind,javaName(m.owner),m.name))
+                require(out.size<=8)
+            }
+            return out.toList()
+        }
         fun mineBadgeActions():List<NativeMineBadgeAction.Match> {
             val literals=listOf("MINE_RED_DOT_FILTER","TAB_MINE showpic","TAB_MINE showBubbleText")
             val wanted=findStrings(literals).toSet()
@@ -2741,7 +2806,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2788,7 +2853,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

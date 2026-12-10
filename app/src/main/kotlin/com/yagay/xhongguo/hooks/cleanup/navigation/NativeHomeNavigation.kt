@@ -101,6 +101,7 @@ internal object NativeHomeNavigation {
     }
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,read:()->Map<String,*>,badgeEnabled:()->Boolean) {
         NativeMineBadgeAction.install(registrar,badgeEnabled)
+        NativeMineBadgePorts.install(registrar,badgeEnabled)
         NativeHomePagerFilter.install(loader,registrar,read)
         NativeHomeHeaderCleaner.install(loader,registrar)
         NativeBottomTabCleaner.install(loader,registrar)
