@@ -27,11 +27,12 @@ internal object NativeHomeHeaderCleaner {
     private const val GRADIENT="com.dragon.read.base.skin.SkinGradientChangeMgr"
     private const val ROUTE="native-home-header"
     private fun token(key:String)=ROUTE+":"+key
-    private data class Shape(val menu:Field?,val expanded:Field?,val compact:Pair<Field,Field>?)
+    private data class Shape(val menu:Field?,val expanded:Field?,val compact:Pair<Field,Field>?,val directViews:List<Field>)
     private data class Binding(val root:WeakReference<View>,val shape:Shape)
     private val bindings=WeakIdentityStore<Any,Binding>()
     private var menuEnabled=false
     private var searchEnabled=false
+    private var restoreOnPause=false
     private fun main()=Looper.myLooper()==Looper.getMainLooper()
     private fun instanceFields(c:Class<*>)=c.declaredFields.filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
     private fun accessible(f:Field)=f.apply { isAccessible=true }
@@ -60,7 +61,7 @@ internal object NativeHomeHeaderCleaner {
                 accessible(outer) to accessible(view)
             }.getOrNull()
         }.singleOrNull()
-        return Shape(menu,expanded,compact)
+        return Shape(menu,expanded,compact,fields.filter { it.type==View::class.java }.map(::accessible))
     }
     private fun inRoot(root:View,v:View?)=v?.takeIf { it!==root && UiTraversalEngine.contains(root,it) }
     private fun targetViews(owner:Any,binding:Binding):Map<String,List<View>> {
@@ -72,8 +73,8 @@ internal object NativeHomeHeaderCleaner {
             val delegate=outer.get(owner) ?: return@let null
             val view=inRoot(root,inner.get(delegate) as? View) ?: return@let null
             // Same live object must also be stored directly by SeriesMallFragment.
-            val confirmed=instanceFields(owner.javaClass).filter { it.type==View::class.java }.any {
-                runCatching { accessible(it).get(owner)===view }.getOrDefault(false)
+            val confirmed=s.directViews.any {
+                runCatching { it.get(owner)===view }.getOrDefault(false)
             }
             view.takeIf { confirmed }
         }
@@ -87,6 +88,7 @@ internal object NativeHomeHeaderCleaner {
         menuEnabled=menu;searchEnabled=search
         refresh()
     }
+    fun restoreOnPause(value:Boolean) { restoreOnPause=value;refresh() }
     private fun enabled(key:String)=!ControlRevealController.revealed() &&
         (if(key==MENU_KEY)menuEnabled else searchEnabled)
     fun refresh() {
@@ -100,6 +102,11 @@ internal object NativeHomeHeaderCleaner {
     private fun apply(owner:Any,binding:Binding) {
         if(!main() || (!menuEnabled && !searchEnabled))return
         val root=binding.root.get() ?: return
+        val paused=restoreOnPause && NativePlaybackSession.pausedFor(MessagePageBoundary.activity(root.context))==true
+        if(paused || ControlRevealController.revealed()) {
+            for(key in keys)ViewMutationRegistry.snapshot(token(key)).filter { UiTraversalEngine.contains(root,it) }.forEach { release(key,it) }
+            return
+        }
         val targets=targetViews(owner,binding)
         for(key in keys) {
             val views=targets[key].orEmpty()

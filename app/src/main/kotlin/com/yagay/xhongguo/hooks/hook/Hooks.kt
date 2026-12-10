@@ -149,6 +149,7 @@ object Hooks {
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
+        NativeHomeHeaderCleaner.restoreOnPause(runtimeSettings.restorePause)
         configureVideoFill()
         mainHandler.post { gCurrentActivity?.let { LandscapePlaybackControls.reconcile(it,runtimeSettings.master && runtimeSettings.landscapeReverse) }; NativeHomeNavigation.refreshBadge(gCurrentActivity,runtimeSettings.master && runtimeSettings.hideMineBadge) }
         ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
@@ -442,6 +443,7 @@ object Hooks {
         VideoFillController.refreshLater()
         LandscapePlaybackControls.reconcile(a,runtimeSettings.master && runtimeSettings.landscapeReverse)
         NativeHomeNavigation.refreshBadge(a,runtimeSettings.master && runtimeSettings.hideMineBadge)
+        NativeHomeHeaderCleaner.refresh()
         if(legacyUi.isShoppingMallDisabled() && a.javaClass.name==legacyUi.SHOP_ACTIVITY) {
             a.finish()
             if(created) { LogUtil.info("商城入口已禁用: "+a.javaClass.name);LogUtil.incr("shoppingActivityBlocked") }

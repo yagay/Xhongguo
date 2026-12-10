@@ -247,6 +247,7 @@ internal class LegacyUiController(
                 if(owner.get()===gCurrentActivity && epoch==NativePlaybackSession.generation())setVideoPaused(paused,reason,force)
             };return
         }
+        NativeHomeHeaderCleaner.refresh()
         val owner=gCurrentActivity
         val generation=NativePlaybackSession.generation()
         val previous=pauseState.current()
@@ -673,6 +674,7 @@ internal class LegacyUiController(
                 val result=chain.proceed(args)
                 FeatureFaultGuard.run("ad-layer-visibility-evidence") {
                     NativeAdLayerViews.recordConstrainedVisibility(view,targetVisibility,replacement)
+                    NativeHomeHeaderCleaner.recordVisibility(view,targetVisibility,replacement)
                 }
                 return result
             }
