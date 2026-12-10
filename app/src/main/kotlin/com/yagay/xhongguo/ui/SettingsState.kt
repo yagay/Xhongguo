@@ -66,7 +66,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.MODE -> mode()!=0
         SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
         SettingsSchema.Kind.VIDEO_FILL_MODE -> com.yagay.xhongguo.VideoFillPolicy.normalize(int(item.key))!=0
-        SettingsSchema.Kind.DOUBLE_TAP_MODE -> doubleTapMode()!=0
+        SettingsSchema.Kind.DOUBLE_TAP_MODE -> doubleTapMode(item.key)!=0
         SettingsSchema.Kind.SPEED_MODE -> rawEnabled("default_speed")
         SettingsSchema.Kind.DOWNLOAD_MODE -> rawEnabled("download_limit_unlimit")
         else -> true
@@ -95,7 +95,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
     }
     fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
         SettingsSchema.Kind.VIDEO_FILL_MODE -> com.yagay.xhongguo.VideoFillPolicy.labels[com.yagay.xhongguo.VideoFillPolicy.normalize(int(item.key))]
-        SettingsSchema.Kind.DOUBLE_TAP_MODE -> com.yagay.xhongguo.VideoGesturePolicy.labels[doubleTapMode()]
+        SettingsSchema.Kind.DOUBLE_TAP_MODE -> com.yagay.xhongguo.VideoGesturePolicy.labels[doubleTapMode(item.key)]
         SettingsSchema.Kind.PANEL_MODE -> arrayOf("底部面板","居中面板","全屏设置")[int(item.key).coerceIn(0,2)]
         SettingsSchema.Kind.PANEL_DENSITY -> arrayOf("跟随模块","标准","紧凑")[int(item.key).coerceIn(0,2)]
         SettingsSchema.Kind.PANEL_PERCENT -> int(item.key,com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)).toString()+"%"
@@ -114,7 +114,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.CUSTOM_COLOR -> "#%06X".format(int(item.key,UiPalette.DEFAULT_RGB) and 0xFFFFFF)
         else -> "设置"
     }
-    fun doubleTapMode()=com.yagay.xhongguo.VideoGesturePolicy.read(rawEnabled(SettingsKeys.DISABLE_DOUBLE_TAP),rawEnabled(com.yagay.xhongguo.VideoGesturePolicy.REVEAL))
+    fun doubleTapMode(key:String)=revision.doubleTapMode(key)
     fun qualityMode()=com.yagay.xhongguo.QualityModePolicy.read(true,rawEnabled(SettingsKeys.MAX_QUALITY),
         revision.getBoolean(SettingsKeys.QUALITY_SMOOTH,false),revision.getBoolean(SettingsKeys.QUALITY_BALANCED,false))
     fun mode()=com.yagay.xhongguo.AppPlaybackModePolicy.read(
