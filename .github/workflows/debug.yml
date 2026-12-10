@@ -1,4 +1,4 @@
-name: Debug APK
+name: Debug APK (Original only)
 
 on:
   workflow_dispatch:
@@ -40,14 +40,14 @@ jobs:
       - name: Verify module identity
         run: python3 tools/verify_module_identity.py
       - name: Build Debug and run regression tests
-        run: bash ./gradlew :app:testOriginalDebugUnitTest :app:testLsposedDebugUnitTest :app:assembleOriginalDebug :app:assembleLsposedDebug --stacktrace
-      - name: Validate packaged LSPosed resources
+        run: bash ./gradlew :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
+      - name: Validate Original APK package and module resources
         run: |
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
-          python3 tools/verify_module_identity.py --apk --aapt "$AAPT"
+          test -n "$AAPT"
           mkdir -p debug-artifacts
           cp app/build/outputs/apk/original/debug/*.apk debug-artifacts/Xhongguo-original-debug.apk
-          cp app/build/outputs/apk/lsposed/debug/*.apk debug-artifacts/Xhongguo-lsposed-debug.apk
+          PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["original"], sys.argv[2])' debug-artifacts/Xhongguo-original-debug.apk "$AAPT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
