@@ -15,6 +15,7 @@ internal object NativeHomeNavigation {
     private const val TAB="com.dragon.read.rpc.model.BottomTabBarItemType"
     private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
     private var lastEvidence=""
+    private var lastStructure=""
     private fun badgeViews(bar:View):List<View> = runCatching {
         val list=bar.javaClass.getMethod("getTabButtonList").invoke(bar) as? List<*> ?: return@runCatching emptyList()
         list.mapNotNull { button ->
@@ -29,10 +30,11 @@ internal object NativeHomeNavigation {
                 .filter { !Modifier.isStatic(it.modifiers) && View::class.java.isAssignableFrom(it.type) }
                 .mapNotNull { field->runCatching { field.isAccessible=true;field.get(button) as? View }.getOrNull() }
                 .filter { it!==root && UiTraversalEngine.contains(root,it) }.distinct().toList()
-            val semantic=fields.filter { v->
+            val children=UiTraversalEngine.collect(root,100).filter { it!==root }
+            val semantic=(fields+children).distinct().filter { v->
                 val name=ResourceNameIndex.entry(v).orEmpty().lowercase(java.util.Locale.ROOT)
                 val type=v.javaClass.simpleName.lowercase(java.util.Locale.ROOT)
-                listOf("badge","red_dot","reddot","red_point","redpoint","unread_dot","unread_count").any { name.contains(it) || type.contains(it.replace("_","")) }
+                listOf("badge","red_dot","reddot","red_point","redpoint","unread_dot","unread_count","notice_dot","message_dot","msg_dot","notification_dot").any { name.contains(it) || type.contains(it.replace("_","")) }
                     && !v.isClickable && !v.isFocusable
             }
             if(semantic.isNotEmpty())return@mapNotNull semantic
@@ -50,7 +52,13 @@ internal object NativeHomeNavigation {
                 dot.takeIf { it.javaClass==View::class.java && UiTraversalEngine.contains(root,it) &&
                     !it.isClickable && !it.isFocusable }
             }.distinct().toList()
-            listOfNotNull(candidates.singleOrNull())
+            val plain=fields.filter { it.javaClass==View::class.java && !it.isClickable && !it.isFocusable && it.background!=null }
+            val confirmed=candidates.singleOrNull() ?: plain.singleOrNull()
+            if(confirmed==null) {
+                val detail=cls.name+" fields="+fields.joinToString(",") { it.javaClass.name+":"+ResourceNameIndex.entry(it) }+" children="+children.joinToString(",") { it.javaClass.name+":"+ResourceNameIndex.entry(it) }
+                if(lastStructure!=detail) { lastStructure=detail;LogUtil.info("我的导航角标结构: "+detail) }
+            }
+            listOfNotNull(confirmed)
         }.flatten().distinct()
     }.getOrDefault(emptyList())
     private fun applyBadge(bar:View,enabled:Boolean) {

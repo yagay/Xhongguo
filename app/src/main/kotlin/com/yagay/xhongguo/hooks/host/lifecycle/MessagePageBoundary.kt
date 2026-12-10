@@ -13,11 +13,23 @@ internal object MessagePageBoundary {
         "com.dragon.read.component.biz.impl.mine.mymessage.",
         "com.dragon.read.component.biz.im.impl.host."
     )
+    private data class Launch(val task:Int,val target:String,val at:Long)
+    private var pending:Launch?=null
+    private val descendants=WeakIdentityStore<Activity,Unit>()
+    private fun web(name:String)=name.substringAfterLast('.').endsWith("WebViewActivity")
+    fun beforeLaunch(source:Activity?,intent:android.content.Intent?) {
+        if(source==null || intent==null || !protected(source))return
+        val target=intent.component ?: runCatching { intent.resolveActivity(source.packageManager) }.getOrNull() ?:return
+        if(target.packageName!=source.packageName || !web(target.className))return
+        pending=Launch(source.taskId,target.className,android.os.SystemClock.uptimeMillis())
+        LogUtil.info("消息业务保护: web detail launch "+target.className)
+    }
     fun protectedName(name:String)=packages.any { name.startsWith(it) }
     fun protected(owner:Activity?):Boolean {
+        if(owner!=null && descendants.containsKey(owner))return true
         var type:Class<*>?=owner?.javaClass
         while(type!=null) {
-            if(protectedName(type.name))return true
+            if(protectedName(type.name) || (type.name.startsWith("com.dragon.read.") && web(type.name)))return true
             type=type.superclass
         }
         return false
@@ -34,9 +46,15 @@ internal object MessagePageBoundary {
         return null
     }
     fun entered(owner:Activity,stage:String) {
+        val ticket=pending
+        if(ticket!=null && owner.taskId==ticket.task && owner.javaClass.name==ticket.target &&
+            android.os.SystemClock.uptimeMillis()-ticket.at in 0L..15000L) {
+            descendants[owner]=Unit;pending=null
+        }
         if(protected(owner))LogUtil.info("消息业务保护: "+stage+" owner="+owner.javaClass.name+" global-cleanup=excluded")
     }
     fun left(owner:Activity) {
         if(protected(owner))LogUtil.info("消息业务保护: destroy owner="+owner.javaClass.name)
+        descendants.remove(owner)
     }
 }

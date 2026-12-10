@@ -194,7 +194,8 @@ internal object HostActivityHooks {
                 } else {
                     FeatureFaultGuard.run("activity-launch-observation") {
                         val source=chain.thisObject as? Activity
-                        InAppPlaybackContinuity.beforeLaunch(source,intent)
+                        MessagePageBoundary.beforeLaunch(source,intent)
+                        if(!MessagePageBoundary.protected(source))InAppPlaybackContinuity.beforeLaunch(source,intent)
                         BackgroundSeriesTransitionGuard.onLaunchRequested(source,intent)
                     }
                     chain.proceed()
