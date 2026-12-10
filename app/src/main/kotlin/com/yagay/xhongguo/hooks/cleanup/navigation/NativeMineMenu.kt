@@ -66,7 +66,9 @@ internal object NativeMineMenu {
                 val labels=cache.getStringSet(key,emptySet()).orEmpty().toList()
                 val remaining=labels.filter { label->
                     val setting=if(key=="drawer")MineMenuPolicy.dynamicKey(label) else MineMenuPolicy.shortcutKey(label)
-                    !com.yagay.xhongguo.ModuleSettingsStore.prefs(ctx).contains(setting)
+                    val prefs=com.yagay.xhongguo.ModuleSettingsStore.prefs(ctx)
+                    val token=MineMenuPolicy.token(setting)
+                    !prefs.contains(setting) && (token==null || prefs.all.keys.none { MineMenuPolicy.token(it)==token })
                 }
                 val confirmed=labels.toSet()-remaining.toSet()
                 var sent=confirmed
@@ -89,7 +91,7 @@ internal object NativeMineMenu {
         // Per-feature evidence must survive repeated identical lists and a settings revision.
         removed.forEach { label ->
             val keys=if(drawerMode)MineMenuPolicy.drawer else MineMenuPolicy.shortcuts
-            keys.filterValues { it==label }.keys.forEach { FeatureTrace.featureBatched(it,Stage.APPLIED,"native list filtered",if(drawerMode)"mine-native-drawer" else "mine-native-shortcuts") }
+            keys.keys.filter { MineMenuPolicy.token(it)==label }.forEach { FeatureTrace.featureBatched(it,Stage.APPLIED,"native list filtered",if(drawerMode)"mine-native-drawer" else "mine-native-shortcuts") }
         }
         synchronized(this) {
             if (drawerMode) {
@@ -158,8 +160,11 @@ internal object NativeMineMenu {
                             val filtered=NativeMenuFilter.filter(list,{ item->
                                 val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
                                 // Verified native type wins over server/locale display title.
-                                ids[typeId.get(item) as? Int]
-                            },{ it in selected }) { _,label->discovered.add(label) }
+                                val nativeId=typeId.get(item) as? Int ?:return@filter null
+                                ids[nativeId] ?: MineMenuPolicy.nativeDrawerRecord(nativeId,text)?.let { record->
+                                    discovered.add(record);MineMenuPolicy.recordToken(record)
+                                }
+                            },{ it in selected }) { _,label->if(!label.startsWith("@"))discovered.add(label) }
                             discover(discovered)
                             report(true,list.size,filtered.removed)
                             filtered.items

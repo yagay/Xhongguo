@@ -43,6 +43,20 @@ class MineMenuPolicyTest {
             assertFalse(MineMenuPolicy.isShortcutKey(MineMenuPolicy.shortcutKey("余额123")))
         } finally { MineMenuPolicy.remember(emptyList()) }
     }
+    @Test fun discoveredNativeIdentitySurvivesTitleChanges() {
+        val first=MineMenuPolicy.nativeDrawerRecord(123,"旧名称")!!
+        val next=MineMenuPolicy.nativeDrawerRecord(123,"新名称")!!
+        val key=MineMenuPolicy.dynamicKey(first)
+        val shortcut=MineMenuPolicy.shortcutKey(MineMenuPolicy.nativeShortcutRecord("NewService","新入口")!!)
+        try {
+            MineMenuPolicy.remember(listOf(key,shortcut))
+            assertEquals("旧名称",MineMenuPolicy.drawer[key])
+            assertEquals("新入口",MineMenuPolicy.shortcuts[shortcut])
+            assertEquals(MineMenuPolicy.recordToken(next),MineMenuPolicy.token(key))
+            assertEquals("@enum:NewService",MineMenuPolicy.token(shortcut))
+            assertNull(MineMenuPolicy.token(MineMenuPolicy.dynamicKey("新名称")))
+        } finally { MineMenuPolicy.remember(emptyList()) }
+    }
     @Test fun bothGroupsIndependentAndDefaultsOn() {
         for (key in MineMenuPolicy.shortcuts.keys) {
             assertEquals(listOf(if (key in AdCleanupPolicy.minePromotionKeys) AdCleanupPolicy.MASTER else "hide_mine_shortcuts"), SettingsCatalog.definition(key).parentKeys)

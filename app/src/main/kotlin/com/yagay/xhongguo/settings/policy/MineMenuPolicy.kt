@@ -7,11 +7,33 @@ internal object MineMenuPolicy {
         "mine_hide_gold" to "金币", "mine_hide_appointment" to "预约", "mine_hide_more" to "更多功能")
     private const val SHORTCUT_PREFIX = "mine_shortcut_item:"
     @Volatile private var discoveredShortcuts = emptySet<String>()
+    // Stable identity precedes the title: title is UI metadata, never the filter key.
+    private fun identity(record:String):String? {
+        val id=record.substringBefore('|')
+        return id.takeIf { record.contains('|') && (it.matches(Regex("@id:[1-9][0-9]{0,9}")) ||
+            it.matches(Regex("@enum:[A-Za-z][A-Za-z0-9_]{0,63}"))) &&
+            record.substringAfter('|').let { title->title.isNotBlank() && title.length<=40 &&
+                title.none { c->c.isISOControl() || c=='|' } && normalize(title)==title } }
+    }
+    private fun display(record:String)=if(identity(record)!=null)record.substringAfter('|') else record
+    fun nativeDrawerRecord(id:Int,title:CharSequence?):String? =
+        ("@id:"+id+"|"+drawerLabel(title)).takeIf { id>0 && identity(it)!=null }
+    fun nativeShortcutRecord(name:String?,title:CharSequence?):String? =
+        ("@enum:"+name.orEmpty()+"|"+normalize(title)).takeIf { name!=null && name!="Unknown" && identity(it)!=null }
+    fun token(key:String):String? {
+        val record=when {
+            key.startsWith(SHORTCUT_PREFIX)->key.removePrefix(SHORTCUT_PREFIX)
+            key.startsWith(PREFIX)->key.removePrefix(PREFIX)
+            else->return shortcuts[key] ?: drawer[key]
+        }
+        return identity(record) ?: record.takeIf { it in protectedDrawer }
+    }
+    fun recordToken(record:String):String=identity(record) ?: record
     fun shortcutKey(label: String): String = SHORTCUT_PREFIX + label
     fun isShortcutKey(key: String): Boolean = key.startsWith(SHORTCUT_PREFIX) &&
-        key.removePrefix(SHORTCUT_PREFIX).let { it.isNotBlank() && it.length <= 40 &&
+        key.removePrefix(SHORTCUT_PREFIX).let { identity(it)!=null && it.startsWith("@enum:") || (it.isNotBlank() && it.length <= 40 &&
             it.none { c -> c.isISOControl() || c.isDigit() } && normalize(it) == it &&
-            it !in legacyShortcuts.values && it !in extraShortcuts.values }
+            it !in legacyShortcuts.values && it !in extraShortcuts.values) }
     @Volatile private var shortcutMap:Map<String,String> = legacyShortcuts + extraShortcuts
     val shortcuts:Map<String,String> get()=shortcutMap
     val legacyDrawer = linkedMapOf("mine_hide_creator" to "创作者中心", "mine_hide_wallet" to "我的钱包", "mine_hide_membership" to "会员中心", "mine_hide_game_center" to "游戏中心")
@@ -21,16 +43,16 @@ internal object MineMenuPolicy {
     @Volatile private var discovered = emptySet<String>()
     fun dynamicKey(label: String): String = PREFIX + label
     fun isDynamicKey(key: String): Boolean = key.startsWith(PREFIX) &&
-        key.removePrefix(PREFIX).let { it.isNotBlank() && it.length <= 80 && it.none { c -> c.isISOControl() } && drawerLabel(it) == it }
+        key.removePrefix(PREFIX).let { identity(it)!=null && it.startsWith("@id:") || (it.isNotBlank() && it.length <= 80 && it.none { c -> c.isISOControl() } && drawerLabel(it) == it && !it.startsWith("@")) }
     private fun buildDrawer(values:Set<String>)=legacyDrawer+(protectedDrawer+values)
-        .filter { it !in legacyDrawer.values }.sorted().associateBy(::dynamicKey)
+        .filter { it !in legacyDrawer.values }.sorted().associate { dynamicKey(it) to display(it) }
     @Volatile private var drawerMap:Map<String,String> = buildDrawer(emptySet())
     @Synchronized fun remember(keys:Collection<String>) {
         val nextShortcuts=keys.filter(::isShortcutKey).map { it.removePrefix(SHORTCUT_PREFIX) }.toSet()
         val nextDrawer=keys.filter(::isDynamicKey).map { it.removePrefix(PREFIX) }.toSet()
         if(nextShortcuts!=discoveredShortcuts) {
             discoveredShortcuts=nextShortcuts
-            shortcutMap=legacyShortcuts+extraShortcuts+nextShortcuts.sorted().associateBy(::shortcutKey)
+            shortcutMap=legacyShortcuts+extraShortcuts+nextShortcuts.sorted().associate { shortcutKey(it) to display(it) }
         }
         if(nextDrawer!=discovered) {
             discovered=nextDrawer

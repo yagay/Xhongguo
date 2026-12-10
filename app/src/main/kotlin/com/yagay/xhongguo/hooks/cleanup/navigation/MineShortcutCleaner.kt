@@ -93,9 +93,11 @@ internal object MineShortcutCleaner {
                                         unknown("child", item)
                                         return true
                                     }
-                                    val label = MineMenuPolicy.shortcutLabel((id.get(item) as? Enum<*>)?.name,
-                                        title.get(item) as? String) ?: return true
-                                    observed.add(label)
+                                    val enumName=(id.get(item) as? Enum<*>)?.name
+                                    val titleText=title.get(item) as? String
+                                    val record=MineMenuPolicy.shortcutLabel(enumName,titleText) ?: MineMenuPolicy.nativeShortcutRecord(enumName,titleText) ?:return true
+                                    val label=MineMenuPolicy.recordToken(record)
+                                    observed.add(record)
                                     if (label !in selected) return true
                                     removed.add(label)
                                     return false
@@ -162,7 +164,7 @@ internal object MineShortcutCleaner {
                         if (replacement == null) chain.proceed() else {
                             val result = chain.proceed(replacement.args)
                             replacement.removed.forEach { label ->
-                                MineMenuPolicy.shortcuts.filterValues { it==label }.keys.forEach { key ->
+                                MineMenuPolicy.shortcuts.keys.filter { MineMenuPolicy.token(it)==label }.forEach { key ->
                                     FeatureTrace.featureBatched(key,Stage.APPLIED,"native captured presentation excludes "+label,ROUTE)
                                 }
                             }
