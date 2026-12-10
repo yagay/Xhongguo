@@ -154,6 +154,7 @@ internal object HostActivityHooks {
                         (chain.thisObject as? Activity)?.let { activity ->
                             lifecycle.destroy(activity)
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
+                            FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }
                             FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }
                             PlaybackEventHub.destroyed(activity)
                             if(current()===activity) {
