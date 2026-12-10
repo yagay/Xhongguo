@@ -69,3 +69,5 @@ jobs:
 # Rebuild after updating independent badge regression tests
 
 # Verify independent portrait and landscape double-tap modes
+
+# Verify native home header menu and search cleanup
