@@ -150,6 +150,7 @@ object Hooks {
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
+        mainHandler.post { gCurrentActivity?.let { LandscapePlaybackControls.reconcile(it,runtimeSettings.master && runtimeSettings.landscapeReverse) }; NativeHomeNavigation.refreshBadge(gCurrentActivity,runtimeSettings.master && runtimeSettings.hideMineBadge) }
         ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
         val configured=RuntimeSettingsDelta.configure(changed,full)
         RuntimeSettingsEngine.apply(ctx,values,runtimeSettings,snapshot.values,configured,full,!mirror) { group,before,delta->
@@ -432,6 +433,8 @@ object Hooks {
         if(gMasterOn && gNavBarOff)applyNavBar(a) else showNavBar(a)
     }
     private fun afterHostEnter(a:Activity,created:Boolean) {
+        LandscapePlaybackControls.reconcile(a,runtimeSettings.master && runtimeSettings.landscapeReverse)
+        NativeHomeNavigation.refreshBadge(a,runtimeSettings.master && runtimeSettings.hideMineBadge)
         if(legacyUi.isShoppingMallDisabled() && a.javaClass.name==legacyUi.SHOP_ACTIVITY) {
             a.finish()
             if(created) { LogUtil.info("商城入口已禁用: "+a.javaClass.name);LogUtil.incr("shoppingActivityBlocked") }
@@ -541,6 +544,11 @@ object Hooks {
             }) { nativeMenuBindings=1;syncMenuBindings() }
         NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,bindingAudit,{ gCurrentActivity },startup,sharedNative)
         val registrar=NativeHookRegistrar(module,bindingAudit)
+        if(pkg==TargetNames.CN_PACKAGE) {
+            NativeHomeNavigation.install(classLoader,registrar,{gPrefs?.all.orEmpty()},{runtimeSettings.master && runtimeSettings.hideMineBadge})
+            LandscapePlaybackControls.install(classLoader,registrar,{runtimeSettings.master && runtimeSettings.landscapeReverse})
+            VideoDoubleTapDispatch.installCommentEvidence(classLoader,registrar)
+        }
         // Application creation is earlier than Activity creation and also
         // covers download/service-only processes. Use a stable framework
         // lifecycle method; never invoke Application.onCreate twice.
@@ -586,9 +594,12 @@ object Hooks {
             if(method in installedDoubleTaps)return@synchronized true
             val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"disableVideoDoubleTap_"+installedDoubleTaps.size,Hooker { chain->
-                        if(gMasterOn && gDisableDoubleTapOn) {
+                        val activity=gCurrentActivity
+                        val landscape=LandscapePlaybackControls.isLandscape(activity)
+                        val comment=if(landscape)runtimeSettings.landscapeDoubleComment else runtimeSettings.portraitDoubleComment
+                        if(gMasterOn && (comment || gDisableDoubleTapOn)) {
                             val event=chain.getArg(0) as? android.view.MotionEvent
-                            VideoDoubleTapDispatch.consume(method,event,runtimeSettings.doubleTapReveal)
+                            VideoDoubleTapDispatch.consume(method,event,runtimeSettings.doubleTapReveal && !comment,if(comment)activity else null,comment)
                             true
                         } else chain.proceed()
                     })

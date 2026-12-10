@@ -47,6 +47,9 @@ internal object SettingsSchema {
         Item("timeline_home", "首页刷剧显示时间", "在首页视频进度条显示时间", "播放时间"),
         Item("timeline_series", "全集及合集显示时间", "在全集或独立合集播放页显示时间", "播放时间"),
         Item(SettingsKeys.DISABLE_DOUBLE_TAP,"双击视频行为","官方默认点赞、禁用双击或切换显示／隐藏控件","手势",Kind.DOUBLE_TAP_MODE,"双击 点赞 控件 临时恢复"),
+        Item("double_tap_open_comment_portrait","竖屏双击打开评论区","仅竖屏；优先于原有双击行为，使用当前视频原生评论入口","手势"),
+        Item("double_tap_open_comment_landscape","横屏双击打开评论区","仅横屏播放；独立开关，未找到原生评论入口时不会点赞","手势"),
+        Item("landscape_reverse_rotation","横屏自动反向旋转","仅官方横屏播放页面，忽略系统旋转锁；不自动进入竖屏","手势"),
         // Stored compatibility field: rendered only through the composite double-tap row.
         Item(com.yagay.xhongguo.VideoGesturePolicy.REVEAL,"双击临时恢复控件","双击行为的内部配置键","手势"),
         Item(com.yagay.xhongguo.VideoGesturePolicy.MENU,"官方长按菜单入口","加入显示／隐藏控件；不增加独立悬浮图标","手势"),
