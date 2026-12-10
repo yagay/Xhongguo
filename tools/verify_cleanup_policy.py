@@ -5,14 +5,22 @@ Not a proof of native role correctness: APK/device checks remain required.
 from pathlib import Path
 import re
 import sys
-ROOT = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/com/yagay/xhongguo/hooks/cleanup"
+ROOT = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/com/yagay/xhongguo/hooks"
 RULES = {
-    "controls/NativeControlRecognition.kt": [r"getLocationOnScreen", r"widthDp", r"heightDp", r"GradientDrawable"],
-    "controls/SeriesToolbarController.kt": [r"getLocationOnScreen", r"contentEvidence", r"heightDp"],
-    "navigation/RefreshControlCleaner.kt": [r"isRefreshText", r"texts\("],
-    "navigation/LegacyBottomNavigationCleaner.kt": [r"matchedByText", r"structuralSlots", r"hitCount"],
-    "navigation/HomeTopTabPolicy.kt": [r"labels\[tab\.label"],
-    "navigation/NativeBottomTabCleaner.kt": [r"known\s*\?:\s*observed"],
+    "cleanup/controls/NativeControlRecognition.kt": [r"getLocationOnScreen", r"widthDp", r"heightDp", r"GradientDrawable"],
+    "cleanup/controls/SeriesToolbarController.kt": [r"getLocationOnScreen", r"contentEvidence", r"heightDp"],
+    "cleanup/navigation/RefreshControlCleaner.kt": [r"isRefreshText", r"texts\("],
+    "cleanup/navigation/LegacyBottomNavigationCleaner.kt": [r"matchedByText", r"structuralSlots", r"hitCount"],
+    "cleanup/navigation/HomeTopTabPolicy.kt": [r"labels\[tab\.label"],
+    "cleanup/navigation/NativeBottomTabCleaner.kt": [r"known\s*\?:\s*observed"],
+    "cleanup/navigation/VideoDoubleTapDispatch.kt": [r"nodeLabels", r"callOnClick", r"performClick"],
+    "host/navigation/NativeNavigationIndex.kt": [r"nodeLabels", r"contentDescription", r"TextView", r"\.text\b"],
+    "host/navigation/NativeNavigationController.kt": [r"hasExactText", r"TextView", r"contentDescription"],
+    "cleanup/controls/SeriesEpisodeLabel.kt": [r"getLocationOnScreen", r"prefixRange", r"UiTraversalEngine\.collect"],
+    "cleanup/navigation/MineUiCleaner.kt": [r"TextView", r"getLocationOnScreen", r"collectVisibleText", r"adLabel\("],
+    "cleanup/controls/PlayerGuideCleaner.kt": [r"label\(anchor\)", r"PlayerGuidePolicy\.popupKind\("],
+    "media/MediaMetadataRepository.kt": [r"NativeMediaInfo\.read\("],
+    "host/settings/HostSettingsEntryController.kt": [r"nativeMenuLabels", r"isNativeVideoMenuPanel", r"injectLongPressMenuRoot"],
 }
 errors = []
 for file, patterns in RULES.items():

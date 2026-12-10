@@ -78,3 +78,5 @@ jobs:
 # Build trigger: native cleanup evidence and pause icon contract 2026-12-10
 
 # Original Debug: unified native cleanup, stable Mine IDs and Compose catalogue contract
+
+# Original Debug: full native-action migration, scoped Mine cleanup and regression guard
