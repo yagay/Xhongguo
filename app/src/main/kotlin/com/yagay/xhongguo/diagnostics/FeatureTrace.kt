@@ -191,9 +191,9 @@ internal object FeatureTrace {
             }
             val specific=direct+route
             when {
-                masterOff || enabled==false -> "未启用"
+                masterOff || enabled==false || key in VideoFillPolicy.keys && (current[key] as? Int ?: 0)==0 -> "未启用"
                 parentOff -> "依赖未启用"
-                configured!=null && f!=null && f.defaults.keys.any { k->configured.has(k) && (current[k] ?: f.defaults[k]) is Boolean && configured.opt(k)!=(current[k] ?: f.defaults[k]) } -> "配置已变化 · 等待新证据"
+                configured!=null && f!=null && f.defaults.keys.any { k->configured.has(k) && ((current[k] ?: f.defaults[k]) is Boolean || k in VideoFillPolicy.keys) && configured.opt(k)!=(current[k] ?: f.defaults[k]) } -> "配置已变化 · 等待新证据"
                 "ERROR" in specific && specific.any { it in setOf("REGISTERED","TRIGGERED","APPLIED") } -> "部分生效待核实 · 同时存在异常"
                 "ERROR" in specific -> "执行异常 · 查看 FEATURES.txt"
                 "APPLIED" in specific && "MISSING" in specific -> "部分生效 · 同时存在缺失目标"

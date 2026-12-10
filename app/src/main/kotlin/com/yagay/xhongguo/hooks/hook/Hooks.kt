@@ -150,6 +150,7 @@ object Hooks {
         val full=previous==null || previous.profile!=snapshot.profile || previous.installation!=snapshot.installation || "master_on" in changed
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
+        configureVideoFill()
         mainHandler.post { gCurrentActivity?.let { LandscapePlaybackControls.reconcile(it,runtimeSettings.master && runtimeSettings.landscapeReverse) }; NativeHomeNavigation.refreshBadge(gCurrentActivity,runtimeSettings.master && runtimeSettings.hideMineBadge) }
         ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
         val configured=RuntimeSettingsDelta.configure(changed,full)
@@ -247,11 +248,17 @@ object Hooks {
             clean(DOWNLOAD_LIMIT_SERIES_PREF,settings.dailySeries),clean(DOWNLOAD_LIMIT_TOTAL_PREF,settings.totalSeries))
     }
 
+    private fun configureVideoFill() {
+        val s=runtimeSettings
+        VideoFillController.configure(s.master,s.portraitFill,s.landscapeFill) { gCurrentActivity }
+    }
+
     private fun publishNativeEngine(engine: Any, action: String, activity: Activity?) {
         val event=PlaybackEvent.capture(engine,action,activity)
         PlaybackEventHub.publish(event)
         // A feature can synchronously cause a replacement or a newer pause/play.
         if(!event.current())return
+        VideoFillController.refreshLater()
         if (action == "play") com.yagay.xhongguo.RuntimeStatus.report(activity ?: appCtx, "playback")
         if (TargetNames.isUniversal(gNames)) {
             if (gCurrentActivity === activity) {
@@ -433,6 +440,7 @@ object Hooks {
         if(gMasterOn && gNavBarOff)applyNavBar(a) else showNavBar(a)
     }
     private fun afterHostEnter(a:Activity,created:Boolean) {
+        VideoFillController.refreshLater()
         LandscapePlaybackControls.reconcile(a,runtimeSettings.master && runtimeSettings.landscapeReverse)
         NativeHomeNavigation.refreshBadge(a,runtimeSettings.master && runtimeSettings.hideMineBadge)
         if(legacyUi.isShoppingMallDisabled() && a.javaClass.name==legacyUi.SHOP_ACTIVITY) {
@@ -470,6 +478,7 @@ object Hooks {
         settingsMirror.bindFramework(framework)
         settingsMirror.frameworkSnapshot()?.let {
             runtimeSettings=RuntimeFeatureSettings.read(it.values)
+            configureVideoFill()
             ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
             LogUtil.info("运行配置: 冷启动框架快照 revision="+it.revision)
         }

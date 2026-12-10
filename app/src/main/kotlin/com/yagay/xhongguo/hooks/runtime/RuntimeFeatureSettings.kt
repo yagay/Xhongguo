@@ -35,6 +35,8 @@ internal data class RuntimeFeatureSettings(
     val portraitDoubleComment:Boolean=false,
     val landscapeDoubleComment:Boolean=false,
     val landscapeReverse:Boolean=false,
+    val portraitFill:Int=0,
+    val landscapeFill:Int=0,
     val hideMineBadge:Boolean=false
 ) {
     companion object {
@@ -72,6 +74,8 @@ internal data class RuntimeFeatureSettings(
                 portraitDoubleComment=b("double_tap_open_comment_portrait"),
                 landscapeDoubleComment=b("double_tap_open_comment_landscape"),
                 landscapeReverse=b("landscape_reverse_rotation"),
+                portraitFill=i(com.yagay.xhongguo.VideoFillPolicy.PORTRAIT),
+                landscapeFill=i(com.yagay.xhongguo.VideoFillPolicy.LANDSCAPE),
                 hideMineBadge=prefs.navigationEnabled() && b("player_control_home_red_dot"))
         }
     }

@@ -5,6 +5,7 @@ import com.yagay.xhongguo.ui.SettingsSchema
 internal object FeatureTraceCatalog {
     data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
     fun contract(key:String):String=when {
+        key in VideoFillPolicy.keys->"player.native.geometry.v1"
         PlayerControlPolicy.options.any { it.key==key && it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }->"player.guide.presentation.v1"
         key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER || key==PlayerControlPolicy.NAVIGATION_MASTER->"player.control.v2"
         key in VideoMenuPolicy.keys || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
@@ -123,6 +124,7 @@ internal object FeatureTraceCatalog {
         route=="runtime-config-bootstrap" || route=="startup:runtime-config-bootstrap"->setOf("master_on")
         route=="double-tap-comment-dialog"->setOf("double_tap_open_comment_portrait","double_tap_open_comment_landscape")
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")
+        route=="native-video-fill"->VideoFillPolicy.keys
         route=="native-home-top-tabs"->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
         route=="native-mine-badge"->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf(SettingsKeys.DISABLE_DOUBLE_TAP)

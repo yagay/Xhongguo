@@ -23,6 +23,7 @@ internal object NativeFeatureInstaller {
         presentationPort("right-controls",module,loader,pkg,version,audit,batch::port)
         presentationPort("host-observe",module,loader,pkg,version,audit,batch::port)
         presentationPort("render-host",module,loader,pkg,version,audit,batch::port)
+        batch.port("native-install:video-fill",{ audit.count("native-video-fill")>=2 }) { VideoFillController.install(module,loader,audit) }
         presentationPort("page-mini",module,loader,pkg,version,audit,batch::port)
         batch.port("native-install:normal-observe",{ audit.count("dynamic-normal-host-observe")>0 }) { NativeHostContractResolver.installDiscoveredNormalObserver(module,loader,audit) }
         batch.port("native-install:series-page",{ audit.count("native-series-page-listener")>0 }) { NativeSeriesPageContract.observeDiscoveredListener(module,loader,audit) }
