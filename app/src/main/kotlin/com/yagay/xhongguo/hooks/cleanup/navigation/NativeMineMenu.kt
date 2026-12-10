@@ -24,6 +24,7 @@ internal object NativeMineMenu {
     fun drawerReady(loader:ClassLoader)=drawerBound &&
         (SidebarModelContract.current(loader)!=null || SidebarModelContract.auditedFallback(loader)!=null)
     private var lastDrawer = ""
+    private var lastDrawerEvidence = ""
     private var lastShortcuts = ""
     @Volatile private var context: android.content.Context? = null
     private val discoveryWorker=java.util.concurrent.Executors.newSingleThreadExecutor { task ->
@@ -49,7 +50,7 @@ internal object NativeMineMenu {
             val ok=runCatching {
                 val cache=discoveryPrefs(ctx)
                 val existing=cache.getStringSet(key,emptySet()).orEmpty()
-                val merged=(existing+fresh).take(limit).toSet()
+                val merged=(fresh+existing).distinctBy(MineMenuPolicy::recordToken).take(limit).toSet()
                 cache.edit().putStringSet(key,merged).commit()
             }.getOrDefault(false)
             if(!ok)reported.removeAll(fresh.toSet())
@@ -137,10 +138,13 @@ internal object NativeMineMenu {
                 "WatchPreferences" to "看剧偏好", "Download" to "我的下载", "MyComment" to "我的评论",
                 "FeedbackHelp" to "用户反馈")
             // Derive IDs from the host's enum, not hardcoded numeric values.
-            val ids = enumType.enumConstants.orEmpty().mapNotNull { value ->
+            val enumIds = enumType.enumConstants.orEmpty().mapNotNull { value ->
                 val name = (value as? Enum<*>)?.name ?: return@mapNotNull null
-                val label = known[name] ?: return@mapNotNull null
-                (getValue.invoke(value) as? Int)?.let { it to label }
+                (getValue.invoke(value) as? Int)?.let { it to name }
+            }.groupBy({it.first},{it.second})
+            val ambiguousIds=enumIds.filterValues { it.distinct().size>1 }.keys
+            val ids=enumIds.mapNotNull { (id,names)->
+                names.distinct().singleOrNull()?.let { name->known[name]?.let { id to it } }
             }.toMap()
             val method=controller.declaredMethods.single {
                 it.returnType==List::class.java && it.parameterCount==0 &&
@@ -157,14 +161,29 @@ internal object NativeMineMenu {
                             val title=binding.title;val typeId=binding.id
                             val selected=drawer
                             val discovered=linkedSetOf<String>()
+                            val duplicateIds=list.mapNotNull { typeId.get(it) as? Int }.groupingBy { it }.eachCount().filterValues { it>1 }.keys
+                            val evidence=ArrayList<String>()
                             val filtered=NativeMenuFilter.filter(list,{ item->
                                 val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
                                 // Verified native type wins over server/locale display title.
                                 val nativeId=typeId.get(item) as? Int ?:return@filter null
-                                ids[nativeId] ?: MineMenuPolicy.nativeDrawerRecord(nativeId,text)?.let { record->
+                                if(nativeId in ambiguousIds || nativeId in duplicateIds) {
+                                    evidence.add("id=$nativeId result=ambiguous")
+                                    return@filter null
+                                }
+                                val token=ids[nativeId] ?: MineMenuPolicy.nativeDrawerRecord(nativeId,text)?.let { record->
                                     discovered.add(record);MineMenuPolicy.recordToken(record)
                                 }
+                                evidence.add("id=$nativeId recognized=${token!=null} selected=${token!=null && token in selected}")
+                                token
                             },{ it in selected }) { _,label->if(!label.startsWith("@"))discovered.add(label) }
+                            val signature=evidence.joinToString(";")
+                            synchronized(this) {
+                                if(lastDrawerEvidence!=signature) {
+                                    lastDrawerEvidence=signature
+                                    evidence.forEach { LogUtil.info("我的侧边菜单原生识别: "+it) }
+                                }
+                            }
                             discover(discovered)
                             report(true,list.size,filtered.removed)
                             filtered.items
