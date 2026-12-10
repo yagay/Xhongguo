@@ -88,3 +88,5 @@ jobs:
 # Original Debug: native drawer identity and snapshot regression tests
 
 # Original Debug: independent portrait/landscape gesture routing and regression tests
+
+# Debug build: compact native home tabs and background series return (86d2a62)
