@@ -509,19 +509,7 @@ internal object PlayerControlCleaner {
             if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
         }
         if (!partial && scope == Scope.HOME) {
-            val topLabels = linkedMapOf("合集" to Item.ALBUM_TAB,"关注" to Item.FOLLOW_TAB,"漫剧" to Item.COMIC_TAB,"真人剧" to Item.REAL_TAB,"推荐" to Item.RECOMMEND_TAB)
-            // Native tab layout is an independent anchor; semantic fallback remains scoped to its header.
-            val nativeTop=nodes.filter { NativeMetadataAccess.extendsType(it.javaClass,"com.dragon.read.widget.tab.SlidingTabLayout") && children(it).map(::ownText).toSet().intersect(topLabels.keys).size>=2 }.singleOrNull()
-            if(chosen.any { it in topLabels.values || it==Item.MENU || it==Item.SEARCH })(nativeTop ?: scopedTabs(nodes,topLabels.keys))?.let { top ->
-                // Category visibility comes exclusively from the actual pager model.
-                // Do not hide a tab View if its native page still exists; this
-                // previously left invisible swipe destinations.
-                val container = top.parent as? ViewGroup
-                if (container != null && children(container).none { type(it,RIGHT) || type(it,HEADER) }) {
-                    add(uniqueLabel(container,setOf("菜单","打开菜单","左上角菜单","打开侧边栏","侧边栏","更多入口","历史记录入口"))?.let { clickableSlot(it,container) },Item.MENU)
-                    add(uniqueLabel(container,setOf("搜索","搜索按钮")),Item.SEARCH)
-                }
-            }
+            // Home menu/search have their own native header ownership, independent of pager tabs.
             val bottomLabels = linkedMapOf("首页" to Item.HOME_NAV,"剧场" to Item.THEATER_NAV,"商城" to Item.MALL_NAV,"我的" to Item.MINE_NAV)
             val nav = if(chosen.none { it in bottomLabels.values || it==Item.RED_DOT })null else nodes.firstOrNull { type(it,NAV) && children(it).map(::ownText).toSet().intersect(bottomLabels.keys).size >= 3 }
                 ?: scopedTabs(nodes,bottomLabels.keys)

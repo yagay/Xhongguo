@@ -5,6 +5,7 @@ import com.yagay.xhongguo.ui.SettingsSchema
 internal object FeatureTraceCatalog {
     data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
     fun contract(key:String):String=when {
+        key in com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys->"home.native.header.v1"
         key in com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys->"home.native.pager.v2"
         key in VideoFillPolicy.keys->"player.native.geometry.v1"
         PlayerControlPolicy.options.any { it.key==key && it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }->"player.guide.presentation.v1"
@@ -127,6 +128,7 @@ internal object FeatureTraceCatalog {
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")
         route=="native-video-fill" || route=="native-install:video-fill"->VideoFillPolicy.keys
         route in setOf("native-home-top-tabs","native-home-pager-filter")->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
+        route.startsWith("native-home-header")->com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys
         route=="native-mine-badge"->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->VideoGesturePolicy.keys
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
@@ -173,6 +175,7 @@ internal object FeatureTraceCatalog {
             "native adapter positions and video lookup on the attached ViewPager2")
         "player.host.session.v2"->listOf("PlayerHandlerExt","TTVideoEngine","getSurfaceHolder","FrameLayout","existing engine field","native ownership transaction",
             "BottomTabBarItemType selection, BottomTabBarLayout button, FragmentTransaction hide/show/commit")
+        "home.native.header.v1"->listOf("SeriesMallFragment onCreateContent","ScaleImageView side drawer","SearchWordDisplayView","native compact search tint delegate")
         "gesture.doubletap.dex.v2"->listOf("onDoubleTap(android.view.MotionEvent):boolean","onDoubleTapEvent(android.view.MotionEvent):boolean","VideoGestureDetectLayout","GestureDetector listener registration (observe only)","CenterAnimationResConfigsWrap")
         "mine.sidebar.enum.v1"->listOf("MineSidebarController","MyTabCellType")
         "mine.shortcut.model.v1"->listOf("JgZoneItemId","MineForegroundTone","MineAnchoredPromptDismissReason",

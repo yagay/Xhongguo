@@ -531,6 +531,7 @@ internal class LegacyUiController(
         if(!gMasterOn || owner.isFinishing || owner.isDestroyed ||
             NativePlaybackSession.currentFor(owner)==null || PageEnvironment.capture(owner).page==NativeBusinessResolver.Page.UNKNOWN)return
         val show=ControlRevealController.toggle(owner)
+        NativeHomeHeaderCleaner.refresh()
         if(show)restoreAllControls()
         else reconcilePauseRestore()
         requestFullScan()

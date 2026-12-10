@@ -67,10 +67,12 @@ internal object RuntimeSettingsEngine {
             RuntimeSettingsDelta.Feature.CONTROLS -> {
             val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected(prefs.navigationEnabled()) { prefs.getBoolean(it,false) }
                 .filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV,com.yagay.xhongguo.PlayerControlPolicy.Item.RED_DOT) || it.key in HomeTopTabPolicy.keys }.toSet() else emptySet()
+            NativeHomeHeaderCleaner.configure(selection.any { it.key==NativeHomeHeaderCleaner.MENU_KEY },selection.any { it.key==NativeHomeHeaderCleaner.SEARCH_KEY })
             SameProductHotspots.configure(settings.master,selection)
             PlayerGuideCleaner.configure(settings.master,selection)
             PlayerControlCleaner.configure(selection.filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,
-                com.yagay.xhongguo.PlayerControlPolicy.Item.GUIDE_BUBBLES) }.toSet())
+                com.yagay.xhongguo.PlayerControlPolicy.Item.GUIDE_BUBBLES,com.yagay.xhongguo.PlayerControlPolicy.Item.MENU,
+                com.yagay.xhongguo.PlayerControlPolicy.Item.SEARCH) }.toSet())
         }
         RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
         RuntimeSettingsDelta.Feature.VIDEO_MENU ->
