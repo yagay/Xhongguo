@@ -23,6 +23,8 @@ internal object OfficialPlaybackProbe {
     @Volatile private var enabled = false
     @Volatile private var prefs: SharedPreferences? = null
     private val events = AtomicInteger(0)
+    private val messageEvents = AtomicInteger(0)
+    private const val MAX_MESSAGE_EVENTS = 100
     private val hookInvocations = AtomicInteger(0)
     private const val MAX_EVENTS = 450
     private const val PREFIX = "HGPROBE"
@@ -70,6 +72,19 @@ internal object OfficialPlaybackProbe {
         val parsed = try { Uri.parse(url) } catch (_: Throwable) { return null }
         val path = try { parsed.path.orEmpty() } catch (_: Throwable) { "" }
         val lower = path.lowercase(Locale.US)
+        // Verified official APK paths. For message routes log only a route
+        // family, never a concrete conversation ID or message contents.
+        val message = when {
+            lower.startsWith("/novel/im/conversation/") -> "conversation"
+            lower.startsWith("/novel/im/group/msg/list/") -> "group-list"
+            lower.startsWith("/novel/im/mix/list/") -> "mixed-list"
+            lower.startsWith("/novel/im/permission/get/") -> "permission"
+            lower.startsWith("/novel/im/msg/ack/") -> "ack"
+            lower.startsWith("/reading/ugc/message/topic_reply/") -> "topic-reply"
+            lower.startsWith("/reading/ugc/postdata/message/") -> "post-notification"
+            else -> null
+        }
+        if(message!=null)return "message" to message
         val relevant = lower.contains("/multi_video_model/") ||
             lower.contains("/video_model/") ||
             lower.contains("/video_model_lite/") ||
@@ -143,6 +158,7 @@ internal object OfficialPlaybackProbe {
         val (group, safePath) = route(fullUrl) ?: return null
         val method = (get(req, "getMethod") as? String)
             ?.takeIf { it in setOf("GET", "POST", "PUT", "DELETE") } ?: "UNKNOWN"
+        if(group=="message")return "group=message method="+method+" route="+safePath
         val queryKeys = try {
             Uri.parse(fullUrl).queryParameterNames
                 .filter { it in relevantQueryKeys }.sorted().take(28).joinToString(",")
@@ -266,7 +282,7 @@ internal object OfficialPlaybackProbe {
             throw t
         } finally {
             try {
-                if (events.get() < MAX_EVENTS && allowDeepObservation()) {
+                if ((events.get() < MAX_EVENTS || messageEvents.get() < MAX_MESSAGE_EVENTS) && allowDeepObservation()) {
                     val hits = hookInvocations.incrementAndGet()
                     // In CallServerInterceptor.executeCall(SsCall) the actual
                     // network-call Request can differ from mOriginalRequest.
@@ -284,7 +300,8 @@ internal object OfficialPlaybackProbe {
                             " invoked=" + hits + " requestPresent=" + (req != null) +
                             " matchingPlaybackPath=false")
                     }
-                    if (reqInfo != null && events.incrementAndGet() <= MAX_EVENTS) {
+                    val isMessage = reqInfo?.startsWith("group=message ")==true
+                    if (reqInfo != null && (if(isMessage)messageEvents.incrementAndGet()<=MAX_MESSAGE_EVENTS else events.incrementAndGet()<=MAX_EVENTS)) {
                         val result = if (error == null) responseSnapshot(response)
                             else "exception=" + error.javaClass.simpleName.take(60)
                         val media = listOf("group=v5 ", "group=video_tab ",
@@ -294,7 +311,7 @@ internal object OfficialPlaybackProbe {
                             " " + reqInfo + " requestView=" + requestView +
                             (if (media && label == "retrofit") modelArgsSnapshot(chain.thisObject) else "") +
                             " " + result +
-                            (if (media && error == null && label != "network")
+                            (if ((media || isMessage) && error == null && label != "network")
                                 modelResultSnapshot(response) else ""))
                         LogUtil.incr("officialProbeEvent")
                     }
