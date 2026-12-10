@@ -30,6 +30,8 @@ internal object SettingsRegistry {
         "ui_color" to IntSpec(0..7,2),
         "ui_custom_rgb" to IntSpec(0..0xFFFFFF,0x287C68),
         "mini_window_ratio" to IntSpec(0..2,0),
+        VideoFillPolicy.PORTRAIT to IntSpec(0..2,0),
+        VideoFillPolicy.LANDSCAPE to IntSpec(0..2,0),
         "mini_audio_bar_theme" to IntSpec(0..2,0),
         PanelPreferences.MODE to IntSpec(0..2,0),
         PanelPreferences.HEIGHT to IntSpec(30..100,90),

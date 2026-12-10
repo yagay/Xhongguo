@@ -46,6 +46,7 @@ internal class SettingsEditors(
                 val selected = options.indices.minByOrNull { kotlin.math.abs(options[it] - ModuleSettingsStore.externalResumeDelay(prefs)) } ?: 0
                 choices(item.title, options.map { "${it / 1000} 秒" }.toTypedArray(), selected) { i -> save(mapOf(item.key to options[i])) }
             }
+            SettingsSchema.Kind.VIDEO_FILL_MODE -> choices(item.title,com.yagay.xhongguo.VideoFillPolicy.labels,com.yagay.xhongguo.VideoFillPolicy.normalize(int(item.key,0))) { save(mapOf(item.key to it)) }
             SettingsSchema.Kind.DOUBLE_TAP_MODE -> choices(item.title,com.yagay.xhongguo.VideoGesturePolicy.labels,com.yagay.xhongguo.VideoGesturePolicy.read(rawEnabled(com.yagay.xhongguo.SettingsKeys.DISABLE_DOUBLE_TAP),rawEnabled(com.yagay.xhongguo.VideoGesturePolicy.REVEAL))) { save(com.yagay.xhongguo.VideoGesturePolicy.values(it)) }
             SettingsSchema.Kind.PANEL_MODE -> choices(item.title,arrayOf("底部面板","居中面板","全屏设置"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }
             SettingsSchema.Kind.PANEL_DENSITY -> choices(item.title,arrayOf("跟随模块","标准","紧凑"),int(item.key,0).coerceIn(0,2)) { save(mapOf(item.key to it)) }

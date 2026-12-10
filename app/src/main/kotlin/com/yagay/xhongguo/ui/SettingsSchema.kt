@@ -13,7 +13,7 @@ import com.yagay.xhongguo.TimelinePreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */
 internal object SettingsSchema {
-    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY, DOUBLE_TAP_MODE }
+    enum class Kind { CUSTOM_COLOR, SWITCH, MODE, SPEED, DELAY, LIMITS, THEME, DENSITY, COLOR, SPEED_MODE, DOWNLOAD_MODE, MINI_RATIO, MINI_AUDIO_THEME, QUALITY_MODE, TIMELINE_PARAMETER, PANEL_MODE, PANEL_PERCENT, PANEL_DENSITY, DOUBLE_TAP_MODE, VIDEO_FILL_MODE }
     data class Item(val key: String, val title: String, val summary: String, val group: String,
         val kind: Kind = Kind.SWITCH, val aliases: String = "", val note: String = "") {
         private val definition get()=com.yagay.xhongguo.SettingsRegistry.descriptor(key,true)?.catalog ?: SettingsCatalog.definition(key)
@@ -38,6 +38,8 @@ internal object SettingsSchema {
         Item("audio_focus_auto_resume", "恢复焦点后播放", "仅临时焦点中断", "音频焦点"),
         Item("audio_focus_pause_duck", "音频闪避时暂停播放", "系统请求降低音量时改为暂停", "音频焦点"),
         Item(SettingsKeys.MAX_QUALITY, "播放画质策略", "官方默认、全链路最高画质、流畅优先或复用原生预准备画质", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
+        Item(com.yagay.xhongguo.VideoFillPolicy.PORTRAIT,"竖屏画面比例","原始比例、拉伸全屏（不裁剪）、裁剪全屏（保持比例）；仅竖屏正常播放","播放",Kind.VIDEO_FILL_MODE,"宽高比 黑边 拉伸 裁剪"),
+        Item(com.yagay.xhongguo.VideoFillPolicy.LANDSCAPE,"横屏画面比例","原始比例、拉伸全屏（不裁剪）、裁剪全屏（保持比例）；仅横屏正常播放","播放",Kind.VIDEO_FILL_MODE,"宽高比 黑边 拉伸 裁剪"),
         Item("native_swipe_delayed_release", "原生延迟释放播放器", "仅在前台滑动中启用官方待释放机制，降低切集主线程压力；可能短时增加资源占用", "播放", aliases = "滑动 卡顿 预解码 延迟释放"),
         Item("default_speed", "默认播放倍速", "为短剧设置默认倍速", "播放"),
         Item("default_speed_value", "播放倍速", "选择具体倍速", "播放", Kind.SPEED),

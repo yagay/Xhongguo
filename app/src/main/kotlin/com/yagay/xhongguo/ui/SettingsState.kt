@@ -65,6 +65,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.SWITCH -> enabled(item.key)
         SettingsSchema.Kind.MODE -> mode()!=0
         SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
+        SettingsSchema.Kind.VIDEO_FILL_MODE -> com.yagay.xhongguo.VideoFillPolicy.normalize(int(item.key))!=0
         SettingsSchema.Kind.DOUBLE_TAP_MODE -> doubleTapMode()!=0
         SettingsSchema.Kind.SPEED_MODE -> rawEnabled("default_speed")
         SettingsSchema.Kind.DOWNLOAD_MODE -> rawEnabled("download_limit_unlimit")
@@ -93,6 +94,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
             }).filter { it.isNotBlank() }.distinct().joinToString("\n")
     }
     fun displayValue(item: SettingsSchema.Item): String = when(item.kind) {
+        SettingsSchema.Kind.VIDEO_FILL_MODE -> com.yagay.xhongguo.VideoFillPolicy.labels[com.yagay.xhongguo.VideoFillPolicy.normalize(int(item.key))]
         SettingsSchema.Kind.DOUBLE_TAP_MODE -> com.yagay.xhongguo.VideoGesturePolicy.labels[doubleTapMode()]
         SettingsSchema.Kind.PANEL_MODE -> arrayOf("底部面板","居中面板","全屏设置")[int(item.key).coerceIn(0,2)]
         SettingsSchema.Kind.PANEL_DENSITY -> arrayOf("跟随模块","标准","紧凑")[int(item.key).coerceIn(0,2)]
