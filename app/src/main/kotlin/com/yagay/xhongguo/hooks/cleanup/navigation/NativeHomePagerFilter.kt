@@ -28,7 +28,7 @@ internal object NativeHomePagerFilter {
     private data class ItemReader(val type:Class<*>,val id:Field,val title:Field)
     private data class Read(val item:ItemReader,val enumNames:Map<Int,String>)
     private data class Prepared(val value:Any,val plan:HomeTopTabPolicy.Plan)
-    @Volatile private var settings:()->Map<String,*>={emptyMap<String,Any>()}
+    @Volatile private var settings: () -> Map<String, *> = { emptyMap<String, Any>() }
     private val plans=WeakIdentityStore<Any,HomeTopTabPolicy.Plan>()
     private var cachePlan:Pair<Long,HomeTopTabPolicy.Plan>?=null
     private val mainHandler=android.os.Handler(Looper.getMainLooper())
