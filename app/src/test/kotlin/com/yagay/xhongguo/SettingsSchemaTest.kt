@@ -38,11 +38,32 @@ class SettingsSchemaTest {
         assertEquals(keys.size, keys.distinct().size)
         for (key in PlayerControlPolicy.keys) {
             assertFalse(SettingsCatalog.definition(key).defaultEnabled)
-            assertEquals(listOf(if(key in navigation)PlayerControlPolicy.NAVIGATION_MASTER else PlayerControlPolicy.MASTER), SettingsCatalog.definition(key).parentKeys)
+            val expectedParents = when {
+                key == "player_control_home_red_dot" -> emptyList()
+                key in navigation -> listOf(PlayerControlPolicy.NAVIGATION_MASTER)
+                else -> listOf(PlayerControlPolicy.MASTER)
+            }
+            assertEquals(key, expectedParents, SettingsCatalog.definition(key).parentKeys)
         }
         val only = options.first()
         assertEquals(setOf(only), PlayerControlPolicy.selected { it == PlayerControlPolicy.MASTER || it == only.key })
         assertTrue(PlayerControlPolicy.selected { it == only.key }.isEmpty())
+    }
+    @Test fun mineBadgeHasIndependentOptInAndMasterGate() {
+        val key = "player_control_home_red_dot"
+        val definition = SettingsCatalog.definition(key)
+        assertFalse(definition.defaultEnabled)
+        assertTrue(definition.parentKeys.isEmpty())
+        assertEquals(SettingsCatalog.Page.CONTENT, SettingsCatalog.page(key))
+        val runtime = com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf(
+            "master_on" to true, PlayerControlPolicy.MASTER to false,
+            PlayerControlPolicy.NAVIGATION_MASTER to false, key to true))
+        assertTrue(runtime.master && runtime.hideMineBadge)
+        val disabled = com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf(
+            "master_on" to false, PlayerControlPolicy.NAVIGATION_MASTER to false, key to true))
+        assertFalse(disabled.master && disabled.hideMineBadge)
+        val default = com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf("master_on" to true))
+        assertFalse(default.hideMineBadge)
     }
     @Test fun mainLegacyAccountOptionsAreVisibleAndOptIn() {
         for (key in listOf("vip_unlock", "vip_icon")) {

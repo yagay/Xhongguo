@@ -65,3 +65,5 @@ jobs:
 # Cleanup ownership and native pager regression build
 
 # Rebuild after correcting Kotlin generic declaration
+
+# Rebuild after updating independent badge regression tests
