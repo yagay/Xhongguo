@@ -162,7 +162,8 @@ internal object NativeHomePagerFilter {
                         // Attach often happens after cache consumption and before
                         // the tab layout binds. Only certify the real adapter.
                         val pending=cachePlan
-                        if(pending!=null && android.os.SystemClock.uptimeMillis()-pending.first in 0L..5000L) {
+                        if(pending!=null && android.os.SystemClock.uptimeMillis()-pending.first in 0L..5000L &&
+                            pending.second.remainingIds==(ids.get(supplied) as? List<*>)?.filterIsInstance<Int>()) {
                             plans[fragment]=pending.second;cachePlan=null
                         }
                         scheduleVerify(fragment,r)
@@ -204,7 +205,7 @@ internal object NativeHomePagerFilter {
                 val allowedLast=plan?.retainedLast==true && count==1 && ids.singleOrNull()==plan.selectedId
                 if(!allowedLast)for(key in stillPresent)
                     FeatureTrace.featureBatched(key,FeatureTrace.Stage.MISSING,"native pager still contains selected category; count=$count",ROUTE)
-                if(plan!=null && plan.removedIds.none { it in ids } && count>0) {
+                if(plan!=null && plan.removedIds.none { it in ids } && count>0 && plan.remainingIds.all { it in ids }) {
                     val verified=plan.removedKeys.filter { it in enabled && it !in stillPresent }
                     for(key in verified)FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"actual ViewPager adapter excludes category; count=$count",ROUTE)
                 }
@@ -221,6 +222,7 @@ internal object NativeHomePagerFilter {
             val value=enum.getMethod("getValue").apply { require(returnType==Integer.TYPE) }
             val r=Read(ItemReader(item,field(item,"tabType",Integer.TYPE),field(item,"tabName",String::class.java)),
                 enum.enumConstants.orEmpty().associate { (value.invoke(it) as Int) to (it as Enum<*>).name })
+            runCatching {
             val responseMethod=owner.declaredMethods.single { concrete(it) && it.returnType==Void.TYPE &&
                 it.parameterTypes.toList()==listOf(response) }
             registrar.exact(responseMethod,ROUTE,"xh_home_pager_response") { chain ->
@@ -237,9 +239,12 @@ internal object NativeHomePagerFilter {
                     result
                 }
             }
+            LogUtil.info("首页分页响应合同: "+responseMethod.toGenericString())
+            }.onFailure { LogUtil.warn("首页分页响应合同未匹配 "+it.javaClass.simpleName) }
             // Resolve the real cache implementation from the public SDK getter.
             // Hook the unique no-argument cache read immediately, before it
             // returns to the caller and before ViewPager is constructed.
+            runCatching {
             val api=load("com.dragon.read.component.shortvideo.impl.NsShortVideoImpl")
             val getHelper=api.getMethod("getVideoFeedLandingCacheHelper")
             val helper=getHelper.returnType
@@ -264,9 +269,12 @@ internal object NativeHomePagerFilter {
                 }
                 result
             }
+            LogUtil.info("首页分页缓存合同: "+cacheRead.toGenericString())
+            }.onFailure { LogUtil.warn("首页分页缓存合同未匹配 "+it.javaClass.simpleName) }
             // The final native pager publication carries integer tab IDs and
             // its selected index. Reconcile these again; report only observed
             // publication, not a successful label hide.
+            runCatching {
             val commitSource=load(SOURCE)
             val commit=owner.declaredMethods.single { concrete(it) && it.returnType==Void.TYPE &&
                 it.parameterTypes.toList()==listOf(commitSource,List::class.java,Integer.TYPE,String::class.java,
@@ -297,8 +305,9 @@ internal object NativeHomePagerFilter {
                     result
                 }
             }
+            LogUtil.info("首页分页提交合同: "+commit.toGenericString())
+            }.onFailure { LogUtil.warn("首页分页提交合同未匹配 "+it.javaClass.simpleName) }
             installPagerEvidence(loader,registrar,owner,r)
-            LogUtil.info("首页分页动态合同: "+responseMethod.toGenericString()+"; "+commit.toGenericString()+"; cache="+cacheRead.toGenericString())
         }.onFailure { LogUtil.warn("首页分页动态合同未完整绑定 "+it.javaClass.simpleName+": "+it.message) }
     }
 }

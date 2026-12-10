@@ -554,7 +554,7 @@ object Hooks {
         NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,bindingAudit,{ gCurrentActivity },startup,sharedNative)
         val registrar=NativeHookRegistrar(module,bindingAudit)
         if(pkg==TargetNames.CN_PACKAGE) {
-            NativeHomeNavigation.install(classLoader,registrar,{gPrefs?.all.orEmpty()},{runtimeSettings.master && runtimeSettings.hideMineBadge})
+            NativeHomeNavigation.install(classLoader,registrar,{gPrefs?.all ?: settingsMirror.frameworkSnapshot()?.values.orEmpty()},{runtimeSettings.master && runtimeSettings.hideMineBadge})
             LandscapePlaybackControls.install(classLoader,registrar,{runtimeSettings.master && runtimeSettings.landscapeReverse})
             VideoDoubleTapDispatch.installCommentEvidence(classLoader,registrar)
         }

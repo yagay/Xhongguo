@@ -5,7 +5,7 @@ package com.yagay.xhongguo.hooks
 internal object HomeTopTabPolicy {
     data class Tab(val id:Int,val label:String?,val enumName:String?)
     data class Plan(val kept:List<Int>,val removedKeys:Set<String>,val selectedIndex:Int,val selectedId:Int,
-                    val removedIds:Set<Int>,val retainedLast:Boolean)
+                    val removedIds:Set<Int>,val retainedLast:Boolean,val remainingIds:List<Int>)
     private val labels=mapOf("合集" to "album_tab","关注" to "follow_tab","漫剧" to "comic_tab",
         "真人剧" to "real_tab","推荐" to "recommend_tab")
     private val enums=mapOf("video_episode" to "album_tab","follow" to "follow_tab","follow_feed" to "follow_tab",
@@ -26,6 +26,6 @@ internal object HomeTopTabPolicy {
         val removed=requested.filterNot { it in kept }
         val target=original.takeIf { it in kept } ?: kept.minWithOrNull(compareBy<Int> { kotlin.math.abs(it-original) }.thenBy { it })!!
         return Plan(kept,removed.mapNotNull { key(tabs[it]) }.toSet(),kept.indexOf(target),tabs[target].id,
-            removed.map { tabs[it].id }.toSet(),retainedLast)
+            removed.map { tabs[it].id }.toSet(),retainedLast,kept.map { tabs[it].id })
     }
 }
