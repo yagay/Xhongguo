@@ -286,6 +286,69 @@ internal object DexSignatureIndex {
             val off=fieldOff+8*index
             return FieldUse(descriptor(u16(off)),descriptor(u16(off+2)),ascii(u32(off+4)),op)
         }
+        /** Resolve the native play-icon lookup, not its localized description.
+         * Require the player holder lookup, sibling VIDEO_VIEW_TAG branch, and
+         * a constant ID passed directly to findViewById in the play_icon branch. */
+        fun pauseIcons():List<Int> {
+            val play=findString("play_icon") ?:return emptyList()
+            val video=findString("video_view") ?:return emptyList()
+            val tag=findString("VIDEO_VIEW_TAG") ?:return emptyList()
+            val owners=listOf("SeriesBookMallTabFragment","ShortSeriesSingleFragment")
+            val found=linkedSetOf<Int>()
+            for(owner in owners) {
+                val off=declaredAt("Lcom/dragon/read/component/shortvideo/impl/v2/"+owner+";") ?:continue
+                val candidates=linkedSetOf<Int>()
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.code<=0 || d.access and (0x8 or 0x400 or 0x1000 or 0x40)!=0)continue
+                    val m=call(d.index)
+                    if(m.result!="Ljava/lang/Object;" || m.args!=listOf("Ljava/lang/String;"))continue
+                    var branch=false
+                    var equality=false
+                    var holder=false
+                    var constAt=-1
+                    var constReg=-1
+                    var constant=0
+                    var videoMarker=false
+                    var tagMarker=false
+                    var tagLookup=false
+                    val ids=linkedSetOf<Int>()
+                    val ok=walkCode(d.code,8192) { at,word,op->
+                        stringOperand(at,op)?.let { index->
+                            if(index==video)videoMarker=true
+                            if(index==tag)tagMarker=true
+                            branch=index==play
+                            equality=false;holder=false
+                        }
+                        if(branch && op==0x54) {
+                            val f=fieldUse(u16(at+2),op)
+                            if(f.owner=="Landroidx/recyclerview/widget/RecyclerView\$ViewHolder;" &&
+                                f.name=="itemView" && f.type=="Landroid/view/View;")holder=true
+                        }
+                        if(branch && op==0x14) { constAt=at;constReg=word ushr 8;constant=u32(at+2) }
+                        invokeOperand(at,op)?.let { invoke->
+                            if(invoke.owner=="Landroid/view/View;" && invoke.name=="findViewWithTag" &&
+                                invoke.args==listOf("Ljava/lang/Object;") && tagMarker)tagLookup=true
+                            if(branch && invoke.owner=="Ljava/lang/String;" && invoke.name=="equals" &&
+                                invoke.args==listOf("Ljava/lang/Object;"))equality=true
+                            if(branch && equality && holder && at==constAt+6 && constant>0 &&
+                                invoke.owner=="Landroid/view/View;" && invoke.name=="findViewById" &&
+                                invoke.args==listOf("I") && invoke.result=="Landroid/view/View;") {
+                                val arg=when(op) {
+                                    0x6e->if(word ushr 12==2)(u16(at+4) ushr 4) and 15 else -1
+                                    0x74->if(word ushr 8==2)u16(at+4)+1 else -1
+                                    else->-1
+                                }
+                                if(arg==constReg)ids.add(constant)
+                            }
+                        }
+                    }
+                    if(ok && videoMarker && tagMarker && tagLookup)ids.singleOrNull()?.let(candidates::add)
+                }
+                if(candidates.size>1)return emptyList()
+                found.addAll(candidates)
+            }
+            return found.toList()
+        }
         private data class SwipeCode(val calls:List<Call>,val fields:List<FieldUse>)
         private fun swipeCode(code:Int):SwipeCode? {
             if(code<=0 || code.toLong()+16>bytes.size || u32(code+12) !in 1..8192)return null
@@ -2582,7 +2645,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2629,7 +2692,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

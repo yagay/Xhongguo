@@ -56,6 +56,7 @@ internal object PlayerControlCleaner {
             Item.DANMAKU->type(v,PUBLISH_DANMAKU)
             Item.HOT_COMMENT->type(v,HOT_COMMENT)
             Item.PROGRESS->NativeUiContract.isVideoSeekBar(v)
+            Item.PAUSE_ICON->NativePauseIcon.matches(v)
             Item.AI_DECLARATION->aiDeclarationHost(v)!=null
             Item.ALBUM_ENTRY->NativePresentationRoles.catalog(v)==Item.ALBUM_ENTRY
             Item.SERIES_SELECTOR->NativePresentationRoles.catalog(v)==Item.SERIES_SELECTOR
@@ -165,6 +166,7 @@ internal object PlayerControlCleaner {
             type(view,PUBLISH_DANMAKU)->Item.DANMAKU
             type(view,HOT_COMMENT)->Item.HOT_COMMENT
             NativeUiContract.isVideoSeekBar(view)->Item.PROGRESS
+            NativePauseIcon.matches(view)->Item.PAUSE_ICON
             type(view,BOTTOM) && NativePresentationRoles.statement(view)->Item.AI_DECLARATION
             NativePresentationRoles.entryRole(view)!=null->NativePresentationRoles.entryRole(view) ?: return null
             NativePresentationRoles.authorRole(view)->Item.AUTHOR_NAME
@@ -531,7 +533,7 @@ internal object PlayerControlCleaner {
             // Native publish entry is an image-based custom View; it has no reliable label.
             // Hide the entire entry, not its icon or the separate danmaku renderer/switch.
             if (type(v, PUBLISH_DANMAKU)) add(v, Item.DANMAKU)
-            if (v is ImageView && desc(v) in setOf("暂停播放图标","播放提示图标")) add(v,Item.PAUSE_ICON)
+            if(NativePauseIcon.matches(v))add(v,Item.PAUSE_ICON)
             if (desc(v) == "顶部渐变遮罩") add(v,Item.TOP_MASK)
             if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
         }
