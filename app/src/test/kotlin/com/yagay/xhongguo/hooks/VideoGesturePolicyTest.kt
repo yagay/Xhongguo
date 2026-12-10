@@ -17,6 +17,25 @@ class VideoGesturePolicyTest {
         }
         assertTrue(SettingsRegistry.defaultBoolean(VideoGesturePolicy.MENU))
     }
+    @Test fun orientationModesMigrateWithoutChangingTheOtherOrientation() {
+        val p=VideoGesturePolicy
+        val legacy=mapOf(SettingsKeys.DISABLE_DOUBLE_TAP to true,p.REVEAL to true,p.OLD_LANDSCAPE to true)
+        assertEquals(p.TOGGLE,p.mode(p.PORTRAIT,legacy))
+        assertEquals(p.COMMENT,p.mode(p.LANDSCAPE,legacy))
+        val changed=legacy+mapOf(p.PORTRAIT to p.OFFICIAL)
+        assertEquals(p.OFFICIAL,p.mode(p.PORTRAIT,changed))
+        assertEquals(p.COMMENT,p.mode(p.LANDSCAPE,changed))
+        val plan=com.yagay.xhongguo.SettingsTransaction.plan(legacy,mapOf(p.PORTRAIT to p.PLAY_PAUSE),com.yagay.xhongguo.SettingsTransaction.Mode.UPDATE)!!
+        assertEquals(p.PLAY_PAUSE,plan.writes[p.PORTRAIT])
+        assertEquals(p.COMMENT,plan.writes[p.LANDSCAPE])
+        val restore=com.yagay.xhongguo.SettingsTransaction.plan(changed,legacy,com.yagay.xhongguo.SettingsTransaction.Mode.RESTORE)!!
+        assertEquals(p.TOGGLE,restore.writes[p.PORTRAIT])
+        assertEquals(p.COMMENT,restore.writes[p.LANDSCAPE])
+        for(key in p.keys)for(mode in p.labels.indices) {
+            assertTrue(SettingsRegistry.validValue(key,mode))
+            assertEquals(mode,p.mode(key,p.values(key,mode)))
+        }
+    }
     @Test fun doubleTapCallbacksDoNotToggleTwice() {
         val gate=DoubleTapOnce()
         assertTrue(gate.accept(1000L,300L))

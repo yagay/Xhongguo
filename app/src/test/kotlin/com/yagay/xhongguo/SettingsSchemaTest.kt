@@ -74,7 +74,7 @@ class SettingsSchemaTest {
     }
     @Test fun legacyVisibilitySwitchesNoLongerAppear() {
         val keys = SettingsSchema.items.map { it.key }.toSet()
-        assertTrue(keys.containsAll(listOf("oled_protect", "app_playback_mode", "double_tap_comment")))
+        assertTrue(keys.containsAll(setOf("oled_protect", "app_playback_mode")+VideoGesturePolicy.keys))
         assertTrue(keys.intersect(setOf("auto_hide_unsupported", "show_unsupported", "show_experimental")).isEmpty())
         for (state in FeatureAvailabilityPolicy.State.entries)
             for (autoHide in listOf(false, true))
@@ -152,14 +152,17 @@ class SettingsSchemaTest {
         assertTrue(values.filterKeys { it in SettingsConsolidation.aliases }.values.none { it })
         assertTrue(PlayerControlPolicy.MASTER !in values)
     }
-    @Test fun legacyDoubleTapPreferenceNowControlsDisableGesture() {
-        val item = SettingsSchema.items.single { it.key == "double_tap_comment" }
-        assertEquals("双击视频行为",item.title)
-        assertEquals(SettingsCatalog.Page.PLAYER,item.page)
-        assertEquals(VideoGesturePolicy.values(0),SettingsSchema.defaults(item))
-        assertEquals(SettingsSchema.Kind.DOUBLE_TAP_MODE,item.kind)
+    @Test fun doubleTapShowsExactlyTwoOrientationSelectors() {
+        val rows=SettingsSchema.visibleItems.filter { it.kind==SettingsSchema.Kind.DOUBLE_TAP_MODE }
+        assertEquals(VideoGesturePolicy.keys,rows.map { it.key }.toSet())
+        assertEquals(2,rows.size)
+        assertTrue(SettingsSchema.items.none { it.key in VideoGesturePolicy.legacyKeys })
+        for(item in rows) {
+            assertEquals(SettingsCatalog.Page.PLAYER,item.page)
+            assertEquals(mapOf(item.key to VideoGesturePolicy.OFFICIAL),SettingsSchema.defaults(item))
+            assertTrue(SettingsSchema.search("双击 点赞").any { it.key==item.key })
+        }
         assertTrue(SettingsSchema.visibleItems.any { it.key==VideoGesturePolicy.MENU })
-        assertTrue(SettingsSchema.search("双击 点赞").any { it.key == item.key })
     }
     @Test fun menuAndDisplaySettingsHaveDedicatedCategories() {
         assertTrue((VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+DanmakuMenuPolicy.keys).all { SettingsCatalog.page(it)==SettingsCatalog.Page.MENUS })

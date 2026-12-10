@@ -31,13 +31,12 @@ class SettingsConsolidationTest {
             }
         }
     }
-    @Test fun gestureAliasIsDeclaredButOnlyCompositeRowIsVisible() {
-        val key=VideoGesturePolicy.REVEAL
-        val alias=SettingsSchema.items.single { it.key==key }
-        assertTrue(SettingsSchema.visibleItems.none { it.key==key })
-        assertEquals(SettingsKeys.DISABLE_DOUBLE_TAP,SettingsConsolidation.primary(key))
-        assertEquals(VideoGesturePolicy.values(VideoGesturePolicy.OFFICIAL),SettingsSchema.resetValues(listOf(alias)))
-        assertTrue(SettingsRegistry.validValue(key,true))
+    @Test fun gestureLegacyKeysAreAcceptedButNotVisible() {
+        assertTrue(SettingsSchema.items.none { it.key in VideoGesturePolicy.legacyKeys })
+        assertTrue(VideoGesturePolicy.legacyKeys.all { SettingsRegistry.validValue(it,true) })
+        assertEquals(VideoGesturePolicy.PORTRAIT,SettingsConsolidation.primary(VideoGesturePolicy.REVEAL))
+        val rows=SettingsSchema.visibleItems.filter { it.key in VideoGesturePolicy.keys }
+        assertEquals(VideoGesturePolicy.keys.associateWith { VideoGesturePolicy.OFFICIAL },SettingsSchema.resetValues(rows))
     }
     @Test fun mallAliasRemainsCompatibleUntilExplicitEdit() {
         assertTrue(SettingsConsolidation.mallDisabled { it==PlayerControlPolicy.MASTER || it==SettingsConsolidation.mallAlias })
