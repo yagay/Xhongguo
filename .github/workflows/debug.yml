@@ -82,3 +82,5 @@ jobs:
 # Original Debug: full native-action migration, scoped Mine cleanup and regression guard
 
 # Original Debug: native drawer identity and snapshot regression tests
+
+# Original Debug: independent portrait/landscape gesture routing and regression tests
