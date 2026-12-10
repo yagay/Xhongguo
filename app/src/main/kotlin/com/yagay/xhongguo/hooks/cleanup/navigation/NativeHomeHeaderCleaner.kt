@@ -34,8 +34,9 @@ internal object NativeHomeHeaderCleaner {
         for((scroll,record) in tabAlignment.snapshot()) {
             if(tabOwners[scroll]?.get()!==root)continue
             record.strip.get()?.let { strip->
-                if(strip.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK==android.view.Gravity.CENTER_HORIZONTAL)
-                    strip.gravity=record.gravity
+                if((strip.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)==android.view.Gravity.CENTER_HORIZONTAL)
+                    strip.gravity=(strip.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK.inv()) or
+                        (record.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
             }
             if(scroll.isFillViewport)scroll.isFillViewport=record.fillViewport
             tabAlignment.remove(scroll);tabOwners.remove(scroll)
@@ -137,6 +138,11 @@ internal object NativeHomeHeaderCleaner {
         if(!main())return
         val root=binding.root.get() ?: return
         if(!menuEnabled && !searchEnabled) { restoreTabs(root);return }
+        if(MessagePageBoundary.protected(MessagePageBoundary.activity(root.context))) {
+            restoreTabs(root)
+            for(key in keys)ViewMutationRegistry.snapshot(token(key)).filter { UiTraversalEngine.contains(root,it) }.forEach { release(key,it) }
+            return
+        }
         val paused=restoreOnPause && NativePlaybackSession.pausedFor(MessagePageBoundary.activity(root.context))==true
         if(paused || ControlRevealController.revealed()) {
             restoreTabs(root)

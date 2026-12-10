@@ -26,6 +26,8 @@ internal object NativeMineBadgeAction {
     private var registrar:NativeHookRegistrar?=null
     private var enabled:()->Boolean={false}
     private var installed:Method?=null
+    private var bindingAttempts=0
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     fun accept(loader:ClassLoader,match:Match):Boolean=runCatching {
         require(match.owner==OWNER)
         val owner=Class.forName(match.owner,false,loader)
@@ -34,8 +36,10 @@ internal object NativeMineBadgeAction {
         require(Activity::class.java.isAssignableFrom(owner) && !model.isPrimitive &&
             method.returnType==Void.TYPE && !Modifier.isStatic(method.modifiers) &&
             !Modifier.isAbstract(method.modifiers) && !method.isBridge && !method.isSynthetic)
+        val previous=discovered
+        require(previous==null || previous==method)
         discovered=method
-        Handler(Looper.getMainLooper()).post { bind() }
+        main.post { bind() }
         true
     }.getOrDefault(false)
     fun install(registrar:NativeHookRegistrar,enabled:()->Boolean) {
@@ -46,7 +50,8 @@ internal object NativeMineBadgeAction {
     private fun bind() {
         val r=registrar ?:return
         val method=discovered ?:return
-        if(installed==method)return
+        if(installed==method || bindingAttempts>=4)return
+        bindingAttempts++
         if(r.exact(method,ROUTE,"xh_mine_badge_native_presentation") { chain->
             val suppress=FeatureFaultGuard.prepare(ROUTE) {
                 val owner=chain.thisObject as? Activity
@@ -62,6 +67,8 @@ internal object NativeMineBadgeAction {
         }) {
             installed=method
             LogUtil.info("我的导航角标原生展示合同: "+method.toGenericString())
+        } else if(bindingAttempts<4) {
+            main.postDelayed({ bind() },1000L*bindingAttempts)
         }
     }
 }

@@ -75,13 +75,14 @@ internal object PlaybackEventHub {
         lifecyclePort("lifecycle-resume-invalidate") {
             EpisodeNavigator.invalidateControls();PlaybackDisplaySnapshot.invalidate()
         },
-        lifecyclePort("timeline-resume") { PlayerTimelineOverlay.resume(requireNotNull(it.owner)) },
-        lifecyclePort("series-episode-label-resume") { SeriesEpisodeLabel.resume(requireNotNull(it.owner)) },
+        lifecyclePort("timeline-resume") { if(!MessagePageBoundary.protected(it.owner))PlayerTimelineOverlay.resume(requireNotNull(it.owner)) },
+        lifecyclePort("series-episode-label-resume") { if(!MessagePageBoundary.protected(it.owner))SeriesEpisodeLabel.resume(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-process-resume") { PlaybackCoordinator.onActivityResumed(it.preserveBackground) },
         lifecyclePort("lifecycle-media-resume") { SystemMediaBridge.onActivityResumed(it.owner,it.preserveBackground) },
-        lifecyclePort("lifecycle-continuity-resume") { if(!it.preserveBackground)InAppPlaybackContinuity.onResumed(it.owner) },
-        lifecyclePort("lifecycle-manager-resume") { if(!it.preserveBackground)NativeSeriesMiniBridge.onResumed(requireNotNull(it.owner)) },
-        lifecyclePort("audio-bar-resume") { if(!it.preserveBackground)InAppAudioBar.onResumed(requireNotNull(it.owner)) }
+        lifecyclePort("lifecycle-continuity-resume") { if(!it.preserveBackground && !MessagePageBoundary.protected(it.owner))InAppPlaybackContinuity.onResumed(it.owner) },
+        lifecyclePort("lifecycle-manager-resume") { if(!it.preserveBackground && !MessagePageBoundary.protected(it.owner))NativeSeriesMiniBridge.onResumed(requireNotNull(it.owner)) },
+        lifecyclePort("audio-bar-resume") { if(MessagePageBoundary.protected(it.owner))InAppAudioBar.hideWindow()
+            else if(!it.preserveBackground)InAppAudioBar.onResumed(requireNotNull(it.owner)) }
     )
     private val lifecyclePause=listOf(
         lifecyclePort("timeline-pause",scoped=true) { PlayerTimelineOverlay.leave(it.owner) },

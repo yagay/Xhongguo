@@ -14,14 +14,17 @@ internal object MessagePageBoundary {
         "com.dragon.read.component.biz.im.impl.host."
     )
     private data class Launch(val task:Int,val target:String,val at:Long)
-    private var pending:Launch?=null
+    private val pending=ArrayDeque<Launch>()
     private val descendants=WeakIdentityStore<Activity,Unit>()
     private fun web(name:String)=name.substringAfterLast('.').endsWith("WebViewActivity")
     fun beforeLaunch(source:Activity?,intent:android.content.Intent?) {
         if(source==null || intent==null || !protected(source))return
         val target=intent.component ?: runCatching { intent.resolveActivity(source.packageManager) }.getOrNull() ?:return
         if(target.packageName!=source.packageName || !web(target.className))return
-        pending=Launch(source.taskId,target.className,android.os.SystemClock.uptimeMillis())
+        val now=android.os.SystemClock.uptimeMillis()
+        pending.removeAll { now-it.at !in 0L..15000L }
+        if(pending.size>=16)pending.removeFirst()
+        pending.addLast(Launch(source.taskId,target.className,now))
         LogUtil.info("消息业务保护: web detail launch "+target.className)
     }
     fun protectedName(name:String)=packages.any { name.startsWith(it) }
@@ -46,11 +49,10 @@ internal object MessagePageBoundary {
         return null
     }
     fun entered(owner:Activity,stage:String) {
-        val ticket=pending
-        if(ticket!=null && owner.taskId==ticket.task && owner.javaClass.name==ticket.target &&
-            android.os.SystemClock.uptimeMillis()-ticket.at in 0L..15000L) {
-            descendants[owner]=Unit;pending=null
-        }
+        val now=android.os.SystemClock.uptimeMillis()
+        pending.removeAll { now-it.at !in 0L..15000L }
+        val ticket=pending.firstOrNull { owner.taskId==it.task && owner.javaClass.name==it.target }
+        if(ticket!=null) { descendants[owner]=Unit;pending.remove(ticket) }
         if(protected(owner))LogUtil.info("消息业务保护: "+stage+" owner="+owner.javaClass.name+" global-cleanup=excluded")
     }
     fun left(owner:Activity) {

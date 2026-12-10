@@ -17,8 +17,8 @@ internal object NativeBottomTabCleaner {
     private const val BAR="com.dragon.read.widget.BottomTabBarLayout"
     private const val TAB="com.dragon.read.rpc.model.BottomTabBarItemType"
     private const val ROUTE="native-bottom-tab-cleanup"
-    private val labelKeys=mapOf("首页" to "player_control_home_home_nav","剧场" to "player_control_home_theater_nav","我的" to "player_control_home_mine_nav")
-    val keys=labelKeys.values.toSet()
+    private val enumKeys=mapOf("VideoSeriesFeedTab" to "player_control_home_home_nav","BookStore" to "player_control_home_theater_nav","MyProfile" to "player_control_home_mine_nav")
+    val keys=enumKeys.values.toSet()
     private val bars=WeakIdentityStore<View,Unit>()
     private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
     private val semantics=WeakIdentityStore<View,Map<String,String>>()
@@ -77,10 +77,10 @@ internal object NativeBottomTabCleaner {
         if(!main())return
         val items=buttons(bar)
         val active=if(allowed(bar))selection else emptySet()
-        val targets=items.mapNotNull { button->button.label?.let(labelKeys::get)?.takeIf { it in active }?.let { button.root to it } }.toMap()
+        val targets=items.mapNotNull { button->enumKeys[button.type]?.takeIf { it in active }?.let { button.root to it } }.toMap()
         // Never remove the last accessible navigation destination.
         val allHidden=items.isNotEmpty() && items.all { it.root in targets || (it.root.visibility!=View.VISIBLE && !ViewMutationRegistry.owns(it.root)) }
-        val retained=if(allHidden)(items.firstOrNull { it.label=="首页" } ?: items.firstOrNull { it.root in targets })?.root else null
+        val retained=if(allHidden)(items.firstOrNull { it.type=="VideoSeriesFeedTab" } ?: items.firstOrNull { it.root in targets })?.root else null
         val effective=if(retained!=null)targets.filterKeys { it!==retained } else targets
         for(key in keys) {
             val owned=ViewMutationRegistry.snapshot(token(key)).filter { owners[it]?.get()===bar || UiTraversalEngine.contains(bar,it) }

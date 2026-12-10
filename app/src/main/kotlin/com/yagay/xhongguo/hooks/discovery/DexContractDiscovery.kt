@@ -136,13 +136,13 @@ internal object DexContractDiscovery {
         val hostOwner=NativeHostContractResolver.resolve(loader)?.wrapper?.name
         val same=prefs.getString("fingerprint",null)==id
         val completed=if(same)prefs.getStringSet("complete_roles",emptySet()).orEmpty() else emptySet()
-        val invalid=linkedSetOf<String>()
+        val invalid=DexRoleCache.invalidOutcomes(completed) { role->prefs.getString("outcome:"+role,null) }.toMutableSet()
         fun validate(names:Collection<String>)=names.sorted().flatMap { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
         fun values(role:String):Set<String> = if(role in completed)prefs.getStringSet(DexRoleCache.storageKey(role),emptySet()).orEmpty() else emptySet()
         fun encoded(role:String):String?=if(role in completed)prefs.getString(DexRoleCache.storageKey(role),null) else null
         fun <T:Any> cached(raw:String?,role:String,decode:(String)->T?,validate:(T)->Boolean):T? {
             val result=raw?.let(decode)?.takeIf(validate)
-            if(raw!=null && result==null)invalid.add(role)
+            if((raw!=null && result==null) || (raw==null && prefs.getString("outcome:"+role,null)==DexRoleCache.Outcome.MATCHED.name))invalid.add(role)
             return result
         }
         val ownersCached=values("gesture")
@@ -536,7 +536,13 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("renderer-modes"),rendererModes?.encode()).putString(DexRoleCache.storageKey("surface-flag"),surfaceFlag?.encode())
             .putString(DexRoleCache.storageKey("radio-mode"),radio?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
-            if(outcome==DexRoleCache.Outcome.MATCHED)Stage.MATCHED else Stage.MISSING,outcome.name)
+            when(outcome) {
+                DexRoleCache.Outcome.MATCHED->Stage.MATCHED
+                DexRoleCache.Outcome.ERROR->Stage.ERROR
+                DexRoleCache.Outcome.AMBIGUOUS->Stage.BLOCKED
+                DexRoleCache.Outcome.DEFERRED->Stage.DISCOVERY
+                DexRoleCache.Outcome.NO_MATCH->Stage.MISSING
+            },outcome.name)
         val unresolved=requested-done
         if(unresolved.isNotEmpty())LogUtil.warn("动态合同待验证: "+unresolved.joinToString())
         return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),

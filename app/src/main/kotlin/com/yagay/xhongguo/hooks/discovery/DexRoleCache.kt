@@ -61,6 +61,12 @@ internal object DexRoleCache {
     fun storageKey(role:String):String=descriptor(role).storageKey
     fun candidateLimit(role:String,name:String):Int =
         if(role=="series-page-listener" && name=="pageListeners")8 else descriptor(role).pools.getValue(name)
+    /** Corrupt or incomplete per-role records are rescanned without discarding unrelated roles. */
+    fun invalidOutcomes(completed:Set<String>,read:(String)->String?):Set<String> =
+        (completed intersect roles).filterTo(linkedSetOf()) { role->
+            val outcome=read(role)?.let { runCatching { Outcome.valueOf(it) }.getOrNull() }
+            outcome?.terminal!=true
+        }
     fun reusable(completed:Set<String>,invalid:Set<String>):Set<String> {
         var result=(completed intersect roles)-invalid
         while(true) {
