@@ -66,8 +66,9 @@ internal object NativeRightControls {
         val result=linkedMapOf<View,com.yagay.xhongguo.PlayerControlPolicy.Item>()
         val base="com.dragon.read.component.shortvideo.ssbiz.ui.StoreBackedFeatureHandle"
         fun fields(owner:Any)=ClassMemberIndex.fields(owner.javaClass).filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+        val conflicts=java.util.Collections.newSetFromMap(java.util.IdentityHashMap<View,Boolean>())
         for(field in fields(manager)) {
-            if(field.type.isPrimitive || !field.type.isInterface)continue
+            if(field.type.isPrimitive || View::class.java.isAssignableFrom(field.type))continue
             val presenter=runCatching { field.isAccessible=true;field.get(manager) }.getOrNull() ?: continue
             val role=RightActionRole.nativeClass(presenter.javaClass.name) ?: continue
             if(!NativeMetadataAccess.extendsType(presenter.javaClass,base))continue
@@ -77,8 +78,9 @@ internal object NativeRightControls {
                 runCatching { f.isAccessible=true;f.get(presenter) as? View }.getOrNull()
             }.filter { it!==root && UiTraversalEngine.contains(root,it) }.distinct()
             val v=candidates.singleOrNull() ?: continue
+            if(v in conflicts)continue
             val previous=result[v]
-            if(previous==null || previous==role)result[v]=role else result.remove(v)
+            if(previous==null || previous==role)result[v]=role else { result.remove(v);conflicts.add(v) }
         }
         return result
     }

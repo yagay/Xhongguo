@@ -52,6 +52,68 @@ internal object NativePresentationRoles {
         return runCatching { ContractResolver.typedField(v.javaClass,t)?.get(v) }.getOrNull()
     }
     fun actor(v:View)=isType(v,ACTOR)
+    private const val PUGC="com.dragon.read.component.shortvideo.impl.infopanel.presenters.maininfo.pugc.PugcMainInfoView"
+    private const val USER="com.dragon.read.component.shortvideo.data.ugc.SaaSPostUserInfo"
+    /** 74767 classes18: PugcMainInfoView has one native TextView field;
+     * the bind method consumes SaaSPostUserInfo and updates that field. */
+    fun authorName(v:View):View?=runCatching {
+        if(!isType(v,PUGC))return@runCatching null
+        val fields=ClassMemberIndex.fields(v.javaClass).filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+        if(fields.count { it.type.name==USER }!=1 ||
+            v.javaClass.methods.none { it.name=="getUserNameClickCallback" && it.parameterCount==0 })return@runCatching null
+        val name=fields.singleOrNull { it.type==TextView::class.java } ?:return@runCatching null
+        name.isAccessible=true
+        (name.get(v) as? TextView)?.takeIf { it!==v && UiTraversalEngine.contains(v,it) }
+    }.getOrNull()
+    /** 74767 classes5/18: the native enter-episode/fullscreen widget has two
+     * independent fields. getEnterEpisodeButton returns the text action;
+     * setFullScreenButtonVisible(boolean) writes only the ImageView. The
+     * new form also exposes getFullScreenButton. No obfuscated owner name,
+     * resource number, display label or child position participates. */
+    data class EntryButtons(val episode:View,val fullscreen:View)
+    fun entryButtons(v:View):EntryButtons?=runCatching {
+        if(v !is android.widget.LinearLayout)return@runCatching null
+        val type=v.javaClass
+        val methods=type.methods.filter { !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic }
+        val enter=methods.singleOrNull { it.name=="getEnterEpisodeButton" && it.parameterCount==0 &&
+            TextView::class.java.isAssignableFrom(it.returnType) } ?:return@runCatching null
+        if(methods.none { it.name=="setFullScreenButtonVisible" && it.returnType==Void.TYPE &&
+            it.parameterTypes.toList()==listOf(Boolean::class.javaPrimitiveType) })return@runCatching null
+        val episode=enter.invoke(v) as? View ?:return@runCatching null
+        val iconGetter=methods.singleOrNull { it.name=="getFullScreenButton" && it.parameterCount==0 &&
+            android.widget.ImageView::class.java.isAssignableFrom(it.returnType) }
+        val icon=if(iconGetter!=null)iconGetter.invoke(v) as? View else {
+            val fields=ClassMemberIndex.fields(enter.declaringClass).filter { !Modifier.isStatic(it.modifiers) &&
+                !it.isSynthetic && it.type==android.widget.ImageView::class.java }
+            val field=fields.singleOrNull() ?:return@runCatching null
+            field.isAccessible=true
+            field.get(v) as? View
+        } ?:return@runCatching null
+        if(episode===icon || episode===v || icon===v || !UiTraversalEngine.contains(v,episode) ||
+            !UiTraversalEngine.contains(v,icon))return@runCatching null
+        EntryButtons(episode,icon)
+    }.getOrNull()
+    fun entryRole(v:View):Item? {
+        // Limit inspection to the nearest native widget. An arbitrary
+        // ancestor sharing the screen with the player is not an anchor.
+        var parent=v.parent as? View
+        repeat(3) {
+            val root=parent ?:return null
+            entryButtons(root)?.let { if(it.episode===v)return Item.FULL_SERIES;if(it.fullscreen===v)return Item.WATCH_FULLSCREEN }
+            parent=root.parent as? View
+        }
+        return null
+    }
+    fun isNativeEntry(v:View)=v is android.widget.LinearLayout && entryButtons(v)!=null
+    fun authorRole(v:View):Boolean {
+        var parent=v.parent as? View
+        repeat(3) {
+            val root=parent ?:return false
+            if(authorName(root)===v)return true
+            parent=root.parent as? View
+        }
+        return false
+    }
     /** Bind notifications use proven method signatures rather than obfuscated names. */
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,changed:(View)->Unit) {
         val owners=listOf(CATALOG,PANEL,

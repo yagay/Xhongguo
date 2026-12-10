@@ -130,7 +130,10 @@ internal object NativeMineMenu {
             require(enumType.isEnum && getValue.returnType == Integer.TYPE)
             val known = mapOf("CreationCenter" to "创作者中心", "CreatorCenter" to "创作者中心",
                 "DouyinWallet" to "我的钱包", "MemberCenter" to "会员中心",
-                "GameCenter" to "游戏中心", "HongmanGameCenter" to "游戏中心")
+                "GameCenter" to "游戏中心", "HongmanGameCenter" to "游戏中心",
+                "AddFriend" to "添加好友", "Setting" to "设置", "Scanner" to "扫一扫",
+                "WatchPreferences" to "看剧偏好", "Download" to "我的下载", "MyComment" to "我的评论",
+                "FeedbackHelp" to "用户反馈")
             // Derive IDs from the host's enum, not hardcoded numeric values.
             val ids = enumType.enumConstants.orEmpty().mapNotNull { value ->
                 val name = (value as? Enum<*>)?.name ?: return@mapNotNull null
@@ -154,7 +157,8 @@ internal object NativeMineMenu {
                             val discovered=linkedSetOf<String>()
                             val filtered=NativeMenuFilter.filter(list,{ item->
                                 val text=MineMenuPolicy.drawerLabel(title.get(item) as? String)
-                                text.ifBlank { ids[typeId.get(item) as? Int].orEmpty() }.takeIf { it.isNotBlank() }
+                                // Verified native type wins over server/locale display title.
+                                (ids[typeId.get(item) as? Int] ?: text).takeIf { it.isNotBlank() }
                             },{ it in selected }) { _,label->discovered.add(label) }
                             discover(discovered)
                             report(true,list.size,filtered.removed)

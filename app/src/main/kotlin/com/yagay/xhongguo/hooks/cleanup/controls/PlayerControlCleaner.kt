@@ -61,6 +61,8 @@ internal object PlayerControlCleaner {
             Item.SERIES_SELECTOR->NativePresentationRoles.catalog(v)==Item.SERIES_SELECTOR
             Item.SPEED_ENTRY->type(v,SPEED_ENTRY) || type(v,SERIES_SPEED_LAYOUT)
             Item.ACTORS->NativePresentationRoles.actor(v)
+            Item.AUTHOR_NAME->NativePresentationRoles.authorRole(v)
+            Item.FULL_SERIES,Item.WATCH_FULLSCREEN->NativePresentationRoles.entryRole(v)==item
             else->false
         }
     }
@@ -117,7 +119,7 @@ internal object PlayerControlCleaner {
     fun firstDrawCandidate(view:View):Boolean {
         if(ControlRevealController.revealed() || selection.isEmpty())return false
         if(saved.containsKey(view))return true
-        if(exactEarlyRegion(view)!=null)return true
+        if(exactEarlyRegion(view)!=null || NativePresentationRoles.entryRole(view)!=null || NativePresentationRoles.isNativeEntry(view))return true
         val text=if(view is TextView)view.text.toString().trim() else ""
         return text in earlyLabels || view.contentDescription?.toString()?.trim() in earlyLabels ||
             NativeUiContract.isVideoSeekBar(view)
@@ -164,6 +166,8 @@ internal object PlayerControlCleaner {
             type(view,HOT_COMMENT)->Item.HOT_COMMENT
             NativeUiContract.isVideoSeekBar(view)->Item.PROGRESS
             type(view,BOTTOM) && NativePresentationRoles.statement(view)->Item.AI_DECLARATION
+            NativePresentationRoles.entryRole(view)!=null->NativePresentationRoles.entryRole(view) ?: return null
+            NativePresentationRoles.authorRole(view)->Item.AUTHOR_NAME
             else->NativePresentationRoles.catalog(view)?.takeIf { it!=Item.SERIES_SELECTOR || scope==Scope.SERIES } ?: return null
         }
         if(PlayerControlPolicy.Option(scope,item) !in selection || !stillCurrent())return null
@@ -393,16 +397,7 @@ internal object PlayerControlCleaner {
         }
         // The right-side author group is independent of the bottom author
         // name and PUGC info panel. Do not hide their follow entry globally.
-        if(Item.AUTHOR_NAME in chosen)for(author in pugc) {
-            val username=runCatching {
-                val user=Class.forName(USER,false,author.javaClass.classLoader)
-                val value=ContractResolver.typedField(author.javaClass,user)?.get(author) ?: return@runCatching null
-                value.javaClass.getField("userName").get(value) as? String
-            }.getOrNull()?.trim().orEmpty()
-            val nameField=ContractResolver.typedField(author.javaClass,TextView::class.java)
-            val name=runCatching { nameField?.get(author) as? TextView }.getOrNull()
-            if(name!=null && inside(name,author) && username.isNotBlank() && ownText(name) in setOf(username,"@$username"))add(name,Item.AUTHOR_NAME)
-        }
+        if(Item.AUTHOR_NAME in chosen)for(author in pugc)add(NativePresentationRoles.authorName(author),Item.AUTHOR_NAME)
         for(right in rights)collectRight(right,chosen,traversal,::add)
         val detailClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel"
         val dataClass = "com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
@@ -521,11 +516,15 @@ internal object PlayerControlCleaner {
                 if(icon!=null && icon!==v && inside(icon,v))add(clickableSlot(icon,v),Item.CLEAR_SCREEN_ENTRY)
             }
         }
+        val nativeEntries=nodes.mapNotNull { NativePresentationRoles.entryButtons(it) }
+        for(entry in nativeEntries) {
+            add(entry.episode,Item.FULL_SERIES)
+            add(entry.fullscreen,Item.WATCH_FULLSCREEN)
+        }
         for (v in nodes) {
-            if (Item.FULL_SERIES in chosen && type(v,BOTTOM) && children(v).any { ownText(it).contains("观看完整短剧") || ownText(it).contains("观看完整漫剧") }) add(v,Item.FULL_SERIES)
-            if (Item.FULL_SERIES in chosen && fullSeries(v)) add(v, Item.FULL_SERIES)
+            if (Item.FULL_SERIES in chosen && fullSeries(v) && nativeEntries.none { inside(it.episode,v) || inside(it.fullscreen,v) }) add(v, Item.FULL_SERIES)
             if (Item.PROGRESS in chosen && progress(v)) add(v, Item.PROGRESS)
-            if(matches(v,"全屏观看","横屏观看") && (v is TextView || v.isClickable)) add(v,Item.WATCH_FULLSCREEN)
+            // No text-only fullscreen fallback: native entry roles above are authoritative.
             if(desc(v) in setOf("清屏","进入清屏","退出清屏","清屏按钮") && v.isClickable) add(v,Item.CLEAR_SCREEN_ENTRY)
             if (Item.BOTTOM_MASK in chosen && bottomMask(v)) add(v, Item.BOTTOM_MASK)
             // Strict semantic markers only. No generic ImageView/gradient matching.

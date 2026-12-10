@@ -14,6 +14,9 @@ class HomeTopTabPolicyTest {
         val unknown=HomeTopTabPolicy.Tab(60,"新频道",null)
         assertEquals(listOf(5),HomeTopTabPolicy.plan(tabs+unknown,0,HomeTopTabPolicy.keys)!!.kept)
     }
+    @Test fun nativeEnumWinsOverConflictingDisplayName() {
+        assertEquals("player_control_home_real_tab",HomeTopTabPolicy.key(HomeTopTabPolicy.Tab(1,"推荐","real_person_feed")))
+    }
     @Test fun matchesRenamedKnownEnum() {
         assertEquals("player_control_home_real_tab",HomeTopTabPolicy.key(HomeTopTabPolicy.Tab(1,"新名称","real_person_feed")))
     }

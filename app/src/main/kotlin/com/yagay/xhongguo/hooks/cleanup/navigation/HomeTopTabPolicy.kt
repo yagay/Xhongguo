@@ -12,7 +12,7 @@ internal object HomeTopTabPolicy {
         "motion_comic_feed" to "comic_tab","comic_series" to "comic_tab","dynamic_comic" to "comic_tab",
         "real_person_feed" to "real_tab","real_person_series" to "real_tab","video_feed" to "recommend_tab")
     val keys=(labels.values+enums.values).map { "player_control_home_"+it }.toSet()
-    fun key(tab:Tab):String?=(labels[tab.label?.trim()] ?: enums[tab.enumName])?.let { "player_control_home_"+it }
+    fun key(tab:Tab):String?=(enums[tab.enumName] ?: labels[tab.label?.trim()])?.let { "player_control_home_"+it }
     fun plan(tabs:List<Tab>,selected:Int,hidden:Set<String>):Plan? {
         if(tabs.size !in 1..100 || tabs.map { it.id }.distinct().size!=tabs.size)return null
         val requested=tabs.indices.filter { key(tabs[it]) in hidden }

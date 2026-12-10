@@ -298,6 +298,8 @@ internal object MineUiCleaner {
         for (label in visibleText) {
             if (!adLabel(normalized(label.text))) continue
             val candidate = findAdCard(label, page) ?: continue
+            // A visible advertising word alone does not identify a native ad card.
+            if(!adResource(candidate) && UiTraversalEngine.collect(candidate,160).none(::adResource))continue
             if (!seen.add(candidate)) continue
             // Keep account, settings, history and favourites untouched even if
             // a promotion sits near these controls.

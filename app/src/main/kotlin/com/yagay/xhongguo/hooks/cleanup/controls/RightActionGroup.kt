@@ -40,12 +40,12 @@ internal object RightActionGroup {
         val evidence=java.util.IdentityHashMap<View,Set<Item>>()
         fun roles(v:View):Set<Item> = evidence.getOrPut(v) {
             snapshot.actionBindings[v]?.let { return@getOrPut setOf(it) }
-            val label=UiTraversalEngine.nodeLabels(v)
             val found=linkedSetOf<Item>()
             found.addAll(nativeRoles(v))
-            RightActionRole.label(label.text)?.let(found::add)
-            RightActionRole.label(label.description)?.let(found::add)
-            RightActionRole.resource(ResourceNameIndex.entry(v))?.let(found::add)
+            // Labels are diagnostic/corroborating only. A role requires a
+            // native UI type, bound presenter, or semantic resource within
+            // the verified right-control root.
+            if(found.isEmpty())RightActionRole.resource(ResourceNameIndex.entry(v))?.let(found::add)
             if(v===snapshot.authorBinding?.avatar)found.add(Item.AUTHOR_CARD)
             found
         }
