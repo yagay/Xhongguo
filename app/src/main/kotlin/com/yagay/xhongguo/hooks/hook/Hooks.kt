@@ -181,7 +181,7 @@ object Hooks {
                 val previous=before?.let { RuntimeFeatureSettings.read(it) }
                 // Reconcile only stale claims on the next scan; do not flash every
                 // already hidden control when an unrelated option changes.
-                if(!gMasterOn || !PlayerControlCleaner.active())PlayerControlCleaner.restore()
+                if(!gMasterOn || !PlayerControlCleaner.active())PlayerControlCleaner.restore("settings-disabled")
                 if(previous?.restorePause!=gRestoreControlsOnPause || "master_on" in delta || "restore_controls_pause" in delta)
                     legacyUi.reconcilePauseRestore()
                 legacyUi.invalidateMineScan()

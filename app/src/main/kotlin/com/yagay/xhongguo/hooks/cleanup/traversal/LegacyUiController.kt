@@ -176,7 +176,7 @@ internal class LegacyUiController(
     private fun restoreAllControls() {
         restoreFeedViewportBottomMargins(clear = false)
         restoreKnownLegacyViews(false)
-        PlayerControlCleaner.restore()
+        PlayerControlCleaner.restore("pause-or-temporary-reveal")
     }
 
     private fun activityFromFragment(fragment:Any?)=
@@ -516,7 +516,7 @@ internal class LegacyUiController(
     private fun scanVisibleUi() { cleanupCoordinator.requestLayoutHint() }
     private fun scanIndependentPlayerControls(owner:Activity,stillCurrent:()->Boolean) {
         if (!stillCurrent() || gCurrentActivity!==owner || !PlayerControlCleaner.active()) return
-        if(!FeatureFaultGuard.available("player-control-scan")) { PlayerControlCleaner.restore();return }
+        if(!FeatureFaultGuard.available("player-control-scan"))return
         FeatureFaultGuard.run("player-control-scan") {
             if(!stillCurrent() || gCurrentActivity!==owner)return@run
             PlayerControlCleaner.scan(owner, gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),

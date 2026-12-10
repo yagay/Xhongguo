@@ -37,13 +37,57 @@ internal object PlayerControlCleaner {
     private const val MAIN = "com.dragon.read.pages.main.MainFragmentActivity"
     private const val SERIES = "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
     @Volatile private var selection = emptySet<PlayerControlPolicy.Option>()
-    private data class Saved(val scope:Scope,val item: Item) {
+    private data class Saved(val scope:Scope,val item: Item,val parent:java.lang.ref.WeakReference<View>,
+        val root:java.lang.ref.WeakReference<View>,val text:String,val description:String) {
         val owner get()="player-control:"+PlayerControlPolicy.Option(scope,item).key
     }
     private val saved = WeakIdentityStore<View, Saved>()
     private val logged = mutableSetOf<String>()
     private var scanRevision=0L
-    fun configure(value: Set<PlayerControlPolicy.Option>) { selection = value.toSet() }
+    private fun capture(scope:Scope,item:Item,v:View)=Saved(scope,item,java.lang.ref.WeakReference(v.parent as? View),
+        java.lang.ref.WeakReference(v.rootView),ownText(v),desc(v))
+    private fun retained(v:View,s:Saved):Boolean =
+        PlayerControlPolicy.Option(s.scope,s.item) in selection && v.isAttachedToWindow &&
+            s.parent.get()!=null && v.parent===s.parent.get() && v.rootView===s.root.get() &&
+            ViewMutationRegistry.owns(v,s.owner) && ownText(v)==s.text && desc(v)==s.description
+    fun configure(value: Set<PlayerControlPolicy.Option>) {
+        val before=selection
+        val next=value.toSet()
+        selection=next
+        if(before==next)return
+        val apply=Runnable {
+            if(selection!==next)return@Runnable
+            ++scanRevision
+            retire("selection-disabled") { _,old->PlayerControlPolicy.Option(old.scope,old.item) !in next }
+            // Compound text edits share a baseline. Rebuild only if a text
+            // option was actually changed, not for unrelated visibility flags.
+            val textRoles=setOf(Item.ALBUM_NAME,Item.ALBUM_COUNT,Item.DESCRIPTION,Item.EPISODE)
+            if((before-next+ (next-before)).any { it.item in textRoles })PlaybackTextCleanup.restoreAll()
+            if(next.isEmpty()) { RightControlPacking.restoreAll();AuthorControlGroup.clear() }
+        }
+        if(Looper.myLooper()==Looper.getMainLooper())apply.run()
+        else android.os.Handler(Looper.getMainLooper()).post(apply)
+    }
+    private fun retire(reason:String,filter:(View,Saved)->Boolean) {
+        for((v,old) in saved.snapshot())if(saved[v]===old && filter(v,old)) {
+            saved.remove(v);release(v,old,reason)
+        }
+    }
+    // A transient no-match is not permission to unhide a proven widget.
+    // Retire only detached/reparented views or disabled options.
+    private fun deferScan(reason:String) {
+        retire(reason) { v,old-> !retained(v,old) }
+        FeatureTrace.route("player-control-scan",Stage.OBSERVED,"deferred: "+reason)
+    }
+    fun retireWindow(a:Activity) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        val root=a.window.peekDecorView() ?: return
+        ++scanRevision
+        retire("window-destroyed") { _,old->old.root.get()===root }
+        PlaybackTextCleanup.restoreWithin(root)
+        val rights=NativeRightControls.managedRoots().filter { inside(it,root) }
+        if(rights.isNotEmpty())RightControlPacking.update(rights,emptySet(),scoped=true)
+    }
     fun active(): Boolean = (!ControlRevealController.revealed() && selection.isNotEmpty()) || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
     private val earlyClasses=listOf(RIGHT,HEADER,BOTTOM,INFO_PANEL,PUGC_INFO,SERIES_TITLE_BAR,SPEED_ENTRY,
         HOT_COMMENT,CATALOG,NAV,PUBLISH_DANMAKU)
@@ -76,7 +120,7 @@ internal object PlayerControlCleaner {
         if(prior.isNotEmpty()) {
             ++scanRevision
             for((v,old) in prior)if(saved[v]===old) {
-                saved.remove(v);release(v,old)
+                saved.remove(v);release(v,old,"holder-rebind")
             }
         }
         PlaybackTextCleanup.restoreWithin(root)
@@ -104,10 +148,10 @@ internal object PlayerControlCleaner {
             else->return null
         }
         if(PlayerControlPolicy.Option(scope,item) !in selection || !stillCurrent())return null
-        val next=Saved(scope,item)
+        val next=capture(scope,item,view)
         val old=saved.put(view,next)
         ViewMutationRegistry.claim(view,next.owner,View.GONE,View.VISIBLE)
-        if(old!=null && old!=next)release(view,old)
+        if(old!=null && old.owner!=next.owner)release(view,old,"role-changed")
         FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MATCHED,"first-visible native role")
         return ViewMutationRegistry.hostVisibility(view,View.VISIBLE)
     }
@@ -141,7 +185,7 @@ internal object PlayerControlCleaner {
         if (v.visibility == value) return
         v.visibility=value
     }
-    fun restore() {
+    fun restore(reason:String="explicit-restore") {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         ++scanRevision
         RightControlPacking.restoreAll()
@@ -153,14 +197,14 @@ internal object PlayerControlCleaner {
             if(revision!=scanRevision)return
             if(saved[v]!==old)continue
             saved.remove(v)
-            runCatching { release(v,old) }
+            runCatching { release(v,old,reason) }
         }
     }
-    private fun release(v:View,old:Saved) {
+    private fun release(v:View,old:Saved,reason:String) {
         val desired=ViewMutationRegistry.desired(v)
         val restored=ViewMutationRegistry.release(v,old.owner) { state -> setVisibility(v,state) }
         if(restored && !ViewMutationRegistry.owns(v) && desired==v.visibility)
-            FeatureTrace.feature(PlayerControlPolicy.Option(old.scope,old.item).key,Stage.RESTORED,v.javaClass.name)
+            FeatureTrace.feature(PlayerControlPolicy.Option(old.scope,old.item).key,Stage.RESTORED,reason+" "+v.javaClass.name)
     }
     /** Strict native statement layout; class names and child roles survive
      * resource ID obfuscation. No coordinate or global icon matching. */
@@ -258,8 +302,14 @@ internal object PlayerControlCleaner {
         }
         val selected=selection
         val chosen = selected.filter { it.scope == scope }.map { it.item }.toSet()
-        if (ControlRevealController.revealed() || !allowed || scope == null || chosen.isEmpty() || activity == null ||
-            activity.isDestroyed || activity.isFinishing) { if(!early)restore(); return }
+        if(ControlRevealController.revealed() || !allowed || selected.isEmpty()) {
+            if(!early)restore(if(ControlRevealController.revealed())"temporary-reveal" else "disabled-or-paused")
+            return
+        }
+        if(scope==null || chosen.isEmpty() || activity==null || activity.isDestroyed || activity.isFinishing) {
+            if(!early)deferScan("no-confirmed-page")
+            return
+        }
         val decor = activity.window.decorView
         val revision=++scanRevision
         val playback=NativePlaybackSession.generation()
@@ -287,12 +337,12 @@ internal object PlayerControlCleaner {
         // AlbumDetailActivity also has non-player detail content; require a
         // native playback surface before using series settings there.
         if(NativeBusinessResolver.isAlbumDetail(activity.javaClass) &&
-            (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { if(!early)restore();return }
+            (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { if(!early)deferScan("album-player-not-ready");return }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
         if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
-            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { if(!early)restore(); return }
+            seriesTitleBars.none { it.isShown } && pugc.none { it.isShown }) { if(!early)deferScan("native-regions-not-ready"); return }
         val targets = LinkedHashMap<View, Item>()
         if(!early)for(item in chosen)FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
         val textTargets=linkedMapOf<TextView,List<IntRange>>()
@@ -487,7 +537,7 @@ internal object PlayerControlCleaner {
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
         if(!valid())return
         if(partial)PlaybackTextCleanup.retainWithin(textTargets.keys,regions)
-        else PlaybackTextCleanup.retain(textTargets.keys)
+        else PlaybackTextCleanup.retainWithin(textTargets.keys,listOf(decor))
         for((view,ranges) in textTargets) {
             if(!valid())return
             val before=PlaybackTextCleanup.original(view).toString()
@@ -497,12 +547,13 @@ internal object PlayerControlCleaner {
                 for(item in roles.intersect(chosen))FeatureTrace.feature(PlayerControlPolicy.Option(scope,item).key,Stage.APPLIED,view.javaClass.name+" compound text")
             }
         }
-        if(!early)for(item in chosen)if(item !in targets.values && textTargets.isEmpty())
+        if(!early)for(item in chosen)if(item !in targets.values && textTargets.isEmpty() &&
+            saved.snapshot().none { (v,s)->s.scope==scope && s.item==item && retained(v,s) && inside(v,decor) })
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         if(valid()) {
             if(partial) {
                 reconcileVisibility(scope,targets,::valid) { v->regions.any { inside(v,it) } }
-                if(valid() && rights.isNotEmpty())RightControlPacking.update(rights,targets.filterValues { it in rightItems }.keys,scoped=true)
+                if(valid() && rights.isNotEmpty())RightControlPacking.update(rights,ownedRightTargets(rights),scoped=true)
             } else reconcileControls(scope,targets,rights,legacyOwns,scoped=false,valid=::valid)
         }
     }
@@ -591,14 +642,18 @@ internal object PlayerControlCleaner {
         if(scoped)excludeSpecialOwners(targets,legacyOwns)
         reconcileVisibility(scope,targets,valid) { v->!scoped || rights.any { inside(v,it) } }
         if(!valid())return
-        RightControlPacking.update(rights,targets.filterValues { it in rightItems }.keys,scoped=scoped)
+        RightControlPacking.update(rights,ownedRightTargets(rights),scoped=true)
     }
+    private fun ownedRightTargets(rights:List<View>)=saved.snapshot().filter { (v,s)->
+        s.item in rightItems && retained(v,s) && rights.any { inside(v,it) }
+    }.map { it.first }.toSet()
     private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,valid:()->Boolean,affected:(View)->Boolean={true}) {
-        val stale = saved.keys().filter { affected(it) && targets.keys.none { target->target===it } }
+        val stale = saved.keys().filter { v-> affected(v) && targets.keys.none { it===v } &&
+            saved[v]?.let { !retained(v,it) }==true }
         for (v in stale) {
             if(!valid())return
             val old = saved.remove(v) ?: continue
-            release(v,old)
+            release(v,old,"target-invalidated")
         }
         for ((v,item) in targets) {
             if(!valid())return
@@ -606,10 +661,10 @@ internal object PlayerControlCleaner {
             val shape=v.javaClass.name+" id="+entry(v)+" parent="+(v.parent as? View)?.javaClass?.name
             FeatureTrace.featureBatched(featureId,Stage.MATCHED,shape)
             if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v) || item==Item.AUTHOR_CARD) {
-                val next=Saved(scope,item)
+                val next=capture(scope,item,v)
                 val old=saved.put(v,next)
                 ViewMutationRegistry.hide(v,next.owner) { state -> setVisibility(v,state) }
-                if(old!=null && old!=next && saved[v]?.owner!=old.owner)release(v,old)
+                if(old!=null && saved[v]?.owner!=old.owner)release(v,old,"role-changed")
                 if(!valid())return
                 if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(featureId,Stage.APPLIED,shape)
                 AdRuntimeEvidence.record("playerControl_" + scope.prefix + "_" + item.name)

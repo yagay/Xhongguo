@@ -46,7 +46,8 @@ internal object AuthorControlGroup {
     private fun claimedWithin(v:View,right:View):Boolean {
         var cursor:View?=v
         while(cursor!=null && cursor!==right) {
-            if(ViewMutationRegistry.owns(cursor,"player-control"))return true
+            if(ViewMutationRegistry.owns(cursor,"player-control:"+com.yagay.xhongguo.PlayerControlPolicy.Option(com.yagay.xhongguo.PlayerControlPolicy.Scope.HOME,com.yagay.xhongguo.PlayerControlPolicy.Item.AUTHOR_CARD).key) ||
+                ViewMutationRegistry.owns(cursor,"player-control:"+com.yagay.xhongguo.PlayerControlPolicy.Option(com.yagay.xhongguo.PlayerControlPolicy.Scope.SERIES,com.yagay.xhongguo.PlayerControlPolicy.Item.AUTHOR_CARD).key))return true
             cursor=cursor.parent as? View
         }
         return false
