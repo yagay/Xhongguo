@@ -9,6 +9,7 @@ internal object SettingsRegistry {
         "restore_controls_pause", "vip_unlock", "vip_icon", SettingsKeys.MAX_QUALITY,
         "default_speed", PlaybackSpeedPolicy.LOCK, PlaybackSpeedPolicy.EXPERIMENTAL, SettingsKeys.DISABLE_DOUBLE_TAP, VideoGesturePolicy.REVEAL, VideoGesturePolicy.MENU, "oled_protect", SettingsKeys.QUALITY_SMOOTH, SettingsKeys.QUALITY_BALANCED, "native_swipe_delayed_release",
         "notification_menu", "download_limit_unlimit", "video_longpress_settings",
+        "double_tap_open_comment_portrait", "double_tap_open_comment_landscape", "landscape_reverse_rotation",
         "disable_shopping_mall", "in_app_mini_player", "system_media_playback",
         "in_app_continuous_playback", "in_app_audio_bar", "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "official_playback_probe",

@@ -31,7 +31,11 @@ internal data class RuntimeFeatureSettings(
     val totalSeries:Int,
     val doubleTapReveal:Boolean=false,
     val menuReveal:Boolean=true,
-    val lockSpeed:Boolean=true
+    val lockSpeed:Boolean=true,
+    val portraitDoubleComment:Boolean=false,
+    val landscapeDoubleComment:Boolean=false,
+    val landscapeReverse:Boolean=false,
+    val hideMineBadge:Boolean=false
 ) {
     companion object {
         fun read(values:Map<String,*>):RuntimeFeatureSettings = read(RuntimeSettingsValues(values))
@@ -64,7 +68,11 @@ internal data class RuntimeFeatureSettings(
                 dailySeries=i("download_limit_one_day_series"),
                 totalSeries=i("download_limit_total_series"),
                 doubleTapReveal=b(com.yagay.xhongguo.VideoGesturePolicy.REVEAL),menuReveal=b(com.yagay.xhongguo.VideoGesturePolicy.MENU),
-                lockSpeed=b(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK))
+                lockSpeed=b(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK),
+                portraitDoubleComment=b("double_tap_open_comment_portrait"),
+                landscapeDoubleComment=b("double_tap_open_comment_landscape"),
+                landscapeReverse=b("landscape_reverse_rotation"),
+                hideMineBadge=prefs.navigationEnabled() && b("player_control_home_red_dot"))
         }
     }
 }

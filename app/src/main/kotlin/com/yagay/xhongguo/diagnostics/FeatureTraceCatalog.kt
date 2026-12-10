@@ -121,6 +121,10 @@ internal object FeatureTraceCatalog {
         route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series",SettingsKeys.LEGACY_HIDE_PROGRESS)
         route=="series-episode-label"->setOf("series_current_episode_label")
         route=="runtime-config-bootstrap" || route=="startup:runtime-config-bootstrap"->setOf("master_on")
+        route=="double-tap-comment-dialog"->setOf("double_tap_open_comment_portrait","double_tap_open_comment_landscape")
+        route=="landscape-orientation"->setOf("landscape_reverse_rotation")
+        route=="native-home-top-tabs"->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
+        route=="native-mine-badge"->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf(SettingsKeys.DISABLE_DOUBLE_TAP)
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys
