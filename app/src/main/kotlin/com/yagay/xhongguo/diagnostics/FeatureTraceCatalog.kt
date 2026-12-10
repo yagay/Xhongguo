@@ -125,7 +125,7 @@ internal object FeatureTraceCatalog {
         route=="double-tap-comment-dialog"->setOf("double_tap_open_comment_portrait","double_tap_open_comment_landscape")
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")
         route=="native-video-fill" || route=="native-install:video-fill"->VideoFillPolicy.keys
-        route=="native-home-top-tabs"->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
+        route in setOf("native-home-top-tabs","native-home-pager-filter")->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
         route=="native-mine-badge"->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->setOf(SettingsKeys.DISABLE_DOUBLE_TAP)
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys

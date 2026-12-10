@@ -463,7 +463,9 @@ internal object PlayerControlCleaner {
             // Native tab layout is an independent anchor; semantic fallback remains scoped to its header.
             val nativeTop=nodes.filter { NativeMetadataAccess.extendsType(it.javaClass,"com.dragon.read.widget.tab.SlidingTabLayout") && children(it).map(::ownText).toSet().intersect(topLabels.keys).size>=2 }.singleOrNull()
             if(chosen.any { it in topLabels.values || it==Item.MENU || it==Item.SEARCH })(nativeTop ?: scopedTabs(nodes,topLabels.keys))?.let { top ->
-                for ((label,item) in topLabels) add(uniqueLabel(top,setOf(label))?.let { clickableSlot(it,top) },item)
+                // Category visibility comes exclusively from the actual pager model.
+                // Do not hide a tab View if its native page still exists; this
+                // previously left invisible swipe destinations.
                 val container = top.parent as? ViewGroup
                 if (container != null && children(container).none { type(it,RIGHT) || type(it,HEADER) }) {
                     add(uniqueLabel(container,setOf("菜单","打开菜单","左上角菜单","打开侧边栏","侧边栏","更多入口","历史记录入口"))?.let { clickableSlot(it,container) },Item.MENU)
