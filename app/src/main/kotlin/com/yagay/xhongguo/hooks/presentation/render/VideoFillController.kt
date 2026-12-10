@@ -1,0 +1,159 @@
+package com.yagay.xhongguo.hooks
+
+import android.app.Activity
+import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
+import android.util.Size
+import android.view.View
+import android.view.ViewGroup
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.MainHook
+import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.VideoFillPolicy
+import java.lang.reflect.Constructor
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.lang.ref.WeakReference
+
+/** Override only the measured geometry returned by the confirmed native
+ * renderer helper. Keep the original measure, layout callbacks, decoding,
+ * host ownership and Surface lifecycle. Fail open for unknown contracts. */
+internal object VideoFillController {
+    private const val ROUTE="native-video-fill"
+    private data class Options(val master:Boolean,val portrait:Int,val landscape:Int)
+    @Volatile private var options=Options(false,0,0)
+    @Volatile private var foreground:()->Activity?={null}
+    private val main=Handler(Looper.getMainLooper())
+    private var refreshPending=false
+    private var lastView=WeakReference<View>(null)
+    private var lastMode=0
+    private val hooked=mutableSetOf<Method>()
+    private data class Pass(val view:View,val helper:Any,val key:String,val mode:Int,
+        val width:Int,val height:Int,var expected:VideoFillPolicy.Size?=null)
+    private val pass=ThreadLocal<Pass>()
+
+    fun configure(master:Boolean,portrait:Int,landscape:Int,current:()->Activity?) {
+        foreground=current
+        val next=Options(master,VideoFillPolicy.normalize(portrait),VideoFillPolicy.normalize(landscape))
+        if(options!=next) { options=next; refreshLater() }
+    }
+    private fun mainThread()=Looper.myLooper()==Looper.getMainLooper()
+    private fun selected(owner:Activity):Pair<String,Int> {
+        val landscape=owner.resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+        val o=options
+        return VideoFillPolicy.key(landscape) to if(!o.master)0 else if(landscape)o.landscape else o.portrait
+    }
+    private fun active(owner:Activity):View? {
+        if(owner.isDestroyed || owner.isFinishing || owner.isInPictureInPictureMode ||
+            PlaybackCoordinator.isAppBackground())return null
+        val engine=NativePlaybackSession.currentFor(owner) ?: return null
+        if(NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.UNKNOWN &&
+            !LandscapePlaybackControls.isLandscape(owner))return null
+        return NativeHostContractResolver.activeRenderer(owner)
+    }
+    fun refreshLater() {
+        if(!mainThread()) { main.post { refreshLater() };return }
+        if(refreshPending)return
+        // Existing lifecycle/binding events only; no periodic task or service.
+        refreshPending=true
+        main.post {
+            refreshPending=false
+            FeatureFaultGuard.run(ROUTE) {
+                val owner=foreground()
+                val view=owner?.let(::active)
+                val mode=owner?.let { selected(it).second } ?: 0
+                val old=lastView.get()
+                if(old!==view || mode!=lastMode) {
+                    if(old!==view && lastMode!=0)old?.requestLayout()
+                    if(view!=null && (mode!=0 || lastMode!=0))view.requestLayout()
+                    lastView=WeakReference(view)
+                    lastMode=mode
+                }
+            }
+        }
+    }
+    private fun concrete(m:Method)=!Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic
+    @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
+        val binding=NativeRendererModes.resolve(loader) ?: return
+        val registrar=NativeHookRegistrar(module,audit)
+        for(field in listOf(binding.surfaceHelper,binding.textureHelper)) {
+            runCatching {
+                val renderer=field.declaringClass
+                require(View::class.java.isAssignableFrom(renderer))
+                val measure=renderer.getDeclaredMethod("onMeasure",Integer.TYPE,Integer.TYPE)
+                require(concrete(measure) && measure.returnType==Void.TYPE)
+                val implementations=listOf(binding.oldMode.declaringClass,binding.newModeConfig.declaringClass)
+                    .distinct().filter { field.type.isAssignableFrom(it) }
+                val valid=implementations.mapNotNull { type-> bindGeometry(type,registrar) }.toSet()
+                require(valid.isNotEmpty())
+                if(measure !in hooked && registrar.exact(measure,ROUTE,"xh_fill_measure_"+renderer.name) { chain ->
+                    val candidate=FeatureFaultGuard.prepare(ROUTE) {
+                        if(!mainThread() || !options.master || options.portrait==0 && options.landscape==0)return@prepare null
+                        val owner=foreground() ?: return@prepare null
+                        val view=chain.thisObject as? View ?: return@prepare null
+                        if(active(owner)!==view)return@prepare null
+                        val (key,mode)=selected(owner)
+                        if(mode==0)return@prepare null
+                        val parent=view.parent as? ViewGroup ?: return@prepare null
+                        if(mode==VideoFillPolicy.CROP && !parent.clipChildren)return@prepare null
+                        val w=chain.getArg(0) as? Int ?: return@prepare null
+                        val h=chain.getArg(1) as? Int ?: return@prepare null
+                        if(View.MeasureSpec.getMode(w)==View.MeasureSpec.UNSPECIFIED || View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)return@prepare null
+                        val helper=field.get(view) ?: return@prepare null
+                        if(helper.javaClass !in valid)return@prepare null
+                        Pass(view,helper,key,mode,View.MeasureSpec.getSize(w),View.MeasureSpec.getSize(h))
+                    }
+                    val prior=pass.get()
+                    if(candidate==null)pass.remove() else pass.set(candidate)
+                    try {
+                        val result=chain.proceed()
+                        candidate?.expected?.let { size->
+                            if(candidate.view.measuredWidth==size.width && candidate.view.measuredHeight==size.height)
+                                FeatureTrace.featureBatched(candidate.key,FeatureTrace.Stage.APPLIED,
+                                    "native measured "+size.width+"x"+size.height+" viewport="+candidate.width+"x"+candidate.height+" mode="+candidate.mode,ROUTE)
+                        }
+                        result
+                    } finally { if(prior==null)pass.remove() else pass.set(prior) }
+                })hooked.add(measure)
+            }.onFailure { LogUtil.warn("视频比例: renderer contract missing "+it.javaClass.simpleName) }
+        }
+        if(hooked.isNotEmpty())refreshLater()
+    }
+    private fun bindGeometry(type:Class<*>,registrar:NativeHookRegistrar):Class<*>?=runCatching {
+        val video=type.getMethod("getVideoSize").apply { require(returnType==Size::class.java && concrete(this)) }
+        val parent=type.getMethod("getOriginalParentSize").apply { require(returnType==Size::class.java && concrete(this)) }
+        // The APK's measure result is a three-int value object: width, height,
+        // native vertical offset. The consumer reads width/height directly.
+        fun constructor(result:Class<*>):Constructor<*>?=runCatching {
+            require(result.declaredFields.filter { !Modifier.isStatic(it.modifiers) }.let {
+                it.size==3 && it.all { field->field.type==Integer.TYPE }
+            })
+            result.getDeclaredConstructor(Integer.TYPE,Integer.TYPE,Integer.TYPE).apply { isAccessible=true }
+        }.getOrNull()
+        val geometry=type.declaredMethods.filter { it.parameterCount==0 && concrete(it) && constructor(it.returnType)!=null }.single()
+        val ctor=requireNotNull(constructor(geometry.returnType))
+        if(geometry !in hooked) {
+            require(registrar.exact(geometry,ROUTE,"xh_fill_geometry_"+type.name) { chain ->
+                val original=chain.proceed()
+                FeatureFaultGuard.prepare(ROUTE) {
+                    val p=pass.get() ?: return@prepare null
+                    if(chain.thisObject!==p.helper || original==null || original.javaClass!=geometry.returnType)return@prepare null
+                    val source=video.invoke(p.helper) as? Size ?: return@prepare null
+                    val viewport=parent.invoke(p.helper) as? Size
+                    // Reject a constrained small host instead of inventing a screen size.
+                    if(viewport!=null && viewport.width>0 && viewport.height>0 &&
+                        (kotlin.math.abs(viewport.width-p.width)>8 || kotlin.math.abs(viewport.height-p.height)>8))return@prepare null
+                    val size=VideoFillPolicy.size(p.mode,p.width,p.height,source.width,source.height) ?: return@prepare null
+                    val replacement=ctor.newInstance(size.width,size.height,0)
+                    p.expected=size
+                    FeatureTrace.featureBatched(p.key,FeatureTrace.Stage.TRIGGERED,"native geometry override mode="+p.mode,ROUTE)
+                    replacement
+                } ?: original
+            })
+            hooked.add(geometry)
+        }
+        type
+    }.onFailure { LogUtil.warn("视频比例: geometry contract missing "+type.name+" "+it.javaClass.simpleName) }.getOrNull()
+}

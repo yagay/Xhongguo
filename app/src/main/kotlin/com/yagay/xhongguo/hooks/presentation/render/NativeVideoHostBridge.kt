@@ -108,6 +108,7 @@ internal object NativeVideoHostBridge {
             val ok=existing!=null || observeNativeBind(module,audit,c,"unified-native-host-modern")
             if(ok) {
                 contract=c
+                VideoFillController.install(module,loader,audit)
                 // The SDK callback is distinct from synthetic onRenderStart and Surface creation.
                 runCatching {
                     val first=d.wrapper.getDeclaredMethod("OnFirstFrameAfterSurfaceChange",d.engine.type).apply {

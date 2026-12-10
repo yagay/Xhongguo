@@ -110,6 +110,7 @@ internal object NativeHostContractResolver {
             !old.identity.matchesDeferred(wrapper,engine,video,generation)) {
             observed[engine]=Observed(WeakReference(wrapper),RenderBaselineIdentity(wrapper,engine,video,generation),
                 WeakReference(host),WeakReference(renderer),revision)
+            VideoFillController.refreshLater()
             LogUtil.incr("dynamicNativeHostObserved")
             LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
         }
@@ -132,6 +133,15 @@ internal object NativeHostContractResolver {
                 rendererWithin(c,it,host)===renderer && c.engine.get(it)===engine && c.host.get(it)===host &&
                 revisions.settled(it,record.revision) }
         }.getOrNull()
+    }
+    /** Only the currently committed native renderer; no view-tree guesses. */
+    fun activeRenderer(activity:android.app.Activity):View? {
+        val engine=NativePlaybackSession.currentFor(activity) ?: return null
+        val wrapper=observedWrapper(engine) ?: return null
+        val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
+        val host=existingHost(wrapper,engine) ?: return null
+        if(InAppMiniPlayer.isMiniHost(host) || InAppMiniPlayer.hasLease(engine))return null
+        return runCatching { rendererWithin(c,wrapper,host)?.takeIf { it.rootView===activity.window.peekDecorView() } }.getOrNull()
     }
     fun existingHost(value:Any?,engine:Any):FrameLayout? {
         if(value==null || Looper.myLooper()!=Looper.getMainLooper())return null
