@@ -248,6 +248,7 @@ internal class LegacyUiController(
             };return
         }
         NativeHomeHeaderCleaner.refresh()
+        NativeBottomTabCleaner.refresh()
         val owner=gCurrentActivity
         val generation=NativePlaybackSession.generation()
         val previous=pauseState.current()
@@ -533,6 +534,7 @@ internal class LegacyUiController(
             NativePlaybackSession.currentFor(owner)==null || PageEnvironment.capture(owner).page==NativeBusinessResolver.Page.UNKNOWN)return
         val show=ControlRevealController.toggle(owner)
         NativeHomeHeaderCleaner.refresh()
+        NativeBottomTabCleaner.refresh()
         if(show)restoreAllControls()
         else reconcilePauseRestore()
         requestFullScan()
@@ -675,6 +677,7 @@ internal class LegacyUiController(
                 FeatureFaultGuard.run("ad-layer-visibility-evidence") {
                     NativeAdLayerViews.recordConstrainedVisibility(view,targetVisibility,replacement)
                     NativeHomeHeaderCleaner.recordVisibility(view,targetVisibility,replacement)
+                    NativeBottomTabCleaner.recordVisibility(view,targetVisibility,replacement)
                 }
                 return result
             }

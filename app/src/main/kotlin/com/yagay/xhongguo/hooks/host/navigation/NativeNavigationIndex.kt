@@ -34,6 +34,8 @@ internal object NativeNavigationIndex {
         }
     }
     fun visibleLabels(bar:ViewGroup):List<Pair<View,String>> {
+        val native=NativeBottomTabCleaner.labels(bar)
+        if(native.isNotEmpty())return native.filter { it.first.isShown }
         val now=SystemClock.uptimeMillis()
         if(root.get()===bar && !bar.isLayoutRequested && now-scannedAt in 0..200L &&
             candidates.isNotEmpty()) {

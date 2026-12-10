@@ -1,0 +1,128 @@
+package com.yagay.xhongguo.hooks
+
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.FeatureTrace.Stage
+import com.yagay.xhongguo.LogUtil
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+
+/** Native tab buttons are independent of playback and of the number of visible tabs.
+ * Preserve the host list/selection and never remove a fragment or change its index. */
+internal object NativeBottomTabCleaner {
+    private const val BAR="com.dragon.read.widget.BottomTabBarLayout"
+    private const val TAB="com.dragon.read.rpc.model.BottomTabBarItemType"
+    private const val ROUTE="native-bottom-tab-cleanup"
+    private val labelKeys=mapOf("首页" to "player_control_home_home_nav","剧场" to "player_control_home_theater_nav","我的" to "player_control_home_mine_nav")
+    val keys=labelKeys.values.toSet()
+    private val bars=WeakIdentityStore<View,Unit>()
+    private val semantics=WeakIdentityStore<View,Map<String,String>>()
+    private data class Access(val role:Method,val view:Method,val title:Method?)
+    private val access=object:LinkedHashMap<Class<*>,Access?>(16,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Access?>)=size>48
+    }
+    @Volatile private var selection=emptySet<String>()
+    @Volatile private var restorePause=false
+    private fun main()=Looper.myLooper()==Looper.getMainLooper()
+    private fun token(key:String)=ROUTE+":"+key
+    private fun resolve(c:Class<*>):Access? {
+        if(access.containsKey(c))return access[c]
+        val value=runCatching {
+            val methods=c.methods.filter { !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic && it.parameterCount==0 }
+            val role=methods.single { it.returnType.name==TAB }
+            val view=methods.single { it.name=="getView" && View::class.java.isAssignableFrom(it.returnType) }
+            val title=methods.singleOrNull { TextView::class.java.isAssignableFrom(it.returnType) }
+            Access(role,view,title)
+        }.getOrNull()
+        access[c]=value
+        return value
+    }
+    private data class Button(val type:String,val root:View,val label:String?)
+    private fun buttons(bar:View):List<Button> = runCatching {
+        val list=bar.javaClass.getMethod("getTabButtonList").invoke(bar) as? List<*> ?: return@runCatching emptyList()
+        val remembered=semantics[bar].orEmpty().toMutableMap()
+        val items=list.mapNotNull { item->
+            if(item==null)return@mapNotNull null
+            val a=resolve(item.javaClass) ?: return@mapNotNull null
+            val type=(a.role.invoke(item) as? Enum<*>)?.name ?: return@mapNotNull null
+            val view=a.view.invoke(item) as? View ?: return@mapNotNull null
+            if(view===bar || !UiTraversalEngine.contains(bar,view))return@mapNotNull null
+            val title=runCatching { a.title?.invoke(item) as? TextView }.getOrNull()?.takeIf { UiTraversalEngine.contains(view,it) }?.text?.toString()?.trim()
+            val observed=(listOfNotNull(title)+UiTraversalEngine.collect(view,64).filterIsInstance<TextView>().map { it.text.toString().trim() })
+                .filter { it in labelKeys || it=="商城" || it=="赚钱" }.distinct().singleOrNull()
+            val known=when(type) {"MyProfile"->"我的";"ShopMall"->"商城";"LuckyBenefit"->"赚钱";else->null}
+            // BookStore/VideoSeriesFeedTab roles may be relabeled by official experiments.
+            // Bind the live native enum to its own title, never infer from position or count.
+            val label=known ?: observed ?: remembered[type]
+            if(label!=null)remembered[type]=label
+            Button(type,view,label)
+        }
+        semantics[bar]=remembered
+        items
+    }.getOrDefault(emptyList())
+    fun labels(bar:ViewGroup):List<Pair<View,String>> {
+        if(!main() || !NativeMetadataAccess.extendsType(bar.javaClass,BAR))return emptyList()
+        return buttons(bar).mapNotNull { button->button.label?.let { button.root to it } }
+    }
+    private fun allowed(bar:View)=!ControlRevealController.revealed() &&
+        !(restorePause && NativePlaybackSession.pausedFor(MessagePageBoundary.activity(bar.context))==true)
+    private fun release(key:String,v:View) {
+        if(ViewMutationRegistry.release(v,token(key)) { v.visibility=it })
+            FeatureTrace.featureBatched(key,Stage.RESTORED,"native bottom tab restored",ROUTE)
+    }
+    private fun apply(bar:View) {
+        if(!main())return
+        val items=buttons(bar)
+        val active=if(allowed(bar))selection else emptySet()
+        val targets=items.mapNotNull { button->labelKeys[button.label]?.takeIf { it in active }?.let { button.root to it } }.toMap()
+        // Never remove the last accessible navigation destination.
+        val allHidden=items.isNotEmpty() && items.all { it.root in targets || (it.root.visibility!=View.VISIBLE && !ViewMutationRegistry.owns(it.root)) }
+        val effective=if(allHidden)targets.filterKeys { it!==items.firstOrNull { b->b.label=="首页" }?.root && it!==items.first().root } else targets
+        for(key in keys) {
+            val owned=ViewMutationRegistry.snapshot(token(key)).filter { UiTraversalEngine.contains(bar,it) }
+            owned.filter { effective[it]!=key }.forEach { release(key,it) }
+            if(key in active && effective.values.none { it==key })
+                FeatureTrace.featureBatched(key,if(allHidden)Stage.BLOCKED else Stage.MISSING,"native tab not confirmed or retained last",ROUTE)
+        }
+        for((view,key) in effective) {
+            val before=view.visibility
+            ViewMutationRegistry.hide(view,token(key)) { view.visibility=it }
+            if(before==View.VISIBLE && view.visibility==View.GONE)
+                FeatureTrace.featureBatched(key,Stage.APPLIED,"native enum tab hidden before layout",ROUTE)
+        }
+    }
+    fun configure(selected:Set<String>,pause:Boolean) {
+        selection=selected.intersect(keys);restorePause=pause
+        if(main())refresh() else Handler(Looper.getMainLooper()).post { refresh() }
+    }
+    fun refresh() {
+        if(!main())return
+        for(key in keys)if(key !in selection || ControlRevealController.revealed())
+            ViewMutationRegistry.snapshot(token(key)).forEach { release(key,it) }
+        for(bar in bars.keys())FeatureFaultGuard.run(ROUTE) { apply(bar) }
+    }
+    fun recordVisibility(view:View,requested:Int,actual:Int) {
+        if(requested!=View.VISIBLE || actual!=View.GONE || view.visibility!=View.GONE)return
+        for(key in keys)if(ViewMutationRegistry.owns(view,token(key)))
+            FeatureTrace.featureBatched(key,Stage.APPLIED,"native tab rebind constrained",ROUTE)
+    }
+    fun install(loader:ClassLoader,registrar:NativeHookRegistrar) {
+        runCatching {
+            val c=Class.forName(BAR,false,loader)
+            require(c.getMethod("getTabButtonList").returnType==List::class.java)
+            val measure=c.getDeclaredMethod("onMeasure",Integer.TYPE,Integer.TYPE)
+            registrar.exact(measure,ROUTE,"xh_bottom_tabs_before_measure") { chain->
+                if(main())FeatureFaultGuard.run(ROUTE) {
+                    val bar=chain.thisObject as? View ?: return@run
+                    bars[bar]=Unit
+                    if(selection.isNotEmpty() || keys.any { ViewMutationRegistry.active(token(it)) })apply(bar)
+                }
+                chain.proceed()
+            }
+        }.onFailure { LogUtil.warn("原生底部导航合同未匹配 "+it.javaClass.simpleName) }
+    }
+}

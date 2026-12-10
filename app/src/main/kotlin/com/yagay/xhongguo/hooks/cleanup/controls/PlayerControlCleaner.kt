@@ -508,16 +508,7 @@ internal object PlayerControlCleaner {
             if (desc(v) == "顶部渐变遮罩") add(v,Item.TOP_MASK)
             if (desc(v) == "底部渐变遮罩") add(v,Item.BOTTOM_MASK)
         }
-        if (!partial && scope == Scope.HOME) {
-            // Home menu/search have their own native header ownership, independent of pager tabs.
-            val bottomLabels = linkedMapOf("首页" to Item.HOME_NAV,"剧场" to Item.THEATER_NAV,"商城" to Item.MALL_NAV,"我的" to Item.MINE_NAV)
-            val nav = if(chosen.none { it in bottomLabels.values || it==Item.RED_DOT })null else nodes.firstOrNull { type(it,NAV) && children(it).map(::ownText).toSet().intersect(bottomLabels.keys).size >= 3 }
-                ?: scopedTabs(nodes,bottomLabels.keys)
-            if (nav != null) {
-                for ((label,item) in bottomLabels) add(uniqueLabel(nav,setOf(label))?.let { clickableSlot(it,nav) },item)
-                add(uniqueLabel(nav,setOf("消息红点","未读消息红点")),Item.RED_DOT)
-            }
-        }
+        // Native bottom navigation has independent per-tab ownership.
         // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
         // Visibility claims coexist; a legacy-owned hidden View can also have
         // an independent rule. Special non-registry native owners stay excluded.

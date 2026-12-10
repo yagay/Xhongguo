@@ -67,6 +67,7 @@ internal object NativeHomeNavigation {
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,read:()->Map<String,*>,badgeEnabled:()->Boolean) {
         NativeHomePagerFilter.install(loader,registrar,read)
         NativeHomeHeaderCleaner.install(loader,registrar)
+        NativeBottomTabCleaner.install(loader,registrar)
         runCatching {
             val bar=Class.forName(BAR,false,loader)
             val layout=bar.getDeclaredMethod("onLayout",Boolean::class.javaPrimitiveType!!,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
