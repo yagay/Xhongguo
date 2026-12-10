@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
 import com.yagay.xhongguo.LogUtil
 import java.lang.ref.WeakReference
 
@@ -40,19 +39,6 @@ internal class NativeNavigationController(
     fun isShoppingMallDisabled(): Boolean =
         gMasterOn && gDisableShoppingMall && gPkg == TargetNames.CN_PACKAGE
 
-    private fun hasExactText(view: View?, value: String, depth: Int = 0): Boolean {
-        if (view == null || depth > 5) return false
-        if (view is TextView &&
-            view.text?.toString()?.trim()?.replace(" ", "") == value) return true
-        if (view.contentDescription?.toString()?.trim()?.replace(" ", "")==value)return true
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                if (hasExactText(view.getChildAt(i), value, depth + 1)) return true
-            }
-        }
-        return false
-    }
-
     fun findMallBottomBarRoot(act:Activity):ViewGroup? {
         if(!NativeMetadataAccess.extendsType(act.javaClass,MAIN_TAB_ACTIVITY) || act.isFinishing || act.isDestroyed)return null
         return NativeNavigationIndex.resolve(act) { discoverMallBottomBarRoot(act) }
@@ -72,46 +58,8 @@ internal class NativeNavigationController(
             ?: views.singleOrNull { NativeMetadataAccess.extendsType(it.javaClass,tabFrame) }
     }
 
-    private fun findShoppingTabView(root: ViewGroup): View? {
-        val matches = mutableListOf<View>()
-        fun collectMallLabels(view: View?, depth: Int) {
-            if (view == null || depth > 15 || matches.size >= 3) return
-            if ((view as? TextView)?.text?.toString()?.trim()?.replace(" ","")=="商城" ||
-                view.contentDescription?.toString()?.trim()?.replace(" ","")=="商城") {
-                matches.add(view)
-                return
-            }
-            if (view is ViewGroup) {
-                for (i in 0 until view.childCount) {
-                    collectMallLabels(view.getChildAt(i), depth + 1)
-                }
-            }
-        }
-        collectMallLabels(root, 0)
-        if (matches.isEmpty()) return null
-
-        val otherNames = setOf("首页", "剧场", "我的", "赚钱")
-        for (match in matches) {
-            val location = IntArray(2)
-            try { match.getLocationOnScreen(location) } catch (_: Throwable) { continue }
-            if (location[1] < match.resources.displayMetrics.heightPixels * 0.68f) continue
-
-            var item: View = match
-            for (level in 0 until 8) {
-                val parent = item.parent as? ViewGroup ?: break
-                val siblings = (0 until parent.childCount).mapNotNull { parent.getChildAt(it) }
-                if (siblings.size in 3..7 &&
-                    siblings.count { child -> otherNames.any { hasExactText(child, it) } } >= 2 &&
-                    siblings.count { child -> hasExactText(child, "商城") } == 1) {
-                    // The item contains only "商城"; the siblings contain other tabs.
-                    return item
-                }
-                if (parent === root) break
-                item = parent
-            }
-        }
-        return null
-    }
+    private fun findShoppingTabView(root:ViewGroup):View? =
+        NativeNavigationIndex.nativeButtons(root).filter { it.second=="商城" }.map { it.first }.singleOrNull()
 
     fun isKnownShoppingTabView(view:View?):Boolean=view!=null && shoppingTabClaims.owns(view)
 
@@ -186,16 +134,12 @@ internal class NativeNavigationController(
             rawX < origin[0] || rawX > origin[0] + bar.width ||
             rawY < origin[1] || rawY > origin[1] + bar.height) return null
 
-        val labeled=ArrayList<Pair<String,Float>>()
+        // Use actual native tab bounds; no nearest-label guess.
         val loc=IntArray(2)
-        for((view,label) in NativeNavigationIndex.visibleLabels(bar))runCatching {
+        return NativeNavigationIndex.visibleLabels(bar).filter { (view,_)->
             view.getLocationOnScreen(loc)
-            labeled.add(label to (loc[0]+view.width/2f))
-        }
-        val closest = labeled.minByOrNull { kotlin.math.abs(it.second - rawX) } ?: return null
-        val slotWidth = bar.width.toFloat() / labeled.size.coerceAtLeast(3)
-        if (kotlin.math.abs(closest.second - rawX) > slotWidth * 0.8f) return null
-        return closest.first
+            rawX>=loc[0] && rawX<loc[0]+view.width && rawY>=loc[1] && rawY<loc[1]+view.height
+        }.map { it.second }.singleOrNull()
     }
 
     fun observeNativeTabTouch(
@@ -228,43 +172,16 @@ internal class NativeNavigationController(
         }
     }
 
-    private fun nativeTabAction(view:View,bottom:ViewGroup):String? {
-        val labels=NativeNavigationIndex.labels
-        var current: View = view
-        var depth = 0
-        while (current !== bottom && depth++ < 16) {
-            val parent = current.parent as? ViewGroup ?: break
-            if (parent.childCount in 3..7) {
-                val distinctLabels = labels.count { name ->
-                    (0 until parent.childCount).any { idx ->
-                        hasExactText(parent.getChildAt(idx), name)
-                    }
-                }
-                if (distinctLabels >= 2) {
-                    return labels.firstOrNull { hasExactText(current, it) }
-                }
-            }
-            current = parent
-        }
-        return null
-    }
+    private fun nativeTabAction(view:View,bottom:ViewGroup):String? =
+        NativeNavigationIndex.nativeButtons(bottom).filter { (button,_)->
+            button===view || UiTraversalEngine.contains(button,view)
+        }.map { it.second }.singleOrNull()
 
-    fun nativeTabClickForLabel(act: Activity, label: String): View? {
-        val root = findMallBottomBarRoot(act) ?: return null
-        val labeled=UiTraversalEngine.collect(root).filter { view->
-            view.isAttachedToWindow && ((view as? TextView)?.text?.toString()?.trim()==label ||
-                view.contentDescription?.toString()?.trim()==label)
-        }
-        val candidates=labeled.mapNotNull { view->
-            var node:View?=view
-            var depth=0
-            while(node!=null && node!==root && depth++<7) {
-                if(node.isClickable)return@mapNotNull node
-                node=node.parent as? View
-            }
-            null
-        }
-        return candidates.distinct().singleOrNull()
+    fun nativeTabClickForLabel(act:Activity,label:String):View? {
+        val root=findMallBottomBarRoot(act) ?:return null
+        return NativeNavigationIndex.nativeButtons(root).filter { (button,role)->
+            role==label && button.isAttachedToWindow && button.isEnabled && button.hasOnClickListeners()
+        }.map { it.first }.singleOrNull()
     }
 
     fun beforeNativeTabClick(view: View?) {
@@ -272,23 +189,15 @@ internal class NativeNavigationController(
         if(view==null || !gMasterOn || !InAppPlaybackContinuity.enabled)return
         val bottom=findMallBottomBarRoot(act) ?: return
         if(!belongsToBottomBar(view,bottom))return
-        val direct = nativeTabAction(view,bottom)
-        val centerTab = if (direct == null) {
-            val loc = IntArray(2)
-            try {
-                view.getLocationOnScreen(loc)
-                nativeTabFromTouch(act, loc[0] + view.width / 2f,
-                    loc[1] + view.height / 2f)
-            } catch (_: Throwable) { null }
-        } else direct
-        if(centerTab!=null)beforeNativeTabAction(act,centerTab,NativeTabSignals.Source.CLICK)
+        val direct=nativeTabAction(view,bottom) ?:return
+        beforeNativeTabAction(act,direct,NativeTabSignals.Source.CLICK)
     }
 
     fun beforeDiscoveredNativeTabSwitch(act:Activity,button:View):Boolean {
         if(act!==gCurrentActivity || !button.isAttachedToWindow || !gMasterOn || !InAppPlaybackContinuity.enabled)return false
         val bottom=findMallBottomBarRoot(act) ?: return false
         if(!belongsToBottomBar(button,bottom))return false
-        val tab=NativeNavigationIndex.labels.singleOrNull { hasExactText(button,it) } ?: return false
+        val tab=nativeTabAction(button,bottom) ?: return false
         beforeNativeTabAction(act,tab,NativeTabSignals.Source.NATIVE)
         return true
     }

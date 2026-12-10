@@ -185,42 +185,6 @@ internal class HostSettingsEntryController(
             now - gVideoPressDownAt in (timeout - 125L).coerceAtLeast(0L)..(timeout + 550L)
     }
 
-    private fun nativeMenuLabels(root: View): Pair<Int, Int> {
-        val texts = collectUiTexts(root, 8).map { it.trim().replace(" ", "") }
-        val strong = gVideoMenuStrongLabels.count { label ->
-            texts.any { it == label || it.startsWith(label + "：") }
-        }
-        val other = gVideoMenuOtherLabels.count { label ->
-            texts.any { it == label || it.startsWith(label + "：") }
-        }
-        return strong to other
-    }
-
-    private fun containsVideoMenuEntry(root: View?,key:String=VIDEO_LONG_PRESS_SETTINGS_TAG): Boolean {
-        if (root == null) return false
-        if (root.tag == key) return true
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                if (containsVideoMenuEntry(root.getChildAt(i),key)) return true
-            }
-        }
-        return false
-    }
-
-    private fun isNativeVideoMenuPanel(v: ViewGroup): Boolean {
-        if (v.visibility != View.VISIBLE || v.alpha < 0.2f || v.childCount < 2) return false
-        val dm = v.resources.displayMetrics
-        val density = dm.density.coerceAtLeast(0.1f)
-        val width = if (v.width > 0) v.width else v.measuredWidth
-        val height = if (v.height > 0) v.height else v.measuredHeight
-        if (width < dm.widthPixels * 0.35f ||
-            height < 70f * density || height > dm.heightPixels * 0.85f) return false
-        val (strong, other) = nativeMenuLabels(v)
-        // Require at least two native video commands. A single Share or Like
-        // icon on the player is never enough to inject into the video itself.
-        return strong >= 2 || (strong >= 1 && other >= 1)
-    }
-
     fun observeNativeMenuWindow(root:View?) {
         val owner=current() ?: return
         if(root!=null && isInLongPressMenuWindow())NativeSettingsMenuHost.observe(owner,root)
@@ -237,134 +201,14 @@ internal class HostSettingsEntryController(
         }
     }
 
-    private fun createLongPressSettingsRow(
-        act: Activity, parent: ViewGroup, dismissMenu: () -> Unit, reveal:Boolean=false,
-    ): View {
-        val fallback=com.yagay.xhongguo.ui.UiTheme(act,null,if(HostThemeResolver.resolve(act).dark)2 else 1).text
-        val textColor = nearestSettingsTextColor(parent, fallback)
-        return LinearLayout(act).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(act, 16f), 0, dp(act, 16f), 0)
-            minimumHeight = dp(act, 48f)
-            tag = if(reveal)VIDEO_LONG_PRESS_REVEAL_TAG else VIDEO_LONG_PRESS_SETTINGS_TAG
-            isClickable = true
-            isFocusable = true
-            try {
-                val attr = android.util.TypedValue()
-                if (act.theme.resolveAttribute(android.R.attr.selectableItemBackground, attr, true)
-                    && attr.resourceId != 0) setBackgroundResource(attr.resourceId)
-            } catch (_: Throwable) {}
-            addView(TextView(act).apply {
-                text = if(reveal)"◉" else "⚙"
-                textSize = 19f
-                setTextColor(textColor)
-                gravity = Gravity.CENTER_VERTICAL
-                includeFontPadding = false
-            }, LinearLayout.LayoutParams(dp(act, 32f), ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(TextView(act).apply {
-                text = if(reveal)"显示／隐藏控件" else "X红果设置"
-                textSize = 15f
-                setTextColor(textColor)
-                gravity = Gravity.CENTER_VERTICAL
-                includeFontPadding = false
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            setOnClickListener {
-                if(reveal) {
-                    val toggle=ControlRevealController.captureToggle()
-                    runCatching(dismissMenu)
-                    mainHandler.post { toggle() }
-                } else NativeSettingsMenuHost.open(dismissMenu,parent) { openLongPressModuleSettings(act) }
-            }
-        }
-    }
-
-    /**
-     * Prefer append-only injection into the native vertical command container.
-     * Other RecyclerView/ConstraintLayout menus are left untouched rather than
-     * shifting the series selector or modifying system bars to make room.
-     */
-    private fun injectLongPressMenuRoot(
-        root: View?, dismissMenu: () -> Unit = {},
-    ): Boolean {
-        if (root == null || !isInLongPressMenuWindow()) return false
-        if (nativeActionsPresent()) return false
-        val act = current() ?: return false
-        val needSettings=longPressEnabled() && !VideoMenuCleaner.hasNativeEntrySince(gVideoPressDownAt) && !containsVideoMenuEntry(root)
-        val needReveal=ControlRevealController.menuEnabled() && !VideoMenuCleaner.hasNativeRevealSince(gVideoPressDownAt) && !containsVideoMenuEntry(root,VIDEO_LONG_PRESS_REVEAL_TAG)
-        if(!needSettings && !needReveal)return true
-        var best: LinearLayout? = null
-        var bestDepth = -1
-        fun find(v: View?, depth: Int) {
-            if (v == null || depth > 13) return
-            if (v is LinearLayout && v.orientation == LinearLayout.VERTICAL &&
-                isNativeVideoMenuPanel(v) && depth > bestDepth) {
-                best = v
-                bestDepth = depth
-            }
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) find(v.getChildAt(i), depth + 1)
-            }
-        }
-        find(root, 0)
-        val menu = best ?: return false
-        // Append only missing entries to the verified native vertical menu.
-        synchronized(gVideoMenuInjected) {
-            if (gVideoMenuInjected.containsKey(menu)) return true
-            gVideoMenuInjected[menu] = true
-        }
-        return try {
-            if(needReveal) {
-                menu.addView(createLongPressSettingsRow(act,menu,dismissMenu,true),LinearLayout.LayoutParams(-1,dp(act,48f)))
-                LogUtil.incr("videoLongPressRevealInjected")
-            }
-            if(needSettings) {
-                menu.addView(createLongPressSettingsRow(act,menu,dismissMenu),LinearLayout.LayoutParams(-1,dp(act,48f)))
-                LogUtil.incr("videoLongPressMenuInjected")
-            }
-            LogUtil.info("视频长按菜单: native rows settings=$needSettings reveal=$needReveal | "+menu.javaClass.name)
-            true
-        } catch (e: Throwable) {
-            synchronized(gVideoMenuInjected) { gVideoMenuInjected.remove(menu) }
-            LogUtil.warn("视频长按菜单入口注入失败：" + e.message)
-            false
-        }
-    }
-
+    /** Native menu action injection is handled by VideoMenuCleaner.
+     * Do not append arbitrary views to a popup inferred from its wording. */
     fun scheduleLongPressMenuInjection(
-        preferredRoot: View? = null, dismissMenu: () -> Unit = {},
+        preferredRoot:View?=null,dismissMenu:()->Unit={}
     ) {
-        if (!isInLongPressMenuWindow()) return
-        val audited = pkg() == TargetNames.CN_PACKAGE && VideoMenuCleaner.nativeCaptureInstalled()
-        // On the audited build never scan arbitrary activity windows or create overlays.
-        // Only an actual Dialog/PopupWindow root can provide a legacy vertical menu.
-        if (audited && preferredRoot == null) return
-        val delays = if (audited) longArrayOf(190L, 420L, 760L) else longArrayOf(0L, 70L, 190L, 420L, 760L)
-        val press=gVideoPressDownAt
-        val owner=gVideoLongPressOwner?.get() ?: return
-        if(preferredRoot!=null) {
-            if(scheduledMenuRoots[preferredRoot]==press)return
-            scheduledMenuRoots[preferredRoot]=press
-        } else {
-            if(scheduledFallbackPress==press)return
-            scheduledFallbackPress=press
-        }
-        val ownerRef=java.lang.ref.WeakReference(owner)
-        val rootRef=java.lang.ref.WeakReference(preferredRoot)
-        for(delay in delays) {
-            menuTasks.postDelayed({
-                val a=ownerRef.get() ?: return@postDelayed
-                if(gVideoPressDownAt!=press || gVideoLongPressOwner?.get()!==a ||
-                    !isInLongPressMenuWindow())return@postDelayed
-                if(nativeActionsPresent())return@postDelayed
-                val root=rootRef.get()
-                if(root!=null && injectLongPressMenuRoot(root,dismissMenu))return@postDelayed
-                if (audited) return@postDelayed
-                for (root in collectAllWindows()) {
-                    if (injectLongPressMenuRoot(root, dismissMenu)) break
-                }
-            }, delay)
-        }
+        if(!isInLongPressMenuWindow() || nativeActionsPresent())return
+        if(preferredRoot!=null)observeNativeMenuWindow(preferredRoot)
+        // No legacy visual fallback. Leave the official menu unchanged.
     }
 
     private fun isLikelySettingsActivity(act: Activity?): Boolean {

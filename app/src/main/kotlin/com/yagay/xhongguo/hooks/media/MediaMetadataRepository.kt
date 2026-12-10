@@ -469,12 +469,12 @@ internal object MediaMetadataRepository {
             owners.read(VideoShopMediaOwners.Role.CONTEXT,mediaIdentity),
             owners.read(VideoShopMediaOwners.Role.CONTROLLER,mediaIdentity),
             owners.read(VideoShopMediaOwners.Role.LAYER,mediaIdentity)) else NativePlayEntityInfo.Info()
-        val ui = if(includeUi && owner===activity && owner?.hasWindowFocus()==true) NativeMediaInfo.read(owner) else NativeMediaInfo.Info()
+        // Only playback-bound native data may supply a title or episode.
         fun candidate(info:FullSeriesMediaInfo.Info)=MetadataSelectionCore.Candidate(
             info.title,info.episode,info.artworkUrl,info.seriesId,info.source)
         val selected=MetadataSelectionCore.select(isFullSeries,candidate(full),candidate(home),candidate(observed),
             MetadataSelectionCore.Candidate(play.title,play.episode,play.artworkUrl,null,play.source),
-            MetadataSelectionCore.Candidate(ui.title,ui.episode,null,null,ui.source))
+            MetadataSelectionCore.Candidate(null,null,null,null,"native-only"))
         return Snapshot(isFullSeries,NativePlaybackSession.videoId(engine),selected.title,
             selected.episode,selected.artwork,selected.seriesId,selected.source,full,home,observed)
     }
