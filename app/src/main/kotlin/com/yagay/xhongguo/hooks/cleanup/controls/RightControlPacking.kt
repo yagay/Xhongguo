@@ -118,7 +118,9 @@ internal object RightControlPacking {
         runCatching {
             val field=ContractResolver.namedField(root.javaClass,name) ?: return@runCatching null
             if(!ViewGroup::class.java.isAssignableFrom(field.type))return@runCatching null
-            (field.get(root) as? ViewGroup)?.takeIf { it!==root && belongs(it,root) }
+            (field.get(root) as? ViewGroup)?.takeIf { it!==root && belongs(it,root) &&
+                ((it is LinearLayout && it.orientation==LinearLayout.VERTICAL) ||
+                    (NativeMetadataAccess.extendsType(it.javaClass,CONSTRAINT) && runCatching { chain(it)!=null }.getOrDefault(false))) }
         }.getOrNull()
     }.distinct()
         if(legacy.isNotEmpty())return legacy

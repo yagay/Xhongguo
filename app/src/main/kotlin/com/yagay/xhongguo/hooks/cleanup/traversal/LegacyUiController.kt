@@ -637,6 +637,12 @@ internal class LegacyUiController(
             ::onRecyclerBound,::onContentChanged,
         ).install(module,classLoader,bindingAudit,registrar)
         NativeRightControls.onRootChanged={ view->requestFirstDraw(view,true) }
+        NativePresentationRoles.install(classLoader,registrar) { view->
+            if(PlayerControlCleaner.active()) {
+                requestFirstDraw(view,true)
+                requestDirtyRoot(view)
+            }
+        }
         PlayerGuideCleaner.install(classLoader,registrar,current)
     }
 
@@ -678,6 +684,8 @@ internal class LegacyUiController(
                     NativeAdLayerViews.recordConstrainedVisibility(view,targetVisibility,replacement)
                     NativeHomeHeaderCleaner.recordVisibility(view,targetVisibility,replacement)
                     NativeBottomTabCleaner.recordVisibility(view,targetVisibility,replacement)
+                    NativeHomeNavigation.recordVisibility(view,targetVisibility,replacement)
+                    PlayerControlCleaner.recordVisibility(view,targetVisibility,replacement)
                 }
                 return result
             }

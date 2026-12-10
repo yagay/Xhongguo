@@ -50,11 +50,14 @@ internal object NativeHomeNavigation {
             return
         }
         for(v in matches) {
-            if(v.visibility==View.VISIBLE || ViewMutationRegistry.owns(v,BADGE)) {
-                ViewMutationRegistry.hide(v,BADGE) { v.visibility=it }
-                if(v.visibility!=View.VISIBLE)FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.APPLIED,"MyProfile native badge hidden",BADGE)
-            }
+            ViewMutationRegistry.hide(v,BADGE) { v.visibility=it }
+            if(ViewMutationRegistry.desired(v)==View.VISIBLE && v.visibility==View.GONE)
+                FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.APPLIED,"MyProfile native badge hidden",BADGE)
         }
+    }
+    fun recordVisibility(view:View,requested:Int,actual:Int) {
+        if(requested==View.VISIBLE && actual==View.GONE && view.visibility==View.GONE && ViewMutationRegistry.owns(view,BADGE))
+            FeatureTrace.featureBatched(BADGE_KEY,FeatureTrace.Stage.APPLIED,"native badge rebind constrained",BADGE)
     }
     fun refreshBadge(activity:Activity?,enabled:Boolean) {
         if(Looper.myLooper()!=Looper.getMainLooper())return

@@ -52,6 +52,34 @@ internal object NativePresentationRoles {
         return runCatching { ContractResolver.typedField(v.javaClass,t)?.get(v) }.getOrNull()
     }
     fun actor(v:View)=isType(v,ACTOR)
+    /** Bind notifications use proven method signatures rather than obfuscated names. */
+    fun install(loader:ClassLoader,registrar:NativeHookRegistrar,changed:(View)->Unit) {
+        val owners=listOf(CATALOG,PANEL,
+            "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView",
+            "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView",
+            "com.dragon.read.component.shortvideo.impl.infopanel.hotcomment.SeriesHotCommentView")
+        for(name in owners)runCatching {
+            val c=Class.forName(name,false,loader)
+            val binds=c.declaredMethods.filter { m->
+                if(Modifier.isStatic(m.modifiers) || m.isSynthetic || m.isBridge || m.returnType!=Void.TYPE)return@filter false
+                val args=m.parameterTypes
+                (m.name=="onAttachedToWindow" && args.isEmpty()) ||
+                (name==CATALOG && args.size==1 && args[0].isInterface &&
+                    methods(args[0],ALBUM).size==1 && methods(args[0],DETAIL).size==1) ||
+                (name==PANEL && ((m.name in setOf("setVideoData","setVideoDetailModel","setSaasVideoDetailModel","setAlbumDetailModel") &&
+                    args.size==1 && args[0].name in setOf(DATA,DETAIL,ALBUM)) ||
+                    (args.size==4 && args[0].isInterface && methods(args[0],DETAIL).size==1 &&
+                    args[2]==Integer.TYPE && args[3].name==ALBUM))) ||
+                (name.endsWith("ShortSeriesInfoBottomView") && args.size==1 && args[0].isInterface &&
+                    methods(args[0],DATA).size==1)
+            }
+            for((i,m) in binds.withIndex())registrar.exact(m,"native-presentation-bind","xh_presentation_"+c.simpleName+"_"+i) { chain->
+                val result=chain.proceed()
+                FeatureFaultGuard.run("native-presentation-bind") { (chain.thisObject as? View)?.let(changed) }
+                result
+            }
+        }.onFailure { com.yagay.xhongguo.LogUtil.warn("原生展示合同 "+name+" "+it.javaClass.simpleName) }
+    }
     fun statement(v:View):Boolean=runCatching {
         val label=ContractResolver.typedField(v.javaClass,TextView::class.java)?.get(v) as? TextView
             ?:return@runCatching false

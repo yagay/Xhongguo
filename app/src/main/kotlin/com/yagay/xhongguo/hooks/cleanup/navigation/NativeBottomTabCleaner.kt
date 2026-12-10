@@ -20,6 +20,7 @@ internal object NativeBottomTabCleaner {
     private val labelKeys=mapOf("首页" to "player_control_home_home_nav","剧场" to "player_control_home_theater_nav","我的" to "player_control_home_mine_nav")
     val keys=labelKeys.values.toSet()
     private val bars=WeakIdentityStore<View,Unit>()
+    private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
     private val semantics=WeakIdentityStore<View,Map<String,String>>()
     private data class Access(val role:Method,val view:Method,val title:Method?)
     private val access=object:LinkedHashMap<Class<*>,Access?>(16,.75f,true) {
@@ -84,13 +85,14 @@ internal object NativeBottomTabCleaner {
         val retained=if(allHidden)(items.firstOrNull { it.label=="首页" } ?: items.firstOrNull { it.root in targets })?.root else null
         val effective=if(retained!=null)targets.filterKeys { it!==retained } else targets
         for(key in keys) {
-            val owned=ViewMutationRegistry.snapshot(token(key)).filter { UiTraversalEngine.contains(bar,it) }
-            owned.filter { effective[it]!=key }.forEach { release(key,it) }
+            val owned=ViewMutationRegistry.snapshot(token(key)).filter { owners[it]?.get()===bar || UiTraversalEngine.contains(bar,it) }
+            owned.filter { effective[it]!=key }.forEach { release(key,it);owners.remove(it) }
             if(key in active && effective.values.none { it==key })
                 FeatureTrace.featureBatched(key,if(allHidden)Stage.BLOCKED else Stage.MISSING,"native tab not confirmed or retained last",ROUTE)
         }
         for((view,key) in effective) {
             val before=view.visibility
+            owners.put(view,java.lang.ref.WeakReference(bar))
             ViewMutationRegistry.hide(view,token(key)) { view.visibility=it }
             if(before==View.VISIBLE && view.visibility==View.GONE)
                 FeatureTrace.featureBatched(key,Stage.APPLIED,"native enum tab hidden before layout",ROUTE)

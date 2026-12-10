@@ -60,6 +60,7 @@ internal object PlayerControlCleaner {
             Item.ALBUM_ENTRY->NativePresentationRoles.catalog(v)==Item.ALBUM_ENTRY
             Item.SERIES_SELECTOR->NativePresentationRoles.catalog(v)==Item.SERIES_SELECTOR
             Item.SPEED_ENTRY->type(v,SPEED_ENTRY) || type(v,SERIES_SPEED_LAYOUT)
+            Item.ACTORS->NativePresentationRoles.actor(v)
             else->false
         }
     }
@@ -162,6 +163,7 @@ internal object PlayerControlCleaner {
             type(view,PUBLISH_DANMAKU)->Item.DANMAKU
             type(view,HOT_COMMENT)->Item.HOT_COMMENT
             NativeUiContract.isVideoSeekBar(view)->Item.PROGRESS
+            type(view,BOTTOM) && NativePresentationRoles.statement(view)->Item.AI_DECLARATION
             else->NativePresentationRoles.catalog(view)?.takeIf { it!=Item.SERIES_SELECTOR || scope==Scope.SERIES } ?: return null
         }
         if(PlayerControlPolicy.Option(scope,item) !in selection || !stillCurrent())return null
@@ -194,6 +196,11 @@ internal object PlayerControlCleaner {
             val value = obj.javaClass.getDeclaredField(member).apply { isAccessible = true }
             if (value.type != String::class.java) "" else (value.get(obj) as? String).orEmpty().trim()
         }.getOrDefault("")
+    fun recordVisibility(v:View,requested:Int,actual:Int) {
+        if(requested!=View.VISIBLE || actual!=View.GONE || v.visibility!=View.GONE)return
+        val old=saved[v] ?: return
+        if(ViewMutationRegistry.owns(v,old.owner))FeatureTrace.featureBatched(PlayerControlPolicy.Option(old.scope,old.item).key,Stage.APPLIED,"native visibility rebind constrained")
+    }
     private fun setVisibility(v: View, value: Int) {
         if (v.visibility == value) return
         v.visibility=value
@@ -593,7 +600,7 @@ internal object PlayerControlCleaner {
     private fun episodeSelector(decor:View,nodes:List<View>,progress:(View)->Boolean,
         subtree:(View)->List<View>,album:Boolean?=null):Pair<View,TextView?>? {
         val native=nodes.filter { v-> NativePresentationRoles.catalog(v)?.let { role ->
-            (album==null || (role==Item.ALBUM_ENTRY)==album) && !subtree(v).any(progress)
+            (if(album==true)role==Item.ALBUM_ENTRY else role==Item.SERIES_SELECTOR) && !subtree(v).any(progress)
         }==true }.singleOrNull()
         if(native!=null)return native to null
         val candidates=linkedMapOf<View,TextView>()
@@ -656,8 +663,9 @@ internal object PlayerControlCleaner {
         s.item in rightItems && retained(v,s) && rights.any { inside(v,it) }
     }.map { it.first }.toSet()
     private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,valid:()->Boolean,affected:(View)->Boolean={true}) {
+        val currentRoots=targets.keys.map { it.rootView }.toSet()
         val stale = saved.keys().filter { v-> affected(v) && targets.keys.none { it===v } &&
-            saved[v]?.let { !retained(v,it) }==true }
+            saved[v]?.let { !retained(v,it) || (v.rootView in currentRoots && it.scope!=scope) }==true }
         for (v in stale) {
             if(!valid())return
             val old = saved.remove(v) ?: continue
