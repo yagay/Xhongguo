@@ -568,6 +568,7 @@ object Hooks {
                 val app=chain.getArg(0) as? android.app.Application
                 if(app!=null && app.packageName==pkg)FeatureFaultGuard.run("runtime-config-bootstrap") {
                     appCtx=app.applicationContext ?: app
+                    DexContractDiscovery.bootstrapShortcuts(appCtx!!,classLoader,module,bindingAudit)
                     initPrefs(appCtx!!)
                 }
                 chain.proceed()
@@ -812,6 +813,7 @@ object Hooks {
             initPrefs(it)
             reportHookStatus(it)
         }
+        appCtx?.let { DexContractDiscovery.bootstrapShortcuts(it,classLoader,module,bindingAudit) }
         startup.finish {
             settingsInstallation.incrementAndGet()
             com.yagay.xhongguo.FeatureAvailabilityRegistry.publishLocal(currentAvailability())
