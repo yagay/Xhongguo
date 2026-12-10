@@ -605,15 +605,22 @@ object Hooks {
             if(method in installedDoubleTaps)return@synchronized true
             val ok=bindingAudit.attempt("video-double-tap",method.toGenericString()) {
                 NativeHookRegistrar.install(module,method,"disableVideoDoubleTap_"+installedDoubleTaps.size,Hooker { chain->
-                        val activity=gCurrentActivity
                         val config=runtimeSettings
-                        val landscape=VideoDoubleTapDispatch.isLandscape(activity)
-                        val mode=if(landscape)config.landscapeDoubleTapMode else config.portraitDoubleTapMode
-                        if(config.master && mode!=com.yagay.xhongguo.VideoGesturePolicy.OFFICIAL && !MessagePageBoundary.protected(activity)) {
-                            val event=chain.getArg(0) as? android.view.MotionEvent
-                            VideoDoubleTapDispatch.consume(method,event,mode,activity,landscape)
-                            true
-                        } else chain.proceed()
+                        val surface=if(config.master)FeatureFaultGuard.prepare("video-double-tap-surface") {
+                            VideoDoubleTapDispatch.resolve(chain.thisObject,gCurrentActivity)
+                        } else null
+                        if(surface==null)chain.proceed() else {
+                            val landscape=surface.landscape
+                            val mode=if(landscape)config.landscapeDoubleTapMode else config.portraitDoubleTapMode
+                            com.yagay.xhongguo.FeatureTrace.featureBatched(com.yagay.xhongguo.VideoGesturePolicy.key(landscape),
+                                com.yagay.xhongguo.FeatureTrace.Stage.OBSERVED,
+                                "surface="+surface.source+" portrait="+config.portraitDoubleTapMode+" landscape="+config.landscapeDoubleTapMode+" selected="+mode)
+                            if(mode==com.yagay.xhongguo.VideoGesturePolicy.OFFICIAL)chain.proceed() else {
+                                val event=chain.getArg(0) as? android.view.MotionEvent
+                                VideoDoubleTapDispatch.consume(method,event,mode,surface.activity,landscape)
+                                true
+                            }
+                        }
                     })
             }
             if(ok) {

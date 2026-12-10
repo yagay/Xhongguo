@@ -36,6 +36,19 @@ class VideoGesturePolicyTest {
             assertEquals(mode,p.mode(key,p.values(key,mode)))
         }
     }
+    @Test fun orientationsHaveIndependentDebounceAndSettings() {
+        val gate=OrientationDoubleTapGate()
+        assertTrue(gate.accept(false,1000,300))
+        assertTrue(gate.accept(true,1050,300))
+        assertFalse(gate.accept(false,1100,300))
+        assertFalse(gate.accept(true,1100,300))
+        val p=VideoGesturePolicy
+        val original=mapOf(p.PORTRAIT to p.TOGGLE,p.LANDSCAPE to p.COMMENT)
+        val plan=com.yagay.xhongguo.SettingsTransaction.plan(original,p.values(p.LANDSCAPE,p.PLAY_PAUSE),com.yagay.xhongguo.SettingsTransaction.Mode.UPDATE)!!
+        assertFalse(p.PORTRAIT in plan.writes)
+        assertEquals(p.TOGGLE,p.mode(p.PORTRAIT,original+plan.writes))
+        assertEquals(p.PLAY_PAUSE,p.mode(p.LANDSCAPE,original+plan.writes))
+    }
     @Test fun doubleTapCallbacksDoNotToggleTwice() {
         val gate=DoubleTapOnce()
         assertTrue(gate.accept(1000L,300L))

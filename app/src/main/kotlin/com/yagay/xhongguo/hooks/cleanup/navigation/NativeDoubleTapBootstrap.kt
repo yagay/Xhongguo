@@ -34,7 +34,9 @@ internal object NativeDoubleTapBootstrap {
         var anchors=0
         for((index,setter) in setters.sortedBy { it.toGenericString() }.withIndex()) {
             if(registrar.exact(setter,"video-double-tap-bootstrap-layout","xhDoubleTapLayout_"+index) { chain->
-                observe(chain.getArg(0),"layout-listener")
+                val listener=chain.getArg(0)
+                VideoDoubleTapDispatch.rememberLayout(listener,chain.thisObject as? android.view.View)
+                observe(listener,"layout-listener")
                 chain.proceed()
             })anchors++
         }
