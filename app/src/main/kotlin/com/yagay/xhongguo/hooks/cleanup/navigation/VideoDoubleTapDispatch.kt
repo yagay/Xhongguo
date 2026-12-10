@@ -83,30 +83,30 @@ internal object VideoDoubleTapDispatch {
     private fun openComment(owner:android.app.Activity,key:String) {
         if(owner.isDestroyed || owner.isFinishing || !owner.hasWindowFocus())return
         com.yagay.xhongguo.FeatureTrace.feature(key,com.yagay.xhongguo.FeatureTrace.Stage.TRIGGERED,"native double tap")
-        val decor=owner.window.decorView
-        val roots=NativeRightControls.managedRoots().filter { it.isAttachedToWindow && it.rootView===decor && it.isShown }.toMutableList()
-        if(isLandscape(owner))roots.add(decor)
-        val candidates=linkedSetOf<android.view.View>()
-        for(root in roots)for(v in UiTraversalEngine.collect(root,1200)) {
-            val labels=UiTraversalEngine.nodeLabels(v)
-            if(labels.text !in setOf("评论","打开评论","评论区","全部评论") && labels.description !in setOf("评论","打开评论","评论区","全部评论"))continue
-            var node:android.view.View?=v
-            while(node!=null && node!==root) {
-                if(node.hasOnClickListeners() && node.isEnabled) { candidates.add(node);break }
-                node=node.parent as? android.view.View
-            }
-        }
-        val button=candidates.singleOrNull()
-        if(button==null) {
-            com.yagay.xhongguo.FeatureTrace.feature(key,com.yagay.xhongguo.FeatureTrace.Stage.MISSING,"unique native comment action unavailable");return
-        }
         pending=java.lang.ref.WeakReference(owner);pendingAt=android.os.SystemClock.elapsedRealtime();pendingKey=key
-        // Invoke the official bound click callback, not a synthetic touch; works with a hidden button.
-        if(!runCatching { button.callOnClick() }.getOrDefault(false)) {
-            pending=null;com.yagay.xhongguo.FeatureTrace.feature(key,com.yagay.xhongguo.FeatureTrace.Stage.ERROR,"native comment callback failed")
+        when(NativeCommentAction.open(owner)) {
+            NativeCommentAction.Result.SENT -> {
+                FeatureTrace.feature(key,FeatureTrace.Stage.OBSERVED,"native show_comment_dialog dispatched; awaiting dialog")
+                val at=pendingAt
+                android.os.Handler(Looper.getMainLooper()).postDelayed({
+                    if(pendingAt==at && pending?.get()===owner) {
+                        pending=null
+                        FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,"native event sent but dialog was not confirmed")
+                    }
+                },3100L)
+            }
+            NativeCommentAction.Result.MISSING -> {
+                pending=null
+                FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,"no unique native comment receiver for active VID/window")
+            }
+            NativeCommentAction.Result.FAILED -> {
+                pending=null
+                FeatureTrace.feature(key,FeatureTrace.Stage.ERROR,"native comment event failed")
+            }
         }
     }
     fun installCommentEvidence(loader:ClassLoader,registrar:NativeHookRegistrar) {
+        NativeCommentAction.install(loader,registrar)
         runCatching {
             val helper=Class.forName("com.dragon.read.component.shortvideo.impl.rightview.comment.CommentDialogHelper",false,loader)
             val activity=helper.getDeclaredField("activity").apply { require(type==android.app.Activity::class.java);isAccessible=true }

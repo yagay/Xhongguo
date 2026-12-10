@@ -87,6 +87,11 @@ internal object NativeRightControls {
     fun avatarView(root:View):View?=authorBinding(root)?.avatar
     fun isRoot(v:View)=NativeMetadataAccess.extendsType(v.javaClass,TYPE) ||
         (Looper.myLooper()==Looper.getMainLooper() && managers.containsKey(v))
+    fun rootFor(manager:Any):View? {
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        return managers.snapshot().filter { (_,ref)->ref.get()===manager }.map { it.first }.singleOrNull()
+            ?: (manager as? View)?.takeIf { isRoot(it) }
+    }
     fun managedRoots():List<View> {
         if(Looper.myLooper()!=Looper.getMainLooper())return emptyList()
         return managers.snapshot().mapNotNull { (view,manager)->view.takeIf { manager.get()!=null } }
