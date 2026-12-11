@@ -35,6 +35,13 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         self.assertIn('nativePair.getMethod("getSecond")', dispatch)
         self.assertNotIn('type==Pair::class.java', dispatch)
 
+    def test_feed_ad_queue_offer_does_not_depend_on_full_dex_match(self):
+        feed = (HOOKS / 'cleanup/ads/FeedAdCleaner.kt').read_text()
+        startup = feed.split('    fun install(module:', 1)[1]
+        self.assertIn('FeedAdOfferContract.select(', startup)
+        self.assertIn('audit.count("adFeedOffer")==0', startup)
+        self.assertIn('hook(module,audit,method,"adFeedOffer",enabled)', startup)
+
     def test_first_draw_candidates_are_native_not_a_label_allowlist(self):
         cleaner = (HOOKS / 'cleanup/controls/PlayerControlCleaner.kt').read_text()
         candidate = cleaner.split('fun firstDrawCandidate', 1)[1].split('private val regionTypes', 1)[0]

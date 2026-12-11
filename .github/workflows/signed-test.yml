@@ -114,3 +114,5 @@ jobs:
 # Signed Test build: native landscape-capability-aware portrait stretch (067f488)
 
 # Build signed LSPosed Test for the landscape comment correction (749f49c).
+
+# Validate independent FeedDraw ad queue ingress on rewrite.

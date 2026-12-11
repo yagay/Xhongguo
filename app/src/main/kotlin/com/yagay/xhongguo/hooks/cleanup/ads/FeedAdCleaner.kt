@@ -76,7 +76,13 @@ internal object FeedAdCleaner {
             }
         }
         installDiscovered(module,loader,audit,enabled)
+        // Request/cache DEX recognition can fail without invalidating the
+        // named, typed manager ingress known from the official stable APK.
+        if(audit.count("adFeedOffer")==0)runCatching {
+            val method=FeedAdOfferContract.select(load(MANAGER),load(ITEM))
+            if(method!=null)hook(module,audit,method,"adFeedOffer",enabled)
+        }.onFailure { LogUtil.warn("Feed广告清理: 独立入队验证失败 "+it.javaClass.simpleName) }
         bind("adFeedGet", MANAGER, "getAd", emptyList(), ITEM, false, consumeExisting = true)
-        LogUtil.info("Feed广告清理: 注册 " + auditIds.sumOf(audit::count) + "/" + auditIds.size)
+        LogUtil.info("Feed广告清理: 注册 " + auditIds.count { audit.count(it)>0 } + "/" + auditIds.size)
     }
 }
