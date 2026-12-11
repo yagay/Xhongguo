@@ -19,6 +19,9 @@ internal object UpdatePolicy {
         val url:String get()="$REPO/releases/download/$tag/$APK"
         fun newer(installed:Long)=valid && code>installed
     }
+    /** Automatic prompts acknowledge a version once; manual checks bypass this policy. */
+    fun shouldPrompt(entry:Entry,installed:Long,dismissedCode:Long,mute:Boolean):Boolean =
+        !mute && entry.newer(installed) && entry.code>dismissedCode
     fun allowedHost(host:String)=host=="github.com" || host=="release-assets.githubusercontent.com" ||
         host=="objects.githubusercontent.com" || host=="github-releases.githubusercontent.com"
 }

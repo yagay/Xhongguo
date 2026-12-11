@@ -13,6 +13,15 @@ class UpdatePolicyTest {
         assertFalse(e.newer(100000026))
         assertFalse(e.newer(100000027))
     }
+    @Test fun automaticPromptRespectsDismissalAndPersistentMute() {
+        val newer=e.copy(name="1.1.0-release.27",code=100000027,tag="v1.1.0-release.27")
+        assertTrue(UpdatePolicy.shouldPrompt(e,100000025,0,false))
+        assertFalse(UpdatePolicy.shouldPrompt(e,100000025,e.code,false))
+        assertTrue(UpdatePolicy.shouldPrompt(newer,100000025,e.code,false))
+        assertFalse(UpdatePolicy.shouldPrompt(newer,100000025,e.code,true))
+        assertFalse(UpdatePolicy.shouldPrompt(e,100000026,0,false))
+        assertFalse(UpdatePolicy.shouldPrompt(e.copy(channel="test"),100000025,0,false))
+    }
     @Test fun distributionNeverAcceptsOtherPackageOrAsset() {
         val original = BuildConfig.FLAVOR == "original"
         val expected = if (original) "com.yagay.xhongguo" else "io.github.yagay.xhongguo"

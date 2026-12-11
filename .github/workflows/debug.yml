@@ -102,3 +102,5 @@ jobs:
 # Debug validation: bounded message differential hook audit
 
 # Validate scoped message cleanup and restored normal lifecycle dispatch
+
+# Validate persistent update prompt dismissal and opt-out policy

@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.ProgressBar
+import android.widget.CheckBox
 import androidx.core.content.FileProvider
 import com.yagay.xhongguo.ui.UiTheme
 import com.yagay.xhongguo.ui.UiDialogs
@@ -40,6 +41,12 @@ object UpdateChecker {
         private set
     @Volatile private var entry:UpdatePolicy.Entry?=null
     private var shownCode=0L
+    // Keep local UI preferences separate from mirrored Hook feature settings.
+    // Each app sandbox retains its own dismissal state across process restarts.
+    private const val DISMISSED_CODE="dismissed_release_code"
+    private const val MUTE_AUTOMATIC="mute_automatic_release_prompts"
+    private fun promptPrefs(ctx:Context)=ctx.getSharedPreferences(
+        ModuleIdentity.PREF_FILE+"_update_prompts",Context.MODE_PRIVATE)
     private val callbacks=mutableListOf<(String?)->Unit>()
     private val main=Handler(Looper.getMainLooper())
     private val downloading=AtomicBoolean(false)
@@ -103,7 +110,11 @@ object UpdateChecker {
     fun showUpdateDialogIfNeeded(ctx:Context) {
         val release=entry ?: return
         if(ctx !is Activity || !alive(ctx) || !hasUpdate || shownCode==release.code)return
-        shownCode=release.code;showRelease(ctx,release)
+        val prefs=promptPrefs(ctx)
+        if(!UpdatePolicy.shouldPrompt(release,BuildConfig.VERSION_CODE.toLong(),
+                prefs.getLong(DISMISSED_CODE,0L),prefs.getBoolean(MUTE_AUTOMATIC,false)))return
+        shownCode=release.code
+        showRelease(ctx,release)
     }
     fun resetShown() { shownCode=0L }
     fun showUpdateDialog(ctx:Context,current:String,latest:String) {
@@ -114,10 +125,31 @@ object UpdateChecker {
         val message="当前版本：${BuildConfig.VERSION_NAME}\n最新版本：${e.name}\n大小：%.1f MB".format(e.size/1048576.0)+
             (if(!sameSigner)"\n\n当前安装签名与正式版不一致，不能直接覆盖安装。请备份设置，并从正式发布渠道安装。" else "") +
             "\n\n"+e.notes.take(12000)
-        val d=AlertDialog.Builder(theme(a).dialogContext()).setTitle("发现新版本").setMessage(message)
-            .setNegativeButton("取消",null).setNeutralButton("完整更新日志") { _,_->openUrl(a,"$REPO_URL/releases/tag/${e.tag}") }
-        if(sameSigner)d.setPositiveButton("下载并安装") { _,_->download(a,e) }
-        d.showStyled(theme(a))
+        val t=theme(a)
+        val prefs=promptPrefs(a)
+        val mute=CheckBox(t.dialogContext()).apply {
+            text="不再提示新版本（仍可手动检查更新）"
+            setTextColor(t.text)
+            isChecked=prefs.getBoolean(MUTE_AUTOMATIC,false)
+        }
+        val footer=UiDialogs.content(t).apply {
+            addView(mute,android.widget.LinearLayout.LayoutParams(-1,-2))
+        }
+        val builder=AlertDialog.Builder(t.dialogContext()).setTitle("发现新版本").setMessage(message)
+            .setView(footer).setNegativeButton("关闭",null)
+            .setNeutralButton("完整更新日志") { _,_->openUrl(a,"$REPO_URL/releases/tag/${e.tag}") }
+        if(sameSigner)builder.setPositiveButton("下载并安装") { _,_->download(a,e) }
+        val dialog=builder.create()
+        dialog.setOnDismissListener {
+            // Back, outside tap, Close, and explicit actions all acknowledge
+            // this release. Checking the box additionally mutes future releases.
+            // Manual checks ignore the mute and allow unchecking it.
+            val acknowledged=maxOf(e.code,prefs.getLong(DISMISSED_CODE,0L))
+            prefs.edit().putLong(DISMISSED_CODE,acknowledged)
+                .putBoolean(MUTE_AUTOMATIC,mute.isChecked).apply()
+        }
+        dialog.show()
+        UiDialogs.style(dialog,t)
     }
     private class NoReleaseException:IOException()
     private fun connection(initial:String):HttpURLConnection {
