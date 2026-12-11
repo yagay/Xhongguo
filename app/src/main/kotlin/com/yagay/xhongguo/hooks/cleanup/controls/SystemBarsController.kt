@@ -22,7 +22,6 @@ internal class SystemBarsController(
     private val main:Handler,
     private val settings:()->RuntimeFeatureSettings,
     private val pkg:()->String,
-    private val version:()->String?,
     private val context:()->Context?,
     private val current:()->Activity?,
     private val refreshNativeLayout:(Activity)->Unit
@@ -64,16 +63,13 @@ internal class SystemBarsController(
         return gestural
     }
 
-    fun hasVerifiedUiProfile(): Boolean =
-        TargetNames.isSupported(pkg(), version())
-
     /** System status/navigation bars use Android framework APIs, not
      * obfuscated resource IDs. Valid even in universal mode. */
     private fun canApplySystemBars(): Boolean =
         pkg()==TargetNames.CN_PACKAGE
 
     fun keepNativeNavigation(): Boolean =
-        !hasVerifiedUiProfile() || !isGestureNavigation(context())
+        pkg()!=TargetNames.CN_PACKAGE || !isGestureNavigation(context()) || !NativeBottomLayoutEvidence.matches(current())
 
     private fun rememberOriginalStatusBar(act: Activity) {
         val window = act.window

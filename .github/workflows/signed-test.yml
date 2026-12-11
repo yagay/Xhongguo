@@ -118,3 +118,5 @@ jobs:
 # Validate independent FeedDraw ad queue ingress on rewrite.
 
 # Build signed Test with both native renderer geometry contracts.
+
+# Build signed Test for native app-bottom evidence and FeedDraw diagnostics.

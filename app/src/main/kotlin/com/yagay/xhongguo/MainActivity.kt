@@ -345,6 +345,9 @@ open class MainActivity : Activity() {
             clientSummary(c, group, name, pkg)
             if (packageInfo(pkg) == null) continue
             val evidence = FeatureAvailabilityRegistry.snapshot(this, pkg)
+            val (matched, observed)=VerifiedVersionDisplay.evidenceLines(evidence)
+            c.line(group, "功能匹配", matched, "status")
+            c.line(group, "真机观察", observed, "status")
             val counts = evidence.values.groupingBy { it.state }.eachCount()
             c.counts(group, counts)
             c.line(group, "功能检测详情", "逐项支持状态及原因", "grid") {

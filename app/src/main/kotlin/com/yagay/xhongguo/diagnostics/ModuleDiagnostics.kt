@@ -180,8 +180,9 @@ object ModuleDiagnostics {
                 try {
                     @Suppress("DEPRECATION")
                     val info = ctx.packageManager.getPackageInfo(pkg, 0)
-                    appendLine(pkg + " version=" + info.versionName +
-                        " officiallySupported=" + TargetNames.isSupported(pkg, info.versionName))
+                    appendLine(pkg + " version=" + info.versionName + " versionCode=" + info.longVersionCode +
+                        " | versionRecognition=" + VerifiedVersionDisplay.state(info.versionName))
+                    appendLine("功能匹配与真机观察：见 FEATURES.txt 的逐项证据")
                 } catch (_: Throwable) { appendLine(pkg + " not installed") }
             }
         }

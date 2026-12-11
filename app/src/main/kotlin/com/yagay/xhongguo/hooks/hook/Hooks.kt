@@ -292,10 +292,8 @@ object Hooks {
             { a,reason,refresh->systemBars.reapplyAfterWindowModeChange(a,reason,refresh) })
     }
     private val systemBars:SystemBarsController by lazy { SystemBarsController(mainHandler,{ runtimeSettings },
-        { gPkg },{ gTargetVersionName },{ appCtx ?: gCurrentActivity },{ gCurrentActivity },legacyUi::refreshShortVideoWindowLayout) }
+        { gPkg },{ appCtx ?: gCurrentActivity },{ gCurrentActivity },legacyUi::refreshShortVideoWindowLayout) }
     private fun isGestureNavigation(ctx:Context?)=systemBars.isGestureNavigation(ctx)
-    private fun hasVerifiedUiProfile()=systemBars.hasVerifiedUiProfile()
-    private fun keepNativeNavigation()=systemBars.keepNativeNavigation()
     private fun shouldHideStatusBar()=systemBars.shouldHideStatusBar()
     private fun applyCleanTop(act:Activity?)=systemBars.applyCleanTop(act)
     private fun showStatusBar(act:Activity?)=systemBars.showStatusBar(act)
@@ -331,7 +329,10 @@ object Hooks {
             gTargetVersionCode = code
             current
         }.getOrDefault(gTargetVersionName)
-        return display.title + "：" + display.summary + "\n当前版本：" + version + " · " + display.state(version)
+        val (matched, observed)=com.yagay.xhongguo.VerifiedVersionDisplay.evidenceLines(
+            com.yagay.xhongguo.FeatureAvailabilityRegistry.snapshot(ctx,gPkg))
+        return display.title+"："+display.summary+"\n版本识别："+version+" · "+display.state(version)+
+            "\n功能匹配："+matched+"\n真机观察："+observed
     }
 
     private fun showPanel(ctx:Context?) {
@@ -520,12 +521,10 @@ object Hooks {
         // Re-read settings now the target version is known.
         appCtx?.let { initPrefs(it) }
         LogUtil.info("系统导航=" + (if (isGestureNavigation(appCtx)) "gesture" else "three-button/unknown") +
-            " | verifiedUI=" + hasVerifiedUiProfile())
+            " | appBottomLayout=runtime-structure")
         if (TargetNames.isUniversal(gNames)) {
             LogUtil.info("通用 Hook 已启用：无旧版资源 ID、旧版混淆方法或版本猜测；" +
                 "逐项按运行时接口安装，未发现则跳过")
-        } else if (!hasVerifiedUiProfile()) {
-            LogUtil.warn("精确版本映射未通过验证，禁用危险的旧版 UI 资源 Hook")
         }
 
         LogUtil.info("目标运行模式="+gNames.profileId+" | detectedVersion="+gTargetVersionName+"("+gTargetVersionCode+")")

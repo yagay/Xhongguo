@@ -32,6 +32,5 @@ class NativeHookContractTest {
     @Test fun unknownVersionHasNoHistoricalMapping() {
         val names=TargetNames.namesFor(TargetNames.CN_PACKAGE,"99.0.0")
         assertTrue(TargetNames.isUniversal(names))
-        assertFalse(TargetNames.isSupported(names.packageName,names.versionName))
     }
 }

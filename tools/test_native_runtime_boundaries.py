@@ -49,7 +49,22 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         startup = feed.split('    fun install(module:', 1)[1]
         self.assertIn('FeedAdOfferContract.select(', startup)
         self.assertIn('audit.count("adFeedOffer")==0', startup)
-        self.assertIn('hook(module,audit,method,"adFeedOffer",enabled)', startup)
+        self.assertIn('hook(module,audit,method,"adFeedOffer",enabled,source="TYPED")', startup)
+
+    def test_bottom_layout_uses_attached_host_structure_not_a_version_list(self):
+        bars = (HOOKS / 'cleanup/controls/SystemBarsController.kt').read_text()
+        assurance = (HOOKS / 'host/navigation/NativeBottomLayoutEvidence.kt')
+        self.assertNotIn('TargetNames.isSupported', bars)
+        self.assertIn('NativeBottomLayoutEvidence.matches(current())', bars)
+        for guard in ('ContractResolver.typedField', 'isAttachedToWindow', 'rootView===decor'):
+            self.assertIn(guard, assurance.read_text())
+
+    def test_feed_ad_evidence_distinguishes_discovery_and_each_hook_stage(self):
+        feed = (HOOKS / 'cleanup/ads/FeedAdCleaner.kt').read_text()
+        dex = (HOOKS / 'discovery/DexContractDiscovery.kt').read_text()
+        self.assertIn('FeedAdCleaner.reportDiscovery(', dex)
+        for stage in ('MATCHED', 'REGISTERED', 'REGISTRATION_FAILED', 'TRIGGERED', 'FeedAdEvidenceStage.decision'):
+            self.assertIn(stage, feed)
 
     def test_first_draw_candidates_are_native_not_a_label_allowlist(self):
         cleaner = (HOOKS / 'cleanup/controls/PlayerControlCleaner.kt').read_text()

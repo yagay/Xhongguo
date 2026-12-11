@@ -1,6 +1,8 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.hooks.FeedAdEvidenceStage.*
 import com.yagay.xhongguo.MainHook
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
@@ -39,29 +41,68 @@ internal object FeedAdCleaner {
         }.getOrNull() ?: return false
         return NativeContractRegistry.accept(loader,key,value)
     }
+    private val evidence=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.atomic.AtomicLong>()
+    private var discoverySummary:String?=null
+    @Synchronized fun reportDiscovery(outcome:String,candidates:Int?,cached:Boolean) {
+        val message="DEX source="+(if(cached)"CACHE" else "SCAN")+" status="+outcome+
+            " candidates="+(candidates?.toString() ?: "not-rescanned")
+        if(discoverySummary==message)return
+        discoverySummary=message
+        LogUtil.info("刷剧广告证据: "+message)
+        FeatureTrace.route("feed-ad-dex-evidence",FeatureTrace.Stage.OBSERVED,message)
+    }
+    private fun stage(id:String,result:FeedAdEvidenceStage,source:String="runtime") {
+        val token=id+":"+result.name+":"+source
+        val n=evidence.computeIfAbsent(token) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
+        // Bootstrap retries and hot callbacks must not flood a diagnostic export.
+        val lifecycle=when(result) {
+            MATCHED,REGISTERED,REGISTRATION_FAILED,WAITING_DISCOVERY,NO_MATCH->true
+            else->false
+        }
+        if(n==1L || !lifecycle && (n and (n-1L))==0L) {
+            val detail="route=$id stage="+result.name+" source=$source count=$n"
+            LogUtil.info("刷剧广告证据: "+detail)
+            // Keep this separate from the feature verdict. One route is not all four.
+            FeatureTrace.route("feed-ad-evidence:"+id,FeatureTrace.Stage.OBSERVED,detail)
+        }
+    }
     val auditIds = listOf("adFeedRequest", "adFeedCacheTransfer", "adFeedOffer", "adFeedGet")
     private fun hook(module:MainHook,audit:HookBindingAudit,method:java.lang.reflect.Method,id:String,
-        enabled:()->Boolean,consumeExisting:Boolean=false) {
+        enabled:()->Boolean,consumeExisting:Boolean=false,source:String) {
         require(!Modifier.isAbstract(method.modifiers) && !method.isSynthetic && !method.isBridge)
         method.isAccessible=true
+        stage(id,MATCHED,source)
         val bound=audit.attempt(id,method.toGenericString()) {
             NativeHookRegistrar.install(module,method,"xh_"+id,Hooker { chain->
-                if(!enabled())return@Hooker chain.proceed()
+                stage(id,TRIGGERED,source)
+                if(!enabled()) {
+                    stage(id,FeedAdEvidenceStage.decision(false,consumeExisting,false),source)
+                    return@Hooker chain.proceed()
+                }
                 if(consumeExisting) {
                     val original=chain.proceed()
+                    stage(id,FeedAdEvidenceStage.decision(true,true,original!=null),source)
                     AdRuntimeEvidence.record(id+"Observed")
                     if(original!=null)AdRuntimeEvidence.record(id+"Blocked")
-                } else AdRuntimeEvidence.record(id+"Blocked")
+                } else {
+                    stage(id,FeedAdEvidenceStage.decision(true,false,false),source)
+                    AdRuntimeEvidence.record(id+"Blocked")
+                }
                 null
             })
         }
-        if(bound)LogUtil.info("Feed广告清理: 已注册 $id "+method.toGenericString())
+        stage(id,if(bound)REGISTERED else REGISTRATION_FAILED,source)
     }
     fun installDiscovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
-        val binding=NativeContractRegistry.get(loader,key) ?: return
-        hook(module,audit,binding.request,"adFeedRequest",enabled)
-        hook(module,audit,binding.transfer,"adFeedCacheTransfer",enabled)
-        hook(module,audit,binding.offer,"adFeedOffer",enabled)
+        val binding=NativeContractRegistry.get(loader,key)
+        if(binding==null) {
+            stage("adFeedRequest",WAITING_DISCOVERY,"DEX")
+            stage("adFeedCacheTransfer",WAITING_DISCOVERY,"DEX")
+            return
+        }
+        hook(module,audit,binding.request,"adFeedRequest",enabled,source="DEX")
+        hook(module,audit,binding.transfer,"adFeedCacheTransfer",enabled,source="DEX")
+        hook(module,audit,binding.offer,"adFeedOffer",enabled,source="DEX")
     }
     fun install(module: MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
         fun load(name: String) = Class.forName(name, false, loader)
@@ -70,9 +111,10 @@ internal object FeedAdCleaner {
             try {
                 val method = load(owner).getDeclaredMethod(name, *params.map(::load).toTypedArray())
                 require(method.returnType.name == result && Modifier.isStatic(method.modifiers) == static)
-                hook(module,audit,method,id,enabled,consumeExisting)
+                hook(module,audit,method,id,enabled,consumeExisting,source="TYPED")
             } catch (e: Throwable) {
-                LogUtil.error("Feed广告清理: 绑定失败 $id", e)
+                stage(id,NO_MATCH,"TYPED")
+                LogUtil.warn("Feed广告清理: 结构校验失败 $id "+e.javaClass.simpleName)
             }
         }
         installDiscovered(module,loader,audit,enabled)
@@ -80,8 +122,12 @@ internal object FeedAdCleaner {
         // named, typed manager ingress known from the official stable APK.
         if(audit.count("adFeedOffer")==0)runCatching {
             val method=FeedAdOfferContract.select(load(MANAGER),load(ITEM))
-            if(method!=null)hook(module,audit,method,"adFeedOffer",enabled)
-        }.onFailure { LogUtil.warn("Feed广告清理: 独立入队验证失败 "+it.javaClass.simpleName) }
+            if(method!=null)hook(module,audit,method,"adFeedOffer",enabled,source="TYPED")
+            else stage("adFeedOffer",NO_MATCH,"TYPED")
+        }.onFailure {
+            stage("adFeedOffer",NO_MATCH,"TYPED")
+            LogUtil.warn("Feed广告清理: 独立入队验证失败 "+it.javaClass.simpleName)
+        }
         bind("adFeedGet", MANAGER, "getAd", emptyList(), ITEM, false, consumeExisting = true)
         LogUtil.info("Feed广告清理: 注册 " + auditIds.count { audit.count(it)>0 } + "/" + auditIds.size)
     }

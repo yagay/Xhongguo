@@ -141,6 +141,12 @@ internal object DexContractDiscovery {
         val geometryRevision=2
         if(prefs.getInt("geometry_rule_revision",0)!=geometryRevision)
             invalid.add(NativeRendererGeometry.ROUTE)
+        // Refresh a historical failed FeedDraw result once so the new logs
+        // distinguish a real scan miss from a reused negative cache entry.
+        val feedAdEvidenceRevision=1
+        if(prefs.getInt("feed_ad_evidence_revision",0)!=feedAdEvidenceRevision &&
+            prefs.getString("outcome:feed-ad",null)==DexRoleCache.Outcome.NO_MATCH.name)
+            invalid.add("feed-ad")
         fun validate(names:Collection<String>)=names.sorted().flatMap { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
         fun values(role:String):Set<String> = if(role in completed)prefs.getStringSet(DexRoleCache.storageKey(role),emptySet()).orEmpty() else emptySet()
         fun encoded(role:String):String?=if(role in completed)prefs.getString(DexRoleCache.storageKey(role),null) else null
@@ -536,6 +542,7 @@ internal object DexContractDiscovery {
         val editor=prefs.edit()
         if(!same)editor.clear()
         editor.putInt("geometry_rule_revision",geometryRevision)
+            .putInt("feed_ad_evidence_revision",feedAdEvidenceRevision)
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
             .putStringSet(DexRoleCache.storageKey("gesture"),verified.map { it.declaringClass.name }.toSet())
@@ -585,6 +592,10 @@ internal object DexContractDiscovery {
                 DexRoleCache.Outcome.DEFERRED->Stage.DISCOVERY
                 DexRoleCache.Outcome.NO_MATCH->Stage.MISSING
             },outcome.name)
+        outcomes["feed-ad"]?.let {
+            val fromCache="feed-ad" in reused
+            FeedAdCleaner.reportDiscovery(it.name,if(fromCache)null else feedAds.size(),fromCache)
+        }
         if(roleNanos.isNotEmpty())LogUtil.info("DEX roleCostMs="+roleNanos.entries.sortedByDescending { it.value }
             .joinToString { (role,nanos)->"$role=${nanos/1_000_000L}:${outcomes[role]?.name ?: "UNRESOLVED"}" })
         val unresolved=requested-done
