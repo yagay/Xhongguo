@@ -34,7 +34,7 @@ internal object NativeLandscapeCommentAction {
         }
     }
     private data class SelectionContract(val selected:Method,val activity:Field,val right:Field,
-        val selectedVid:Field,val vid:Field,val dialog:Field)
+        val vid:Field,val dialog:Field)
     private data class Binding(val owner:Class<*>,val click:Method,val data:Method,val helper:Method,val child:Method)
     private val key=NativeContractRegistry.Key(ROUTE,Binding::class.java)
     private data class Selected(val control:WeakReference<View>,val helper:WeakReference<Any>,val vid:String)
@@ -55,7 +55,6 @@ internal object NativeLandscapeCommentAction {
             it.parameterTypes[1]==data }.apply { isAccessible=true }
         return SelectionContract(selected,field(helper,"activity",Activity::class.java),
             field(helper,"curRightView",selected.parameterTypes[0]),
-            field(helper,"curHolderSelectEnterCommentVid",String::class.java),
             data.getField("vid").apply { require(type==String::class.java && !Modifier.isStatic(modifiers));isAccessible=true },
             field(helper,"commentDialog",Dialog::class.java))
     }
@@ -93,10 +92,9 @@ internal object NativeLandscapeCommentAction {
                     val view=chain.getArg(0) as? View
                     val model=chain.getArg(1)
                     val vid=model?.let { contract.vid.get(it) as? String }
-                    // Original helper publishes its selected control and VID.
-                    // Clear on any contradictory or non-view selection.
+                    // The callback supplies the selected video. The helper's separate
+                    // enter-comment VID is cleared when selection changes; it is not the selected VID.
                     if(view==null || vid.isNullOrBlank() || contract.right.get(helper)!==view ||
-                        contract.selectedVid.get(helper)!=vid ||
                         MessagePageBoundary.activity(view.context)!==activity) {
                         selections.remove(activity);VideoDoubleTapDispatch.commentSelectionChanged(activity,null);return@run
                     }
@@ -133,7 +131,7 @@ internal object NativeLandscapeCommentAction {
                 view.rootView!==decor.rootView || view.windowToken==null || view.windowToken!==decor.windowToken)
                 return missing("selected control belongs to another window")
             if(contract.activity.get(helper)!==activity || contract.right.get(helper)!==view ||
-                contract.selectedVid.get(helper)!=record.vid || binding.helper.invoke(view)!==helper)
+                binding.helper.invoke(view)!==helper)
                 return missing("native helper selection changed")
             val model=binding.data.invoke(view) ?:return missing("selected video model unavailable")
             if(contract.vid.get(model)!=record.vid)return missing("selected video changed")

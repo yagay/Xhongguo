@@ -137,11 +137,11 @@ internal object VideoDoubleTapDispatch {
         val window=java.lang.ref.WeakReference(window)
     }
     private class CommentBinding(val activity:java.lang.reflect.Field,val dialog:java.lang.reflect.Field,
-        val dialogVideo:java.lang.reflect.Field) {
-        fun confirmedVideoId(helper:Any):String? = when(val value=dialogVideo.get(helper)) {
-            is Pair<*,*>->value.second as? String
-            is android.util.Pair<*,*>->value.second as? String
-            else->null
+        val dialogVideo:java.lang.reflect.Field,val nativeSecond:Method?) {
+        fun confirmedVideoId(helper:Any):String? {
+            val value=dialogVideo.get(helper) ?:return null
+            return if(nativeSecond!=null)nativeSecond.invoke(value) as? String
+                else (value as? android.util.Pair<*,*>)?.second as? String
         }
     }
     private var pending:CommentRequest?=null
@@ -210,12 +210,19 @@ internal object VideoDoubleTapDispatch {
                 require(this.type==type && !java.lang.reflect.Modifier.isStatic(modifiers));isAccessible=true
             }
             val video=helper.getDeclaredField("curCommentSeriesIdVid").apply {
-                require(!java.lang.reflect.Modifier.isStatic(modifiers) &&
-                    (type==Pair::class.java || type==android.util.Pair::class.java)) { "comment video pair type="+type.name }
+                require(!java.lang.reflect.Modifier.isStatic(modifiers))
                 isAccessible=true
             }
+            // The injected module and the host can load different Kotlin runtimes.
+            val nativeSecond=if(video.type==android.util.Pair::class.java)null else {
+                val nativePair=Class.forName("kotlin.Pair",false,helper.classLoader)
+                require(video.type==nativePair) { "comment video pair type="+video.type.name }
+                nativePair.getMethod("getSecond").apply {
+                    require(!java.lang.reflect.Modifier.isStatic(modifiers) && returnType==Any::class.java)
+                }
+            }
             val binding=CommentBinding(field("activity",android.app.Activity::class.java),
-                field("commentDialog",android.app.Dialog::class.java),video)
+                field("commentDialog",android.app.Dialog::class.java),video,nativeSecond)
             val callback=helper.getDeclaredMethod("onDialogShow",String::class.java).apply {
                 require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
             }

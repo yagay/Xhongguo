@@ -128,3 +128,5 @@ jobs:
 
 # Validate independent portrait and landscape renderer-local geometry
 # Build the scoped landscape resume and double-tap changes on rewrite.
+
+# Validate landscape comment holder identity and host dialog evidence.

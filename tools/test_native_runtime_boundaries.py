@@ -20,6 +20,21 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         self.assertIn('request.window', dispatch)
         self.assertIn('request.videoId', dispatch)
 
+    def test_landscape_comment_selection_does_not_use_host_enter_comment_vid(self):
+        action = (HOOKS / 'cleanup/navigation/NativeLandscapeCommentAction.kt').read_text()
+        # onHolderSelected resets this separate enter-comment field when the holder changes.
+        self.assertNotIn('curHolderSelectEnterCommentVid', action)
+        for evidence in ('chain.getArg(1)', 'contract.right.get(helper)!==view',
+                         'contract.vid.get(model)!=record.vid',
+                         'contract.vid.get(binding.data.invoke(view))!=record.vid'):
+            self.assertIn(evidence, action)
+
+    def test_comment_dialog_pairs_use_native_loader(self):
+        dispatch = (HOOKS / 'cleanup/navigation/VideoDoubleTapDispatch.kt').read_text()
+        self.assertIn('Class.forName("kotlin.Pair",false,helper.classLoader)', dispatch)
+        self.assertIn('nativePair.getMethod("getSecond")', dispatch)
+        self.assertNotIn('type==Pair::class.java', dispatch)
+
     def test_first_draw_candidates_are_native_not_a_label_allowlist(self):
         cleaner = (HOOKS / 'cleanup/controls/PlayerControlCleaner.kt').read_text()
         candidate = cleaner.split('fun firstDrawCandidate', 1)[1].split('private val regionTypes', 1)[0]
