@@ -31,6 +31,8 @@ internal object VideoFillController {
     private data class Measured(val width:Int,val height:Int,var mode:Int=0)
     private val measured=WeakIdentityStore<View,Measured>()
     private val watched=WeakIdentityStore<View,Unit>()
+    private class PlacementProbe(val tree:android.view.ViewTreeObserver,val listener:android.view.ViewTreeObserver.OnPreDrawListener)
+    private val probes=WeakIdentityStore<View,PlacementProbe>()
     private var refreshPending=false
     private var forceRefresh=false
     private var refreshReason="event"
@@ -91,13 +93,21 @@ internal object VideoFillController {
         watched[view]=Unit
         view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v:View) { requestFor(v,"renderer-attached") }
-            override fun onViewDetachedFromWindow(v:View) {}
+            override fun onViewDetachedFromWindow(v:View) { clearProbe(v) }
         })
         if(view is android.view.SurfaceView)view.holder.addCallback(object:android.view.SurfaceHolder.Callback {
             private val ref=WeakReference(view)
-            override fun surfaceCreated(holder:android.view.SurfaceHolder) { ref.get()?.let { requestFor(it,"surface-created") } }
-            override fun surfaceChanged(holder:android.view.SurfaceHolder,format:Int,width:Int,height:Int) {}
-            override fun surfaceDestroyed(holder:android.view.SurfaceHolder) {}
+            private var awaitingFirstSize=false
+            override fun surfaceCreated(holder:android.view.SurfaceHolder) {
+                awaitingFirstSize=true
+                ref.get()?.let { requestFor(it,"surface-created") }
+            }
+            override fun surfaceChanged(holder:android.view.SurfaceHolder,format:Int,width:Int,height:Int) {
+                if(!awaitingFirstSize || width<=0 || height<=0)return
+                awaitingFirstSize=false
+                ref.get()?.let { requestFor(it,"surface-size-ready") }
+            }
+            override fun surfaceDestroyed(holder:android.view.SurfaceHolder) { awaitingFirstSize=false }
         })
     }
     private fun requestFor(view:View,reason:String) {
@@ -108,9 +118,18 @@ internal object VideoFillController {
             val sample=measured[v]
             if(owner!==foreground() || (configuredMode(owner)==0 && (sample?.mode ?:0)==0))return@post
             if(sample!=null && scope(v,sample.width,sample.height)!==owner)return@post
-            v.requestLayout()
-            LogUtil.info("视频比例: renderer layout reason="+reason)
+            invalidateMeasure(v)
+            LogUtil.info("视频比例: renderer measure invalidated reason="+reason)
         }
+    }
+    private fun invalidateMeasure(view:View) {
+        // requestLayout alone can be folded into the old native measuring pass.
+        view.forceLayout()
+        view.requestLayout()
+    }
+    fun windowFocused(owner:Activity) {
+        if(!mainThread() || owner!==foreground() || configuredMode(owner)==0)return
+        refreshLater("window-focus-ready",force=true)
     }
     fun resumed(owner:Activity) {
         if(!mainThread())return
@@ -151,7 +170,7 @@ internal object VideoFillController {
                     if(owner!==current)continue
                     val mode=selected(owner,view)
                     if(mode!=sample.mode || (forced && mode!=0)) {
-                        view.requestLayout()
+                        invalidateMeasure(view)
                         if(forced)LogUtil.info("视频比例: refresh reason="+why+" mode="+mode+" renderer="+view.javaClass.simpleName)
                     }
                 }
@@ -201,12 +220,16 @@ internal object VideoFillController {
                     try {
                         val result=chain.proceed()
                         sample?.mode=0
-                        candidate?.expected?.let { size->
-                            if(candidate.view.measuredWidth==size.width && candidate.view.measuredHeight==size.height) {
-                                sample?.mode=candidate.mode
-                                FeatureTrace.featureBatched(candidate.key,FeatureTrace.Stage.APPLIED,
-                                    "renderer-local measured "+size.width+"x"+size.height+" viewport="+candidate.width+"x"+candidate.height+" mode="+candidate.mode,ROUTE)
-                            }
+                        if(candidate!=null) {
+                            val wanted=candidate.expected
+                            val sampleNow=sample
+                            val v=candidate.view
+                            if(wanted!=null && sampleNow!=null && v.measuredWidth==wanted.width && v.measuredHeight==wanted.height) {
+                                sampleNow.mode=candidate.mode
+                                verifyPlaced(candidate.owner,v,sampleNow,candidate.key,wanted)
+                            } else FeatureTrace.featureBatched(candidate.key,FeatureTrace.Stage.OBSERVED,
+                                if(wanted==null)"native measure produced no replacement"
+                                else "native measured size differed from replacement",ROUTE)
                         }
                         result
                     } finally { if(prior==null)pass.remove() else pass.set(prior) }
@@ -218,6 +241,33 @@ internal object VideoFillController {
             refreshLater("hook-installed",force=true)
         }
     }
+    private fun clearProbe(view:View) {
+        val probe=probes.remove(view) ?:return
+        (if(probe.tree.isAlive)probe.tree else view.viewTreeObserver)
+            .takeIf { it.isAlive }?.removeOnPreDrawListener(probe.listener)
+    }
+    private fun verifyPlaced(owner:Activity,view:View,sample:Measured,key:String,size:VideoFillPolicy.Size) {
+        clearProbe(view)
+        val watcher=view.viewTreeObserver
+        if(!watcher.isAlive)return
+        val ref=WeakReference(view)
+        val activity=WeakReference(owner)
+        val listener=object:android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw():Boolean {
+                val v=ref.get()
+                (if(watcher.isAlive)watcher else v?.viewTreeObserver)?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
+                if(v!=null && probes[v]?.listener===this)probes.remove(v)
+                if(v!=null && measured[v]===sample && ownerOf(v)===activity.get()) {
+                    val placed=v.width==size.width && v.height==size.height
+                    FeatureTrace.featureBatched(key,if(placed)FeatureTrace.Stage.APPLIED else FeatureTrace.Stage.OBSERVED,
+                        "native layout "+v.width+"x"+v.height+" expected="+size.width+"x"+size.height,ROUTE)
+                }
+                return true
+            }
+        }
+        probes[view]=PlacementProbe(watcher,listener)
+        watcher.addOnPreDrawListener(listener)
+    }
     private fun bindGeometry(helper:NativeRendererGeometry.Helper,binding:NativeRendererGeometry.Binding,
         registrar:NativeHookRegistrar):Boolean=runCatching {
         val geometry=helper.geometry
@@ -228,8 +278,12 @@ internal object VideoFillController {
                     val p=pass.get() ?:return@prepare null
                     if(chain.thisObject!==p.helper || original==null || original.javaClass!=binding.result ||
                         helper.view.get(p.helper)!==p.view)return@prepare null
-                    val source=helper.video.invoke(p.helper) as? Size ?:return@prepare null
-                    val size=VideoFillPolicy.size(p.mode,p.width,p.height,source.width,source.height) ?:return@prepare null
+                    val source=if(p.mode==VideoFillPolicy.CROP)helper.video.invoke(p.helper) as? Size else null
+                    val size=VideoFillPolicy.size(p.mode,p.width,p.height,source?.width ?:0,source?.height ?:0)
+                    if(size==null) {
+                        FeatureTrace.featureBatched(p.key,FeatureTrace.Stage.OBSERVED,"native source geometry unavailable",ROUTE)
+                        return@prepare null
+                    }
                     // The native calculation already made the placement decision.
                     // Do not change the host's top-placement versus centering branch.
                     val placement=binding.placement.getInt(original)

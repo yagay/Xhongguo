@@ -1,0 +1,1 @@
+{"category":"fix","zh":"横屏返回时按窗口焦点和原生画面事件重新测量并核实布局，横屏自定义双击仅处理已验证播放区域的第二击。","en":"Re-measure the verified video on landscape return and verify layout; handle custom landscape double-taps only on the confirmed player region."}

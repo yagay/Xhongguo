@@ -5,7 +5,7 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 
 <!-- section:features -->
 ## Features
-- **Playback settings:** native quality policies (default, maximum, smoothness, balanced), default speed, separate portrait/landscape video scaling, double-tap actions, pull-to-refresh and top gestures.
+- **Playback settings:** native quality policies (default, maximum, smoothness, balanced), default speed, separate portrait/landscape video scaling, double-tap actions with a separate landscape setting, pull-to-refresh and top gestures.
 - **Background playback and mini player (experimental):** background/lockscreen audio, system media metadata and episode controls, call/external audio interruption and recovery, in-app audio bar and video mini player. Requires device validation and host playback support.
 - **Player display:** independent feed/series progress and time display; adjustable position, size, weight, color and opacity; current episode label and immersive display.
 - **Interface cleanup:** top/right/work information/bottom/pause overlay controls, grouped avatar/follow controls, whole-action hide switches for favorites/likes/comments, bottom navigation, profile shortcuts and drawer, long-press and danmaku menus, independent product hotspots and automatic guide bubbles.

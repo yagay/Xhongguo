@@ -35,9 +35,10 @@ internal object VideoFillPolicy {
     fun key(landscape:Boolean)=if(landscape)LANDSCAPE else PORTRAIT
     fun normalize(mode:Int)=mode.takeIf { it in ORIGINAL..CROP } ?: ORIGINAL
     fun size(mode:Int,viewportWidth:Int,viewportHeight:Int,videoWidth:Int,videoHeight:Int):Size? {
-        if(minOf(viewportWidth,viewportHeight,videoWidth,videoHeight)<=0)return null
+        if(minOf(viewportWidth,viewportHeight)<=0 || maxOf(viewportWidth,viewportHeight)>16384)return null
+        // Stretch uses the viewport directly, even while the recovered surface still lacks source dimensions.
         if(mode==STRETCH)return Size(viewportWidth,viewportHeight)
-        if(mode!=CROP)return null
+        if(mode!=CROP || minOf(videoWidth,videoHeight)<=0)return null
         val scale=max(viewportWidth.toDouble()/videoWidth,viewportHeight.toDouble()/videoHeight)
         val w=ceil(videoWidth*scale);val h=ceil(videoHeight*scale)
         // Do not request giant surfaces for malformed aspect metadata.

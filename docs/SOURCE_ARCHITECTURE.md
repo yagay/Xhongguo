@@ -110,3 +110,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 `PlayerControlPolicy.actionAliases` 将历史数字键统一映射为整组清理；`RightActionGroup` 在已验证右侧根内根据原生类型、语义标签和真实资源名解析完整操作槽位。优先使用已验证互连布局链的直接子项，拒绝混合、重复或未知角色，沿用可逆可见性及紧凑排列机制。不会按序号或屏幕坐标猜测。
 
 画面比例使用独立的 `renderer-geometry` 合同，与显示模式存储、播放会话分开。评论发出与官方侧栏确认分离。参见 [原生播放与清理机制](NATIVE_RUNTIME_BOUNDARIES.md)。
+
+播放器重测由窗口焦点及原生 Surface 事件驱动，经一次预绘制检查布局。横屏触摸复用现有分发 Hook，只有已确认的第二击进入模块动作。

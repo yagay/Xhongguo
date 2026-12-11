@@ -117,6 +117,7 @@ internal object HostActivityHooks {
                 val a = chain.thisObject as? Activity
                 val revision=a?.let { lifecycle.pause(it,current()) }
                 if(a!=null) {
+                    LandscapeGestureFallback.clear(a)
                     VideoDoubleTapDispatch.retireComment(a)
                     FeatureFaultGuard.run("video-fill-pause") { VideoFillController.left(a) }
                 }
@@ -171,6 +172,7 @@ internal object HostActivityHooks {
                             lifecycle.destroy(activity)
                             MessageHookAudit.page(activity,"destroy")
                             MessagePageBoundary.left(activity)
+                            LandscapeGestureFallback.clear(activity)
                             VideoDoubleTapDispatch.retireComment(activity)
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
                             FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }

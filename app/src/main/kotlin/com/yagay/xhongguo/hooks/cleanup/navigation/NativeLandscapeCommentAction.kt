@@ -101,7 +101,7 @@ internal object NativeLandscapeCommentAction {
                         selections.remove(activity);VideoDoubleTapDispatch.commentSelectionChanged(activity,null);return@run
                     }
                     VideoDoubleTapDispatch.commentSelectionChanged(activity,vid)
-                    if(!LandscapePlaybackControls.isLandscape(activity))return@run
+                    if(!NativeBusinessResolver.isLandscapePage(activity.javaClass))return@run
                     selections[activity]=Selected(WeakReference(view),WeakReference(helper),vid)
                     selections.trimOldest(8)
                     FeatureTrace.route(ROUTE,FeatureTrace.Stage.OBSERVED,"native landscape holder selected")

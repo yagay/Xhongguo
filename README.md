@@ -78,3 +78,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 播放器右侧点赞、评论、收藏使用整组隐藏开关，旧数字设置自动兼容。
 
 短剧画面比例、横屏评论与清理验收见 [原生播放与清理机制](docs/NATIVE_RUNTIME_BOUNDARIES.md)。
+
+横屏返回与双击的恢复范围见[原生播放与清理机制](docs/NATIVE_RUNTIME_BOUNDARIES.md)。

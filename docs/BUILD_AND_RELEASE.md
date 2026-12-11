@@ -68,3 +68,5 @@ Debug/Release 新增 libxposed service 102.0.0 依赖；两发行身份使用各
 构建工具链使用 AGP 9.2.1、Gradle 9.4.1、JDK 17、内置 Kotlin 和 SDK 37.0，以符合 libxposed service/interface 102.0.0 的 AAR 要求；保留原有 targetSdk、minSdk 及签名流程。
 
 Debug 工作流也运行 `python3 tools/test_native_runtime_boundaries.py`，保护独立测量合同、评论身份校验及首帧清理边界。此检查不替代宿主真机验证。
+
+横屏恢复迭代新增视口拉伸与横屏点击识别回归测试。Original Debug 产物不等同于签名 LSPosed Test。

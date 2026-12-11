@@ -69,9 +69,22 @@ internal object VideoDoubleTapDispatch {
         // Native callbacks can report the first tap and the second ACTION_DOWN.
         // Consume both phases but dispatch at most one module action.
         if(method.name=="onDoubleTapEvent" && phase!=MotionEvent.ACTION_DOWN)return
+        dispatchDoubleTap(owner,event.eventTime,mode,landscape,"native-listener")
+    }
+    fun fromLandscapeWindow(owner:android.app.Activity,event:MotionEvent,mode:Int) {
+        if(!LandscapePlaybackControls.isLandscape(owner) || !owner.hasWindowFocus() ||
+            owner.isFinishing || owner.isDestroyed || mode==VideoGesturePolicy.OFFICIAL)return
+        if(mode==VideoGesturePolicy.DISABLED) {
+            FeatureTrace.featureBatched(VideoGesturePolicy.LANDSCAPE,FeatureTrace.Stage.APPLIED,"verified landscape window double tap suppressed")
+            return
+        }
+        dispatchDoubleTap(owner,event.eventTime,mode,true,"landscape-window")
+    }
+    private fun dispatchDoubleTap(owner:android.app.Activity,eventTime:Long,mode:Int,landscape:Boolean,source:String) {
         val gate=gates.getOrPut(owner) { OrientationDoubleTapGate() }
-        if(!gate.accept(landscape,event.eventTime,android.view.ViewConfiguration.getDoubleTapTimeout().toLong()))return
-        FeatureTrace.featureBatched(key,FeatureTrace.Stage.TRIGGERED,"native double tap mode=$mode")
+        if(!gate.accept(landscape,eventTime,android.view.ViewConfiguration.getDoubleTapTimeout().toLong()))return
+        val key=VideoGesturePolicy.key(landscape)
+        FeatureTrace.featureBatched(key,FeatureTrace.Stage.TRIGGERED,"double tap source=$source mode=$mode")
         FeatureFaultGuard.run("video-double-tap-action") {
             when(mode) {
                 VideoGesturePolicy.TOGGLE -> {
@@ -125,8 +138,11 @@ internal object VideoDoubleTapDispatch {
     }
     private class CommentBinding(val activity:java.lang.reflect.Field,val dialog:java.lang.reflect.Field,
         val dialogVideo:java.lang.reflect.Field) {
-        fun confirmedVideoId(helper:Any):String? =
-            (dialogVideo.get(helper) as? Pair<*,*>)?.second as? String
+        fun confirmedVideoId(helper:Any):String? = when(val value=dialogVideo.get(helper)) {
+            is Pair<*,*>->value.second as? String
+            is android.util.Pair<*,*>->value.second as? String
+            else->null
+        }
     }
     private var pending:CommentRequest?=null
     private val commentHandler=android.os.Handler(Looper.getMainLooper())
@@ -193,8 +209,13 @@ internal object VideoDoubleTapDispatch {
             fun field(name:String,type:Class<*>)=helper.getDeclaredField(name).apply {
                 require(this.type==type && !java.lang.reflect.Modifier.isStatic(modifiers));isAccessible=true
             }
+            val video=helper.getDeclaredField("curCommentSeriesIdVid").apply {
+                require(!java.lang.reflect.Modifier.isStatic(modifiers) &&
+                    (type==Pair::class.java || type==android.util.Pair::class.java)) { "comment video pair type="+type.name }
+                isAccessible=true
+            }
             val binding=CommentBinding(field("activity",android.app.Activity::class.java),
-                field("commentDialog",android.app.Dialog::class.java),field("curCommentSeriesIdVid",Pair::class.java))
+                field("commentDialog",android.app.Dialog::class.java),video)
             val callback=helper.getDeclaredMethod("onDialogShow",String::class.java).apply {
                 require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
             }
@@ -215,7 +236,7 @@ internal object VideoDoubleTapDispatch {
                 }
                 result
             }
-        }.onFailure { LogUtil.warn("双击评论: 原生弹窗确认合同未匹配 "+it.javaClass.simpleName) }
+        }.onFailure { LogUtil.warn("双击评论: 原生弹窗确认合同未匹配 "+it.javaClass.simpleName+" "+it.message) }
     }
 
 }

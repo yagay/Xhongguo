@@ -11,7 +11,7 @@ import java.util.WeakHashMap
 /** The APK has a dedicated ShortSeriesLandActivity. Never change system
  * rotation, ordinary Activity orientation or a portrait-exit request. */
 internal object LandscapePlaybackControls {
-    private const val OWNER="com.dragon.read.component.shortvideo.impl.fullscreen.ShortSeriesLandActivity"
+    const val OWNER="com.dragon.read.component.shortvideo.impl.fullscreen.ShortSeriesLandActivity"
     private const val KEY="landscape_reverse_rotation"
     private val saved=WeakHashMap<Activity,Int>()
     private var writing=false

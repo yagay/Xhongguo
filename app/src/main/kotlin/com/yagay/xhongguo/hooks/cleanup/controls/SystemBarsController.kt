@@ -352,6 +352,7 @@ internal class SystemBarsController(
                     val result = chain.proceed()
                     if (focused) {
                         val a = chain.thisObject as? Activity
+                        if(a!=null)FeatureFaultGuard.run("video-fill-window-focus") { VideoFillController.windowFocused(a) }
                         try {
                             if (settings().master && settings().status) applyCleanTop(a) else showStatusBar(a)
                             if (settings().master && settings().navBar) applyNavBar(a) else showNavBar(a)

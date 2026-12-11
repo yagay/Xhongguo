@@ -48,6 +48,24 @@ internal object HostTouchHooks {
                         return true
                     } finally { cancel.recycle() }
                 }
+                val mode=if(state.master)state.landscapeDoubleTapMode else com.yagay.xhongguo.VideoGesturePolicy.OFFICIAL
+                val landscape=FeatureFaultGuard.prepare("landscape-window-double-tap") {
+                    LandscapeGestureFallback.decide(activity,event,mode)
+                }
+                if(landscape==LandscapeGestureFallback.Decision.CONSUME)return true
+                if(landscape==LandscapeGestureFallback.Decision.CANCEL_NATIVE) {
+                    val cancel=MotionEvent.obtain(event)
+                    cancel.action=MotionEvent.ACTION_CANCEL
+                    activeEvent.set(cancel)
+                    try {
+                        observe(activity,cancel,settings,legacyUi,settingsEntry)
+                        chain.proceed(arrayOf<Any?>(cancel))
+                    } finally { cancel.recycle() }
+                    FeatureFaultGuard.run("landscape-window-double-tap-action") {
+                        VideoDoubleTapDispatch.fromLandscapeWindow(activity,event,mode)
+                    }
+                    return true
+                }
                 observe(activity,event,settings,legacyUi,settingsEntry)
             }
             return chain.proceed()
@@ -92,7 +110,7 @@ internal object HostTouchHooks {
         // Some override dispatchTouchEvent without calling Activity.super, so the
         // generic Activity observer never sees their long-press gestures.
         try {
-            val candidates=listOf(NativeBusinessResolver.MAIN)+NativeBusinessResolver.seriesWindowActivities
+            val candidates=listOf(NativeBusinessResolver.MAIN,LandscapePlaybackControls.OWNER)+NativeBusinessResolver.seriesWindowActivities
             val hooked = HashSet<Class<*>>()
             for (className in candidates) {
                 val clazz = try { Class.forName(className, false, classLoader) }

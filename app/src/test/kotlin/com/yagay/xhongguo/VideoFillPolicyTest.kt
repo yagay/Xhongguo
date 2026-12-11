@@ -5,6 +5,10 @@ class VideoFillPolicyTest {
     @Test fun stretchFillsWithoutCrop() {
         assertEquals(VideoFillPolicy.Size(2400,1080),VideoFillPolicy.size(1,2400,1080,1080,1920))
     }
+    @Test fun stretchUsesViewportBeforeVideoMetadataIsReady() {
+        assertEquals(VideoFillPolicy.Size(2400,1080),VideoFillPolicy.size(1,2400,1080,0,0))
+        assertNull(VideoFillPolicy.size(2,2400,1080,0,0))
+    }
     @Test fun cropPreservesAspectAndCoversBothAxes() {
         assertEquals(VideoFillPolicy.Size(2400,4267),VideoFillPolicy.size(2,2400,1080,1080,1920))
         assertEquals(VideoFillPolicy.Size(3414,1920),VideoFillPolicy.size(2,1080,1920,1920,1080))
