@@ -104,3 +104,5 @@ jobs:
 # Validate scoped message cleanup and restored normal lifecycle dispatch
 
 # Validate persistent update prompt dismissal and opt-out policy
+
+# Validate native highest available download candidate selection
