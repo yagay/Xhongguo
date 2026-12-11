@@ -116,3 +116,4 @@ jobs:
 # Validate bounded update dialog content and consolidated quality settings
 
 # Validate portrait stretch exemption for native landscape playback capability
+# Avoid layout refresh for preloaded fullscreen eligibility records

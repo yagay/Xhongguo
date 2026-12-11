@@ -110,8 +110,11 @@ internal object NativeLandscapeCapability {
         val old=records[ticket.videoId]
         records[ticket.videoId]=Evidence(WeakReference(owner),WeakReference(ticket.model),allowed,SystemClock.uptimeMillis())
         while(records.size>MAX_RECORDS)records.remove(records.keys.first())
-        if(old?.owner?.get()!==owner || old.allowed!=allowed || old.model.get()!==ticket.model)
-            VideoFillController.refreshLater()
+        if(old==null || old.owner.get()!==owner || old.allowed!=allowed || old.model.get()!==ticket.model) {
+            val engine=NativePlaybackSession.currentFor(owner)
+            if(engine!=null && NativePlaybackSession.identity(engine)?.videoId==ticket.videoId)
+                VideoFillController.refreshLater()
+        }
     }
     private fun modelFor(engine:Any,vid:String,f:ModelFields):Any? {
         val wrapper=NativeHostContractResolver.observedWrapper(engine) ?: return null
@@ -129,10 +132,10 @@ internal object NativeLandscapeCapability {
             val identity=NativePlaybackSession.identity(engine) ?:return@prepare LandscapeSupport.UNKNOWN
             val vid=identity.videoId?.takeIf { it.isNotBlank() } ?:return@prepare LandscapeSupport.UNKNOWN
             val f=fields
-            val model=f?.let { modelFor(engine,vid,it) }
+            val model=f?.let { runCatching { modelFor(engine,vid,it) }.getOrNull() }
             val record=records[vid]?.takeIf {
-                it.owner.get()===owner && SystemClock.uptimeMillis()-it.time in 0L..TTL &&
-                    it.model.get()!=null && (model==null || it.model.get()===model)
+                it.owner.get()===owner && it.model.get()!=null &&
+                    (if(model!=null)it.model.get()===model else SystemClock.uptimeMillis()-it.time in 0L..TTL)
             }
             val support=when {
                 record!=null -> if(record.allowed)LandscapeSupport.SUPPORTED else LandscapeSupport.UNSUPPORTED
