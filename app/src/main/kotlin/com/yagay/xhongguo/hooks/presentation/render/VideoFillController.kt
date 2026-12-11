@@ -39,7 +39,7 @@ internal object VideoFillController {
     private val watched=WeakIdentityStore<View,Unit>()
     private var lastSkip=""
     private val hooked=mutableSetOf<Method>()
-    private data class Pass(val view:View,val helper:Any,val key:String,val mode:Int,
+    private data class Pass(val owner:Activity,val view:View,val helper:Any,val key:String,val mode:Int,
         val width:Int,val height:Int,var expected:VideoFillPolicy.Size?=null)
     private val pass=ThreadLocal<Pass>()
 
@@ -101,7 +101,9 @@ internal object VideoFillController {
         if(!mainThread() || resumeOwner.get()!==owner)return
         recovery.cancel();recoveryState.cancel();removeFocusListener();resumeOwner.clear()
         // The host may reuse the same renderer but restore its original size.
-        lastView.clear();lastMode=0;forceRefresh=false
+        // Preserve the weak last geometry reference so disabling the feature
+        // while away can still restore the original mode on the next resume.
+        forceRefresh=false
     }
     private fun beginRecovery(owner:Activity,reason:String) {
         if(!configured(owner) || foreground()!==owner || owner.isDestroyed || owner.isFinishing)return
@@ -120,8 +122,7 @@ internal object VideoFillController {
         },delay)
     }
     /** Called after an observed native attach or render, never on every frame. */
-    fun nativeRendererReady(view:View,changed:Boolean) {
-        if(!mainThread())return
+    private fun watchRenderer(view:View) {
         if(watched[view]==null) {
             watched[view]=Unit
             view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
@@ -137,8 +138,14 @@ internal object VideoFillController {
                 override fun surfaceDestroyed(holder:android.view.SurfaceHolder) {}
             })
         }
+    }
+    fun nativeRendererReady(view:View,changed:Boolean) {
+        if(!mainThread())return
         val owner=foreground() ?:return
-        if(!configured(owner) || active(owner)!==view)return
+        if(!configured(owner))return
+        if(MessagePageBoundary.activity(view.context)===owner || view.rootView===owner.window.peekDecorView()?.rootView)
+            watchRenderer(view)
+        if(active(owner)!==view)return
         if(changed)refreshLater("native-host-bound",force=true)
         else if(recoveryState.awaiting(owner))refreshLater("native-render-ready",force=true)
     }
@@ -165,9 +172,10 @@ internal object VideoFillController {
                 val mode=owner?.let { selected(it).second } ?: 0
                 val old=lastView.get()
                 if(VideoFillRecoveryState.shouldLayout(old,view,lastMode,mode,forced)) {
-                    if(old!==view && lastMode!=0 && old?.isAttachedToWindow==true &&
+                    if(old!==view && lastMode!=0 && old!=null && old.isAttachedToWindow &&
                         owner?.window?.peekDecorView()?.rootView===old.rootView)old.requestLayout()
                     if(view!=null && (mode!=0 || lastMode!=0)) {
+                        if(mode!=0)watchRenderer(view)
                         view.requestLayout()
                         if(forced)LogUtil.info("视频比例: refresh reason="+why+" mode="+mode+" renderer="+view.javaClass.simpleName)
                     }
@@ -210,7 +218,7 @@ internal object VideoFillController {
                         if(View.MeasureSpec.getMode(w)==View.MeasureSpec.UNSPECIFIED || View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)return@prepare null
                         val helper=field.get(view) ?: return@prepare null
                         if(helper.javaClass !in valid)return@prepare null
-                        Pass(view,helper,key,mode,View.MeasureSpec.getSize(w),View.MeasureSpec.getSize(h))
+                        Pass(owner,view,helper,key,mode,View.MeasureSpec.getSize(w),View.MeasureSpec.getSize(h))
                     }
                     val prior=pass.get()
                     if(candidate==null)pass.remove() else pass.set(candidate)
@@ -219,7 +227,7 @@ internal object VideoFillController {
                         candidate?.expected?.let { size->
                             if(candidate.view.measuredWidth==size.width && candidate.view.measuredHeight==size.height) {
                                 val owner=foreground()
-                                if(owner!=null && resumeOwner.get()===owner && recoveryState.confirm(owner)) {
+                                if(owner===candidate.owner && resumeOwner.get()===owner && recoveryState.confirm(candidate.owner)) {
                                     recovery.cancel()
                                     LogUtil.info("视频比例: recovery confirmed mode="+candidate.mode+" size="+size.width+"x"+size.height)
                                 }

@@ -122,3 +122,4 @@ jobs:
 # Validate native landscape comment button dispatch with selected-holder identity
 
 # Validate native landscape session ownership and lifecycle-scoped video fill recovery
+# Limit recovery listeners to configured native playback renderers and preserve disable restoration
