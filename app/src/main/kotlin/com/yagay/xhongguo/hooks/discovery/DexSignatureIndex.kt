@@ -915,8 +915,9 @@ internal object DexSignatureIndex {
                 })continue
                 val state=measure.fields.filter { it.op==0x52 && it.owner==candidate.result && it.type=="I" }.map { it.name }.distinct()
                 if(state!=listOf(written[self+1],written[self+2],written[self+3]))continue
-                val helpers=methods.filter { call(it.index).name=="<init>" }
-                    .flatMap { swipeCode(it.code)?.calls.orEmpty() }
+                val constructors=methods.filter { call(it.index).name=="<init>" }
+                    .mapNotNull { swipeCode(it.code) }
+                val implementations=constructors.flatMap { it.calls }
                     .filter { it.name=="<init>" && it.args==listOf("Landroid/view/View;") }.map { it.owner }.distinct()
                     .filter { impl->
                         val entry=declaredAt(impl) ?:return@filter false
@@ -925,7 +926,26 @@ internal object DexSignatureIndex {
                         native.any { it.name==candidate.name && it.args.isEmpty() && it.result==candidate.result } &&
                             native.any { it.name=="getVideoSize" && it.args.isEmpty() && it.result==role }
                     }.sorted()
-                if(helpers.isEmpty())continue
+                val helpers=if(implementations.isNotEmpty())implementations else {
+                    // Older renderers own one concrete calculator. Prove the same
+                    // field is constructed, used in measure and read for source Size.
+                    val entry=declaredAt(candidate.owner) ?:continue
+                    if(u32(entry+4) and 0x10==0 || u32(entry+4) and 0x200!=0)continue
+                    val ctor=Call(candidate.owner,"<init>","V",listOf("Landroid/view/View;"))
+                    if(constructors.none { ctor in it.calls && field.copy(op=0x5b) in it.fields })continue
+                    if(measure.calls.none { it.owner==candidate.owner && it.result=="V" &&
+                        it.args==listOf("I","I","I","I") })continue
+                    val resultMethod=members(entry).singleOrNull { it.code>0 && call(it.index)==candidate } ?:continue
+                    val geometryBody=swipeCode(resultMethod.code) ?:continue
+                    if(Call(candidate.result,"<init>","V",listOf("I","I","I")) !in geometryBody.calls)continue
+                    val sourceMethod=methods.singleOrNull { it.code>0 &&
+                        call(it.index)==Call(type,"getVideoSize",role,emptyList()) } ?:continue
+                    val sourceBody=swipeCode(sourceMethod.code) ?:continue
+                    if(field !in sourceBody.fields ||
+                        sourceBody.fields.filter { it.op==0x52 && it.owner==candidate.owner && it.type=="I" }.distinct().size!=2 ||
+                        Call(role,"<init>","V",listOf("I","I")) !in sourceBody.calls)continue
+                    listOf(candidate.owner)
+                }
                 found.add(Renderer(type,parent,field,candidate,written.getValue(self+3),helpers))
                 require(found.size<=12)
             }

@@ -14,6 +14,15 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         self.assertIn('NativeRendererGeometry.ROUTE to Descriptor("renderer_geometry",emptySet(),Owner.NONE', discovery)
         self.assertNotIn('ctor.newInstance(size.width,size.height,0)', fill)
 
+    def test_direct_geometry_uses_renderer_video_size_and_rescans_old_results(self):
+        discovery = (HOOKS / 'discovery/DexContractDiscovery.kt').read_text()
+        scanner = (HOOKS / 'discovery/DexSignatureIndex.kt').read_text()
+        fill = (HOOKS / 'presentation/render/VideoFillController.kt').read_text()
+        self.assertIn('invalid.add(NativeRendererGeometry.ROUTE)', discovery)
+        self.assertIn('geometry_rule_revision', discovery)
+        self.assertIn('listOf(candidate.owner)', scanner)
+        self.assertIn('binding.rendererVideo[p.view.javaClass]', fill)
+
     def test_comments_confirm_same_native_video_and_window(self):
         dispatch = (HOOKS / 'cleanup/navigation/VideoDoubleTapDispatch.kt').read_text()
         self.assertIn('binding.confirmedVideoId', dispatch)

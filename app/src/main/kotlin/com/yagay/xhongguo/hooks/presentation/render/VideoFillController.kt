@@ -278,7 +278,11 @@ internal object VideoFillController {
                     val p=pass.get() ?:return@prepare null
                     if(chain.thisObject!==p.helper || original==null || original.javaClass!=binding.result ||
                         helper.view.get(p.helper)!==p.view)return@prepare null
-                    val source=if(p.mode==VideoFillPolicy.CROP)helper.video.invoke(p.helper) as? Size else null
+                    val source=if(p.mode==VideoFillPolicy.CROP) {
+                        val reader=helper.video
+                        if(reader!=null)reader.invoke(p.helper) as? Size
+                        else binding.rendererVideo[p.view.javaClass]?.invoke(p.view) as? Size
+                    } else null
                     val size=VideoFillPolicy.size(p.mode,p.width,p.height,source?.width ?:0,source?.height ?:0)
                     if(size==null) {
                         FeatureTrace.featureBatched(p.key,FeatureTrace.Stage.OBSERVED,"native source geometry unavailable",ROUTE)

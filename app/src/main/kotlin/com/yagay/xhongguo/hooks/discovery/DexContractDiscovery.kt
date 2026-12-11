@@ -137,6 +137,10 @@ internal object DexContractDiscovery {
         val same=prefs.getString("fingerprint",null)==id
         val completed=if(same)prefs.getStringSet("complete_roles",emptySet()).orEmpty() else emptySet()
         val invalid=DexRoleCache.invalidOutcomes(completed) { role->prefs.getString("outcome:"+role,null) }.toMutableSet()
+        // Invalidate only this role, including terminal NO_MATCH from previous builds.
+        val geometryRevision=2
+        if(prefs.getInt("geometry_rule_revision",0)!=geometryRevision)
+            invalid.add(NativeRendererGeometry.ROUTE)
         fun validate(names:Collection<String>)=names.sorted().flatMap { NativeDoubleTapContract.resolveDiscovered(loader,it) }.distinct()
         fun values(role:String):Set<String> = if(role in completed)prefs.getStringSet(DexRoleCache.storageKey(role),emptySet()).orEmpty() else emptySet()
         fun encoded(role:String):String?=if(role in completed)prefs.getString(DexRoleCache.storageKey(role),null) else null
@@ -531,6 +535,7 @@ internal object DexContractDiscovery {
         if(NativePauseIcon.ROUTE in requested)pauseIcon=resolveUnique(NativePauseIcon.ROUTE,pauseIcons) { NativePauseIcon.accept(ctx,it) }
         val editor=prefs.edit()
         if(!same)editor.clear()
+        editor.putInt("geometry_rule_revision",geometryRevision)
         for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
             .putStringSet(DexRoleCache.storageKey("gesture"),verified.map { it.declaringClass.name }.toSet())
