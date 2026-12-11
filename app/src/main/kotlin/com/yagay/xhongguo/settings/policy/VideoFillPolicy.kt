@@ -21,6 +21,16 @@ internal object VideoFillPolicy {
     fun modelSupport(vertical:Boolean,relatedMaterial:Boolean,detailVertical:Boolean?):LandscapeSupport =
         if(vertical || relatedMaterial && detailVertical!=false)LandscapeSupport.UNSUPPORTED
         else LandscapeSupport.UNKNOWN
+    /** Main video viewport only; landscape comments may reduce the usable
+     * width. Dimensions are actual window and measure bounds, never video
+     * aspect ratio or a fixed screen resolution. */
+    fun fullPlaybackViewport(landscape:Boolean,width:Int,height:Int,windowWidth:Int,windowHeight:Int):Boolean {
+        if(minOf(width,height,windowWidth,windowHeight)<=0)return false
+        val w=width.toDouble()/windowWidth
+        val h=height.toDouble()/windowHeight
+        return w<=1.08 && h<=1.08 &&
+            if(landscape)w>=0.55 && h>=0.75 else w>=0.80 && h>=0.55
+    }
     data class Size(val width:Int,val height:Int)
     fun key(landscape:Boolean)=if(landscape)LANDSCAPE else PORTRAIT
     fun normalize(mode:Int)=mode.takeIf { it in ORIGINAL..CROP } ?: ORIGINAL

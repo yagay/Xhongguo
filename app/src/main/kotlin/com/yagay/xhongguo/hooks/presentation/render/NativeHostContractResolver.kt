@@ -78,6 +78,10 @@ internal object NativeHostContractResolver {
     // Preloading can bind several wrappers before the actual video renders.
     // Keep weak records per decoder instead of a global last-bound wrapper.
     private val observed=WeakIdentityStore<Any,Observed>()
+    // Renderer-local model evidence is separate from playback-generation
+    // bookkeeping. Never require the current session to have been confirmed.
+    private data class LocalHost(val wrapper:WeakReference<Any>,val host:WeakReference<FrameLayout>)
+    private val localHosts=WeakIdentityStore<View,LocalHost>()
     private val revisions=NativeHostBindRevision()
     private val main=android.os.Handler(Looper.getMainLooper())
     private fun rendererWithin(c:Contract,wrapper:Any,host:FrameLayout):View? {
@@ -103,6 +107,8 @@ internal object NativeHostContractResolver {
         if(expectedHost!=null && expectedHost!==host)return false
         val renderer=rendererWithin(c,wrapper,host) ?: return false
         if(c.engine.get(wrapper)!==engine || c.host.get(wrapper)!==host || !revisions.settled(wrapper,revision))return false
+        localHosts[renderer]=LocalHost(WeakReference(wrapper),WeakReference(host))
+        localHosts.trimOldest(128)
         val video=NativePlaybackSession.videoId(engine)
         val generation=NativePlaybackSession.identity(engine)?.generation
         val old=observed[engine]
@@ -134,6 +140,43 @@ internal object NativeHostContractResolver {
                 rendererWithin(c,it,host)===renderer && c.engine.get(it)===engine && c.host.get(it)===host &&
                 revisions.settled(it,record.revision) }
         }.getOrNull()
+    }
+    /** Read the official model of this exact renderer, never a globally
+     * selected video. Revalidate the physical holder and host on every read. */
+    fun localVideoModel(view:View,modelType:Class<*>):Any? {
+        if(Looper.myLooper()!=Looper.getMainLooper())return null
+        var anchor:View?=view
+        repeat(6) {
+            val target=anchor ?:return null
+            val local=localHosts[target]
+            if(local!=null) {
+                val wrapper=local.wrapper.get() ?:return null
+                val host=local.host.get() ?:return null
+                val loader=wrapper.javaClass.classLoader ?:return null
+                val c=resolve(loader) ?:return null
+                return runCatching {
+                    if(c.host.get(wrapper)!==host || rendererWithin(c,wrapper,host)!==target ||
+                        !view.isAttachedToWindow || view.rootView!==host.rootView)return@runCatching null
+                    if(target!==view) {
+                        val custom=NativeRendererModes.resolve(loader)?.customMode?.declaringClass ?:return@runCatching null
+                        if(!custom.isInstance(target))return@runCatching null
+                        val getRender=custom.getMethod("getRenderView")
+                        if(getRender.returnType!=View::class.java || getRender.invoke(target)!==view)return@runCatching null
+                    }
+                    val binding=NativeModelBinding.current(loader)
+                    val field=binding?.model?.takeIf { it.type==modelType && it.declaringClass.isInstance(wrapper) }
+                        ?: ContractResolver.typedField(wrapper.javaClass,modelType) ?:return@runCatching null
+                    val model=field.get(wrapper)?.takeIf(modelType::isInstance) ?:return@runCatching null
+                    // No session lookup. If the SDK already knows its VID,
+                    // reject a model left over from another video.
+                    val actual=PlaybackSdkContract.videoId(c.engine.get(wrapper))
+                    val vid=modelType.getField("vid").get(model) as? String
+                    model.takeIf { !vid.isNullOrBlank() && (actual==null || actual==vid) }
+                }.getOrNull()
+            }
+            anchor=target.parent as? View
+        }
+        return null
     }
     /** Exact observed host/decoder/window evidence. This read does not adopt
      * playback, move a surface, or use a preloaded candidate. */

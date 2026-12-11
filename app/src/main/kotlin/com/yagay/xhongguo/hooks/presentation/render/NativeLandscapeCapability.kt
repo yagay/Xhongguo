@@ -132,47 +132,38 @@ internal object NativeLandscapeCapability {
         records[ticket.videoId]=Evidence(WeakReference(owner),WeakReference(ticket.model),allowed,SystemClock.uptimeMillis())
         while(records.size>MAX_RECORDS)records.remove(records.keys.first())
         if(old==null || old.owner.get()!==owner || old.allowed!=allowed || old.model.get()!==ticket.model) {
-            val engine=NativePlaybackSession.currentFor(owner)
-            if(engine!=null && NativePlaybackSession.identity(engine)?.videoId==ticket.videoId)
-                VideoFillController.refreshLater()
+            VideoFillController.capabilityChanged(owner)
         }
     }
-    private fun modelFor(engine:Any,vid:String,f:ModelFields):Any? {
-        val wrapper=NativeHostContractResolver.observedWrapper(engine) ?: return null
-        val loader=wrapper.javaClass.classLoader ?: return null
-        val binding=NativeModelBinding.current(loader)
-        val modelField=binding?.takeIf { it.engine.get(wrapper)===engine && it.model.type==f.type }?.model
-            ?: ContractResolver.typedField(wrapper.javaClass,f.type) ?: return null
-        val model=modelField.get(wrapper)?.takeIf(f.type::isInstance) ?: return null
-        return model.takeIf { f.vid.get(it)==vid }
-    }
-    fun forCurrent(owner:Activity):LandscapeSupport {
+    /** No current playback session is required. Use only the official
+     * model bound to this physical renderer and matching video evidence. */
+    fun forRenderer(owner:Activity,view:View):LandscapeSupport {
         if(!mainThread())return LandscapeSupport.UNKNOWN
         return FeatureFaultGuard.prepare(ROUTE) {
-            val engine=NativePlaybackSession.currentFor(owner) ?:return@prepare LandscapeSupport.UNKNOWN
-            val identity=NativePlaybackSession.identity(engine) ?:return@prepare LandscapeSupport.UNKNOWN
-            val vid=identity.videoId?.takeIf { it.isNotBlank() } ?:return@prepare LandscapeSupport.UNKNOWN
-            val f=fields
-            val model=f?.let { runCatching { modelFor(engine,vid,it) }.getOrNull() }
-            val record=records[vid]?.takeIf {
-                it.owner.get()===owner && it.model.get()!=null &&
-                    (if(model!=null)it.model.get()===model else SystemClock.uptimeMillis()-it.time in 0L..TTL)
+            val f=fields ?:return@prepare LandscapeSupport.UNKNOWN
+            val model=NativeHostContractResolver.localVideoModel(view,f.type) ?:return@prepare LandscapeSupport.UNKNOWN
+            val vid=(f.vid.get(model) as? String)?.takeIf { it.isNotBlank() } ?:return@prepare LandscapeSupport.UNKNOWN
+            val record=records[vid]?.takeIf { evidence->
+                evidence.owner.get()===owner && evidence.model.get()?.let { observed->
+                    observed===model || (SystemClock.uptimeMillis()-evidence.time in 0L..TTL &&
+                        f.vertical.getBoolean(observed)==f.vertical.getBoolean(model) &&
+                        f.material.getBoolean(observed)==f.material.getBoolean(model) &&
+                        f.detailVertical.get(observed)==f.detailVertical.get(model))
+                }==true
             }
-            val support=when {
-                record!=null -> if(record.allowed)LandscapeSupport.SUPPORTED else LandscapeSupport.UNSUPPORTED
-                model!=null && f!=null -> VideoFillPolicy.modelSupport(f.vertical.getBoolean(model),
-                    f.material.getBoolean(model),f.detailVertical.get(model) as? Boolean)
-                else -> LandscapeSupport.UNKNOWN
-            }
-            val source=if(record!=null)"native-bind" else if(model!=null)"native-model" else "unconfirmed"
-            val signature=identity.generation.toString()+":"+source+":"+support.name
+            val support=if(record!=null) {
+                if(record.allowed)LandscapeSupport.SUPPORTED else LandscapeSupport.UNSUPPORTED
+            } else VideoFillPolicy.modelSupport(f.vertical.getBoolean(model),f.material.getBoolean(model),
+                f.detailVertical.get(model) as? Boolean)
+            val source=if(record!=null)"native-bind" else "renderer-model"
+            val signature=System.identityHashCode(model).toString()+":"+source+":"+support.name
             if(lastDecision!=signature) {
                 lastDecision=signature
-                LogUtil.info("竖屏拉伸: landscape="+support.name+" source="+source+" generation="+identity.generation)
+                LogUtil.info("竖屏拉伸: landscape="+support.name+" source="+source)
                 FeatureTrace.featureBatched(VideoFillPolicy.PORTRAIT,FeatureTrace.Stage.OBSERVED,
                     "native landscape="+support.name+" source="+source,ROUTE)
             }
             support
-        } ?: LandscapeSupport.UNKNOWN
+        } ?:LandscapeSupport.UNKNOWN
     }
 }

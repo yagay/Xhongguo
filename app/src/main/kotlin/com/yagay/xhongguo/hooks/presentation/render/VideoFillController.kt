@@ -17,28 +17,26 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.ref.WeakReference
 
-/** Override only the measured geometry returned by the confirmed native
- * renderer helper. Keep the original measure, layout callbacks, decoding,
- * host ownership and Surface lifecycle. Fail open for unknown contracts. */
+/** The native renderer's own measure and final geometry are the authority.
+ * No confirmed playback session, active-engine ownership, background state,
+ * continuity mode or system media switch is required to apply a size.
+ * Only the smart portrait exemption needs the renderer's own video model.
+ * Never write SDK dimensions, native mode fields, Surface or layout params. */
 internal object VideoFillController {
     private const val ROUTE="native-video-fill"
     private data class Options(val master:Boolean,val portrait:Int,val landscape:Int)
     @Volatile private var options=Options(false,0,0)
     @Volatile private var foreground:()->Activity?={null}
     private val main=Handler(Looper.getMainLooper())
+    private val hooked=mutableSetOf<Method>()
+    private val rendererTypes=mutableSetOf<Class<*>>()
+    private data class Measured(val width:Int,val height:Int,var mode:Int=0)
+    private val measured=WeakIdentityStore<View,Measured>()
+    private val watched=WeakIdentityStore<View,Unit>()
     private var refreshPending=false
-    private var lastView=WeakReference<View>(null)
-    private var lastMode=0
     private var forceRefresh=false
     private var refreshReason="event"
-    private val recovery=EpochTaskGroup(main)
-    private var resumeOwner=WeakReference<Activity>(null)
-    private val recoveryState=VideoFillRecoveryState<Activity>()
-    private var focusTree:WeakReference<android.view.ViewTreeObserver>?=null
-    private var focusListener:android.view.ViewTreeObserver.OnWindowFocusChangeListener?=null
-    private val watched=WeakIdentityStore<View,Unit>()
-    private var lastSkip=""
-    private val hooked=mutableSetOf<Method>()
+    private var resumedOwner=WeakReference<Activity>(null)
     private data class Pass(val owner:Activity,val view:View,val helper:Any,val key:String,val mode:Int,
         val width:Int,val height:Int,var expected:VideoFillPolicy.Size?=null)
     private val pass=ThreadLocal<Pass>()
@@ -46,116 +44,98 @@ internal object VideoFillController {
     fun configure(master:Boolean,portrait:Int,landscape:Int,current:()->Activity?) {
         foreground=current
         val next=Options(master,VideoFillPolicy.normalize(portrait),VideoFillPolicy.normalize(landscape))
-        if(options!=next) { options=next; refreshLater() }
+        if(options!=next) { options=next;refreshLater("settings",force=true) }
     }
     private fun mainThread()=Looper.myLooper()==Looper.getMainLooper()
-    private fun selected(owner:Activity):Pair<String,Int> {
-        val landscape=owner.resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+    private fun landscape(owner:Activity)=owner.resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+    private fun configuredMode(owner:Activity):Int {
         val o=options
-        val configured=if(!o.master)0 else if(landscape)o.landscape else o.portrait
-        val mode=if(!landscape && configured==VideoFillPolicy.STRETCH)
-            VideoFillPolicy.effectiveMode(false,configured,NativeLandscapeCapability.forCurrent(owner))
-        else configured
-        return VideoFillPolicy.key(landscape) to mode
+        return if(!o.master)0 else if(landscape(owner))o.landscape else o.portrait
     }
-    private fun active(owner:Activity):View? {
+    private fun selected(owner:Activity,view:View):Int {
+        val mode=configuredMode(owner)
+        return if(!landscape(owner) && mode==VideoFillPolicy.STRETCH)
+            VideoFillPolicy.effectiveMode(false,mode,NativeLandscapeCapability.forRenderer(owner,view))
+        else mode
+    }
+    /** Exact renderer type, real native playback window and substantial
+     * viewport. A small card/preview/PiP cannot opt in by using the SDK. */
+    private fun ownerOf(view:View):Activity? {
+        val owner=MessagePageBoundary.activity(view.context) ?:return null
         if(owner.isDestroyed || owner.isFinishing || owner.isInPictureInPictureMode ||
-            (PlaybackCoordinator.isAppBackground() && !owner.hasWindowFocus()))return null
-        val engine=NativePlaybackSession.currentFor(owner)
-        if(!LandscapePlaybackControls.isLandscape(owner) &&
-            (engine==null || NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.UNKNOWN))return null
-        return NativeHostContractResolver.activeRenderer(owner)
+            MessagePageBoundary.protected(owner))return null
+        val type=owner.javaClass
+        if(NativeBusinessResolver.knownPage(type)==NativeBusinessResolver.Page.UNKNOWN &&
+            !NativeBusinessResolver.isLandscapePage(type) &&
+            !NativeMetadataAccess.extendsType(type,NativeBusinessResolver.SERIES_DETAIL) &&
+            !NativeBusinessResolver.isAlbumDetail(type))return null
+        val decor=owner.window.peekDecorView() ?:return null
+        if(!view.isAttachedToWindow || view.rootView!==decor.rootView || !view.isShown)return null
+        return owner
     }
-    private fun configured(owner:Activity):Boolean {
-        val o=options
-        return o.master && if(owner.resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE)
-            o.landscape!=0 else o.portrait!=0
+    private fun scope(view:View,width:Int,height:Int):Activity? {
+        val owner=ownerOf(view) ?:return null
+        val root=owner.window.peekDecorView() ?:return null
+        val rw=root.width.takeIf { it>0 } ?:root.measuredWidth
+        val rh=root.height.takeIf { it>0 } ?:root.measuredHeight
+        // During rotation, the old decor dimensions can still be present.
+        // Use the window's current bounds only if its orientation disagrees.
+        val land=landscape(owner)
+        val bounds=if(rw<=0 || rh<=0 || (rw>rh)!=land)
+            runCatching { owner.windowManager.currentWindowMetrics.bounds }.getOrNull() else null
+        val windowWidth=bounds?.width() ?:rw
+        val windowHeight=bounds?.height() ?:rh
+        if(!VideoFillPolicy.fullPlaybackViewport(land,width,height,windowWidth,windowHeight))return null
+        return owner
     }
-    private fun removeFocusListener() {
-        val listener=focusListener
-        val tree=focusTree?.get()
-        if(listener!=null && tree?.isAlive==true)tree.removeOnWindowFocusChangeListener(listener)
-        focusListener=null;focusTree=null
-    }
-    fun resumed(owner:Activity) {
-        if(!mainThread())return
-        recovery.cancel();recoveryState.cancel();removeFocusListener()
-        resumeOwner=WeakReference(owner)
-        if(!configured(owner))return
-        val decor=owner.window.peekDecorView()
-        if(decor!=null) {
-            val ref=WeakReference(owner)
-            val listener=android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused->
-                val current=ref.get()
-                if(focused && current!=null && resumeOwner.get()===current && foreground()===current && configured(current))
-                    beginRecovery(current,"window-focus")
-            }
-            val tree=decor.viewTreeObserver
-            if(tree.isAlive) {
-                tree.addOnWindowFocusChangeListener(listener);focusTree=WeakReference(tree);focusListener=listener
-            }
-        }
-        beginRecovery(owner,"activity-resume")
-    }
-    fun left(owner:Activity) {
-        if(!mainThread() || resumeOwner.get()!==owner)return
-        recovery.cancel();recoveryState.cancel();removeFocusListener();resumeOwner.clear()
-        // The host may reuse the same renderer but restore its original size.
-        // Preserve the weak last geometry reference so disabling the feature
-        // while away can still restore the original mode on the next resume.
-        forceRefresh=false
-    }
-    private fun beginRecovery(owner:Activity,reason:String) {
-        if(!configured(owner) || foreground()!==owner || owner.isDestroyed || owner.isFinishing)return
-        recovery.cancel()
-        val ticket=recoveryState.begin(owner)
-        val ref=WeakReference(owner)
-        // A finite retry window, cancelled on pause, replacement or verified measure.
-        for(delay in longArrayOf(0L,120L,400L,1000L,1800L))recovery.postDelayed({
-            val current=ref.get() ?:return@postDelayed
-            if(!recoveryState.pending(ticket,current) || resumeOwner.get()!==current ||
-                foreground()!==current || current.isDestroyed || current.isFinishing || !configured(current))return@postDelayed
-            if(current.hasWindowFocus())refreshLater(reason,force=true)
-            if(delay==1800L) {
-                if(recoveryState.pending(ticket,current))LogUtil.info("视频比例: recovery verification pending reason="+reason)
-            }
-        },delay)
-    }
-    /** Called after an observed native attach or render, never on every frame. */
     private fun watchRenderer(view:View) {
-        if(watched[view]==null) {
-            watched[view]=Unit
-            view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v:View) { rendererRecreated(v,"renderer-attached") }
-                override fun onViewDetachedFromWindow(v:View) {}
-            })
-            if(view is android.view.SurfaceView)view.holder.addCallback(object:android.view.SurfaceHolder.Callback {
-                private val ref=WeakReference(view)
-                override fun surfaceCreated(holder:android.view.SurfaceHolder) {
-                    ref.get()?.let { rendererRecreated(it,"surface-created") }
-                }
-                override fun surfaceChanged(holder:android.view.SurfaceHolder,format:Int,width:Int,height:Int) {}
-                override fun surfaceDestroyed(holder:android.view.SurfaceHolder) {}
-            })
-        }
+        if(watched[view]!=null)return
+        watched[view]=Unit
+        view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) { requestFor(v,"renderer-attached") }
+            override fun onViewDetachedFromWindow(v:View) {}
+        })
+        if(view is android.view.SurfaceView)view.holder.addCallback(object:android.view.SurfaceHolder.Callback {
+            private val ref=WeakReference(view)
+            override fun surfaceCreated(holder:android.view.SurfaceHolder) { ref.get()?.let { requestFor(it,"surface-created") } }
+            override fun surfaceChanged(holder:android.view.SurfaceHolder,format:Int,width:Int,height:Int) {}
+            override fun surfaceDestroyed(holder:android.view.SurfaceHolder) {}
+        })
     }
-    fun nativeRendererReady(view:View,changed:Boolean) {
-        if(!mainThread())return
-        val owner=foreground() ?:return
-        if(!configured(owner))return
-        if(MessagePageBoundary.activity(view.context)===owner || view.rootView===owner.window.peekDecorView()?.rootView)
-            watchRenderer(view)
-        if(active(owner)!==view)return
-        if(changed)refreshLater("native-host-bound",force=true)
-        else if(recoveryState.awaiting(owner))refreshLater("native-render-ready",force=true)
-    }
-    private fun rendererRecreated(view:View,reason:String) {
+    private fun requestFor(view:View,reason:String) {
         val ref=WeakReference(view)
         main.post {
             val v=ref.get() ?:return@post
-            val owner=foreground() ?:return@post
-            if(configured(owner) && active(owner)===v)refreshLater(reason,force=true)
+            val owner=ownerOf(v) ?:return@post
+            val sample=measured[v]
+            if(owner!==foreground() || (configuredMode(owner)==0 && (sample?.mode ?:0)==0))return@post
+            if(sample!=null && scope(v,sample.width,sample.height)!==owner)return@post
+            v.requestLayout()
+            LogUtil.info("视频比例: renderer layout reason="+reason)
         }
+    }
+    fun resumed(owner:Activity) {
+        if(!mainThread())return
+        resumedOwner=WeakReference(owner)
+        refreshLater("activity-resume",force=true)
+    }
+    fun left(owner:Activity) {
+        if(!mainThread() || resumedOwner.get()!==owner)return
+        resumedOwner.clear()
+        // Geometry itself is independent of this notification.
+    }
+    /** Native host callbacks accelerate one layout, not authorize geometry. */
+    fun nativeRendererReady(view:View,changed:Boolean) {
+        if(!mainThread() || !changed)return
+        val owner=ownerOf(view) ?:return
+        if(configuredMode(owner)==0 || owner!==foreground())return
+        if(rendererTypes.any { it.isInstance(view) }) {
+            watchRenderer(view);requestFor(view,"native-host-bound")
+        } else refreshLater("native-host-bound",force=true)
+    }
+    fun capabilityChanged(owner:Activity) {
+        if(owner===foreground() && !landscape(owner) && configuredMode(owner)==VideoFillPolicy.STRETCH)
+            refreshLater("native-video-capability")
     }
     fun refreshLater(reason:String="event",force:Boolean=false) {
         if(!mainThread()) { main.post { refreshLater(reason,force) };return }
@@ -167,31 +147,23 @@ internal object VideoFillController {
             val forced=forceRefresh;val why=refreshReason
             forceRefresh=false;refreshReason="event"
             FeatureFaultGuard.run(ROUTE) {
-                val owner=foreground()
-                val view=owner?.let(::active)
-                val mode=owner?.let { selected(it).second } ?: 0
-                val old=lastView.get()
-                if(VideoFillRecoveryState.shouldLayout(old,view,lastMode,mode,forced)) {
-                    if(old!==view && lastMode!=0 && old!=null && old.isAttachedToWindow &&
-                        owner?.window?.peekDecorView()?.rootView===old.rootView)old.requestLayout()
-                    if(view!=null && (mode!=0 || lastMode!=0)) {
-                        if(mode!=0)watchRenderer(view)
+                val current=foreground() ?:return@run
+                for((view,sample) in measured.snapshot()) {
+                    val owner=scope(view,sample.width,sample.height) ?:continue
+                    if(owner!==current)continue
+                    val mode=selected(owner,view)
+                    if(mode!=sample.mode || (forced && mode!=0)) {
                         view.requestLayout()
                         if(forced)LogUtil.info("视频比例: refresh reason="+why+" mode="+mode+" renderer="+view.javaClass.simpleName)
                     }
-                    lastView=WeakReference(view)
-                    lastMode=mode
                 }
-                if(forced && view==null && owner!=null && configured(owner)) {
-                    val skip=owner.javaClass.simpleName+":"+why
-                    if(lastSkip!=skip) { lastSkip=skip;LogUtil.info("视频比例: waiting verified renderer reason="+why) }
-                } else if(view!=null)lastSkip=""
             }
         }
     }
+
     private fun concrete(m:Method)=!Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic
     @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        val binding=NativeRendererModes.resolve(loader) ?: return
+        val binding=NativeRendererModes.resolve(loader) ?:return
         val registrar=NativeHookRegistrar(module,audit)
         for(field in listOf(binding.surfaceHelper,binding.textureHelper)) {
             runCatching {
@@ -201,55 +173,59 @@ internal object VideoFillController {
                 require(concrete(measure) && measure.returnType==Void.TYPE)
                 val implementations=listOf(binding.oldMode.declaringClass,binding.newModeConfig.declaringClass)
                     .distinct().filter { field.type.isAssignableFrom(it) }
-                val valid=implementations.mapNotNull { type-> bindGeometry(type,registrar) }.toSet()
+                val valid=implementations.mapNotNull { type->bindGeometry(type,registrar) }.toSet()
                 require(valid.isNotEmpty())
-                if(measure !in hooked && registrar.exact(measure,ROUTE,"xh_fill_measure_"+renderer.name) { chain ->
+                if(measure !in hooked && registrar.exact(measure,ROUTE,"xh_fill_measure_"+renderer.name) { chain->
+                    var sample:Measured?=null
                     val candidate=FeatureFaultGuard.prepare(ROUTE) {
-                        if(!mainThread() || !options.master || options.portrait==0 && options.landscape==0)return@prepare null
-                        val owner=foreground() ?: return@prepare null
-                        val view=chain.thisObject as? View ?: return@prepare null
-                        if(active(owner)!==view)return@prepare null
-                        val (key,mode)=selected(owner)
-                        if(mode==0)return@prepare null
-                        val parent=view.parent as? ViewGroup ?: return@prepare null
-                        if(mode==VideoFillPolicy.CROP && !parent.clipChildren)return@prepare null
-                        val w=chain.getArg(0) as? Int ?: return@prepare null
-                        val h=chain.getArg(1) as? Int ?: return@prepare null
+                        if(!mainThread())return@prepare null
+                        val view=chain.thisObject as? View ?:return@prepare null
+                        val w=chain.getArg(0) as? Int ?:return@prepare null
+                        val h=chain.getArg(1) as? Int ?:return@prepare null
                         if(View.MeasureSpec.getMode(w)==View.MeasureSpec.UNSPECIFIED || View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)return@prepare null
-                        val helper=field.get(view) ?: return@prepare null
+                        val width=View.MeasureSpec.getSize(w);val height=View.MeasureSpec.getSize(h)
+                        if(width<=0 || height<=0)return@prepare null
+                        val previous=measured[view]
+                        val record=Measured(width,height,previous?.mode ?:0)
+                        measured[view]=record;measured.trimOldest(128);sample=record
+                        if(options.master && (options.portrait!=0 || options.landscape!=0))watchRenderer(view)
+                        val owner=scope(view,width,height) ?:return@prepare null
+                        val mode=selected(owner,view)
+                        if(mode==0)return@prepare null
+                        val parent=view.parent as? ViewGroup ?:return@prepare null
+                        if(mode==VideoFillPolicy.CROP && !parent.clipChildren)return@prepare null
+                        val helper=field.get(view) ?:return@prepare null
                         if(helper.javaClass !in valid)return@prepare null
-                        Pass(owner,view,helper,key,mode,View.MeasureSpec.getSize(w),View.MeasureSpec.getSize(h))
+                        Pass(owner,view,helper,VideoFillPolicy.key(landscape(owner)),mode,width,height)
                     }
                     val prior=pass.get()
                     if(candidate==null)pass.remove() else pass.set(candidate)
                     try {
                         val result=chain.proceed()
+                        sample?.mode=0
                         candidate?.expected?.let { size->
                             if(candidate.view.measuredWidth==size.width && candidate.view.measuredHeight==size.height) {
-                                val owner=foreground()
-                                if(owner===candidate.owner && resumeOwner.get()===owner && recoveryState.confirm(candidate.owner)) {
-                                    recovery.cancel()
-                                    LogUtil.info("视频比例: recovery confirmed mode="+candidate.mode+" size="+size.width+"x"+size.height)
-                                }
+                                sample?.mode=candidate.mode
                                 FeatureTrace.featureBatched(candidate.key,FeatureTrace.Stage.APPLIED,
-                                    "native measured "+size.width+"x"+size.height+" viewport="+candidate.width+"x"+candidate.height+" mode="+candidate.mode,ROUTE)
+                                    "renderer-local measured "+size.width+"x"+size.height+" viewport="+candidate.width+"x"+candidate.height+" mode="+candidate.mode,ROUTE)
                             }
                         }
                         result
                     } finally { if(prior==null)pass.remove() else pass.set(prior) }
-                })hooked.add(measure)
+                }) { hooked.add(measure);rendererTypes.add(renderer) }
             }.onFailure { LogUtil.warn("视频比例: renderer contract missing "+it.javaClass.simpleName) }
         }
-        if(hooked.isNotEmpty()) {
-            VideoFillPolicy.keys.forEach { FeatureTrace.feature(it,FeatureTrace.Stage.REGISTERED,"native geometry contract",ROUTE) }
-            refreshLater()
+        if(rendererTypes.isNotEmpty()) {
+            VideoFillPolicy.keys.forEach { FeatureTrace.feature(it,FeatureTrace.Stage.REGISTERED,"renderer-local geometry contract",ROUTE) }
+            refreshLater("hook-installed",force=true)
         }
     }
     private fun bindGeometry(type:Class<*>,registrar:NativeHookRegistrar):Class<*>?=runCatching {
         val video=type.getMethod("getVideoSize").apply { require(returnType==Size::class.java && concrete(this)) }
-        val parent=type.getMethod("getOriginalParentSize").apply { require(returnType==Size::class.java && concrete(this)) }
-        // The APK's measure result is a three-int value object: width, height,
-        // native vertical offset. The consumer reads width/height directly.
+        // Both APK helper implementations own one final View field. Validate
+        // its identity before replacing the measured geometry result.
+        val render=ContractResolver.typedField(type,View::class.java) ?:error("renderer field ambiguous")
+        require(Modifier.isFinal(render.modifiers))
         fun constructor(result:Class<*>):Constructor<*>?=runCatching {
             require(result.declaredFields.filter { !Modifier.isStatic(it.modifiers) }.let {
                 it.size==3 && it.all { field->field.type==Integer.TYPE }
@@ -259,22 +235,21 @@ internal object VideoFillController {
         val geometry=type.declaredMethods.filter { it.parameterCount==0 && concrete(it) && constructor(it.returnType)!=null }.single()
         val ctor=requireNotNull(constructor(geometry.returnType))
         if(geometry !in hooked) {
-            require(registrar.exact(geometry,ROUTE,"xh_fill_geometry_"+type.name) { chain ->
+            require(registrar.exact(geometry,ROUTE,"xh_fill_geometry_"+type.name) { chain->
                 val original=chain.proceed()
                 FeatureFaultGuard.prepare(ROUTE) {
-                    val p=pass.get() ?: return@prepare null
-                    if(chain.thisObject!==p.helper || original==null || original.javaClass!=geometry.returnType)return@prepare null
-                    val source=video.invoke(p.helper) as? Size ?: return@prepare null
-                    val viewport=parent.invoke(p.helper) as? Size
-                    // Reject a constrained small host instead of inventing a screen size.
-                    if(viewport!=null && viewport.width>0 && viewport.height>0 &&
-                        (kotlin.math.abs(viewport.width-p.width)>8 || kotlin.math.abs(viewport.height-p.height)>8))return@prepare null
-                    val size=VideoFillPolicy.size(p.mode,p.width,p.height,source.width,source.height) ?: return@prepare null
+                    val p=pass.get() ?:return@prepare null
+                    if(chain.thisObject!==p.helper || original==null || original.javaClass!=geometry.returnType ||
+                        render.get(p.helper)!==p.view)return@prepare null
+                    val source=video.invoke(p.helper) as? Size ?:return@prepare null
+                    // The current MeasureSpecs are authoritative; a cached
+                    // getOriginalParentSize must not veto foreground recovery.
+                    val size=VideoFillPolicy.size(p.mode,p.width,p.height,source.width,source.height) ?:return@prepare null
                     val replacement=ctor.newInstance(size.width,size.height,0)
                     p.expected=size
-                    FeatureTrace.featureBatched(p.key,FeatureTrace.Stage.TRIGGERED,"native geometry override mode="+p.mode,ROUTE)
+                    FeatureTrace.featureBatched(p.key,FeatureTrace.Stage.TRIGGERED,"renderer-local geometry override mode="+p.mode,ROUTE)
                     replacement
-                } ?: original
+                } ?:original
             })
             hooked.add(geometry)
         }

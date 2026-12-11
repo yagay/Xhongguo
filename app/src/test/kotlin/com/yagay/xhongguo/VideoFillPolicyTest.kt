@@ -23,6 +23,15 @@ class VideoFillPolicyTest {
         assertEquals(VideoFillPolicy.LandscapeSupport.UNKNOWN,VideoFillPolicy.modelSupport(false,false,false))
         assertEquals(VideoFillPolicy.LandscapeSupport.UNKNOWN,VideoFillPolicy.modelSupport(false,true,false))
     }
+    @Test fun nativeViewportUsesWindowNotVideoAspect() {
+        assertTrue(VideoFillPolicy.fullPlaybackViewport(false,1080,1920,1080,2400))
+        assertTrue(VideoFillPolicy.fullPlaybackViewport(true,2400,1080,2400,1080))
+        assertTrue(VideoFillPolicy.fullPlaybackViewport(true,1500,1080,2400,1080))
+        assertFalse(VideoFillPolicy.fullPlaybackViewport(false,350,600,1080,2400))
+        assertFalse(VideoFillPolicy.fullPlaybackViewport(true,700,400,2400,1080))
+        assertFalse(VideoFillPolicy.fullPlaybackViewport(false,1080,2400,0,0))
+        assertFalse(VideoFillPolicy.fullPlaybackViewport(true,2400,1400,2400,1080))
+    }
     @Test fun originalAndInvalidRemainNative() {
         assertNull(VideoFillPolicy.size(0,1080,1920,1920,1080))
         assertNull(VideoFillPolicy.size(2,0,1920,1920,1080))
