@@ -127,3 +127,4 @@ jobs:
 # Limit recovery listeners to configured native playback renderers and preserve disable restoration
 
 # Validate independent portrait and landscape renderer-local geometry
+# Build the scoped landscape resume and double-tap changes on rewrite.
