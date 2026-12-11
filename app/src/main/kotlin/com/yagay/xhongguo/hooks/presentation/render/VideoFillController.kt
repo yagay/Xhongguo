@@ -43,7 +43,11 @@ internal object VideoFillController {
     private fun selected(owner:Activity):Pair<String,Int> {
         val landscape=owner.resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
         val o=options
-        return VideoFillPolicy.key(landscape) to if(!o.master)0 else if(landscape)o.landscape else o.portrait
+        val configured=if(!o.master)0 else if(landscape)o.landscape else o.portrait
+        val mode=if(!landscape && configured==VideoFillPolicy.STRETCH)
+            VideoFillPolicy.effectiveMode(false,configured,NativeLandscapeCapability.forCurrent(owner))
+        else configured
+        return VideoFillPolicy.key(landscape) to mode
     }
     private fun active(owner:Activity):View? {
         if(owner.isDestroyed || owner.isFinishing || owner.isInPictureInPictureMode ||

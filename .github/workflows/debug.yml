@@ -114,3 +114,5 @@ jobs:
 # Validate bounded pre-draw cleanup and coalesced layout hints
 
 # Validate bounded update dialog content and consolidated quality settings
+
+# Validate portrait stretch exemption for native landscape playback capability

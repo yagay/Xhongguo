@@ -12,6 +12,15 @@ internal object VideoFillPolicy {
     const val CROP=2
     val keys=setOf(PORTRAIT,LANDSCAPE)
     val labels=arrayOf("原始比例","拉伸全屏","裁剪全屏")
+    val portraitLabels=arrayOf("原始比例","拉伸全屏（不支持横屏全屏时）","裁剪全屏")
+    enum class LandscapeSupport { SUPPORTED, UNSUPPORTED, UNKNOWN }
+    /** Unknown is not evidence that the current video lacks native full-screen.
+     * Landscape and the explicit crop mode retain their original behavior. */
+    fun effectiveMode(landscape:Boolean,mode:Int,support:LandscapeSupport):Int =
+        if(!landscape && mode==STRETCH && support!=LandscapeSupport.UNSUPPORTED)ORIGINAL else normalize(mode)
+    fun modelSupport(vertical:Boolean,relatedMaterial:Boolean,detailVertical:Boolean?):LandscapeSupport =
+        if(vertical || relatedMaterial && detailVertical!=false)LandscapeSupport.UNSUPPORTED
+        else LandscapeSupport.UNKNOWN
     data class Size(val width:Int,val height:Int)
     fun key(landscape:Boolean)=if(landscape)LANDSCAPE else PORTRAIT
     fun normalize(mode:Int)=mode.takeIf { it in ORIGINAL..CROP } ?: ORIGINAL
