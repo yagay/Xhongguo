@@ -422,6 +422,42 @@ internal object DexSignatureIndex {
         // Require all internal DEX markers and the exact host owner.
         /** Native tab factory candidate: exact stable parameter types and native
          * main-page owner. The live return object must also prove its role. */
+        fun landscapeCapabilities():List<NativeLandscapeCapability.Match> {
+            val model="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
+            val setterName=findString("setFullScreenButtonVisible") ?:return emptyList()
+            val getterName=findString("getEnterEpisodeButton") ?:return emptyList()
+            val markers=findStrings(listOf("LandVideoUtil","isSupportShowLandIcon isShowLandBtn close")).toSet()
+            if(markers.size!=2)return emptyList()
+            val setters=methodsNamed(setterName).map(::call).filter { it.args==listOf("Z") && it.result=="V" }.map { it.owner }.toSet()
+            val getters=methodsNamed(getterName).map(::call).filter { it.args.isEmpty() && it.result=="Landroid/widget/TextView;" }.map { it.owner }.toSet()
+            val out=linkedSetOf<NativeLandscapeCapability.Match>()
+            for(owner in setters intersect getters) {
+                val off=declaredAt(owner) ?:continue
+                if(!declaresParent(off,"Landroid/widget/LinearLayout;"))continue
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)continue
+                    val m=call(d.index)
+                    if(m.result!="V" || m.args!=listOf(model) || u32(d.code+12) !in 1..12000)continue
+                    val read=linkedSetOf<String>();val seen=linkedSetOf<Int>();var decisions=0
+                    val ok=walkCode(d.code,12000) { at,_,op->
+                        stringOperand(at,op)?.let { if(it in markers)seen.add(it) }
+                        invokeOperand(at,op)?.let { c->
+                            if(c.owner==owner && c.name=="setFullScreenButtonVisible" && c.args==listOf("Z") && c.result=="V")decisions++
+                        }
+                        if(op in 0x52..0x58) {
+                            val f=fieldUse(u16(at+2),op)
+                            if(f.owner==model && ((f.name in setOf("vertical","isRelatedMaterialId") && f.type=="Z") ||
+                                (f.name=="isVideoDetailModelVertical" && f.type=="Ljava/lang/Boolean;")))read.add(f.name)
+                        }
+                    }
+                    if(ok && seen==markers && decisions in 1..2 &&
+                        read==setOf("vertical","isRelatedMaterialId","isVideoDetailModelVertical"))
+                        out.add(NativeLandscapeCapability.Match(javaName(owner),m.name))
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
         fun bottomTabFactories():List<NativeBottomTabFactory.Match> {
             val args=listOf("Landroid/view/ViewGroup;","Lcom/dragon/read/rpc/model/BottomTabBarItemType;")
             val protos=(0 until this.protos).filter { i->val (ret,p)=proto(i);ret.startsWith("L") && p==args }
@@ -2832,7 +2868,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2879,7 +2915,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

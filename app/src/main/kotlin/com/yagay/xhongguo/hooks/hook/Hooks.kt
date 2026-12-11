@@ -646,6 +646,9 @@ object Hooks {
                     NativeTabSwitchContract.install(classLoader,registrar,{ gMasterOn && InAppPlaybackContinuity.enabled },
                         legacyUi::beforeDiscoveredNativeTabSwitch)
                 }
+                if(NativeLandscapeCapability.discovered(classLoader))port("dex-publish:portrait-landscape-capability",{ bindingAudit.count(NativeLandscapeCapability.ROUTE)>=2 }) {
+                    NativeLandscapeCapability.install(classLoader,registrar)
+                }
                 sharedNative.register("timeline",publication::port)
                 sharedNative.register("mine",publication::port)
                 port("dex-publish:mine-shortcuts",{ NativeMineMenu.shortcutsBound }) {

@@ -17,7 +17,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 
 /** Read-only evidence from the official fullscreen entrance binding.
- * 7.4.7.67 classes18.dex u35.c.b(SaasVideoData) invokes its private
+ * The 7.4.7.67 reference DEX binding invokes its private
  * setFullScreenButtonVisible(Z)V first with the business capability decision;
  * a second call can hide the entrance for temporary player state (S7).
  * Observe only the first native boolean inside that exact bind. Never read
@@ -25,7 +25,18 @@ import java.lang.reflect.Modifier
  * Unmatched native ports fall back only to definite model exclusions.
  */
 internal object NativeLandscapeCapability {
-    private const val ROUTE="portrait-landscape-capability"
+    const val ROUTE="portrait-landscape-capability"
+    data class Match(val owner:String,val method:String) {
+        fun encode()=owner+"|"+method
+        companion object {
+            fun decode(raw:String):Match? {
+                val parts=raw.split('|')
+                return if(parts.size==2 && parts.all { it.isNotBlank() && it.length<=512 })Match(parts[0],parts[1]) else null
+            }
+        }
+    }
+    private data class Port(val bind:java.lang.reflect.Method,val setter:java.lang.reflect.Method)
+    private val contract=NativeContractRegistry.Key(ROUTE,Port::class.java)
     private const val DATA="com.dragon.read.component.shortvideo.data.saas.video.SaasVideoData"
     private data class ModelFields(val type:Class<*>,val vid:Field,val vertical:Field,
         val material:Field,val detailVertical:Field)
@@ -54,24 +65,34 @@ internal object NativeLandscapeCapability {
     private fun concrete(method:java.lang.reflect.Method)=!Modifier.isStatic(method.modifiers) &&
         !Modifier.isAbstract(method.modifiers) && !method.isBridge && !method.isSynthetic
 
+    private fun modelFields(loader:ClassLoader):ModelFields {
+        val model=Class.forName(DATA,false,loader)
+        return ModelFields(model,field(model,"vid",String::class.java),
+            field(model,"vertical",java.lang.Boolean.TYPE),
+            field(model,"isRelatedMaterialId",java.lang.Boolean.TYPE),
+            field(model,"isVideoDetailModelVertical",java.lang.Boolean::class.java))
+    }
+    fun accept(loader:ClassLoader,match:Match):Boolean=runCatching {
+        val model=modelFields(loader).type
+        val type=Class.forName(match.owner,false,loader)
+        require(LinearLayout::class.java.isAssignableFrom(type))
+        require(type.getMethod("getEnterEpisodeButton").let { concrete(it) && TextView::class.java.isAssignableFrom(it.returnType) })
+        val setter=type.getDeclaredMethod("setFullScreenButtonVisible",java.lang.Boolean.TYPE)
+        require(concrete(setter) && setter.returnType==Void.TYPE && Modifier.isPrivate(setter.modifiers))
+        val bind=type.getDeclaredMethod(match.method,model)
+        require(concrete(bind) && bind.returnType==Void.TYPE)
+        NativeContractRegistry.accept(loader,contract,Port(bind,setter))
+    }.getOrDefault(false)
+    fun discovered(loader:ClassLoader)=NativeContractRegistry.get(loader,contract)!=null
+
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar) {
         try {
-            val model=Class.forName(DATA,false,loader)
-            val f=ModelFields(model,field(model,"vid",String::class.java),
-                field(model,"vertical",java.lang.Boolean.TYPE),
-                field(model,"isRelatedMaterialId",java.lang.Boolean.TYPE),
-                field(model,"isVideoDetailModelVertical",java.lang.Boolean::class.java))
+            val f=modelFields(loader)
             fields=f
-            // Reference owner is an optional observation port; structural
-            // validation rejects mismatched APKs instead of hooking arbitrary
-            // boolean methods. The renderer model remains independently usable.
-            val type=Class.forName("u35.c",false,loader)
-            require(LinearLayout::class.java.isAssignableFrom(type))
-            require(type.getMethod("getEnterEpisodeButton").let { concrete(it) && TextView::class.java.isAssignableFrom(it.returnType) })
-            val setter=type.getDeclaredMethod("setFullScreenButtonVisible",java.lang.Boolean.TYPE)
-            require(concrete(setter) && setter.returnType==Void.TYPE && Modifier.isPrivate(setter.modifiers))
-            val bind=type.declaredMethods.single { concrete(it) && it.returnType==Void.TYPE &&
-                it.parameterTypes.contentEquals(arrayOf(model)) }
+            val model=f.type
+            val port=NativeContractRegistry.get(loader,contract) ?: return
+            val bind=port.bind
+            val setter=port.setter
             val setterReady=registrar.exact(setter,ROUTE,"xh_landscape_native_decision") { chain->
                 val scope=pending.get()
                 if(scope!=null && scope.widget===chain.thisObject && scope.allowed==null) {
