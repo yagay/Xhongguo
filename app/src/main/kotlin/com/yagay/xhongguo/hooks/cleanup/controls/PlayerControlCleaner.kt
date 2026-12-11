@@ -347,8 +347,9 @@ internal object PlayerControlCleaner {
             !activity.isDestroyed && !activity.isFinishing
         val traversal=UiTraversalEngine.current() ?: UiTraversalEngine()
         fun children(root:View)=traversal.children(root)
-        val pageNodes=if(early)traversal.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1) else children(decor)
-        val partial=early && !FirstDrawPolicy.withinLimit(pageNodes.size,FirstDrawPolicy.MAX_PAGE_NODES)
+        // Early passes never walk the decor. Only verified native regions.
+        val pageNodes=if(early)emptyList() else children(decor)
+        val partial=early
         val regions=if(partial)earlyRoots.mapNotNull(::exactEarlyRegion).distinct().filter {
             it.isAttachedToWindow && inside(it,decor) && UiTraversalEngine.collect(it,FirstDrawPolicy.MAX_REGION_NODES+1).size<=FirstDrawPolicy.MAX_REGION_NODES
         }.take(4) else emptyList()

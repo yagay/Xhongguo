@@ -51,12 +51,12 @@ internal object TimelineController {
         guarded("timeline.lifecycle") {
             val started=SystemClock.uptimeMillis();lastReconcile=started
             try { reconcile() } finally {
-                UiWorkBudget.finishOptional();UiWorkBudget.record("timeline",started)
+                UiWorkBudget.record("timeline",started)
             }
         }
     }
     private val dataTask=Runnable { dataTick() }
-    private val global=ViewTreeObserver.OnGlobalLayoutListener { request() }
+    private val global=ViewTreeObserver.OnGlobalLayoutListener { if(config.enabled)request() }
     private val attach=object:View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v:View){ request() }
         override fun onViewDetachedFromWindow(v:View) {
@@ -109,7 +109,7 @@ internal object TimelineController {
         if(Looper.myLooper()!=Looper.getMainLooper()) { main.post { request(delay) };return }
         if(config.enabled && activity.get()!=null)
             RuntimeWorkScheduler.submitOnce(RuntimeWorkScheduler.Route.TIMELINE_RECONCILE,
-                maxOf(delay,(lastReconcile+180L-SystemClock.uptimeMillis()).coerceAtLeast(0L)),reconcileTask)
+                maxOf(delay,(lastReconcile+350L-SystemClock.uptimeMillis()).coerceAtLeast(0L)),reconcileTask)
     }
     private fun startData() {
         if(config.enabled && activity.get()!=null)

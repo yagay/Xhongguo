@@ -334,12 +334,12 @@ internal class LegacyUiController(
     }
     private val firstDraw by lazy {
         FirstDrawCleanup(current,{gMasterOn && (activeLegacyMask()!=0 || seriesToolbar.guardMask()!=0 ||
-            PlayerControlCleaner.active() || MineUiCleaner.active() || isShoppingMallDisabled())},::performFirstDraw)
+            PlayerControlCleaner.active() || MineUiCleaner.active() || isShoppingMallDisabled())},::performFirstDraw,::deferFirstDraw)
     }
     private fun firstDrawCandidate(view:View):Boolean {
         if(!gMasterOn || ViewMutationRegistry.isMutating())return false
         if(PlayerControlCleaner.firstDrawCandidate(view))return true
-        if(activeLegacyMask()!=0 && (view is ViewGroup || NativeUiContract.isVideoSeekBar(view)))return true
+        if(activeLegacyMask()!=0 && NativeUiContract.isVideoSeekBar(view))return true
         if(MineUiCleaner.active() && MineUiCleaner.isBoundSurface(view))return true
         if(isShoppingMallDisabled() && NativeMetadataAccess.extendsType(view.javaClass,"com.dragon.read.widget.BottomTabFrameLayout"))return true
         return false
@@ -350,47 +350,31 @@ internal class LegacyUiController(
             firstDraw.request(PlayerControlCleaner.firstDrawRegion(view))
         }
     }
-    private fun performFirstDraw(owner:Activity,root:View,dirty:List<View>,full:Boolean) {
+    private fun deferFirstDraw(owner:Activity,roots:List<View>,full:Boolean) {
         if(gCurrentActivity!==owner || !gMasterOn)return
-        val valid=captureUiRevision()
-        val decor=owner.window.peekDecorView() ?: return
-        UiTraversalEngine.scoped { index->
-            val roots=if(full)listOf(root) else dirty
+        if(full)requestFullScan()
+        else for(view in roots)requestDirtyRoot(view)
+    }
+    private fun performFirstDraw(owner:Activity,root:View,region:View,budget:()->Boolean):Boolean {
+        if(gCurrentActivity!==owner || !gMasterOn)return false
+        val revision=captureUiRevision()
+        val valid={revision() && budget()}
+        val decor=owner.window.peekDecorView() ?: return false
+        return UiTraversalEngine.scoped {
             val mask=activeLegacyMask() or seriesToolbar.guardMask()
-            if(mask!=0)for(v in roots.take(8)) {
-                if(!valid())return@scoped
-                if(!scanLegacyRules(v,mask,FirstDrawPolicy.MAX_REGION_NODES,valid))requestFullScan()
-            }
-            if(!valid())return@scoped
-            index.nextPhase()
+            if(mask!=0 && !scanLegacyRules(region,mask,FirstDrawPolicy.MAX_EARLY_LEGACY_NODES,valid))return@scoped false
+            if(!valid())return@scoped false
             val allowed=!(gRestoreControlsOnPause && gVideoPaused) && !pauseUiPending
             if(root===decor && allowed && PlayerControlCleaner.active()) {
-                val rightOnly=!full && dirty.isNotEmpty() && dirty.all { PlayerControlCleaner.rightRegion(it)!=null }
-                val handled=rightOnly && PlayerControlCleaner.scanRight(owner,dirty,valid,early=true) {
+                if(PlayerControlCleaner.rightRegion(region)==null)return@scoped false
+                if(!PlayerControlCleaner.scanRight(owner,listOf(region),valid,early=true) {
                     legacyViews.owns(it) || isKnownShoppingTabView(it)
-                }
-                if(!handled && valid())PlayerControlCleaner.scan(owner,true,
-                    NativeUiContract::isVideoSeekBar,{ bottom.isKnownFullSeriesEntry(it) },
-                    { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
-                    { legacyViews.owns(it) || isKnownShoppingTabView(it) },valid,early=true,
-                    earlyRoots=dirty+NativeRightControls.managedRoots().filter { it.rootView===decor })
+                })return@scoped false
             }
-            if(!valid())return@scoped
-            // Model filters remain primary for menus. Only run the existing
-            // view fallback on a small verified window, not every text bind.
-            if(MineUiCleaner.active() && MineUiCleaner.isMain(owner) &&
-                (full || root!==decor || dirty.any { MineUiCleaner.isBoundSurface(it) }) &&
-                index.walk(decor,FirstDrawPolicy.MAX_PAGE_NODES+1).size<=FirstDrawPolicy.MAX_PAGE_NODES &&
-                (root===decor || index.walk(root,FirstDrawPolicy.MAX_REGION_NODES+1).size<=FirstDrawPolicy.MAX_REGION_NODES)) {
-                index.nextPhase()
-                scanMineUiIfNeeded(force=true,roots=listOf(root))
-            }
-            if(root===decor && isShoppingMallDisabled() && (full || dirty.any { NativeMetadataAccess.extendsType(it.javaClass,"com.dragon.read.widget.BottomTabFrameLayout") }))
-                scanShoppingTabIfNeeded(owner,true)
+            if(MineUiCleaner.active() && MineUiCleaner.isMain(owner) && MineUiCleaner.isBoundSurface(region))return@scoped false
+            if(isShoppingMallDisabled() && NativeMetadataAccess.extendsType(region.javaClass,"com.dragon.read.widget.BottomTabFrameLayout"))return@scoped false
+            valid()
         }
-        // Unknown or late contracts still converge through the original
-        // optional scan. Never hold an entire page waiting for discovery.
-        requestFullScan()
     }
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
@@ -665,7 +649,7 @@ internal class LegacyUiController(
             }
             LogUtil.incr("inflate")
             if(UiWorkBudget.busy()) { requestDirtyRoot(result);return }
-            if(stillCurrent())scanLegacyRules(result,activeLegacyMask() or seriesToolbar.guardMask(),stillCurrent=stillCurrent)
+            if(stillCurrent())requestDirtyRoot(result)
         }
     }
 
@@ -783,9 +767,8 @@ internal class LegacyUiController(
                 if (view != null && view.isAttachedToWindow &&
                     isInsideCurrentActivityDecor(view)) {
                     val mask=activeLegacyMask()
-                    if(mask!=0) {
-                        if(!scanLegacyRules(view,mask,128))requestDirtyRoot(view)
-                    } else scanTreeRestore(view)
+                    if(mask!=0)requestDirtyRoot(view)
+                    else scanTreeRestore(view)
                     if(gCurrentActivity===activity)uiScanScheduler.request()
                 }
             }

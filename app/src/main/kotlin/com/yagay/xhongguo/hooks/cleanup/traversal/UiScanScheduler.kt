@@ -76,8 +76,8 @@ internal class UiScanScheduler(private val handler: Handler,
         if(a.isDestroyed || a.isFinishing)return
         // Foreground layout is only a hint. Full/dirty cooldown is owned by
         // UiCleanupCoordinator; do not queue a second delayed full-scan hint.
-        if(a.hasWindowFocus()) { scan();return }
-        RuntimeWorkScheduler.submitOnce(RuntimeWorkScheduler.Route.DIRTY_LAYOUT,250L,task)
+        // Coalesce layout callbacks rather than synchronously dispatching hints.
+        RuntimeWorkScheduler.submitOnce(RuntimeWorkScheduler.Route.DIRTY_LAYOUT,if(a.hasWindowFocus())100L else 250L,task)
     }
     fun stop() {
         running = false

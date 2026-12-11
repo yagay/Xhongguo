@@ -110,3 +110,5 @@ jobs:
 # Validate independent default-on offline download quality setting
 
 # Validate native long-press offline download selection and SDK diagnostics
+
+# Validate bounded pre-draw cleanup and coalesced layout hints
