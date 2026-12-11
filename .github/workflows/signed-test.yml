@@ -110,3 +110,5 @@ jobs:
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log" "$RUNNER_TEMP/test-signer.txt" "$RUNNER_TEMP/test-badging.txt"
+
+# Signed Test build: native landscape-capability-aware portrait stretch (067f488)
