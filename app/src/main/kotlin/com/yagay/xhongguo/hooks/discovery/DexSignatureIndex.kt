@@ -550,6 +550,64 @@ internal object DexSignatureIndex {
             }
             return out.toList()
         }
+        /** Exact landscape comment click contract: constructor business tag,
+         * native video/helper access, official click listener setup and
+         * SERIES_COMMENT dialog adaptation. No visible labels or resource IDs. */
+        fun landscapeCommentActions():List<NativeLandscapeCommentAction.Match> {
+            val marker=findString("LandscapeBottomCommentView") ?:return emptyList()
+            val helper="Lcom/dragon/read/component/shortvideo/impl/rightview/comment/ICommentDialogHelperApi;"
+            val model="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
+            val helperName=findString("getCommentDialogHelper") ?:return emptyList()
+            val owners=methodsNamed(helperName).map(::call).filter { it.args.isEmpty() && it.result==helper }.map { it.owner }.toSet()
+            val out=linkedSetOf<NativeLandscapeCommentAction.Match>()
+            for(owner in owners) {
+                val off=declaredAt(owner) ?:continue
+                val members=declaredMembers(off)?.declarations.orEmpty()
+                if(!declaresParent(off,"Landroid/widget/FrameLayout;"))continue
+                val ctor=members.any { d->
+                    d.code>0 && call(d.index).name=="<init>" && u32(d.code+12) in 1..12000 &&
+                        run { var tag=false; val ok=walkCode(d.code,12000) { at,_,op->if(stringOperand(at,op)==marker)tag=true };ok && tag }
+                }
+                if(!ctor)continue
+                if(members.none { d-> val m=call(d.index);m.name=="getVideoData" && m.args.isEmpty() && m.result==model })continue
+                var listener=false;var selected=false
+                for(d in members) {
+                    if(d.code<=0 || u32(d.code+12) !in 1..12000)continue
+                    walkCode(d.code,12000) { at,_,op->
+                        invokeOperand(at,op)?.let { c->
+                            if(c.owner=="Lcom/dragon/read/util/kotlin/UIKt;" && c.name=="setClickListener" &&
+                                c.args==listOf("Landroid/view/View;","Landroid/view/View\$OnClickListener;"))listener=true
+                            if(c.owner==helper && c.name=="onHolderSelected" && c.args.size==2 && c.args[1]==model)selected=true
+                        }
+                    }
+                }
+                if(!listener || !selected)continue
+                for(d in members) {
+                    if(d.code<=0 || d.access and 8==0 || d.access and (0x400 or 0x40)!=0)continue
+                    val m=call(d.index)
+                    if(m.result!="V" || m.args!=listOf(owner,"Landroid/view/View;") || u32(d.code+12) !in 1..12000)continue
+                    var data=false;var dialogHelper=false;var launch=false;var series=false;var adapted=false
+                    val ok=walkCode(d.code,12000) { at,_,op->
+                        invokeOperand(at,op)?.let { c->
+                            if(c.owner==owner && c.name=="getVideoData" && c.result==model)data=true
+                            if(c.owner==owner && c.name=="getCommentDialogHelper" && c.result==helper)dialogHelper=true
+                            if(c.owner.startsWith("Lcom/dragon/read/component/shortvideo/impl/rightview/comment/") &&
+                                helper in c.args && model in c.args && "Landroid/app/Activity;" in c.args)launch=true
+                            if(c.owner=="Lcom/dragon/read/widget/dialog/AdaptedToDialogInfo;" && c.name=="<init>")adapted=true
+                        }
+                        if(op==0x62) {
+                            val field=fieldUse(u16(at+2),op)
+                            if(field.owner=="Lcom/dragon/read/widget/dialog/AdaptedToDialogInfo\$DialogType;" &&
+                                field.name=="SERIES_COMMENT")series=true
+                        }
+                    }
+                    if(ok && data && dialogHelper && launch && series && adapted)
+                        out.add(NativeLandscapeCommentAction.Match(javaName(owner),m.name))
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
         fun commentActions():List<NativeCommentAction.Match> {
             val event=findString("show_comment_dialog") ?:return emptyList()
             val signature=listOf("Landroid/os/Bundle;","Ljava/lang/String;")
@@ -2868,7 +2926,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -2915,7 +2973,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

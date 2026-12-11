@@ -118,3 +118,5 @@ jobs:
 # Validate portrait stretch exemption for native landscape playback capability
 # Avoid layout refresh for preloaded fullscreen eligibility records
 # Validate DEX-discovered native fullscreen eligibility contract
+
+# Validate native landscape comment button dispatch with selected-holder identity

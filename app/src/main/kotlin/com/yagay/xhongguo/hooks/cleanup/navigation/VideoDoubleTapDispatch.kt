@@ -125,9 +125,11 @@ internal object VideoDoubleTapDispatch {
         if(owner.isDestroyed || owner.isFinishing || !owner.hasWindowFocus())return
         com.yagay.xhongguo.FeatureTrace.feature(key,com.yagay.xhongguo.FeatureTrace.Stage.TRIGGERED,"native double tap")
         pending=java.lang.ref.WeakReference(owner);pendingAt=android.os.SystemClock.elapsedRealtime();pendingKey=key
-        when(NativeCommentAction.open(owner)) {
+        val landscape=LandscapePlaybackControls.isLandscape(owner)
+        val action=if(landscape)NativeLandscapeCommentAction.open(owner) else NativeCommentAction.open(owner)
+        when(action) {
             NativeCommentAction.Result.SENT -> {
-                FeatureTrace.feature(key,FeatureTrace.Stage.OBSERVED,"native show_comment_dialog dispatched; awaiting dialog")
+                FeatureTrace.feature(key,FeatureTrace.Stage.OBSERVED,if(landscape)"native landscape comment click dispatched; awaiting dialog" else "native show_comment_dialog dispatched; awaiting dialog")
                 val at=pendingAt
                 android.os.Handler(Looper.getMainLooper()).postDelayed({
                     if(pendingAt==at && pending?.get()===owner) {
@@ -138,7 +140,7 @@ internal object VideoDoubleTapDispatch {
             }
             NativeCommentAction.Result.MISSING -> {
                 pending=null
-                FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,"no unique native comment receiver for active VID/window")
+                FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,if(landscape)"no verified selected landscape comment control" else "no unique native comment receiver for active VID/window")
             }
             NativeCommentAction.Result.FAILED -> {
                 pending=null
@@ -148,6 +150,7 @@ internal object VideoDoubleTapDispatch {
     }
     fun installCommentEvidence(loader:ClassLoader,registrar:NativeHookRegistrar) {
         NativeCommentAction.install(loader,registrar)
+        NativeLandscapeCommentAction.installSelectionObserver(loader,registrar)
         runCatching {
             val helper=Class.forName("com.dragon.read.component.shortvideo.impl.rightview.comment.CommentDialogHelper",false,loader)
             val activity=helper.getDeclaredField("activity").apply { require(type==android.app.Activity::class.java);isAccessible=true }

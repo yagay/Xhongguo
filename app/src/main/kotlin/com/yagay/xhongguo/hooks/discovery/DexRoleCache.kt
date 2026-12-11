@@ -50,6 +50,7 @@ internal object DexRoleCache {
         NativeMineBadgePorts.Kind.GATE.route to Descriptor("native_mine_badge_gate",emptySet(),Owner.NONE,mapOf("mineBadgeGate" to 8)),
         NativeMineBadgePorts.Kind.SIDEBAR.route to Descriptor("native_mine_badge_sidebar",emptySet(),Owner.NONE,mapOf("mineBadgeSidebar" to 8)),
         NativeMineBadgeAction.ROUTE to Descriptor("native_mine_badge_action",emptySet(),Owner.NONE,mapOf("mineBadgeActions" to 8)),
+        NativeLandscapeCommentAction.ROUTE to Descriptor("native_landscape_comment",emptySet(),Owner.NONE,mapOf("landscapeCommentActions" to 8)),
         NativeCommentAction.ROUTE to Descriptor("native_comment_event",emptySet(),Owner.NONE,mapOf("commentActions" to 8)),
         NativeComposeCatalog.ROUTE to Descriptor("native_compose_catalog",emptySet(),Owner.NONE,mapOf("composeCatalogs" to 8)),
         NativePauseIcon.ROUTE to Descriptor("native_pause_icon",emptySet(),Owner.NONE,mapOf("pauseIcons" to 8)),

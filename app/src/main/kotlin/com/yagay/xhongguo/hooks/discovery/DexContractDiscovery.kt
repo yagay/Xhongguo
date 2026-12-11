@@ -249,6 +249,7 @@ internal object DexContractDiscovery {
         var mineBadgeGate=cached(encoded(NativeMineBadgePorts.Kind.GATE.route),NativeMineBadgePorts.Kind.GATE.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.GATE && NativeMineBadgePorts.accept(loader,it) }
         var mineBadgeSidebar=cached(encoded(NativeMineBadgePorts.Kind.SIDEBAR.route),NativeMineBadgePorts.Kind.SIDEBAR.route,NativeMineBadgePorts.Match::decode) { it.kind==NativeMineBadgePorts.Kind.SIDEBAR && NativeMineBadgePorts.accept(loader,it) }
         var mineBadge=cached(encoded(NativeMineBadgeAction.ROUTE),NativeMineBadgeAction.ROUTE,NativeMineBadgeAction.Match::decode) { NativeMineBadgeAction.accept(loader,it) }
+        var landscapeComment=cached(encoded(NativeLandscapeCommentAction.ROUTE),NativeLandscapeCommentAction.ROUTE,NativeLandscapeCommentAction.Match::decode) { NativeLandscapeCommentAction.accept(loader,it) }
         var commentAction=cached(encoded(NativeCommentAction.ROUTE),NativeCommentAction.ROUTE,NativeCommentAction.Match::decode) { NativeCommentAction.accept(loader,it) }
         var composeCatalog=cached(encoded(NativeComposeCatalog.ROUTE),NativeComposeCatalog.ROUTE,NativeComposeCatalog.Match::decode) { NativeComposeCatalog.accept(loader,it) }
         var pauseIcon=cached(encoded(NativePauseIcon.ROUTE),NativePauseIcon.ROUTE,{ it.toIntOrNull() }) { NativePauseIcon.accept(ctx,it) }
@@ -311,6 +312,7 @@ internal object DexContractDiscovery {
         val mineBadgeGatePool=rolePool(NativeMineBadgePorts.Kind.GATE.route,"mineBadgeGate") { it.mineBadgeGate }
         val mineBadgeSidebarPool=rolePool(NativeMineBadgePorts.Kind.SIDEBAR.route,"mineBadgeSidebar") { it.mineBadgeSidebar }
         val mineBadgeActions=rolePool(NativeMineBadgeAction.ROUTE,"mineBadgeActions") { it.mineBadgeActions }
+        val landscapeComments=rolePool(NativeLandscapeCommentAction.ROUTE,"landscapeCommentActions") { it.landscapeCommentActions }
         val commentActions=rolePool(NativeCommentAction.ROUTE,"commentActions") { it.commentActions }
         val composeCatalogs=rolePool(NativeComposeCatalog.ROUTE,"composeCatalogs") { it.composeCatalogs }
         val pauseIcons=rolePool(NativePauseIcon.ROUTE,"pauseIcons") { it.pauseIcons }
@@ -318,7 +320,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
-            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities)
+            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
@@ -515,6 +517,7 @@ internal object DexContractDiscovery {
         if(NativeMineBadgePorts.Kind.GATE.route in requested)mineBadgeGate=resolveUnique(NativeMineBadgePorts.Kind.GATE.route,mineBadgeGatePool) { NativeMineBadgePorts.accept(loader,it) }
         if(NativeMineBadgePorts.Kind.SIDEBAR.route in requested)mineBadgeSidebar=resolveUnique(NativeMineBadgePorts.Kind.SIDEBAR.route,mineBadgeSidebarPool) { NativeMineBadgePorts.accept(loader,it) }
         if(NativeMineBadgeAction.ROUTE in requested)mineBadge=resolveUnique(NativeMineBadgeAction.ROUTE,mineBadgeActions) { NativeMineBadgeAction.accept(loader,it) }
+        if(NativeLandscapeCommentAction.ROUTE in requested)landscapeComment=resolveUnique(NativeLandscapeCommentAction.ROUTE,landscapeComments) { NativeLandscapeCommentAction.accept(loader,it) }
         if(NativeCommentAction.ROUTE in requested)commentAction=resolveUnique(NativeCommentAction.ROUTE,commentActions) { NativeCommentAction.accept(loader,it) }
         if(NativeComposeCatalog.ROUTE in requested)composeCatalog=resolveUnique(NativeComposeCatalog.ROUTE,composeCatalogs) { NativeComposeCatalog.accept(loader,it) }
         if(NativePauseIcon.ROUTE in requested)pauseIcon=resolveUnique(NativePauseIcon.ROUTE,pauseIcons) { NativePauseIcon.accept(ctx,it) }
@@ -543,6 +546,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.GATE.route),mineBadgeGate?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.SIDEBAR.route),mineBadgeSidebar?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgeAction.ROUTE),mineBadge?.encode())
+            .putString(DexRoleCache.storageKey(NativeLandscapeCommentAction.ROUTE),landscapeComment?.encode())
             .putString(DexRoleCache.storageKey(NativeCommentAction.ROUTE),commentAction?.encode())
             .remove("native_settings_row")
             .putString(DexRoleCache.storageKey(NativeFeedRefresh.ROUTE),feedRefresh?.encode())
