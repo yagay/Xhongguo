@@ -22,6 +22,7 @@ internal object FeatureTraceCatalog {
         key in VideoGesturePolicy.keys || key in VideoGesturePolicy.legacyKeys->"gesture.doubletap.dex.v2"
         key in setOf("system_media_playback","in_app_continuous_playback","in_app_mini_player","in_app_audio_bar","app_playback_mode","mini_window_ratio")->"player.host.session.v2"
         key in setOf(SettingsKeys.MAX_QUALITY,SettingsKeys.QUALITY_BALANCED,SettingsKeys.QUALITY_SMOOTH)->"player.stream.v4"
+        key==SettingsKeys.DOWNLOAD_MAX_QUALITY->"download.native.quality.v1"
         key=="native_swipe_delayed_release"->"player.swipe.native.v1"
         key=="oled_protect"->"display.oled.actions.v1"
         key in setOf("default_speed","default_speed_value",PlaybackSpeedPolicy.LOCK,PlaybackSpeedPolicy.EXPERIMENTAL)->"player.sdk.v1"
@@ -110,6 +111,7 @@ internal object FeatureTraceCatalog {
         route in setOf("pt","ctS","legacy-toolbar-topBlock","legacy-toolbar-top-show-registration")->setOf(SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR,"top_zone")
         route in setOf("shortMask","cnHomeMask","legacy-native-clean-args","home-mask-native-args","home-mask-native-after")->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN)
         route.startsWith("shortNativeClean") || route.startsWith("homeNativeClean") || route.startsWith("shortMaskDirect")->setOf(SettingsKeys.LEGACY_CLEAR_SCREEN)
+        route=="native-download-quality" || route.startsWith("xh_download_quality_")->setOf(SettingsKeys.DOWNLOAD_MAX_QUALITY)
         route.startsWith("downloadLimit") || route=="download-config-model" || route=="dex-contract:download-config-model"->setOf("download_limit_unlimit")
         route.startsWith("videoLongPress") || route.startsWith("nativeVideoMenuSettings")->setOf("video_longpress_settings")
         route.startsWith("liveRaw") || route.startsWith("liveFeed") || route.startsWith("liveFirstData") ||

@@ -37,7 +37,7 @@ internal object RuntimeSettingsDelta {
         val matched=subscribers(key)
         groupOrder.firstOrNull { g->matched.any { it.group==g } }?.let { return it }
         if(matched.any { it==Feature.VIDEO_MENU || it==Feature.DANMAKU_MENU } ||
-            key.startsWith("audio_") || key.startsWith("ui_") || key.startsWith("download_limit_"))return null
+            key.startsWith("audio_") || key.startsWith("ui_") || key.startsWith("download_limit_") || key==SettingsKeys.DOWNLOAD_MAX_QUALITY)return null
         return Group.OTHER
     }
     fun configure(keys:Set<String>,full:Boolean):Set<Feature> =

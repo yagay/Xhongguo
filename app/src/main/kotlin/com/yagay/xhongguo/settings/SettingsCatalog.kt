@@ -56,7 +56,7 @@ internal object SettingsCatalog {
         "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "notification_menu", "video_longpress_settings",
         "auto_hide_unsupported", "show_unsupported", "show_experimental", in PanelPreferences.keys -> Page.MODULE
         "official_playback_probe" -> Page.TOOLS
-        "download_limit_unlimit", "download_limit_values", "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series" -> Page.MODULE
+        SettingsKeys.DOWNLOAD_MAX_QUALITY, "download_limit_unlimit", "download_limit_values", "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series" -> Page.MODULE
         "in_app_continuous_playback", "in_app_mini_player", "in_app_audio_bar", "app_playback_mode", "mini_window_ratio", "mini_audio_bar_theme",
         "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar" -> Page.BACKGROUND
         "audio_focus_pause", "audio_focus_auto_resume", "audio_focus_pause_duck",
@@ -76,7 +76,7 @@ internal object SettingsCatalog {
     data class Definition(val key: String, val page: Page, val order: Int,
         val defaultEnabled: Boolean, val parentKeys: List<String>, val restartRequired: Boolean)
 
-    private val defaultOn = setOf(PlaybackSpeedPolicy.LOCK,VideoGesturePolicy.MENU,"video_longpress_settings", "disable_shopping_mall",
+    private val defaultOn = setOf(SettingsKeys.DOWNLOAD_MAX_QUALITY,PlaybackSpeedPolicy.LOCK,VideoGesturePolicy.MENU,"video_longpress_settings", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_all_ads", "audio_focus_pause", "audio_call_pause",
         "audio_call_auto_resume", "audio_external_pause", "audio_external_auto_resume", "show_unsupported", "show_experimental", "timeline_enabled", "timeline_home", "timeline_series", "continuity_protect_unknown_pause", "mini_fallback_bar")
     private var definitions=mutableMapOf<String,Definition>()

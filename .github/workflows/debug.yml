@@ -106,3 +106,5 @@ jobs:
 # Validate persistent update prompt dismissal and opt-out policy
 
 # Validate native highest available download candidate selection
+
+# Validate independent default-on offline download quality setting

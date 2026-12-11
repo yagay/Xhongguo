@@ -9,6 +9,7 @@ internal object SettingsKeys {
     const val LEGACY_CLEAR_SCREEN = "control_hide"
     const val HIDE_SYSTEM_NAVIGATION = "nav_bar_off"
     const val MAX_QUALITY = "max_quality"
+    const val DOWNLOAD_MAX_QUALITY = "download_max_quality"
     const val QUALITY_SMOOTH = "quality_smooth"
     const val QUALITY_BALANCED = "quality_balanced"
 }

@@ -65,6 +65,9 @@ internal object RuntimeCapabilities {
             all["default_speed"] = evidence(if (speedHook) partial else unknown,
                 "倍速 Hook 注册=$speedHook；原生入口="+audit.count("defaultSpeedNativeWrapper")+"；实际倍速待验证")
         }
+        all[com.yagay.xhongguo.SettingsKeys.DOWNLOAD_MAX_QUALITY] = evidence(
+            if(audit.count("native-download-quality")>0)partial else unknown,
+            "原生下载选择 Hook="+audit.count("native-download-quality")+"；实际下载画质待验证")
         all["download_limit_unlimit"] = evidence(if(downloadHooks>0)partial else unknown,
             "AB 配置 Hook="+audit.count("downloadLimitAB")+"；原生配置工厂="+audit.count(NativeDownloadConfig.ROUTE)+"；下载进程实际效果待验证")
         all["native_swipe_delayed_release"]=evidence(

@@ -39,7 +39,8 @@ internal data class RuntimeFeatureSettings(
     val landscapeFill:Int=0,
     val hideMineBadge:Boolean=false,
     val portraitDoubleTapMode:Int=0,
-    val landscapeDoubleTapMode:Int=0
+    val landscapeDoubleTapMode:Int=0,
+    val downloadMaxQuality:Boolean=true
 ) {
     companion object {
         fun read(values:Map<String,*>):RuntimeFeatureSettings = read(RuntimeSettingsValues(values))
@@ -80,7 +81,8 @@ internal data class RuntimeFeatureSettings(
                 landscapeFill=i(com.yagay.xhongguo.VideoFillPolicy.LANDSCAPE),
                 hideMineBadge=b("player_control_home_red_dot"),
                 portraitDoubleTapMode=prefs.doubleTapMode(com.yagay.xhongguo.VideoGesturePolicy.PORTRAIT),
-                landscapeDoubleTapMode=prefs.doubleTapMode(com.yagay.xhongguo.VideoGesturePolicy.LANDSCAPE))
+                landscapeDoubleTapMode=prefs.doubleTapMode(com.yagay.xhongguo.VideoGesturePolicy.LANDSCAPE),
+                downloadMaxQuality=b(SettingsKeys.DOWNLOAD_MAX_QUALITY))
         }
     }
 }

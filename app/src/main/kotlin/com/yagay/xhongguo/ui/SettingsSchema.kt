@@ -96,6 +96,7 @@ internal object SettingsSchema {
         Item(com.yagay.xhongguo.PanelPreferences.STATUS,"显示功能兼容状态","在工具区显示版本兼容入口","模块入口"),
         Item("oled_protect", "禁止红果自动调整亮度", "拦截已识别的官方亮度指令，不是防烧屏功能", "显示与亮度", note = "识别到原生亮度动作时生效，默认关闭"),
         Item("official_playback_probe", "官方播放接口诊断", "仅记录脱敏接口信息；独立于总开关", "诊断", note = "建议仅在排查时开启"),
+        Item(SettingsKeys.DOWNLOAD_MAX_QUALITY, "最高下载画质", "优先选择官方提供的最高可下载画质；关闭后使用官方默认选择，不影响在线播放。", "下载", aliases = "下载 清晰度 1080P 2K 4K 8K 缓存"),
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )

@@ -18,7 +18,7 @@ internal object FeatureAvailabilityRegistry {
         VideoGesturePolicy.MENU, "pull_refresh", "top_zone", "status_bar", "nav_bar_off", "control_hide",
         "player_bar", "progress_off", "restore_controls_pause", "disable_shopping_mall",
         "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "notification_menu", "video_longpress_settings",
-        "oled_protect", "official_playback_probe", "download_limit_unlimit", "vip_unlock",
+        "oled_protect", "official_playback_probe", SettingsKeys.DOWNLOAD_MAX_QUALITY, "download_limit_unlimit", "vip_unlock",
         "timeline_enabled","series_current_episode_label",VideoMenuPolicy.MASTER,DanmakuMenuPolicy.DISABLE,
         "landscape_reverse_rotation") + VideoGesturePolicy.keys + VideoFillPolicy.keys +
         AdCleanupPolicy.keys + PlayerControlPolicy.keys + VideoMenuPolicy.keys + DanmakuMenuPolicy.keys + MineMenuPolicy.drawer.keys + MineMenuPolicy.shortcuts.keys

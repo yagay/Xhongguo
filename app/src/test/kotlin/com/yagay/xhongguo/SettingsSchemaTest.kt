@@ -212,4 +212,20 @@ class SettingsSchemaTest {
         assertTrue(SettingsSchema.search("音频 恢复").any { it.key == "audio_external_auto_resume" })
         assertTrue(SettingsSchema.search("不存在的功能123").isEmpty())
     }
+    @Test fun highestDownloadQualityIsAnIndependentDefaultOnSwitch() {
+        val key=SettingsKeys.DOWNLOAD_MAX_QUALITY
+        assertTrue(SettingsRegistry.booleanKeys.contains(key))
+        assertTrue(SettingsRegistry.defaultBoolean(key))
+        assertEquals(SettingsCatalog.Page.MODULE,SettingsCatalog.page(key))
+        assertTrue(SettingsCatalog.definition(key).parentKeys.isEmpty())
+        assertFalse(SettingsCatalog.definition(key).restartRequired)
+        val item=SettingsSchema.visibleItems.single { it.key==key }
+        assertEquals(SettingsSchema.Kind.SWITCH,item.kind)
+        assertEquals(mapOf(key to true),SettingsSchema.defaults(item))
+        val defaults=com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf("master_on" to true))
+        assertTrue(defaults.downloadMaxQuality)
+        val disabled=com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf("master_on" to true,key to false,SettingsKeys.MAX_QUALITY to true))
+        assertFalse(disabled.downloadMaxQuality)
+        assertTrue(disabled.maxQuality)
+    }
 }

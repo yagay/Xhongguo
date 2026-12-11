@@ -725,7 +725,7 @@ object Hooks {
         startup.port("download-config",{ bindingAudit.count("downloadLimitAB")>0 }) { NativeDownloadConfig.installAb(module,classLoader,bindingAudit,::downloadLimitsNow) }
 
         // Offline download selection is independent of online resolution and quota settings.
-        if(pkg==TargetNames.CN_PACKAGE)NativeDownloadQuality.install(classLoader,registrar) { runtimeSettings.master }
+        if(pkg==TargetNames.CN_PACKAGE)NativeDownloadQuality.install(classLoader,registrar) { runtimeSettings.let { it.master && it.downloadMaxQuality } }
 
         startup.port("gold-box",{ bindingAudit.count("gb")>0 }) {
         try { val c = Class.forName("com.dragon.read.component.biz.impl.BsGoldBoxServiceImpl", false, classLoader); ham(c, "tryAttach", "gb") { chain -> if (adEnabled(com.yagay.xhongguo.AdCleanupPolicy.Category.COIN)) { AdRuntimeEvidence.record("adGoldBoxBlocked"); null } else chain.proceed() }; LogUtil.info("  ✓ goldBox") } catch (e: Exception) { LogUtil.warn("  BsGoldBoxServiceImpl 未找到") }

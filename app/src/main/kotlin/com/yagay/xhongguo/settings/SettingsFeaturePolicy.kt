@@ -24,7 +24,7 @@ internal object SettingsFeaturePolicy {
     fun previousTitle(key:String)=previous[key].orEmpty()
     private val explanations=setOf("series_current_episode_label","restore_controls_pause","audio_external_auto_resume",
         "audio_external_resume_delay_ms","audio_focus_pause_duck","top_zone","notification_menu","mini_window_ratio",
-        "mini_audio_bar_theme","download_limit_unlimit","video_longpress_settings",SettingsKeys.HIDE_SYSTEM_NAVIGATION,
+        "mini_audio_bar_theme",SettingsKeys.DOWNLOAD_MAX_QUALITY,"download_limit_unlimit","video_longpress_settings",SettingsKeys.HIDE_SYSTEM_NAVIGATION,
         "mine_hide_gold",AdCleanupPolicy.Category.FEED.key,AdCleanupPolicy.Category.LIVE.key,DanmakuMenuPolicy.DISABLE)
     private val controlExplanations=setOf(PlayerControlPolicy.Item.DANMAKU,PlayerControlPolicy.Item.SERIES_EPISODE,
         PlayerControlPolicy.Item.EPISODE,PlayerControlPolicy.Item.SHARE,PlayerControlPolicy.Item.SERIES_BACK,
