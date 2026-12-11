@@ -37,11 +37,18 @@ internal object NativePlaybackSession {
     /** Native Y4 already transferred ownership. Do not adopt preloads. */
     fun confirmSharedOwner(candidate: Any, activity: Activity,
                            emit: (Any,String,Activity?) -> Unit): Boolean {
-        if (Looper.myLooper() != Looper.getMainLooper() || activity.isDestroyed || activity.isFinishing ||
-            NativeBusinessResolver.knownPage(activity.javaClass) == NativeBusinessResolver.Page.UNKNOWN) return false
+        if (Looper.myLooper() != Looper.getMainLooper() || activity.isDestroyed || activity.isFinishing) return false
+        val landscape=NativeBusinessResolver.isLandscapePage(activity.javaClass)
+        if(!landscape && NativeBusinessResolver.knownPage(activity.javaClass)==NativeBusinessResolver.Page.UNKNOWN)return false
         val before = current ?: return false
         if (before.engine.get() !== candidate || !isEngine(candidate) ||
             NativeMetadataAccess.call(candidate,"isReleased") == true) return false
+        // The verified adapter's successful restore is authoritative, but
+        // a reused decoder with a different VID cannot inherit this session.
+        if(landscape && (before.videoId.isNullOrBlank() || before.videoId!=videoId(candidate))) {
+            LogUtil.info("横屏会话: shared restore rejected because VID changed or missing")
+            return false
+        }
         if (before.owner.get() === activity && before.ownership != Ownership.AUDIO_MANAGER) return true
         if (!NativeSeriesMiniBridge.onSharedAdapterReturn(candidate)) return false
         verification.cancel()
@@ -139,8 +146,15 @@ internal object NativePlaybackSession {
         stamp.engine.get()===candidate && NativeCallbackRevision.same(stamp.record,
             current?.takeIf { it.engine.get()===candidate },stamp.request,pending?.takeIf { it.engine.get()===candidate })
 
-    private fun player(a: Activity?, engine: Any? = null) =
-        NativeBusinessResolver.page(a, engine) != NativeBusinessResolver.Page.UNKNOWN
+    private fun player(a: Activity?, engine: Any? = null):Boolean {
+        if(a!=null && NativeBusinessResolver.isLandscapePage(a.javaClass)) {
+            // Only the native restore or an actual bound renderer authorizes
+            // landscape ownership. A foreground Activity alone is insufficient.
+            if(a.isDestroyed || a.isFinishing || a.isInPictureInPictureMode || engine==null)return false
+            return NativeHostContractResolver.verifiedRenderer(a,engine)!=null
+        }
+        return NativeBusinessResolver.page(a,engine)!=NativeBusinessResolver.Page.UNKNOWN
+    }
 
     fun observe(candidate: Any?, action: String, activity: Activity?,
                 foreground: () -> Activity?,
@@ -264,7 +278,9 @@ internal object NativePlaybackSession {
         // hook. Accept its playing evidence here, but not a stray render/preload.
         val front=foreground()
         if(!known && !requested && (!controllerPlaying || !player(front,candidate)))return
-        val activity=if(requested)pending?.owner?.get() else if(known)active?.owner?.get() else front
+        val landscapeFront=front?.takeIf { NativeBusinessResolver.isLandscapePage(it.javaClass) &&
+            it.hasWindowFocus() && player(it,candidate) }
+        val activity=landscapeFront ?: if(requested)pending?.owner?.get() else if(known)active?.owner?.get() else front
         val state=state(candidate)
         if (state == 1) {
             LogUtil.incr("nativeVerifiedStatePlaying")

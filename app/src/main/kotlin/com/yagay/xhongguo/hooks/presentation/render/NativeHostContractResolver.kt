@@ -106,14 +106,15 @@ internal object NativeHostContractResolver {
         val video=NativePlaybackSession.videoId(engine)
         val generation=NativePlaybackSession.identity(engine)?.generation
         val old=observed[engine]
-        if(old==null || old.revision!==revision || old.host.get()!==host || old.renderer.get()!==renderer ||
-            !old.identity.matchesDeferred(wrapper,engine,video,generation)) {
+        val changed=old==null || old.revision!==revision || old.host.get()!==host || old.renderer.get()!==renderer ||
+            !old.identity.matchesDeferred(wrapper,engine,video,generation)
+        if(changed) {
             observed[engine]=Observed(WeakReference(wrapper),RenderBaselineIdentity(wrapper,engine,video,generation),
                 WeakReference(host),WeakReference(renderer),revision)
-            VideoFillController.refreshLater()
             LogUtil.incr("dynamicNativeHostObserved")
             LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
         }
+        FeatureFaultGuard.run("video-fill-native-ready") { VideoFillController.nativeRendererReady(renderer,changed) }
         return true
     }
     /** Only return an actually observed and still bound native wrapper.
@@ -134,20 +135,26 @@ internal object NativeHostContractResolver {
                 revisions.settled(it,record.revision) }
         }.getOrNull()
     }
-    /** Do not re-own the decoder just for geometry. Landscape has a separate
-     * native Activity, not a subclass of the ordinary series Activity. */
+    /** Exact observed host/decoder/window evidence. This read does not adopt
+     * playback, move a surface, or use a preloaded candidate. */
+    fun verifiedRenderer(activity:android.app.Activity,engine:Any):View? {
+        if(Looper.myLooper()!=Looper.getMainLooper() || activity.isDestroyed || activity.isFinishing ||
+            activity.isInPictureInPictureMode)return null
+        val root=activity.window.peekDecorView() ?:return null
+        val wrapper=observedWrapper(engine) ?:return null
+        val c=resolve(wrapper.javaClass.classLoader ?:return null) ?:return null
+        val host=existingHost(wrapper,engine) ?:return null
+        if(InAppMiniPlayer.isMiniHost(host) || InAppMiniPlayer.hasLease(engine))return null
+        return runCatching { rendererWithin(c,wrapper,host)?.takeIf {
+            it.rootView===root && it.isAttachedToWindow && it.isShown
+        } }.getOrNull()
+    }
+    /** Landscape can render before the shared owner callback commits; allow
+     * only a unique verified visible renderer in the dedicated window. */
     fun activeRenderer(activity:android.app.Activity):View? {
         if(Looper.myLooper()!=Looper.getMainLooper())return null
         val root=activity.window.peekDecorView() ?: return null
-        fun confirmed(engine:Any):View? {
-            val wrapper=observedWrapper(engine) ?: return null
-            val c=resolve(wrapper.javaClass.classLoader ?: return null) ?: return null
-            val host=existingHost(wrapper,engine) ?: return null
-            if(InAppMiniPlayer.isMiniHost(host) || InAppMiniPlayer.hasLease(engine))return null
-            return runCatching { rendererWithin(c,wrapper,host)?.takeIf {
-                it.rootView===root && it.isAttachedToWindow && it.isShown
-            } }.getOrNull()
-        }
+        fun confirmed(engine:Any)=verifiedRenderer(activity,engine)
         NativePlaybackSession.currentFor(activity)?.let { confirmed(it)?.let { v->return v } }
         if(!LandscapePlaybackControls.isLandscape(activity))return null
         // A preloaded decoder is not authorized: require a visible native host

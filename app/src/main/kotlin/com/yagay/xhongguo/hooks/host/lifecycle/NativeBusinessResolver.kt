@@ -149,6 +149,10 @@ internal object NativeBusinessResolver {
         NativeMetadataAccess.extendsType(type, MAIN) -> Page.FEED
         else -> Page.UNKNOWN
     }
+    /** Dedicated playback surface; not a normal series/detail page. Keep
+     * mini-player and series navigation policies scoped to their old roles. */
+    fun isLandscapePage(type:Class<*>?)=NativeMetadataAccess.extendsType(type,
+        "com.dragon.read.component.shortvideo.impl.fullscreen.ShortSeriesLandActivity")
     fun isAlbumDetail(type:Class<*>?)=NativeMetadataAccess.extendsType(type,ALBUM_DETAIL)
     fun playerHost(activity:Activity,engine:Any):android.widget.FrameLayout? {
         if(NativePlaybackSession.currentFor(activity)!==engine)return null

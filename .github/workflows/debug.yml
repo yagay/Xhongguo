@@ -120,3 +120,5 @@ jobs:
 # Validate DEX-discovered native fullscreen eligibility contract
 
 # Validate native landscape comment button dispatch with selected-holder identity
+
+# Validate native landscape session ownership and lifecycle-scoped video fill recovery

@@ -29,6 +29,15 @@ internal object VideoFillController {
     private var refreshPending=false
     private var lastView=WeakReference<View>(null)
     private var lastMode=0
+    private var forceRefresh=false
+    private var refreshReason="event"
+    private val recovery=EpochTaskGroup(main)
+    private var resumeOwner=WeakReference<Activity>(null)
+    private val recoveryState=VideoFillRecoveryState<Activity>()
+    private var focusTree:WeakReference<android.view.ViewTreeObserver>?=null
+    private var focusListener:android.view.ViewTreeObserver.OnWindowFocusChangeListener?=null
+    private val watched=WeakIdentityStore<View,Unit>()
+    private var lastSkip=""
     private val hooked=mutableSetOf<Method>()
     private data class Pass(val view:View,val helper:Any,val key:String,val mode:Int,
         val width:Int,val height:Int,var expected:VideoFillPolicy.Size?=null)
@@ -51,30 +60,124 @@ internal object VideoFillController {
     }
     private fun active(owner:Activity):View? {
         if(owner.isDestroyed || owner.isFinishing || owner.isInPictureInPictureMode ||
-            PlaybackCoordinator.isAppBackground())return null
+            (PlaybackCoordinator.isAppBackground() && !owner.hasWindowFocus()))return null
         val engine=NativePlaybackSession.currentFor(owner)
         if(!LandscapePlaybackControls.isLandscape(owner) &&
             (engine==null || NativeBusinessResolver.page(owner,engine)==NativeBusinessResolver.Page.UNKNOWN))return null
         return NativeHostContractResolver.activeRenderer(owner)
     }
-    fun refreshLater() {
-        if(!mainThread()) { main.post { refreshLater() };return }
+    private fun configured(owner:Activity):Boolean {
+        val o=options
+        return o.master && if(owner.resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE)
+            o.landscape!=0 else o.portrait!=0
+    }
+    private fun removeFocusListener() {
+        val listener=focusListener
+        val tree=focusTree?.get()
+        if(listener!=null && tree?.isAlive==true)tree.removeOnWindowFocusChangeListener(listener)
+        focusListener=null;focusTree=null
+    }
+    fun resumed(owner:Activity) {
+        if(!mainThread())return
+        recovery.cancel();recoveryState.cancel();removeFocusListener()
+        resumeOwner=WeakReference(owner)
+        if(!configured(owner))return
+        val decor=owner.window.peekDecorView()
+        if(decor!=null) {
+            val ref=WeakReference(owner)
+            val listener=android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused->
+                val current=ref.get()
+                if(focused && current!=null && resumeOwner.get()===current && foreground()===current && configured(current))
+                    beginRecovery(current,"window-focus")
+            }
+            val tree=decor.viewTreeObserver
+            if(tree.isAlive) {
+                tree.addOnWindowFocusChangeListener(listener);focusTree=WeakReference(tree);focusListener=listener
+            }
+        }
+        beginRecovery(owner,"activity-resume")
+    }
+    fun left(owner:Activity) {
+        if(!mainThread() || resumeOwner.get()!==owner)return
+        recovery.cancel();recoveryState.cancel();removeFocusListener();resumeOwner.clear()
+        // The host may reuse the same renderer but restore its original size.
+        lastView.clear();lastMode=0;forceRefresh=false
+    }
+    private fun beginRecovery(owner:Activity,reason:String) {
+        if(!configured(owner) || foreground()!==owner || owner.isDestroyed || owner.isFinishing)return
+        recovery.cancel()
+        val ticket=recoveryState.begin(owner)
+        val ref=WeakReference(owner)
+        // A finite retry window, cancelled on pause, replacement or verified measure.
+        for(delay in longArrayOf(0L,120L,400L,1000L,1800L))recovery.postDelayed({
+            val current=ref.get() ?:return@postDelayed
+            if(!recoveryState.pending(ticket,current) || resumeOwner.get()!==current ||
+                foreground()!==current || current.isDestroyed || current.isFinishing || !configured(current))return@postDelayed
+            if(current.hasWindowFocus())refreshLater(reason,force=true)
+            if(delay==1800L) {
+                if(recoveryState.pending(ticket,current))LogUtil.info("视频比例: recovery verification pending reason="+reason)
+            }
+        },delay)
+    }
+    /** Called after an observed native attach or render, never on every frame. */
+    fun nativeRendererReady(view:View,changed:Boolean) {
+        if(!mainThread())return
+        if(watched[view]==null) {
+            watched[view]=Unit
+            view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v:View) { rendererRecreated(v,"renderer-attached") }
+                override fun onViewDetachedFromWindow(v:View) {}
+            })
+            if(view is android.view.SurfaceView)view.holder.addCallback(object:android.view.SurfaceHolder.Callback {
+                private val ref=WeakReference(view)
+                override fun surfaceCreated(holder:android.view.SurfaceHolder) {
+                    ref.get()?.let { rendererRecreated(it,"surface-created") }
+                }
+                override fun surfaceChanged(holder:android.view.SurfaceHolder,format:Int,width:Int,height:Int) {}
+                override fun surfaceDestroyed(holder:android.view.SurfaceHolder) {}
+            })
+        }
+        val owner=foreground() ?:return
+        if(!configured(owner) || active(owner)!==view)return
+        if(changed)refreshLater("native-host-bound",force=true)
+        else if(recoveryState.awaiting(owner))refreshLater("native-render-ready",force=true)
+    }
+    private fun rendererRecreated(view:View,reason:String) {
+        val ref=WeakReference(view)
+        main.post {
+            val v=ref.get() ?:return@post
+            val owner=foreground() ?:return@post
+            if(configured(owner) && active(owner)===v)refreshLater(reason,force=true)
+        }
+    }
+    fun refreshLater(reason:String="event",force:Boolean=false) {
+        if(!mainThread()) { main.post { refreshLater(reason,force) };return }
+        if(force) { forceRefresh=true;refreshReason=reason }
         if(refreshPending)return
-        // Existing lifecycle/binding events only; no periodic task or service.
         refreshPending=true
         main.post {
             refreshPending=false
+            val forced=forceRefresh;val why=refreshReason
+            forceRefresh=false;refreshReason="event"
             FeatureFaultGuard.run(ROUTE) {
                 val owner=foreground()
                 val view=owner?.let(::active)
                 val mode=owner?.let { selected(it).second } ?: 0
                 val old=lastView.get()
-                if(old!==view || mode!=lastMode) {
-                    if(old!==view && lastMode!=0)old?.requestLayout()
-                    if(view!=null && (mode!=0 || lastMode!=0))view.requestLayout()
+                if(VideoFillRecoveryState.shouldLayout(old,view,lastMode,mode,forced)) {
+                    if(old!==view && lastMode!=0 && old?.isAttachedToWindow==true &&
+                        owner?.window?.peekDecorView()?.rootView===old.rootView)old.requestLayout()
+                    if(view!=null && (mode!=0 || lastMode!=0)) {
+                        view.requestLayout()
+                        if(forced)LogUtil.info("视频比例: refresh reason="+why+" mode="+mode+" renderer="+view.javaClass.simpleName)
+                    }
                     lastView=WeakReference(view)
                     lastMode=mode
                 }
+                if(forced && view==null && owner!=null && configured(owner)) {
+                    val skip=owner.javaClass.simpleName+":"+why
+                    if(lastSkip!=skip) { lastSkip=skip;LogUtil.info("视频比例: waiting verified renderer reason="+why) }
+                } else if(view!=null)lastSkip=""
             }
         }
     }
@@ -114,9 +217,15 @@ internal object VideoFillController {
                     try {
                         val result=chain.proceed()
                         candidate?.expected?.let { size->
-                            if(candidate.view.measuredWidth==size.width && candidate.view.measuredHeight==size.height)
+                            if(candidate.view.measuredWidth==size.width && candidate.view.measuredHeight==size.height) {
+                                val owner=foreground()
+                                if(owner!=null && resumeOwner.get()===owner && recoveryState.confirm(owner)) {
+                                    recovery.cancel()
+                                    LogUtil.info("视频比例: recovery confirmed mode="+candidate.mode+" size="+size.width+"x"+size.height)
+                                }
                                 FeatureTrace.featureBatched(candidate.key,FeatureTrace.Stage.APPLIED,
                                     "native measured "+size.width+"x"+size.height+" viewport="+candidate.width+"x"+candidate.height+" mode="+candidate.mode,ROUTE)
+                            }
                         }
                         result
                     } finally { if(prior==null)pass.remove() else pass.set(prior) }

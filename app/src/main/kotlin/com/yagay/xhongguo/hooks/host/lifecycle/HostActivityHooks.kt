@@ -91,7 +91,10 @@ internal object HostActivityHooks {
                         val preserveBackground =
                             BackgroundSeriesTransitionGuard.onActivityResumed(a)
                         PlaybackEventHub.resumed(a,preserveBackground) { lifecycle.valid(revision,current()) }
-                        if(lifecycle.valid(revision,current()))entered(a,false)
+                        if(lifecycle.valid(revision,current())) {
+                            entered(a,false)
+                            FeatureFaultGuard.run("video-fill-resume") { VideoFillController.resumed(a) }
+                        }
                     }
                 } catch (_: Exception) {}
                 if(!lifecycle.valid(revision,current()))return@Hooker result
@@ -113,6 +116,7 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
                 val a = chain.thisObject as? Activity
                 val revision=a?.let { lifecycle.pause(it,current()) }
+                if(a!=null)FeatureFaultGuard.run("video-fill-pause") { VideoFillController.left(a) }
                 PlaybackEventHub.pausing(a) { revision!=null && lifecycle.valid(revision,current()) }
                 if(revision!=null && lifecycle.valid(revision,current())) {
                     resumeTasks.cancel();pauseTasks.cancel();stopPeriodicScan()
@@ -167,6 +171,7 @@ internal object HostActivityHooks {
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
                             FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }
                             FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }
+                            FeatureFaultGuard.run("video-fill-destroy") { VideoFillController.left(activity) }
                             PlaybackEventHub.destroyed(activity)
                             if(current()===activity) {
                                 resumeTasks.cancel();pauseTasks.cancel()
