@@ -54,7 +54,9 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
             check(state.pending.add(key)) { "Hook registration still in flight: $physicalId" }
             try {
                 module.hook(member).setId(physicalId)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(Hooker { chain->
+                        MessageHookAudit.intercept(member,physicalId,hooker,chain)
+                    })
                 registered.add(physicalId)
             } catch(error:Throwable) {
                 failureSequence.incrementAndGet()

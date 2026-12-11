@@ -40,6 +40,7 @@ internal object HostActivityHooks {
                 try {
                     if (a != null) {
 
+                        MessageHookAudit.page(a,"create")
                         MessagePageBoundary.entered(a,"create")
                         entering(a,true)
                     }
@@ -62,7 +63,10 @@ internal object HostActivityHooks {
                 val a = chain.thisObject as? Activity
                 val revision=a?.let(lifecycle::resume)
                 foreground(a)
-                if(a!=null)MessagePageBoundary.entered(a,"resume")
+                if(a!=null) {
+                    MessageHookAudit.page(a,"resume")
+                    MessagePageBoundary.entered(a,"resume")
+                }
                 resumeTasks.cancel()
                 pauseTasks.cancel()
                 if(a!=null)UiWorkBudget.navigation("activity-resume")
@@ -161,6 +165,7 @@ internal object HostActivityHooks {
                 NativeHookRegistrar.install(module,c.getDeclaredMethod("onDestroy"),"inAppMiniActivityDestroy",Hooker { chain ->
                         (chain.thisObject as? Activity)?.let { activity ->
                             lifecycle.destroy(activity)
+                            MessageHookAudit.page(activity,"destroy")
                             MessagePageBoundary.left(activity)
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
                             FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }
@@ -195,6 +200,7 @@ internal object HostActivityHooks {
                     "startActivityForResult" to "shoppingStartForResult"))registrar.methods(c,name,id) { chain->
                 val intent=chain.getArg(0) as? Intent
                 val source=chain.thisObject as? Activity
+                MessageHookAudit.launch(source,intent)
                 if(MessagePageBoundary.protected(source)) {
                     FeatureFaultGuard.run("message-launch-observation") { MessagePageBoundary.beforeLaunch(source,intent) }
                     chain.proceed()

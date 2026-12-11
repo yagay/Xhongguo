@@ -23,12 +23,18 @@ internal object MessageWebDiagnostics {
     }
     @Synchronized private fun record(v:WebView?,event:String,detail:String="") {
         if(v==null || !scoped(v))return
+        MessageHookAudit.event("web:"+event,detail)
         val id=viewIds.getOrPut(v) { ++nextId }
         val tally=counts.getOrPut(v) { HashMap() }
         val n=(tally[event] ?:0)+1;tally[event]=n
         if(n<=12 || n%50==0)LogUtil.info("消息WebView: id="+id+" "+event+" "+detail+" count="+n)
     }
     private fun guard(work:()->Unit) { runCatching(work) }
+    // Domain only: discard path, query, fragment, credentials and header values.
+    private fun host(uri:android.net.Uri?):String {
+        val name=uri?.host ?:return "none"
+        return name.takeIf { it.length<=253 && it.all { c->c.isLetterOrDigit() || c=='.' || c=='-' || c==':' } } ?: "redacted"
+    }
     private fun bind(type:Class<*>,name:String,params:Array<out Class<*>>,after:(io.github.libxposed.api.XposedInterface.Chain,Any?)->Unit) {
         val r=registrar ?:return
         val method=runCatching { type.getMethod(name,*params) }.getOrNull() ?:return
@@ -48,14 +54,14 @@ internal object MessageWebDiagnostics {
         bind(type,"onPageCommitVisible",arrayOf(WebView::class.java,String::class.java)) { c,_->record(c.getArg(0) as? WebView,"page-visible") }
         bind(type,"onReceivedError",arrayOf(WebView::class.java,WebResourceRequest::class.java,WebResourceError::class.java)) { c,_->
             val req=c.getArg(1) as? WebResourceRequest;val e=c.getArg(2) as? WebResourceError
-            record(c.getArg(0) as? WebView,"network-error","main="+req?.isForMainFrame+" code="+e?.errorCode)
+            record(c.getArg(0) as? WebView,"network-error","main="+req?.isForMainFrame+" method="+req?.method?.takeIf { it in setOf("GET","POST","HEAD","OPTIONS","PUT","DELETE","PATCH") }+" host="+host(req?.url)+" code="+e?.errorCode)
         }
         bind(type,"onReceivedError",arrayOf(WebView::class.java,Int::class.javaPrimitiveType!!,String::class.java,String::class.java)) { c,_->
             record(c.getArg(0) as? WebView,"legacy-network-error","code="+(c.getArg(1) as? Int))
         }
         bind(type,"onReceivedHttpError",arrayOf(WebView::class.java,WebResourceRequest::class.java,WebResourceResponse::class.java)) { c,_->
             val req=c.getArg(1) as? WebResourceRequest;val response=c.getArg(2) as? WebResourceResponse
-            record(c.getArg(0) as? WebView,"http-error","main="+req?.isForMainFrame+" status="+response?.statusCode)
+            record(c.getArg(0) as? WebView,"http-error","main="+req?.isForMainFrame+" host="+host(req?.url)+" status="+response?.statusCode)
         }
         bind(type,"shouldOverrideUrlLoading",arrayOf(WebView::class.java,WebResourceRequest::class.java)) { c,result->
             record(c.getArg(0) as? WebView,"navigation-decision","handled="+(result as? Boolean))
@@ -98,7 +104,7 @@ internal object MessageWebDiagnostics {
             for(v in views) {
                 client(v.webViewClient.javaClass)
                 v.webChromeClient?.let { chrome(it.javaClass) }
-                record(v,"resume-snapshot","progress="+v.progress)
+                record(v,"resume-snapshot","progress="+v.progress+" shown="+v.isShown+" attached="+v.isAttachedToWindow)
             }
         }
     }

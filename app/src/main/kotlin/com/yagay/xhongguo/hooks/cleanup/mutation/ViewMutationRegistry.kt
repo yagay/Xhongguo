@@ -45,6 +45,7 @@ internal object ViewMutationRegistry {
     fun isMutating()=mutating.get()==true
     private fun write(v:View,value:Int,apply:(Int)->Unit) {
         if(v.visibility==value)return
+        MessageHookAudit.event("view-ledger-write","visibility="+value+" type="+v.javaClass.name)
         mutate { apply(value) }
     }
     /** Scoped module-owned writes, including temporary non-hide UI leases. */

@@ -142,6 +142,7 @@ object Hooks {
         // It remains independent of the master feature switch.
         OfficialPlaybackProbe.attach(ctx.applicationContext)
         val snapshot=AppliedSettings(prefs.all.toMap(),gNames.profileId,doubleTapBindingReady,oledBindingReady,settingsInstallation.get())
+        MessageHookAudit.settings(snapshot.values)
         val previous=appliedSettings
         if(previous==snapshot && !RuntimeSettingsEngine.hasPending())return
         FeatureTrace.initialize(ctx,prefs)
