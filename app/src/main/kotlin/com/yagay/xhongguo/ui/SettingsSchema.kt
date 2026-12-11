@@ -37,7 +37,7 @@ internal object SettingsSchema {
         Item("audio_focus_pause", "丢失焦点时暂停", "其他应用抢占音频焦点", "音频焦点"),
         Item("audio_focus_auto_resume", "恢复焦点后播放", "仅临时焦点中断", "音频焦点"),
         Item("audio_focus_pause_duck", "音频闪避时暂停播放", "系统请求降低音量时改为暂停", "音频焦点"),
-        Item(SettingsKeys.MAX_QUALITY, "播放画质策略", "官方默认、全链路最高画质、流畅优先或复用原生预准备画质", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存"),
+        Item(SettingsKeys.MAX_QUALITY, "画质设置", "播放画质策略与最高下载画质分别设置，互不影响。", "播放", Kind.QUALITY_MODE, "清晰度 预加载 缓存 下载 最高下载画质 1080P 2K 4K 8K download_max_quality"),
         Item(com.yagay.xhongguo.VideoFillPolicy.PORTRAIT,"竖屏画面比例","原始比例、拉伸全屏（不裁剪）、裁剪全屏（保持比例）；仅竖屏正常播放","播放",Kind.VIDEO_FILL_MODE,"宽高比 黑边 拉伸 裁剪"),
         Item(com.yagay.xhongguo.VideoFillPolicy.LANDSCAPE,"横屏画面比例","原始比例、拉伸全屏（不裁剪）、裁剪全屏（保持比例）；仅横屏正常播放","播放",Kind.VIDEO_FILL_MODE,"宽高比 黑边 拉伸 裁剪"),
         Item("native_swipe_delayed_release", "原生延迟释放播放器", "仅在前台滑动中启用官方待释放机制，降低切集主线程压力；可能短时增加资源占用", "播放", aliases = "滑动 卡顿 预解码 延迟释放"),
@@ -119,7 +119,7 @@ internal object SettingsSchema {
         "continuity_protect_unknown_stop" to "拦截非必要停止请求",
         "mini_fallback_bar" to "小窗不可用时切换为播放条",
         "native_swipe_delayed_release" to "滑动时延迟释放播放器",
-        SettingsKeys.MAX_QUALITY to "播放画质策略",
+        SettingsKeys.MAX_QUALITY to "画质设置",
         "series_current_episode_label" to "选集/合集入口显示当前集数",
         "timeline_enabled" to "显示播放时间与总时长",
         "top_zone" to "禁用红果顶部区域下滑",
@@ -154,7 +154,7 @@ internal object SettingsSchema {
             } else listOf(item)
     }.distinctBy { it.key }.map(::renamed)
     private fun buildVisible(items:List<Item>):List<Item> = items.filter {
-        it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" &&
+        it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" && it.key!=SettingsKeys.DOWNLOAD_MAX_QUALITY &&
             (it.key !in MineMenuPolicy.drawer || MineMenuPolicy.token(it.key)!=null)
     }
         .map { item ->
@@ -177,7 +177,8 @@ internal object SettingsSchema {
         Kind.SWITCH -> if(item.key==com.yagay.xhongguo.SettingsConsolidation.MALL || item.key==com.yagay.xhongguo.SettingsConsolidation.timer)
             com.yagay.xhongguo.SettingsConsolidation.booleanValues(item.key,SettingsCatalog.definition(item.key).defaultEnabled)
             else mapOf(item.key to SettingsCatalog.definition(item.key).defaultEnabled)
-        Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0)
+        Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.values(0) +
+            mapOf(SettingsKeys.DOWNLOAD_MAX_QUALITY to SettingsCatalog.definition(SettingsKeys.DOWNLOAD_MAX_QUALITY).defaultEnabled)
         Kind.DOUBLE_TAP_MODE -> com.yagay.xhongguo.VideoGesturePolicy.values(item.key,0)
         Kind.SPEED_MODE -> mapOf("default_speed" to com.yagay.xhongguo.SettingsRegistry.defaultBoolean("default_speed"),
             "default_speed_value" to com.yagay.xhongguo.SettingsRegistry.defaultFloat("default_speed_value"),
@@ -192,10 +193,12 @@ internal object SettingsSchema {
         Kind.LIMITS -> limitKeys.associateWith(com.yagay.xhongguo.SettingsRegistry::defaultInt)
         else -> mapOf(item.key to com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key))
     }
+    // Presentation only: do not alias the actual download preference to playback.
+    fun presentationKey(key:String)=if(key==SettingsKeys.DOWNLOAD_MAX_QUALITY)SettingsKeys.MAX_QUALITY else com.yagay.xhongguo.SettingsConsolidation.primary(key)
     /** Reset composite rows once, never let obsolete aliases override their canonical defaults. */
     fun resetValues(items:List<Item>):Map<String,Any> {
         val byKey=visibleItems.associateBy { it.key }
-        return items.mapNotNull { byKey[com.yagay.xhongguo.SettingsConsolidation.primary(it.key)] }
+        return items.mapNotNull { byKey[presentationKey(it.key)] }
             .distinctBy { it.key }.flatMap { defaults(it).entries }.associate { it.key to it.value }
     }
     fun search(query: String): List<Item> {

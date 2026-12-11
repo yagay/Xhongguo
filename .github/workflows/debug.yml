@@ -112,3 +112,5 @@ jobs:
 # Validate native long-press offline download selection and SDK diagnostics
 
 # Validate bounded pre-draw cleanup and coalesced layout hints
+
+# Validate bounded update dialog content and consolidated quality settings

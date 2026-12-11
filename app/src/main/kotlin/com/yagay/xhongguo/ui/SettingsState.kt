@@ -52,7 +52,12 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
             com.yagay.xhongguo.SettingsConsolidation.progressValues(key,value,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
         else com.yagay.xhongguo.SettingsConsolidation.booleanValues(key,value)
     fun int(key: String, fallback: Int = 0) = revision.getInt(key, fallback)
-    fun state(key: String) = (availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)]?.let(FeatureAvailabilityPolicy::inherited))?.state ?: FeatureAvailabilityPolicy.State.UNKNOWN
+    private fun evidence(key:String)=availability[key] ?: availability[FeatureAvailabilityPolicy.key(key)]?.let(FeatureAvailabilityPolicy::inherited)
+        ?: FeatureAvailabilityPolicy.Evidence(FeatureAvailabilityPolicy.State.UNKNOWN,"尚未检测")
+    private fun rowEvidence(key:String)=if(key==SettingsKeys.MAX_QUALITY)
+        FeatureAvailabilityPolicy.aggregate(listOf(evidence(key),evidence(SettingsKeys.DOWNLOAD_MAX_QUALITY))) else evidence(key)
+    fun featureAllowed(key:String)=evidence(key).state!=FeatureAvailabilityPolicy.State.UNSUPPORTED
+    fun state(key: String)=rowEvidence(key).state
     fun allowed(key: String) = state(key) != FeatureAvailabilityPolicy.State.UNSUPPORTED
     // Availability and dependencies affect interaction, never visibility.
     fun dependencyReady(item: SettingsSchema.Item): Boolean =
@@ -64,7 +69,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
     fun configured(item:SettingsSchema.Item):Boolean=when(item.kind) {
         SettingsSchema.Kind.SWITCH -> enabled(item.key)
         SettingsSchema.Kind.MODE -> mode()!=0
-        SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0
+        SettingsSchema.Kind.QUALITY_MODE -> qualityMode()!=0 || rawEnabled(SettingsKeys.DOWNLOAD_MAX_QUALITY)
         SettingsSchema.Kind.VIDEO_FILL_MODE -> com.yagay.xhongguo.VideoFillPolicy.normalize(int(item.key))!=0
         SettingsSchema.Kind.DOUBLE_TAP_MODE -> doubleTapMode(item.key)!=0
         SettingsSchema.Kind.SPEED_MODE -> rawEnabled("default_speed")
@@ -76,7 +81,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         com.yagay.xhongguo.SettingsFeaturePolicy.conflict(item.key,::rawEnabled),
         SettingsCatalog.definition(item.key).restartRequired)
     fun description(item: SettingsSchema.Item): String {
-        val status = availability[item.key] ?: availability[FeatureAvailabilityPolicy.key(item.key)]
+        val status = rowEvidence(item.key)
         return listOf(item.summary,item.note,featureStatus(item).message,
             if (item.key in FeatureAvailabilityPolicy.experimental) "实验功能" else "",
             if (!dependencyReady(item)) when {
@@ -101,7 +106,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         SettingsSchema.Kind.PANEL_PERCENT -> int(item.key,com.yagay.xhongguo.SettingsRegistry.defaultInt(item.key)).toString()+"%"
         SettingsSchema.Kind.MODE -> com.yagay.xhongguo.AppPlaybackModePolicy.labels[mode()]
         SettingsSchema.Kind.SPEED -> com.yagay.xhongguo.PlaybackSpeedPolicy.format(revision.getFloat(item.key,1f))+"×"
-        SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray()[qualityMode()]
+        SettingsSchema.Kind.QUALITY_MODE -> com.yagay.xhongguo.QualityModePolicy.labels[qualityMode()]+ "\n下载："+(if(rawEnabled(SettingsKeys.DOWNLOAD_MAX_QUALITY))"最高" else "默认")
         SettingsSchema.Kind.SPEED_MODE -> if(rawEnabled("default_speed")) com.yagay.xhongguo.PlaybackSpeedPolicy.format(com.yagay.xhongguo.PlaybackSpeedPolicy.normalizeFor(revision.getFloat("default_speed_value",1f),rawEnabled(com.yagay.xhongguo.PlaybackSpeedPolicy.EXPERIMENTAL)))+"× · "+(if(rawEnabled(com.yagay.xhongguo.PlaybackSpeedPolicy.LOCK))"锁定" else "默认") else "跟随官方"
         SettingsSchema.Kind.DOWNLOAD_MODE -> if(rawEnabled("download_limit_unlimit")) "自定义" else "关闭"
         SettingsSchema.Kind.TIMELINE_PARAMETER -> TimelinePreferences.spec(item.key).let { it.label(int(it.key,it.default)) }

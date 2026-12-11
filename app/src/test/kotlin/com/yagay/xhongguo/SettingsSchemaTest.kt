@@ -216,12 +216,17 @@ class SettingsSchemaTest {
         val key=SettingsKeys.DOWNLOAD_MAX_QUALITY
         assertTrue(SettingsRegistry.booleanKeys.contains(key))
         assertTrue(SettingsRegistry.defaultBoolean(key))
-        assertEquals(SettingsCatalog.Page.MODULE,SettingsCatalog.page(key))
+        assertEquals(SettingsCatalog.Page.PLAYER,SettingsCatalog.page(key))
         assertTrue(SettingsCatalog.definition(key).parentKeys.isEmpty())
         assertFalse(SettingsCatalog.definition(key).restartRequired)
-        val item=SettingsSchema.visibleItems.single { it.key==key }
-        assertEquals(SettingsSchema.Kind.SWITCH,item.kind)
-        assertEquals(mapOf(key to true),SettingsSchema.defaults(item))
+        assertTrue(SettingsSchema.visibleItems.none { it.key==key })
+        val item=SettingsSchema.visibleItems.single { it.key==SettingsKeys.MAX_QUALITY }
+        assertEquals(SettingsSchema.Kind.QUALITY_MODE,item.kind)
+        assertEquals(SettingsCatalog.Page.PLAYER,item.page)
+        assertEquals(QualityModePolicy.values(0)+mapOf(key to true),SettingsSchema.defaults(item))
+        assertEquals(SettingsKeys.MAX_QUALITY,SettingsSchema.presentationKey(key))
+        assertTrue(SettingsSchema.search("最高下载画质").any { it.key==SettingsKeys.MAX_QUALITY })
+        assertFalse(key in QualityModePolicy.values(1))
         val defaults=com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf("master_on" to true))
         assertTrue(defaults.downloadMaxQuality)
         val disabled=com.yagay.xhongguo.hooks.RuntimeFeatureSettings.read(mapOf("master_on" to true,key to false,SettingsKeys.MAX_QUALITY to true))

@@ -83,7 +83,7 @@ internal class SettingsSurface(
     private val pinned = linkedSetOf("system_media_playback").apply {
         if (favorites.contains("keys")) {
             clear()
-            addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(com.yagay.xhongguo.SettingsConsolidation::primary))
+            addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(SettingsSchema::presentationKey))
         }
     }
     private fun visibleItems()=SettingsSchema.visibleItems.filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }
@@ -135,7 +135,7 @@ internal class SettingsSurface(
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
         val previousPage=page
-        val primary=key?.let(com.yagay.xhongguo.SettingsConsolidation::primary)
+        val primary=key?.let(SettingsSchema::presentationKey)
         val item = visibleItems().firstOrNull { it.key == primary }
         rememberPosition()
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
@@ -572,7 +572,7 @@ internal class SettingsSurface(
     }
     private fun edit(item:SettingsSchema.Item) {
         SettingsEditors(activity,prefs,theme,::rawEnabled,::int,{ key,default->revision.getFloat(key,default) },
-            ::qualityMode,::mode,::set).edit(item)
+            ::qualityMode,::mode,::set,stateModel::featureAllowed).edit(item)
     }
     fun savePanelPosition() {
         if(standalone)return

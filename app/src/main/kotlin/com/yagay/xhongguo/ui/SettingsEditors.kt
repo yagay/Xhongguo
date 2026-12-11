@@ -22,7 +22,8 @@ internal class SettingsEditors(
     private val rawEnabled:(String)->Boolean,private val int:(String,Int)->Int,
     private val floatValue:(String,Float)->Float,
     private val qualityMode:()->Int,private val mode:()->Int,
-    private val write:(Map<String,Any>,()->Unit)->Unit
+    private val write:(Map<String,Any>,()->Unit)->Unit,
+    private val featureAllowed:(String)->Boolean={true}
 ) {
     private fun save(values:Map<String,Any>,onSaved:()->Unit={})=write(values,onSaved)
     private fun choices(title: String, labels: Array<String>, checked: Int, apply: (Int) -> Unit) {
@@ -32,9 +33,7 @@ internal class SettingsEditors(
     }
     fun edit(item: SettingsSchema.Item) {
         when (item.kind) {
-            SettingsSchema.Kind.QUALITY_MODE -> choices(item.title,com.yagay.xhongguo.QualityModePolicy.labels.toTypedArray(),qualityMode()) {
-                save(com.yagay.xhongguo.QualityModePolicy.values(it))
-            }
+            SettingsSchema.Kind.QUALITY_MODE -> editQuality(item.title)
             SettingsSchema.Kind.SPEED_MODE -> editSpeed(item.title,true)
             SettingsSchema.Kind.DOWNLOAD_MODE -> editLimits(true)
             SettingsSchema.Kind.MODE -> choices(item.title,com.yagay.xhongguo.AppPlaybackModePolicy.labels.toTypedArray(),mode()) { i ->
@@ -61,6 +60,43 @@ internal class SettingsEditors(
             SettingsSchema.Kind.LIMITS -> editLimits()
             else -> Unit
         }
+    }
+    private fun editQuality(title:String) {
+        val policy=com.yagay.xhongguo.QualityModePolicy
+        val playbackKey=com.yagay.xhongguo.SettingsKeys.MAX_QUALITY
+        val downloadKey=com.yagay.xhongguo.SettingsKeys.DOWNLOAD_MAX_QUALITY
+        val playbackAvailable=featureAllowed(playbackKey)
+        val downloadAvailable=featureAllowed(downloadKey)
+        val originalDownload=rawEnabled(downloadKey)
+        val body=UiDialogs.content(theme)
+        body.addView(theme.label("播放画质",14,theme.text,true))
+        val modes=RadioGroup(theme.dialogContext()).apply { orientation=LinearLayout.VERTICAL }
+        policy.labels.forEachIndexed { index,label->
+            modes.addView(RadioButton(theme.dialogContext()).apply {
+                id=index+1;text=label;setTextColor(theme.text)
+                buttonTintList=ColorStateList.valueOf(theme.accent)
+                isEnabled=playbackAvailable
+                minimumHeight=theme.dp(44)
+            })
+        }
+        modes.check(qualityMode()+1)
+        body.addView(modes)
+        if(!playbackAvailable)body.addView(theme.label("当前环境不支持播放画质策略，原设置保留。",12,theme.secondary))
+        body.addView(theme.label("下载画质",14,theme.text,true).apply { setPadding(0,theme.dp(12),0,0) })
+        val download=theme.checkBox().apply {
+            text="最高下载画质";setTextColor(theme.text);isChecked=originalDownload
+            isEnabled=downloadAvailable || originalDownload
+        }
+        body.addView(download)
+        body.addView(theme.label("选择官方提供的最高可下载画质；关闭后使用官方默认下载画质。与播放画质独立。",12,theme.secondary))
+        if(!downloadAvailable)body.addView(theme.label("当前环境未支持下载画质策略。",12,theme.secondary))
+        AlertDialog.Builder(theme.dialogContext()).setTitle(title).setView(UiDialogs.scrollable(theme,body))
+            .setNegativeButton("取消",null).setPositiveButton("保存") { _,_->
+                val values=linkedMapOf<String,Any>()
+                if(playbackAvailable)values.putAll(policy.values(modes.checkedRadioButtonId-1))
+                if(downloadAvailable || originalDownload && !download.isChecked)values[downloadKey]=download.isChecked
+                if(values.isNotEmpty())save(values)
+            }.showStyled(theme)
     }
     private fun editSpeed(title:String,combined:Boolean) {
         val policy=PlaybackSpeedPolicy

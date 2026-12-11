@@ -11,7 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.ProgressBar
-import android.widget.CheckBox
+import android.widget.ScrollView
+import android.widget.LinearLayout
+import android.view.View
 import androidx.core.content.FileProvider
 import com.yagay.xhongguo.ui.UiTheme
 import com.yagay.xhongguo.ui.UiDialogs
@@ -127,17 +129,35 @@ object UpdateChecker {
             "\n\n"+e.notes.take(12000)
         val t=theme(a)
         val prefs=promptPrefs(a)
-        val mute=CheckBox(t.dialogContext()).apply {
-            text="不再提示新版本（仍可手动检查更新）"
+        val mute=t.checkBox().apply {
+            text="不再自动显示更新提示"
             setTextColor(t.text)
             isChecked=prefs.getBoolean(MUTE_AUTOMATIC,false)
         }
-        val footer=UiDialogs.content(t).apply {
-            addView(mute,android.widget.LinearLayout.LayoutParams(-1,-2))
+        // A long manifest note must not consume the space reserved for actions.
+        // Keep the checkbox outside the bounded scrolling area and use native
+        // dialog buttons below the custom content on every display size.
+        val maxNotesHeight=t.dp((a.resources.configuration.screenHeightDp*0.38f).toInt().coerceIn(48,360))
+        val notes=object:ScrollView(t.dialogContext()) {
+            override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int) {
+                val available=if(View.MeasureSpec.getMode(heightMeasureSpec)==View.MeasureSpec.UNSPECIFIED)
+                    maxNotesHeight else minOf(maxNotesHeight,View.MeasureSpec.getSize(heightMeasureSpec))
+                super.onMeasure(widthMeasureSpec,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isFillViewport=false
+            isVerticalScrollBarEnabled=true
+            addView(t.label(message,14).apply { setPadding(0,0,t.dp(6),t.dp(8)) },
+                android.widget.FrameLayout.LayoutParams(-1,-2))
         }
-        val builder=AlertDialog.Builder(t.dialogContext()).setTitle("发现新版本").setMessage(message)
-            .setView(footer).setNegativeButton("关闭",null)
-            .setNeutralButton("完整更新日志") { _,_->openUrl(a,"$REPO_URL/releases/tag/${e.tag}") }
+        val body=UiDialogs.content(t).apply {
+            addView(notes,LinearLayout.LayoutParams(-1,-2))
+            addView(mute,LinearLayout.LayoutParams(-1,-2))
+            addView(t.label("关闭后不再提示当前版本；手动检查更新不受影响。",12,t.secondary))
+        }
+        val builder=AlertDialog.Builder(t.dialogContext()).setTitle("发现新版本")
+            .setView(body).setNegativeButton("关闭",null)
+            .setNeutralButton("完整日志") { _,_->openUrl(a,"$REPO_URL/releases/tag/${e.tag}") }
         if(sameSigner)builder.setPositiveButton("下载并安装") { _,_->download(a,e) }
         val dialog=builder.create()
         dialog.setOnDismissListener {

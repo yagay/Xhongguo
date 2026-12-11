@@ -75,7 +75,7 @@ internal object SettingsGroups {
             item.page==SettingsCatalog.Page.BACKGROUND -> Category.CONTINUITY
             item.page==SettingsCatalog.Page.DISPLAY -> Category.IMMERSIVE
             item.page==SettingsCatalog.Page.TOOLS -> Category.DIAGNOSTIC
-            key in setOf("vip_unlock","vip_icon",com.yagay.xhongguo.SettingsKeys.DOWNLOAD_MAX_QUALITY,"download_limit_unlimit","download_limit_values") -> Category.HOST_FEATURES
+            key in setOf("vip_unlock","vip_icon","download_limit_unlimit","download_limit_values") -> Category.HOST_FEATURES
             key in setOf("ui_theme","ui_density","ui_color","ui_custom_rgb") -> Category.APPEARANCE
             key in setOf("notification_menu","video_longpress_settings") || key in com.yagay.xhongguo.PanelPreferences.keys -> Category.ENTRY
             else -> Category.OTHER
@@ -119,7 +119,7 @@ internal object SettingsGroups {
         else -> ""
     }
     fun summary(g:Group):String=when(g.id.substringAfterLast(':')) {
-        "play" -> "画质、倍速、滑动切集"
+        "play" -> "播放与下载画质、倍速、滑动切集"
         "audio" -> "前后台播放的音频中断与恢复"
         "gesture" -> "双击、顶部下滑、首页下拉刷新"
         "continuity" -> "播放模式、自动暂停与停止保护"
@@ -135,7 +135,7 @@ internal object SettingsGroups {
         "drawer" -> "我的页面侧边菜单"
         "long_press" -> "原生长按菜单项目"
         "danmaku" -> "弹幕点击操作"
-        "host_features" -> "会员、下载画质与数量"
+        "host_features" -> "会员、下载数量限制"
         "appearance" -> "主题、密度、配色"
         "entry" -> "通知栏与长按菜单入口"
         else -> ""
