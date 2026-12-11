@@ -19,6 +19,8 @@ internal object MessageHookAudit {
     private const val DETAIL_MS=30000L
     private const val MAX_ROUTES=320
     private const val MAX_CALLS=100000
+    private const val PRELUDE_CALLS=12000
+    private const val HOT_ROUTE_CALLS=512
     private data class Window(val id:Long,val until:Long,val detail:Boolean)
     private data class Stats(var calls:Int=0,var pass:Int=0,var args:Int=0,var receiver:Int=0,
         var skip:Int=0,var result:Int=0,var error:Int=0,var multi:Int=0,var events:Int=0,var maxUs:Long=0)
@@ -28,11 +30,13 @@ internal object MessageHookAudit {
     @Volatile private var master=false
     private val stats=linkedMapOf<String,Stats>()
     private var next=0L
-    private var calls=0
+    @Volatile private var calls=0
+    private val routeSamples=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.atomic.AtomicInteger>()
+    private var pageName=""
     private var overflow=0
     private var logged=0
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private fun isMessage(name:String)=MessagePageBoundary.protectedName(name) ||
+    private fun isMessage(name:String)=MessagePageBoundary.observedName(name) ||
         name.substringAfterLast('.') in setOf("BulletActivity","AIBotActivity","SessionListActivity")
     fun settings(values:Map<String,*>) {
         // Only feature booleans and native settings keys; no values of other types.
@@ -51,6 +55,10 @@ internal object MessageHookAudit {
                 finish("return-main")
                 begin(false,"main-resume")
             } else if(stage!="destroy" && (MessagePageBoundary.protected(a) || isMessage(name))) {
+                if(stage=="create" && pageName!=name && window?.detail==true) {
+                    finish("next-page")
+                }
+                pageName=name
                 promote("activity:"+name)
                 event("page:"+stage,"class="+name)
             } else if(window?.detail==true)event("page:"+stage,"class="+name)
@@ -70,7 +78,7 @@ internal object MessageHookAudit {
     private fun begin(detail:Boolean,reason:String) {
         synchronized(monitor) {
             val id=++next
-            stats.clear();calls=0;overflow=0;logged=0
+            stats.clear();routeSamples.clear();calls=0;overflow=0;logged=0
             window=Window(id,SystemClock.uptimeMillis()+if(detail)DETAIL_MS else PRELUDE_MS,detail)
             if(detail)LogUtil.info("消息差分: BEGIN id=$id reason=$reason "+config)
         }
@@ -81,8 +89,8 @@ internal object MessageHookAudit {
             if(old?.detail==true && old.until>=SystemClock.uptimeMillis())return
             if(old==null || old.until<SystemClock.uptimeMillis())begin(true,reason)
             else {
-                window=old.copy(until=SystemClock.uptimeMillis()+DETAIL_MS,detail=true)
-                LogUtil.info("消息差分: BEGIN id="+old.id+" preludeCalls="+calls+" reason="+reason+" "+config)
+                report("prelude-complete")
+                begin(true,reason)
             }
             val id=window?.id ?:return
             for(delay in listOf(2000L,8000L,20000L,31000L))main.postDelayed({
@@ -181,8 +189,15 @@ internal object MessageHookAudit {
     }
     fun intercept(member:Executable,id:String,hooker:XposedInterface.Hooker,chain:XposedInterface.Chain):Any? {
         val w=window
-        if(w==null || w.until<SystemClock.uptimeMillis() || calls>=MAX_CALLS ||
+        if(w==null || w.until<SystemClock.uptimeMillis() || calls>=(if(w.detail)MAX_CALLS else PRELUDE_CALLS) ||
             id.startsWith("xh_message_web_"))return hooker.intercept(chain)
+        // High-frequency platform View callbacks must not exhaust the budget
+        // for lower-frequency business decisions. Sample their first calls and
+        // periodic subsequent calls; all other hooks retain normal tracing.
+        if(member.declaringClass.name.startsWith("android.view.") || member.declaringClass.name.startsWith("android.widget.")) {
+            val n=routeSamples.computeIfAbsent(id) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+            if(n>HOT_ROUTE_CALLS && n%64!=0)return hooker.intercept(chain)
+        }
         val observed=Observed(chain)
         val start=SystemClock.elapsedRealtimeNanos()
         var returned=false

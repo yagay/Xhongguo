@@ -164,7 +164,6 @@ internal object InAppAudioBar {
     private fun dp(a:Activity,n:Int)=(a.resources.displayMetrics.density*n+0.5f).toInt()
     private fun alive(a:Activity)=PageEnvironment.alive(a)
     private fun eligible(a:Activity):Pair<Any,Boolean>? {
-        if(MessagePageBoundary.protected(a))return null
         if(!enabled || !PageEnvironment.foreground(a) || !VideoPresentationCoordinator.audioSlotAvailable())return null
         NativeSeriesMiniBridge.audioBarEngine(a)?.let {
             if(!isDismissed(it) && NativePlaybackSession.identity(it)!=null)

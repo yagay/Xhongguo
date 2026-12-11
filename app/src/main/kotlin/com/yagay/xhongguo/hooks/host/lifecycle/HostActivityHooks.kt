@@ -46,7 +46,7 @@ internal object HostActivityHooks {
                     }
                 } catch (_: Exception) {}
                 val result = chain.proceed()
-                try { if(!MessagePageBoundary.protected(a))BackgroundSeriesTransitionGuard.onActivityCreated(a) }
+                try { BackgroundSeriesTransitionGuard.onActivityCreated(a) }
                 catch (e: Throwable) {
                     LogUtil.warn("后台切集守护: onCreate 诊断失败 " + e.message)
                 }
@@ -73,7 +73,7 @@ internal object HostActivityHooks {
 
 
                 try {
-                    if (a != null && !MessagePageBoundary.protected(a)) {
+                    if (a != null) {
                         UpdateChecker.showUpdateDialogIfNeeded(a)
                         pollUpdate(a)
                     }
@@ -89,17 +89,14 @@ internal object HostActivityHooks {
                 try {
                     if (a != null) {
                         val preserveBackground =
-                            if(MessagePageBoundary.protected(a))false else BackgroundSeriesTransitionGuard.onActivityResumed(a)
+                            BackgroundSeriesTransitionGuard.onActivityResumed(a)
                         PlaybackEventHub.resumed(a,preserveBackground) { lifecycle.valid(revision,current()) }
                         if(lifecycle.valid(revision,current()))entered(a,false)
                     }
                 } catch (_: Exception) {}
                 if(!lifecycle.valid(revision,current()))return@Hooker result
-                if(MessagePageBoundary.protected(a)) {
-                    stopPeriodicScan()
-                    MessageWebDiagnostics.inspect(a)
-                    return@Hooker result
-                }
+                // Diagnostics must not alter lifecycle dispatch or scheduled work.
+                if(MessagePageBoundary.observed(a))MessageWebDiagnostics.inspect(a)
                 val owner=java.lang.ref.WeakReference(a)
                 resumeTasks.postDelayed({
                     val activity=owner.get() ?: return@postDelayed
@@ -125,7 +122,7 @@ internal object HostActivityHooks {
                     val owner=java.lang.ref.WeakReference(a)
                     pauseTasks.postDelayed({
                         val activity=owner.get() ?: return@postDelayed
-                        if(!MessagePageBoundary.protected(activity) && lifecycle.valid(revision,current()) && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
+                        if(lifecycle.valid(revision,current()) && activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed)
                             FeatureFaultGuard.run("activity-pause-refresh") { refreshPause("activity-onPause") }
                     },120L)
                 }
@@ -201,13 +198,11 @@ internal object HostActivityHooks {
                 val intent=chain.getArg(0) as? Intent
                 val source=chain.thisObject as? Activity
                 MessageHookAudit.launch(source,intent)
-                if(MessagePageBoundary.protected(source)) {
-                    FeatureFaultGuard.run("message-launch-observation") { MessagePageBoundary.beforeLaunch(source,intent) }
-                    chain.proceed()
-                } else if(blockLaunch(intent)) {
+                if(blockLaunch(intent)) {
                     LogUtil.incr("shoppingActivityIntentBlocked")
                     null
                 } else {
+                    FeatureFaultGuard.run("message-launch-observation") { MessagePageBoundary.beforeLaunch(source,intent) }
                     FeatureFaultGuard.run("activity-launch-observation") {
                         InAppPlaybackContinuity.beforeLaunch(source,intent)
                         BackgroundSeriesTransitionGuard.onLaunchRequested(source,intent)

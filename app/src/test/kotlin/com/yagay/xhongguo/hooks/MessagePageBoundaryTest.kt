@@ -5,7 +5,8 @@ import org.junit.Test
 
 class MessagePageBoundaryTest {
     @Test fun nativeWebHostsAreProtected() {
-        assertTrue(MessagePageBoundary.protectedName("com.dragon.read.pages.web.WebViewActivity"))
+        assertFalse(MessagePageBoundary.protectedName("com.dragon.read.pages.web.WebViewActivity"))
+        assertTrue(MessagePageBoundary.observedName("com.dragon.read.pages.web.WebViewActivity"))
         assertFalse(MessagePageBoundary.protectedName("com.example.WebViewActivity"))
     }
     @Test fun messageAndImHostsAreProtectedButPlaybackIsNot() {

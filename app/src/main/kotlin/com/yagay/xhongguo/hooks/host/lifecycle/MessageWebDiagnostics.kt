@@ -19,7 +19,7 @@ internal object MessageWebDiagnostics {
     private var nextId=0
     private fun scoped(v:WebView):Boolean {
         val owner=MessagePageBoundary.activity(v.context)
-        return if(owner!=null)MessagePageBoundary.protected(owner) else MessagePageBoundary.protected(foreground())
+        return if(owner!=null)MessagePageBoundary.observed(owner) else MessagePageBoundary.observed(foreground())
     }
     @Synchronized private fun record(v:WebView?,event:String,detail:String="") {
         if(v==null || !scoped(v))return
@@ -97,7 +97,7 @@ internal object MessageWebDiagnostics {
         }
     }
     fun inspect(a:Activity) {
-        if(!MessagePageBoundary.protected(a))return
+        if(!MessagePageBoundary.observed(a))return
         guard {
             val views=UiTraversalEngine.collect(a.window.decorView,1200).filterIsInstance<WebView>()
             LogUtil.info("消息WebView: resume instances="+views.size)

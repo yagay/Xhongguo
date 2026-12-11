@@ -24,10 +24,17 @@ internal object MessagePageBoundary {
         val now=android.os.SystemClock.uptimeMillis()
         pending.removeAll { now-it.at !in 0L..15000L }
         if(pending.size>=16)pending.removeFirst()
-        pending.addLast(Launch(source.taskId,target.className,now))
+        if(pending.none { it.task==source.taskId && it.target==target.className })pending.addLast(Launch(source.taskId,target.className,now))
         LogUtil.info("消息业务保护: web detail launch "+target.className)
     }
-    fun protectedName(name:String)=packages.any { name.startsWith(it) } || (name.startsWith("com.dragon.read.") && web(name))
+    // Business protection is not a general WebView exclusion. Generic web
+    // hosts keep normal features unless entered from a confirmed message owner.
+    fun protectedName(name:String)=packages.any { name.startsWith(it) }
+    fun observedName(name:String)=protectedName(name) || (name.startsWith("com.dragon.read.") && web(name))
+    fun observed(owner:Activity?):Boolean {
+        if(protected(owner))return true
+        return generateSequence<Class<*>>(owner?.javaClass ?: return false) { it.superclass }.any { observedName(it.name) }
+    }
     fun protected(owner:Activity?):Boolean {
         if(owner!=null && descendants.containsKey(owner))return true
         var type:Class<*>?=owner?.javaClass
@@ -39,7 +46,7 @@ internal object MessagePageBoundary {
     }
     fun protectedView(view:android.view.View?,foreground:Activity?):Boolean {
         val owner=view?.let { activity(it.context) }
-        return protected(owner) || protected(foreground)
+        return if(owner!=null)protected(owner) else protected(foreground)
     }
     fun activity(context:Context):Activity? {
         var cursor:Context?=context
