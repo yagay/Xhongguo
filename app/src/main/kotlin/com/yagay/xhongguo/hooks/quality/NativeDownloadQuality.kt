@@ -28,6 +28,7 @@ internal object NativeDownloadQuality {
         isAccessible=true
     }
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,enabled:()->Boolean) {
+        NativeSeriesDownloadQuality.install(loader,registrar,enabled)
         for((index,p) in ports.withIndex()) {
             try {
                 fun load(name:String)=Class.forName(name,false,loader)

@@ -108,3 +108,5 @@ jobs:
 # Validate native highest available download candidate selection
 
 # Validate independent default-on offline download quality setting
+
+# Validate native long-press offline download selection and SDK diagnostics
