@@ -223,6 +223,8 @@ internal object DexContractDiscovery {
         val renderCached=encoded("render-attach")
         var renderAttach=renderCached?.let(NativeRenderAttachContract.Match::decode)?.takeIf { NativeRenderAttachContract.accept(loader,it) }
         if("render-attach" in completed && (hostOwner==null || prefs.getString("binding_owner",null)!=hostOwner || (renderCached!=null && renderAttach==null)))invalid.add("render-attach")
+        var renderGeometry=cached(encoded(NativeRendererGeometry.ROUTE),NativeRendererGeometry.ROUTE,
+            NativeRendererGeometry.Match::decode) { NativeRendererGeometry.accept(loader,it) }
         val modesCached=encoded("renderer-modes")
         var rendererModes=modesCached?.let(NativeRendererModes.Match::decode)?.takeIf {
             hostOwner!=null && prefs.getString("binding_owner",null)==hostOwner && NativeRendererModes.accept(loader,it)
@@ -302,6 +304,7 @@ internal object DexContractDiscovery {
         val exitManagers=rolePool("series-exit","exitManagers") { it.seriesExitEvidence.managers }
         val exitExtras=rolePool("series-exit","exitExtras") { it.seriesExitEvidence.extras }
         val renderAttaches=rolePool("render-attach","renderAttaches") { it.renderAttach }
+        val renderGeometryPool=rolePool(NativeRendererGeometry.ROUTE,"renderGeometry") { it.rendererGeometry }
         val renderModes=rolePool("renderer-modes","renderModes") { it.rendererModes }
         val surfaceFlags=rolePool("surface-flag","surfaceFlags") { it.surfaceFlags }
         val radioModes=rolePool("radio-mode","radioModes") { it.radioModes }
@@ -318,10 +321,11 @@ internal object DexContractDiscovery {
         val pauseIcons=rolePool(NativePauseIcon.ROUTE,"pauseIcons") { it.pauseIcons }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
-            exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
+            exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
             feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
+        val roleNanos=linkedMapOf<String,Long>()
         val scanStarted=SystemClock.uptimeMillis()
         runCatching {
             for((path,group) in entries.groupBy { it.path })ZipFile(File(path)).use { zip->
@@ -338,6 +342,7 @@ internal object DexContractDiscovery {
                     }
                     val inventory=runCatching { DexSignatureIndex.inventory(data,menuOwner,active,hostOwner) }.getOrNull()
                     if(inventory==null) { failed.addAll(active);continue }
+                    inventory.roleNanos.forEach { (role,nanos)->roleNanos[role]=(roleNanos[role] ?: 0L)+nanos }
                     failed.addAll(inventory.failed)
                     for(pool in pools)if(pool.id in active)pool.collect(inventory,failed)
                     if("series-page" in active) {
@@ -463,6 +468,9 @@ internal object DexContractDiscovery {
             renderAttach=resolveUnique("render-attach",renderAttaches) { NativeRenderAttachContract.accept(loader,it) }
             FeatureTrace.route("unified-native-host-normal-attach",if(renderAttach!=null)Stage.MATCHED else Stage.MISSING,"shared factory and mode roles DEX")
         }
+        if(NativeRendererGeometry.ROUTE in requested) {
+            renderGeometry=resolveUnique(NativeRendererGeometry.ROUTE,renderGeometryPool) { NativeRendererGeometry.accept(loader,it) }
+        }
         if("renderer-modes" in requested) {
             rendererModes=resolveUnique("renderer-modes",renderModes) { NativeRendererModes.accept(loader,it) }
         }
@@ -561,6 +569,7 @@ internal object DexContractDiscovery {
             .putInt("series_page_role_revision",1)
             .putString(DexRoleCache.storageKey("series-page"),seriesPage?.encode()).putString(DexRoleCache.storageKey("native-entry"),nativeEntry?.encode())
             .putString(DexRoleCache.storageKey("series-exit"),seriesExit?.encode()).putString(DexRoleCache.storageKey("render-attach"),renderAttach?.encode())
+            .putString(DexRoleCache.storageKey(NativeRendererGeometry.ROUTE),renderGeometry?.encode())
             .putString(DexRoleCache.storageKey("renderer-modes"),rendererModes?.encode()).putString(DexRoleCache.storageKey("surface-flag"),surfaceFlag?.encode())
             .putString(DexRoleCache.storageKey("radio-mode"),radio?.encode()).apply()
         for((role,outcome) in outcomes)FeatureTrace.route("dex-contract:"+role,
@@ -571,6 +580,8 @@ internal object DexContractDiscovery {
                 DexRoleCache.Outcome.DEFERRED->Stage.DISCOVERY
                 DexRoleCache.Outcome.NO_MATCH->Stage.MISSING
             },outcome.name)
+        if(roleNanos.isNotEmpty())LogUtil.info("DEX roleCostMs="+roleNanos.entries.sortedByDescending { it.value }
+            .joinToString { (role,nanos)->"$role=${nanos/1_000_000L}:${outcomes[role]?.name ?: "UNRESOLVED"}" })
         val unresolved=requested-done
         if(unresolved.isNotEmpty())LogUtil.warn("动态合同待验证: "+unresolved.joinToString())
         return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),

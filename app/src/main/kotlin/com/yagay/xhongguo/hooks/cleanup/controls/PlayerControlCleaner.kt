@@ -113,18 +113,12 @@ internal object PlayerControlCleaner {
     fun active(): Boolean = (!ControlRevealController.revealed() && selection.isNotEmpty()) || saved.isNotEmpty() || RightControlPacking.active() || PlaybackTextCleanup.active()
     private val earlyClasses=listOf(RIGHT,HEADER,BOTTOM,INFO_PANEL,PUGC_INFO,SERIES_TITLE_BAR,SPEED_ENTRY,
         HOT_COMMENT,CATALOG,NAV,PUBLISH_DANMAKU)
-    private val earlyLabels=setOf("合集","关注","漫剧","真人剧","推荐","首页","剧场","商城","我的",
-        "搜索","搜索按钮","菜单","打开菜单","左上角菜单","消息红点","未读消息红点",
-        "选集","展开选集","选集入口","全屏观看","横屏观看","清屏","清屏按钮","顶部渐变遮罩","底部渐变遮罩")
-    /** Identify only a native region or an existing exact semantic marker;
-     * never schedule a page walk for every arbitrary View/TextView setter. */
+    /** Only schedule before drawing for a native component or owned region. */
     fun firstDrawCandidate(view:View):Boolean {
         if(ControlRevealController.revealed() || selection.isEmpty())return false
         if(saved.containsKey(view))return true
         if(exactEarlyRegion(view)!=null || NativePresentationRoles.entryRole(view)!=null || NativePresentationRoles.isNativeEntry(view))return true
-        val text=if(view is TextView)view.text.toString().trim() else ""
-        return text in earlyLabels || view.contentDescription?.toString()?.trim() in earlyLabels ||
-            NativeUiContract.isVideoSeekBar(view)
+        return NativeUiContract.isVideoSeekBar(view) || NativePauseIcon.matches(view)
     }
     private val regionTypes=object:LinkedHashMap<Class<*>,Boolean>(64,.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Boolean>)=size>128
@@ -168,7 +162,7 @@ internal object PlayerControlCleaner {
             type(view,HOT_COMMENT)->Item.HOT_COMMENT
             NativeUiContract.isVideoSeekBar(view)->Item.PROGRESS
             NativePauseIcon.matches(view)->Item.PAUSE_ICON
-            type(view,BOTTOM) && NativePresentationRoles.statement(view)->Item.AI_DECLARATION
+            aiDeclarationHost(view)===view->Item.AI_DECLARATION
             NativePresentationRoles.entryRole(view)!=null->NativePresentationRoles.entryRole(view) ?: return null
             NativePresentationRoles.authorRole(view)->Item.AUTHOR_NAME
             else->NativePresentationRoles.catalog(view)?.takeIf { it!=Item.SERIES_SELECTOR || scope==Scope.SERIES } ?: return null
@@ -456,22 +450,8 @@ internal object PlayerControlCleaner {
         // Hide the dedicated native host, not the label or an arbitrary icon.
         if(Item.AI_DECLARATION in chosen) {
             val declarationHosts=nodes.filter { type(it,BOTTOM) }
-            val covered=mutableListOf<View>()
-            for(bottom in declarationHosts) {
-                val target=aiDeclarationHost(bottom)
-                if(target!=null) {
-                    add(target,Item.AI_DECLARATION)
-                    covered.add(target)
-                }
-            }
-            // Fail open on unverified layouts. Keep the earlier exact-text
-            // compatibility path, without touching unrelated image siblings.
-            for(panel in nodes.filter { type(it,BOTTOM) || type(it,HEADER) || type(it,INFO_PANEL) }) {
-                val labels=children(panel).filterIsInstance<TextView>().filter { label ->
-                    covered.none { inside(label,it) } && resourceRole(label,"ai_statement","ai_declaration","ai_generated_label")
-                }
-                add(labels.singleOrNull(),Item.AI_DECLARATION)
-            }
+            for(bottom in declarationHosts)add(aiDeclarationHost(bottom),Item.AI_DECLARATION)
+            // No label-only fallback: a label cannot prove ownership of its icon/slot.
         }
         for(hot in nodes.filter { type(it,HOT_COMMENT) }) {
             add(hot,Item.HOT_COMMENT)

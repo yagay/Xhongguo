@@ -90,7 +90,6 @@ internal object NativeLandscapeCommentAction {
                     if(Looper.myLooper()!=Looper.getMainLooper())return@run
                     val helper=chain.thisObject ?:return@run
                     val activity=contract.activity.get(helper) as? Activity ?:return@run
-                    if(!LandscapePlaybackControls.isLandscape(activity))return@run
                     val view=chain.getArg(0) as? View
                     val model=chain.getArg(1)
                     val vid=model?.let { contract.vid.get(it) as? String }
@@ -99,8 +98,10 @@ internal object NativeLandscapeCommentAction {
                     if(view==null || vid.isNullOrBlank() || contract.right.get(helper)!==view ||
                         contract.selectedVid.get(helper)!=vid ||
                         MessagePageBoundary.activity(view.context)!==activity) {
-                        selections.remove(activity);return@run
+                        selections.remove(activity);VideoDoubleTapDispatch.commentSelectionChanged(activity,null);return@run
                     }
+                    VideoDoubleTapDispatch.commentSelectionChanged(activity,vid)
+                    if(!LandscapePlaybackControls.isLandscape(activity))return@run
                     selections[activity]=Selected(WeakReference(view),WeakReference(helper),vid)
                     selections.trimOldest(8)
                     FeatureTrace.route(ROUTE,FeatureTrace.Stage.OBSERVED,"native landscape holder selected")
@@ -116,7 +117,7 @@ internal object NativeLandscapeCommentAction {
         LogUtil.info("横屏评论: "+reason)
         return NativeCommentAction.Result.MISSING
     }
-    fun open(activity:Activity):NativeCommentAction.Result {
+    fun open(activity:Activity,beforeDispatch:(String)->Unit):NativeCommentAction.Result {
         if(Looper.myLooper()!=Looper.getMainLooper() || !LandscapePlaybackControls.isLandscape(activity) ||
             !activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed ||
             activity.isInPictureInPictureMode || MessagePageBoundary.protected(activity))return missing("inactive landscape window")
@@ -145,6 +146,7 @@ internal object NativeLandscapeCommentAction {
             // host still owns all argument generation and display conditions.
             if(!activity.hasWindowFocus() || contract.right.get(helper)!==view ||
                 contract.vid.get(binding.data.invoke(view))!=record.vid)return missing("selection changed before dispatch")
+            beforeDispatch(record.vid)
             binding.click.invoke(null,view,child)
             LogUtil.info("横屏评论: native click sent selectedVid=true officialChild=true")
             NativeCommentAction.Result.SENT

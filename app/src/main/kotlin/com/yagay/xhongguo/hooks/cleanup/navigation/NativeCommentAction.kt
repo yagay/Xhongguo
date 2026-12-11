@@ -98,7 +98,7 @@ internal object NativeCommentAction {
             }
         }.onFailure { LogUtil.warn("原生评论事件合同未匹配: "+it.javaClass.simpleName) }
     }
-    fun open(activity:Activity):Result {
+    fun open(activity:Activity,beforeDispatch:(String)->Unit):Result {
         if(Looper.myLooper()!=Looper.getMainLooper() || !activity.hasWindowFocus() || activity.isDestroyed ||
             MessagePageBoundary.protected(activity))return Result.MISSING
         val b=binding ?:run { LogUtil.info("双击评论: native binding unavailable");return Result.MISSING }
@@ -109,7 +109,7 @@ internal object NativeCommentAction {
         receivers.removeAll { it.get()==null }
         fun inWindow(root:android.view.View)=root.isAttachedToWindow &&
             root.rootView===decor.rootView && root.windowToken===token
-        data class Candidate(val receiver:Any,val exact:Boolean,val visible:Boolean)
+        data class Candidate(val receiver:Any,val vid:String?,val exact:Boolean,val visible:Boolean)
         val candidates=receivers.asReversed().mapNotNull { it.get() }.mapNotNull { receiver->
             runCatching {
                 if(!b.event.declaringClass.isInstance(receiver))return@runCatching null
@@ -119,21 +119,23 @@ internal object NativeCommentAction {
                 val root=(listOfNotNull(managed)+direct).distinct().firstOrNull(::inWindow) ?:return@runCatching null
                 val model=b.data?.get(receiver)
                 val boundVid=if(model!=null)b.vid?.get(model) as? String else null
-                Candidate(receiver,vid!=null && boundVid==vid,root.isShown && root.width>0 && root.height>0)
+                Candidate(receiver,boundVid,vid!=null && boundVid==vid,root.isShown && root.width>0 && root.height>0)
             }.getOrNull()
         }.sortedWith(compareByDescending<Candidate> { it.exact }.thenByDescending { it.visible })
         LogUtil.info("双击评论: agencies=${receivers.size} windowCandidates=${candidates.size} playbackVidAvailable=${vid!=null} exactMatches=${candidates.count { it.exact }}")
-        if(candidates.isEmpty())return Result.MISSING
-        for(candidate in candidates) {
-            if(!activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed)return Result.MISSING
-            try {
-                b.event.invoke(candidate.receiver,Bundle(),"show_comment_dialog")
-                LogUtil.info("双击评论: native event sent exactVid=${candidate.exact} visibleRoot=${candidate.visible}")
-                return Result.SENT
-            } catch(e:Throwable) {
-                LogUtil.warn("原生评论事件调用失败: "+(e.cause ?: e).javaClass.simpleName)
-            }
+        // Never fall through to a preloaded episode in the same Activity.
+        val candidate=if(vid!=null)candidates.filter { it.exact }.singleOrNull()
+            else candidates.filter { it.visible && !it.vid.isNullOrBlank() }.singleOrNull()
+        val target=candidate?.vid?.takeIf { it.isNotBlank() } ?: return Result.MISSING
+        if(!activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed)return Result.MISSING
+        return try {
+            beforeDispatch(target)
+            b.event.invoke(candidate.receiver,Bundle(),"show_comment_dialog")
+            LogUtil.info("双击评论: native event sent exactVid=${candidate.exact} visibleRoot=${candidate.visible}")
+            Result.SENT
+        } catch(e:Throwable) {
+            LogUtil.warn("原生评论事件调用失败: "+(e.cause ?: e).javaClass.simpleName)
+            Result.FAILED
         }
-        return Result.FAILED
     }
 }

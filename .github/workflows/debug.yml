@@ -28,6 +28,8 @@ jobs:
           python3 tools/verify_hook_policy.py
       - name: Check migrated cleanup recognition policy
         run: python3 tools/verify_cleanup_policy.py
+      - name: Verify native runtime boundaries
+        run: python3 tools/test_native_runtime_boundaries.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

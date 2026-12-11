@@ -76,3 +76,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 支持 LSPosed Remote Preferences 的框架优先读取框架配置，保留目标进程本地有效缓存。日常播放与临时手势操作无需启动独立设置界面；永久设置写入、首次迁移、旧框架兼容和按需诊断仍有受限桥接通道。
 
 播放器右侧点赞、评论、收藏使用整组隐藏开关，旧数字设置自动兼容。
+
+短剧画面比例、横屏评论与清理验收见 [原生播放与清理机制](docs/NATIVE_RUNTIME_BOUNDARIES.md)。

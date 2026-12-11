@@ -34,6 +34,7 @@ internal object DexRoleCache {
         "native-entry" to Descriptor("native_entry",emptySet(),Owner.NONE,mapOf("entryRoles" to 8,"entryAdapters" to 8)),
         "series-exit" to Descriptor("series_exit",emptySet(),Owner.NONE,mapOf("exitTransfers" to 8,"exitManagers" to 8,"exitExtras" to 8)),
         "render-attach" to Descriptor("render_attach",emptySet(),Owner.HOST,mapOf("renderAttaches" to 8)),
+        NativeRendererGeometry.ROUTE to Descriptor("renderer_geometry",emptySet(),Owner.NONE,mapOf("renderGeometry" to 8)),
         "renderer-modes" to Descriptor("renderer_modes",emptySet(),Owner.HOST,mapOf("renderModes" to 8)),
         "surface-flag" to Descriptor("surface_flag",setOf("series-exit"),Owner.HOST,mapOf("surfaceFlags" to 8)),
         "radio-mode" to Descriptor("radio_mode",emptySet(),Owner.HOST,mapOf("radioModes" to 8)),

@@ -1,0 +1,1 @@
+{"category":"fix","zh":"画面比例使用独立原生尺寸合同并保留官方定位；双击评论按当前视频确认，缩小首帧清理范围并补充动态发现耗时诊断。","en":"Use independent native sizing while retaining host placement, confirm double-tap comments for the requested video, narrow first-draw cleanup and report discovery timing."}

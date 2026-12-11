@@ -11,8 +11,6 @@ import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.VideoFillPolicy
-import java.lang.reflect.Constructor
-import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.ref.WeakReference
@@ -162,18 +160,18 @@ internal object VideoFillController {
     }
 
     private fun concrete(m:Method)=!Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic
+    @Synchronized fun ready(loader:ClassLoader)=NativeRendererGeometry.resolve(loader)?.renderers
+        ?.all { it.declaringClass in rendererTypes }==true
     @Synchronized fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        val binding=NativeRendererModes.resolve(loader) ?:return
+        val binding=NativeRendererGeometry.resolve(loader) ?:return
         val registrar=NativeHookRegistrar(module,audit)
-        for(field in listOf(binding.surfaceHelper,binding.textureHelper)) {
+        for(field in binding.renderers) {
             runCatching {
                 val renderer=field.declaringClass
                 require(View::class.java.isAssignableFrom(renderer))
                 val measure=renderer.getDeclaredMethod("onMeasure",Integer.TYPE,Integer.TYPE)
                 require(concrete(measure) && measure.returnType==Void.TYPE)
-                val implementations=listOf(binding.oldMode.declaringClass,binding.newModeConfig.declaringClass)
-                    .distinct().filter { field.type.isAssignableFrom(it) }
-                val valid=implementations.mapNotNull { type->bindGeometry(type,registrar) }.toSet()
+                val valid=binding.helpers.mapNotNull { if(bindGeometry(it,binding,registrar))it.type else null }.toSet()
                 require(valid.isNotEmpty())
                 if(measure !in hooked && registrar.exact(measure,ROUTE,"xh_fill_measure_"+renderer.name) { chain->
                     var sample:Measured?=null
@@ -220,32 +218,22 @@ internal object VideoFillController {
             refreshLater("hook-installed",force=true)
         }
     }
-    private fun bindGeometry(type:Class<*>,registrar:NativeHookRegistrar):Class<*>?=runCatching {
-        val video=type.getMethod("getVideoSize").apply { require(returnType==Size::class.java && concrete(this)) }
-        // Both APK helper implementations own one final View field. Validate
-        // its identity before replacing the measured geometry result.
-        val render=ContractResolver.typedField(type,View::class.java) ?:error("renderer field ambiguous")
-        require(Modifier.isFinal(render.modifiers))
-        fun constructor(result:Class<*>):Constructor<*>?=runCatching {
-            require(result.declaredFields.filter { !Modifier.isStatic(it.modifiers) }.let {
-                it.size==3 && it.all { field->field.type==Integer.TYPE }
-            })
-            result.getDeclaredConstructor(Integer.TYPE,Integer.TYPE,Integer.TYPE).apply { isAccessible=true }
-        }.getOrNull()
-        val geometry=type.declaredMethods.filter { it.parameterCount==0 && concrete(it) && constructor(it.returnType)!=null }.single()
-        val ctor=requireNotNull(constructor(geometry.returnType))
+    private fun bindGeometry(helper:NativeRendererGeometry.Helper,binding:NativeRendererGeometry.Binding,
+        registrar:NativeHookRegistrar):Boolean=runCatching {
+        val geometry=helper.geometry
         if(geometry !in hooked) {
-            require(registrar.exact(geometry,ROUTE,"xh_fill_geometry_"+type.name) { chain->
+            require(registrar.exact(geometry,ROUTE,"xh_fill_geometry_"+helper.type.name) { chain->
                 val original=chain.proceed()
                 FeatureFaultGuard.prepare(ROUTE) {
                     val p=pass.get() ?:return@prepare null
-                    if(chain.thisObject!==p.helper || original==null || original.javaClass!=geometry.returnType ||
-                        render.get(p.helper)!==p.view)return@prepare null
-                    val source=video.invoke(p.helper) as? Size ?:return@prepare null
-                    // The current MeasureSpecs are authoritative; a cached
-                    // getOriginalParentSize must not veto foreground recovery.
+                    if(chain.thisObject!==p.helper || original==null || original.javaClass!=binding.result ||
+                        helper.view.get(p.helper)!==p.view)return@prepare null
+                    val source=helper.video.invoke(p.helper) as? Size ?:return@prepare null
                     val size=VideoFillPolicy.size(p.mode,p.width,p.height,source.width,source.height) ?:return@prepare null
-                    val replacement=ctor.newInstance(size.width,size.height,0)
+                    // The native calculation already made the placement decision.
+                    // Do not change the host's top-placement versus centering branch.
+                    val placement=binding.placement.getInt(original)
+                    val replacement=binding.constructor.newInstance(size.width,size.height,placement)
                     p.expected=size
                     FeatureTrace.featureBatched(p.key,FeatureTrace.Stage.TRIGGERED,"renderer-local geometry override mode="+p.mode,ROUTE)
                     replacement
@@ -253,6 +241,6 @@ internal object VideoFillController {
             })
             hooked.add(geometry)
         }
-        type
-    }.onFailure { LogUtil.warn("视频比例: geometry contract missing "+type.name+" "+it.javaClass.simpleName) }.getOrNull()
+        true
+    }.onFailure { LogUtil.warn("视频比例: geometry contract missing "+helper.type.name+" "+it.javaClass.simpleName) }.getOrDefault(false)
 }

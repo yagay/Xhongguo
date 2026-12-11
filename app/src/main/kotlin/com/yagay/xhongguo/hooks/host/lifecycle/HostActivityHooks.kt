@@ -116,7 +116,10 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
                 val a = chain.thisObject as? Activity
                 val revision=a?.let { lifecycle.pause(it,current()) }
-                if(a!=null)FeatureFaultGuard.run("video-fill-pause") { VideoFillController.left(a) }
+                if(a!=null) {
+                    VideoDoubleTapDispatch.retireComment(a)
+                    FeatureFaultGuard.run("video-fill-pause") { VideoFillController.left(a) }
+                }
                 PlaybackEventHub.pausing(a) { revision!=null && lifecycle.valid(revision,current()) }
                 if(revision!=null && lifecycle.valid(revision,current())) {
                     resumeTasks.cancel();pauseTasks.cancel();stopPeriodicScan()
@@ -168,6 +171,7 @@ internal object HostActivityHooks {
                             lifecycle.destroy(activity)
                             MessageHookAudit.page(activity,"destroy")
                             MessagePageBoundary.left(activity)
+                            VideoDoubleTapDispatch.retireComment(activity)
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
                             FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }
                             FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }

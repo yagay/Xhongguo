@@ -118,56 +118,106 @@ internal object VideoDoubleTapDispatch {
             }
         },delay)
     }
-    private var pending:java.lang.ref.WeakReference<android.app.Activity>?=null
-    private var pendingAt=0L
-    private var pendingKey=""
+    private class CommentRequest(owner:android.app.Activity,window:android.os.IBinder,val videoId:String,
+        val orientation:Int,val key:String,val sentAt:Long) {
+        val owner=java.lang.ref.WeakReference(owner)
+        val window=java.lang.ref.WeakReference(window)
+    }
+    private class CommentBinding(val activity:java.lang.reflect.Field,val dialog:java.lang.reflect.Field,
+        val dialogVideo:java.lang.reflect.Field) {
+        fun confirmedVideoId(helper:Any):String? =
+            (dialogVideo.get(helper) as? Pair<*,*>)?.second as? String
+    }
+    private var pending:CommentRequest?=null
+    private val commentHandler=android.os.Handler(Looper.getMainLooper())
+    fun commentSelectionChanged(owner:android.app.Activity,videoId:String?) {
+        val request=pending ?:return
+        if(request.owner.get()===owner && !CommentConfirmationPolicy.sameVideo(request.videoId,videoId)) {
+            pending=null
+            FeatureTrace.featureBatched(request.key,FeatureTrace.Stage.BLOCKED,"comment request belongs to an older selection")
+        }
+    }
+    fun retireComment(owner:android.app.Activity) {
+        if(pending?.owner?.get()===owner)pending=null
+    }
     private fun openComment(owner:android.app.Activity,key:String) {
         if(owner.isDestroyed || owner.isFinishing || !owner.hasWindowFocus())return
-        com.yagay.xhongguo.FeatureTrace.feature(key,com.yagay.xhongguo.FeatureTrace.Stage.TRIGGERED,"native double tap")
-        pending=java.lang.ref.WeakReference(owner);pendingAt=android.os.SystemClock.elapsedRealtime();pendingKey=key
+        val window=owner.window.peekDecorView()?.windowToken ?:return
         val landscape=LandscapePlaybackControls.isLandscape(owner)
-        val action=if(landscape)NativeLandscapeCommentAction.open(owner) else NativeCommentAction.open(owner)
+        var sent:CommentRequest?=null
+        val prepare:(String)->Unit={ vid->
+            val request=CommentRequest(owner,window,vid,owner.resources.configuration.orientation,
+                key,android.os.SystemClock.elapsedRealtime())
+            pending=request;sent=request
+            FeatureTrace.feature(key,FeatureTrace.Stage.OBSERVED,
+                if(landscape)"dispatching native landscape comment click" else "dispatching native comment event")
+        }
+        val action=if(landscape)NativeLandscapeCommentAction.open(owner,prepare) else NativeCommentAction.open(owner,prepare)
         when(action) {
-            NativeCommentAction.Result.SENT -> {
-                FeatureTrace.feature(key,FeatureTrace.Stage.OBSERVED,if(landscape)"native landscape comment click dispatched; awaiting dialog" else "native show_comment_dialog dispatched; awaiting dialog")
-                val at=pendingAt
-                android.os.Handler(Looper.getMainLooper()).postDelayed({
-                    if(pendingAt==at && pending?.get()===owner) {
+            NativeCommentAction.Result.SENT -> sent?.let { request->
+                if(pending===request)commentHandler.postDelayed({
+                    if(pending===request) {
                         pending=null
-                        FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,"native event sent but dialog was not confirmed")
+                        FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,"native event sent but matching visible dialog was not confirmed")
                     }
                 },3100L)
             }
             NativeCommentAction.Result.MISSING -> {
-                pending=null
+                retireComment(owner)
                 FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,if(landscape)"no verified selected landscape comment control" else "no unique native comment receiver for active VID/window")
             }
             NativeCommentAction.Result.FAILED -> {
-                pending=null
+                retireComment(owner)
                 FeatureTrace.feature(key,FeatureTrace.Stage.ERROR,"native comment event failed")
             }
         }
+    }
+    private fun confirmComment(request:CommentRequest,binding:CommentBinding,receiver:Any) {
+        if(pending!==request)return
+        val owner=request.owner.get() ?:return
+        val window=request.window.get() ?:return
+        if(owner.isFinishing || owner.isDestroyed || binding.activity.get(receiver)!==owner ||
+            owner.window.peekDecorView()?.windowToken!==window ||
+            !CommentConfirmationPolicy.inWindow(request.orientation,owner.resources.configuration.orientation,
+                android.os.SystemClock.elapsedRealtime()-request.sentAt) ||
+            !CommentConfirmationPolicy.sameVideo(request.videoId,binding.confirmedVideoId(receiver)))return
+        if((binding.dialog.get(receiver) as? android.app.Dialog)?.isShowing!=true)return
+        pending=null
+        FeatureTrace.feature(request.key,FeatureTrace.Stage.APPLIED,"official comment dialog visible for requested video")
     }
     fun installCommentEvidence(loader:ClassLoader,registrar:NativeHookRegistrar) {
         NativeCommentAction.install(loader,registrar)
         NativeLandscapeCommentAction.installSelectionObserver(loader,registrar)
         runCatching {
             val helper=Class.forName("com.dragon.read.component.shortvideo.impl.rightview.comment.CommentDialogHelper",false,loader)
-            val activity=helper.getDeclaredField("activity").apply { require(type==android.app.Activity::class.java);isAccessible=true }
-            val callback=helper.getDeclaredMethod("onDialogShow",String::class.java).apply { require(returnType==Void.TYPE) }
+            fun field(name:String,type:Class<*>)=helper.getDeclaredField(name).apply {
+                require(this.type==type && !java.lang.reflect.Modifier.isStatic(modifiers));isAccessible=true
+            }
+            val binding=CommentBinding(field("activity",android.app.Activity::class.java),
+                field("commentDialog",android.app.Dialog::class.java),field("curCommentSeriesIdVid",Pair::class.java))
+            val callback=helper.getDeclaredMethod("onDialogShow",String::class.java).apply {
+                require(returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(modifiers))
+            }
             registrar.exact(callback,"double-tap-comment-dialog","xh_double_tap_comment_dialog") { chain ->
                 val result=chain.proceed()
                 FeatureFaultGuard.run("double-tap-comment-dialog") {
-                    val current=pending?.get()
-                    if(current!=null && android.os.SystemClock.elapsedRealtime()-pendingAt in 0L..3000L && activity.get(chain.thisObject)===current) {
-                        com.yagay.xhongguo.FeatureTrace.feature(pendingKey,com.yagay.xhongguo.FeatureTrace.Stage.APPLIED,"official comment dialog shown")
-                        pending=null
+                    val request=pending ?:return@run
+                    val receiver=chain.thisObject ?:return@run
+                    confirmComment(request,binding,receiver)
+                    if(pending===request && binding.activity.get(receiver)===request.owner.get()) {
+                        val ref=java.lang.ref.WeakReference(receiver)
+                        commentHandler.post {
+                            FeatureFaultGuard.run("double-tap-comment-dialog") {
+                                ref.get()?.let { confirmComment(request,binding,it) }
+                            }
+                        }
                     }
                 }
                 result
             }
         }.onFailure { LogUtil.warn("双击评论: 原生弹窗确认合同未匹配 "+it.javaClass.simpleName) }
     }
+
 }
 /** Deduplicate overlapping callbacks within one orientation only. */
 internal class OrientationDoubleTapGate {

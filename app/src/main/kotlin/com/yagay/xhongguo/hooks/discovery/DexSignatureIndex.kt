@@ -869,6 +869,75 @@ internal object DexSignatureIndex {
             return result.distinct()
         }
 
+        /** Follow the native measure consumer and constructor writes rather than a mode setter. */
+        fun rendererGeometry():List<NativeRendererGeometry.Match> {
+            val role="Landroid/util/Size;"
+            val parents=setOf("Landroid/view/SurfaceView;","Landroid/view/TextureView;")
+            fun members(off:Int)=declaredMembers(off)?.declarations.orEmpty()
+            data class Renderer(val type:String,val parent:String,val field:FieldUse,
+                val geometry:Call,val placement:String,val helpers:List<String>)
+            val found=ArrayList<Renderer>()
+            val measureName=findString("onMeasure") ?:return emptyList()
+            val owners=methodsNamed(measureName).map(::call).filter {
+                it.args==listOf("I","I") && it.result=="V"
+            }.map { it.owner }.distinct()
+            for(owner in owners) {
+                val off=declaredAt(owner) ?:continue
+                val parentIndex=u32(off+8)
+                if(parentIndex<0)continue
+                val parent=descriptor(parentIndex)
+                if(parent !in parents)continue
+                val type=descriptor(u32(off))
+                val methods=members(off)
+                val measure=methods.singleOrNull { d->
+                    val c=call(d.index);c.name=="onMeasure" && c.args==listOf("I","I") && c.result=="V"
+                }?.let { swipeCode(it.code) } ?: continue
+                if(measure.calls.none { it.name=="setMeasuredDimension" && it.args==listOf("I","I") && it.result=="V" })continue
+                val candidate=measure.calls.distinct().filter { c->
+                    c.args.isEmpty() && c.result.startsWith("L") &&
+                        measure.fields.any { it.op==0x54 && it.owner==type && it.type==c.owner } &&
+                        measure.fields.filter { it.op==0x52 && it.owner==c.result && it.type=="I" }.distinct().size==3
+                }.singleOrNull() ?: continue
+                val field=measure.fields.filter { it.op==0x54 && it.owner==type && it.type==candidate.owner }.distinct().singleOrNull() ?: continue
+                val resultOff=declaredAt(candidate.result) ?: continue
+                val ctor=members(resultOff).singleOrNull { d->
+                    val c=call(d.index);c.name=="<init>" && c.args==listOf("I","I","I") && c.result=="V"
+                } ?: continue
+                if(ctor.code<=0 || u16(ctor.code+2)!=4)continue
+                val self=u16(ctor.code)-4
+                if(self !in 0..12)continue
+                val written=linkedMapOf<Int,String>()
+                if(!walkCode(ctor.code,256) { at,word,op->
+                    if(op==0x59 && word ushr 12==self) {
+                        val f=fieldUse(u16(at+2),op)
+                        if(f.owner==candidate.result && f.type=="I")written[(word ushr 8) and 15]=f.name
+                    }
+                })continue
+                val state=measure.fields.filter { it.op==0x52 && it.owner==candidate.result && it.type=="I" }.map { it.name }.distinct()
+                if(state!=listOf(written[self+1],written[self+2],written[self+3]))continue
+                val helpers=methods.filter { call(it.index).name=="<init>" }
+                    .flatMap { swipeCode(it.code)?.calls.orEmpty() }
+                    .filter { it.name=="<init>" && it.args==listOf("Landroid/view/View;") }.map { it.owner }.distinct()
+                    .filter { impl->
+                        val entry=declaredAt(impl) ?:return@filter false
+                        if(!declaresParent(entry,candidate.owner))return@filter false
+                        val native=members(entry).filter { it.code>0 }.map { call(it.index) }
+                        native.any { it.name==candidate.name && it.args.isEmpty() && it.result==candidate.result } &&
+                            native.any { it.name=="getVideoSize" && it.args.isEmpty() && it.result==role }
+                    }.sorted()
+                if(helpers.isEmpty())continue
+                found.add(Renderer(type,parent,field,candidate,written.getValue(self+3),helpers))
+                require(found.size<=12)
+            }
+            return found.filter { it.parent=="Landroid/view/SurfaceView;" }.flatMap { a->
+                found.filter { b->b.parent=="Landroid/view/TextureView;" && a.geometry==b.geometry &&
+                    a.helpers==b.helpers && a.placement==b.placement }.map { b->
+                    NativeRendererGeometry.Match(a.type,a.field.name,b.type,b.field.name,a.geometry.owner,
+                        a.geometry.name,a.geometry.result,a.placement,a.helpers)
+                }
+            }.distinct()
+        }
+
         fun rendererModes(owner:String):List<NativeRendererModes.Match> {
             val wrapper="L"+owner.replace('.','/')+";"
             val wrapperOff=declaredAt(wrapper) ?: return emptyList()
@@ -2926,16 +2995,19 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList())
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
+        val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
         val failed=linkedSetOf<String>()
+        val roleNanos=linkedMapOf<String,Long>()
         fun <T> query(id:String,block:()->List<T>):List<T> {
             if(id !in requested)return emptyList()
+            val started=System.nanoTime()
             return try { block() } catch(e:Exception) {
                 failed.add(id);emptyList()
-            }
+            } finally { roleNanos[id]=(roleNanos[id] ?: 0L)+(System.nanoTime()-started) }
         }
         val swipeEvidence=query("swipe-release") { listOf(reader.swipeReleaseEvidence()) }
             .singleOrNull() ?: SwipeReleaseRoles.Evidence(emptyList(),emptyList())
@@ -2973,7 +3045,8 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() })
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
+            query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap())
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
