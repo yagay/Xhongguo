@@ -120,24 +120,35 @@ internal object NativePresentationRoles {
      * new form also exposes getFullScreenButton. No obfuscated owner name,
      * resource number, display label or child position participates. */
     data class EntryButtons(val episode:View,val fullscreen:View)
-    fun entryButtons(v:View):EntryButtons?=runCatching {
-        if(v !is android.widget.LinearLayout)return@runCatching null
-        val type=v.javaClass
+    private data class EntryContract(val enter:java.lang.reflect.Method,val iconGetter:java.lang.reflect.Method?,val iconField:java.lang.reflect.Field?)
+    private val entryContracts=object:LinkedHashMap<Class<*>,EntryContract?>(128,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,EntryContract?>)=size>256
+    }
+    @Synchronized private fun entryContract(type:Class<*>):EntryContract? {
+        if(entryContracts.containsKey(type))return entryContracts[type]
+        return resolveEntryContract(type).also { entryContracts[type]=it }
+    }
+    private fun resolveEntryContract(type:Class<*>):EntryContract?=runCatching {
         val methods=type.methods.filter { !Modifier.isStatic(it.modifiers) && !it.isBridge && !it.isSynthetic }
         val enter=methods.singleOrNull { it.name=="getEnterEpisodeButton" && it.parameterCount==0 &&
             TextView::class.java.isAssignableFrom(it.returnType) } ?:return@runCatching null
         if(methods.none { it.name=="setFullScreenButtonVisible" && it.returnType==Void.TYPE &&
             it.parameterTypes.toList()==listOf(Boolean::class.javaPrimitiveType) })return@runCatching null
-        val episode=enter.invoke(v) as? View ?:return@runCatching null
         val iconGetter=methods.singleOrNull { it.name=="getFullScreenButton" && it.parameterCount==0 &&
             android.widget.ImageView::class.java.isAssignableFrom(it.returnType) }
-        val icon=if(iconGetter!=null)iconGetter.invoke(v) as? View else {
-            val fields=ClassMemberIndex.fields(enter.declaringClass).filter { !Modifier.isStatic(it.modifiers) &&
-                !it.isSynthetic && it.type==android.widget.ImageView::class.java }
-            val field=fields.singleOrNull() ?:return@runCatching null
-            field.isAccessible=true
-            field.get(v) as? View
-        } ?:return@runCatching null
+        val field=if(iconGetter==null) {
+            ClassMemberIndex.fields(enter.declaringClass).filter { !Modifier.isStatic(it.modifiers) &&
+                !it.isSynthetic && it.type==android.widget.ImageView::class.java }.singleOrNull()
+                ?.apply { isAccessible=true } ?:return@runCatching null
+        } else null
+        EntryContract(enter,iconGetter,field)
+    }.getOrNull()
+    fun entryButtons(v:View):EntryButtons?=runCatching {
+        if(v !is android.widget.LinearLayout)return@runCatching null
+        val contract=entryContract(v.javaClass) ?:return@runCatching null
+        val episode=contract.enter.invoke(v) as? View ?:return@runCatching null
+        val icon=(if(contract.iconGetter!=null)contract.iconGetter.invoke(v) else contract.iconField?.get(v)) as? View
+            ?:return@runCatching null
         if(episode===icon || episode===v || icon===v || !UiTraversalEngine.contains(v,episode) ||
             !UiTraversalEngine.contains(v,icon))return@runCatching null
         EntryButtons(episode,icon)

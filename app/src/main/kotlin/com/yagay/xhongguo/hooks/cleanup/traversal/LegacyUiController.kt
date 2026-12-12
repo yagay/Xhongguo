@@ -462,7 +462,8 @@ internal class LegacyUiController(
         current={gCurrentActivity},valid={ !it.isDestroyed && !it.isFinishing },
         isolate={ route,work->FeatureFaultGuard.run(route,work) })
     private class FullScan(val owner:Activity,val valid:()->Boolean,
-        val ports:List<UiReconciliationCore.Port<Activity>>,var next:Int=0)
+        val ports:List<UiReconciliationCore.Port<Activity>>,var next:Int=0,
+        var controlSteps:Iterator<Unit>?=null)
     private var fullScan:FullScan?=null
     private fun buildFullScan(owner:Activity):FullScan {
         val passCurrent=captureUiRevision()
@@ -528,12 +529,22 @@ internal class LegacyUiController(
         }
         val started=android.os.SystemClock.uptimeMillis()
         try {
-            if(playbackEventDriven(owner)) {
-                // Resume at a phase boundary with fresh traversal caches. Do
-                // not retain a flattened view tree across native layout.
-                val port=work.ports[work.next++]
-                UiTraversalEngine.scoped { reconciliation.run(owner,listOf(port),work.valid) }
-                UiWorkBudget.record(port.id,started)
+            if(playbackEventDriven(owner) || NativeBusinessResolver.knownPage(owner.javaClass)==NativeBusinessResolver.Page.SERIES ||
+                NativeBusinessResolver.isLandscapePage(owner.javaClass) || NativeBusinessResolver.isAlbumDetail(owner.javaClass)) {
+                val port=work.ports[work.next]
+                if(port.id=="ui-scan-independent-controls") {
+                    val steps=work.controlSteps ?: independentControlSteps(owner,work.valid).iterator().also { work.controlSteps=it }
+                    var finished=true
+                    FeatureFaultGuard.run("player-control-scan") {
+                        finished=UiTraversalEngine.scoped { ControlScanSlice.advance(steps,android.os.SystemClock::uptimeMillis) }
+                    }
+                    UiWorkBudget.record("control-role-slice",started)
+                    if(finished) { work.controlSteps=null;work.next++ }
+                } else {
+                    work.next++
+                    UiTraversalEngine.scoped { reconciliation.run(owner,listOf(port),work.valid) }
+                    UiWorkBudget.record(port.id,started)
+                }
             } else {
                 UiTraversalEngine.scoped { reconciliation.run(owner,work.ports.drop(work.next),work.valid) }
                 work.next=work.ports.size
@@ -559,6 +570,14 @@ internal class LegacyUiController(
     /** All dirty-layout hints converge on the same settled scan executor.
      * No second whole-window traversal with an independent cooldown. */
     private fun scanVisibleUi() { cleanupCoordinator.requestLayoutHint() }
+    private fun independentControlSteps(owner:Activity,stillCurrent:()->Boolean):Sequence<Unit> {
+        if(!stillCurrent() || gCurrentActivity!==owner || !PlayerControlCleaner.active() ||
+            !FeatureFaultGuard.available("player-control-scan"))return emptySequence()
+        return PlayerControlCleaner.scanSteps(owner,gMasterOn && !(gRestoreControlsOnPause && gVideoPaused),
+            { NativeUiContract.isVideoSeekBar(it) },{ bottom.isKnownFullSeriesEntry(it) },
+            { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
+            { v->legacyViews.owns(v) || isKnownShoppingTabView(v) },stillCurrent)
+    }
     private fun scanIndependentPlayerControls(owner:Activity,stillCurrent:()->Boolean) {
         if (!stillCurrent() || gCurrentActivity!==owner || !PlayerControlCleaner.active()) return
         if(!FeatureFaultGuard.available("player-control-scan"))return

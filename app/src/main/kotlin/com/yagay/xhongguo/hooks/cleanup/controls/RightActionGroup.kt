@@ -22,7 +22,10 @@ internal object RightActionGroup {
         "com.dragon.read.compose.AvatarComposeComponent" to Item.AUTHOR_CARD)
     private val signatures=WeakIdentityStore<View,String>()
     private val actions=PlayerControlPolicy.rightItems-Item.AUTHOR_CARD
-    fun nativeRoles(view:View):Set<Item> {
+    private val classRoles=object:LinkedHashMap<Class<*>,Set<Item>>(128,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,Set<Item>>)=size>256
+    }
+    @Synchronized fun nativeRoles(view:View):Set<Item> = classRoles.getOrPut(view.javaClass) {
         val roles=linkedSetOf<Item>()
         types.forEach { (name,item)->if(NativeMetadataAccess.extendsType(view.javaClass,name))roles.add(item) }
         var type:Class<*>?=view.javaClass
@@ -30,7 +33,7 @@ internal object RightActionGroup {
             RightActionRole.nativeClass(type.name)?.let(roles::add)
             type=type.superclass
         }
-        return roles
+        roles.toSet()
     }
     fun resolve(snapshot:RightControlSnapshot,chosen:Set<Item>,traversal:UiTraversalEngine):Map<View,Item> {
         val requested=chosen.intersect(PlayerControlPolicy.rightItems)
@@ -157,9 +160,19 @@ internal object RightActionRole {
             value==name || value.startsWith(name) && count.matches(value.removePrefix(name).trim().trimStart(':','：',',','，'))
         } }.keys.singleOrNull()
     }
-    fun resource(raw:String):Item? {
-        val tokens=raw.replace(Regex("([a-z0-9])([A-Z])"),"$1_$2").lowercase(java.util.Locale.ROOT)
-            .split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
+    private val camelBoundary=Regex("([a-z0-9])([A-Z])")
+    private val tokenBoundary=Regex("[^a-z0-9]+")
+    private val resourceCache=object:LinkedHashMap<String,Item?>(128,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Item?>)=size>512
+    }
+    @Synchronized fun resource(raw:String):Item? {
+        if(raw.isEmpty())return null
+        if(resourceCache.containsKey(raw))return resourceCache[raw]
+        return classifyResource(raw).also { resourceCache[raw]=it }
+    }
+    private fun classifyResource(raw:String):Item? {
+        val tokens=raw.replace(camelBoundary,"$1_$2").lowercase(java.util.Locale.ROOT)
+            .split(tokenBoundary).filter { it.isNotEmpty() }.toSet()
         // Do not equate dislike/unlike controls or unrelated menu entries.
         if(tokens.any { it in setOf("dislike","unlike","report","menu","hot","guide","toast","tip","popup","dialog") })return null
         val roles=mapOf(Item.LIKE to setOf("like","digg"),Item.COLLECT to setOf("collect","favorite"),

@@ -57,6 +57,25 @@ class UiCleanupCoreTest {
         assertEquals(2138L,c.nextAt())
         assertSame(roots[1],c.begin(a,2138,eventDriven=true)!!.roots.single())
     }
+    @Test fun independentControlSliceYieldsAtTimeBudget() {
+        var clock=0L;var completed=0
+        val steps=sequence<Unit> { repeat(10) { clock+=2;completed++;yield(Unit) } }.iterator()
+        assertFalse(ControlScanSlice.advance(steps,{clock},4L,96))
+        assertEquals(2,completed)
+        assertFalse(ControlScanSlice.advance(steps,{clock},4L,96))
+        assertEquals(4,completed)
+        while(!ControlScanSlice.advance(steps,{clock},4L,96))Unit
+        assertEquals(10,completed)
+    }
+    @Test fun independentControlSliceAlsoLimitsFastSteps() {
+        var completed=0
+        val steps=sequence<Unit> { repeat(5) { completed++;yield(Unit) } }.iterator()
+        assertFalse(ControlScanSlice.advance(steps,{0L},4L,2))
+        assertEquals(2,completed)
+        assertFalse(ControlScanSlice.advance(steps,{0L},4L,2))
+        assertTrue(ControlScanSlice.advance(steps,{0L},4L,2))
+        assertEquals(5,completed)
+    }
     @Test fun canceledPassCannotPublishRetry() {
         val a=Any();val c=UiCleanupCore<Any,Any>(2)
         c.full(a,2000);val old=c.begin(a,2100)!!
