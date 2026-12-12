@@ -1,6 +1,6 @@
 import json
 import unittest
-from generate_release_notes import parse_fragment, select_previous, render, manifest_notes, MAX_MANIFEST_BYTES
+from generate_release_notes import parse_fragment, select_previous, render, manifest_notes, validate_release_manifests, MAX_MANIFEST_BYTES
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -17,6 +17,19 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertNotIn("yagay/Xhongguo/compare", result)
         with self.assertRaises(ValueError):
             parse_fragment(json.dumps(dict(category="fix", zh="修复", en="")))
+
+    def test_release_notes_accept_build_assigned_version_code(self):
+        tag = "v1.1.0-release.37"
+        code = 297075000
+        manifest = {"tag": tag, "versionName": tag[1:], "versionCode": code}
+        self.assertEqual(code, validate_release_manifests(tag, code, [manifest, dict(manifest)]))
+        for wrong_value in (100000037, code+1, str(code)):
+            with self.assertRaises(ValueError):
+                validate_release_manifests(tag, code, [manifest, dict(manifest, versionCode=wrong_value)])
+        with self.assertRaises(ValueError):
+            validate_release_manifests(tag, code, [manifest, dict(manifest, tag="v1.1.0-release.38")])
+        with self.assertRaises(ValueError):
+            validate_release_manifests(tag, code, [manifest, dict(manifest, versionName="1.1.0-test.10")])
 
     def test_legacy_manifest_bound(self):
         for notes in ("短说明 / Notes", "长"*40000):

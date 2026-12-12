@@ -118,14 +118,27 @@ def collect(previous):
     return fragments, history, count
 
 
+def validate_release_manifests(tag, expected_code, manifests):
+    if type(expected_code) is not int or not 100000035 < expected_code <= 2100000000:
+        raise ValueError("Invalid signed Release versionCode")
+    if len(manifests) != 2 or any(
+        manifest.get("tag") != tag or manifest.get("versionName") != tag[1:]
+        or type(manifest.get("versionCode")) is not int or manifest["versionCode"] != expected_code
+        for manifest in manifests
+    ):
+        raise ValueError("Signed APK manifests must match the assigned versionCode and Release tag")
+    return expected_code
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--version-code", required=True, type=int)
     parser.add_argument("--public-releases", required=True, type=Path)
     parser.add_argument("--assets", required=True, type=Path)
     parser.add_argument("--private-history", required=True, type=Path)
     args = parser.parse_args()
-    seq = sequence(args.tag)
+    sequence(args.tag)
     releases = json.loads(args.public_releases.read_text())
     previous = select_previous(releases, args.tag)
     if previous:
@@ -136,15 +149,14 @@ def main():
             raise ValueError("Previous public release is missing its private source tag; restore the actual source tag before publishing") from error
     fragments, history, count = collect(previous)
     cert = (ROOT / "signing/release-certificate.sha256").read_text().strip()
-    notes = render(args.tag, previous, fragments, count, 100000000 + seq, cert)
+    manifest_paths = [args.assets / name for name in ("latest.json", "latest-lsposed.json")]
+    manifests = [json.loads(path.read_text()) for path in manifest_paths]
+    code = validate_release_manifests(args.tag, args.version_code, manifests)
+    notes = render(args.tag, previous, fragments, count, code, cert)
     args.private_history.parent.mkdir(parents=True, exist_ok=True)
     args.private_history.write_text(f"Private source history: {previous or 'initial'} -> {args.tag}\n\n{history}", encoding="utf-8")
     (args.assets / "CHANGELOG.md").write_text(notes, encoding="utf-8")
-    for filename in ("latest.json", "latest-lsposed.json"):
-        path = args.assets / filename
-        manifest = json.loads(path.read_text())
-        if manifest["tag"] != args.tag or manifest["versionCode"] != 100000000 + seq:
-            raise ValueError("Manifest version does not match release notes")
+    for path, manifest in zip(manifest_paths, manifests):
         path.write_bytes(manifest_notes(manifest, notes, args.tag))
     print(f"Generated bilingual changelog: {len(fragments)} public entries, {count} private commits")
 

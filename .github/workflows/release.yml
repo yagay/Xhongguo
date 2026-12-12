@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate --slurp "repos/yagay/Xhongguo-release/releases?per_page=100" | jq 'add // []' > "$RUNNER_TEMP/public-releases.json"
-          python3 tools/generate_release_notes.py --tag "v1.1.0-release.$GITHUB_RUN_NUMBER" --public-releases "$RUNNER_TEMP/public-releases.json" --assets release-artifacts --private-history private-release-history/COMMITS.txt
+          python3 tools/generate_release_notes.py --tag "v1.1.0-release.$GITHUB_RUN_NUMBER" --version-code "$XHONGGUO_VERSION_CODE" --public-releases "$RUNNER_TEMP/public-releases.json" --assets release-artifacts --private-history private-release-history/COMMITS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Xhongguo-private-release-history
