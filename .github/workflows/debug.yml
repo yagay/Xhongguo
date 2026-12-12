@@ -132,3 +132,5 @@ jobs:
 # Validate landscape comment holder identity and host dialog evidence.
 
 # Manual Original Debug build request: 2026-12-12 23:26 UTC.
+
+# Validate event-driven series cleanup, phased reconciliation and renderer recovery.

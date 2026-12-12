@@ -23,9 +23,12 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
         owner.clear();fullAt=null;dirtyAt=null;lastFullEnd=0L
         running=null;fullAgain=false;roots.clear()
     }
-    fun hint(value:O,now:Long) {
+    fun hint(value:O,now:Long,eventDriven:Boolean=false) {
         activate(value)
         if(running?.full==true || fullAt!=null)return
+        // Layout is not semantic invalidation: progress, subtitles and video
+        // rendering can all produce continuous global layout callbacks.
+        if(eventDriven && lastFullEnd!=0L)return
         fullAt=UiCleanupTiming.layoutDeadline(now,lastFullEnd)
     }
     fun full(value:O,now:Long) {
@@ -37,13 +40,20 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
         val due=maxOf(now+100L,lastFullEnd+1000L)
         fullAt=minOf(fullAt ?: due,due)
     }
-    fun dirty(value:O,root:R,now:Long,covers:(R,R)->Boolean) {
+    fun dirty(value:O,root:R,now:Long,eventDriven:Boolean=false,covers:(R,R)->Boolean) {
         activate(value)
         if(!roots.offer(root,covers)) {
             roots.clear();dirtyAt=null
-            requestFull(now);return
+            requestFallback(now,eventDriven);return
         }
         if(dirtyAt==null)dirtyAt=now+80L
+    }
+    // Only real overflow / incomplete recognition warrants a safety scan.
+    // Do not let a steady stream of local events promote itself every second.
+    private fun requestFallback(now:Long,eventDriven:Boolean) {
+        if(!eventDriven || lastFullEnd==0L) { requestFull(now);return }
+        if(running?.full==true || fullAt!=null)return
+        fullAt=maxOf(now+100L,lastFullEnd+15_000L)
     }
     fun nextAt()=UiCleanupTiming.nextAt(fullAt,dirtyAt)
     fun begin(value:O,now:Long):Pass<R>? {
@@ -59,7 +69,7 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
         running=pass
         return pass
     }
-    fun finish(pass:Pass<R>,now:Long,retry:Boolean) {
+    fun finish(pass:Pass<R>,now:Long,retry:Boolean,eventDriven:Boolean=false) {
         if(running!==pass)return
         running=null
         if(pass.full) {
@@ -69,7 +79,7 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
                 fullAt=maxOf(fullAt ?: 0L,lastFullEnd+1000L)
             }
         } else {
-            if(retry)requestFull(now)
+            if(retry)requestFallback(now,eventDriven)
         }
         if(!roots.isEmpty() && dirtyAt==null)dirtyAt=now+32L
     }

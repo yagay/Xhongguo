@@ -56,7 +56,19 @@ internal object TimelineController {
         }
     }
     private val dataTask=Runnable { dataTick() }
-    private val global=ViewTreeObserver.OnGlobalLayoutListener { if(config.enabled)request() }
+    // Stable overlay geometry needs no full candidate reconciliation for
+    // every progress/subtitle-driven layout. Real anchor bounds, native
+    // attachment, playback identity and settings still invalidate it.
+    private val global=ViewTreeObserver.OnGlobalLayoutListener {
+        if(config.enabled) {
+            val s=session
+            val g=s?.geometry
+            if(s==null || g==null || s.state!=TimelineSession.State.ACTIVE ||
+                !s.view.isAttachedToWindow || !s.view.isShown || s.view.width!=g.width ||
+                s.view.height!=g.height || s.view.layoutDirection!=g.direction ||
+                !s.track.owns() || s.view.parent!==rendererHost)request()
+        }
+    }
     private val attach=object:View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v:View){ request() }
         override fun onViewDetachedFromWindow(v:View) {
@@ -402,7 +414,7 @@ internal object TimelineController {
             val a=activity.get()
             if(config.enabled && a!=null && !a.isDestroyed && !a.isFinishing &&
                 NativePlaybackSession.currentFor(a)!=null) {
-                val delay=if(a.hasWindowFocus() && session!=null && previousData?.second==true)500L else 1200L
+                val delay=if(a.hasWindowFocus() && session!=null && previousData?.second==true)750L else 1500L
                 RuntimeWorkScheduler.display(RuntimeWorkScheduler.Route.TIMELINE_DATA,delay,dataTask)
             }
         }

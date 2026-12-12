@@ -25,6 +25,27 @@ class UiCleanupCoreTest {
         c.finish(dirty,2281,false)
         assertEquals(3200L,c.nextAt())
     }
+    @Test fun playbackLayoutHintsNeverRepeatAnEstablishedFullPass() {
+        val a=Any();val c=UiCleanupCore<Any,Any>(4)
+        c.hint(a,2000,eventDriven=true)
+        val initial=c.begin(a,2100)!!
+        c.finish(initial,2200,false,eventDriven=true)
+        for(t in 2300L..22000L step 100L)c.hint(a,t,eventDriven=true)
+        assertNull(c.nextAt())
+        c.full(a,23000)
+        assertTrue(c.begin(a,23100)!!.full)
+    }
+    @Test fun playbackDirtyFallbackIsBoundedButExplicitReconcileIsImmediate() {
+        val a=Any();val c=UiCleanupCore<Any,Any>(4)
+        c.full(a,2000);c.finish(c.begin(a,2100)!!,2200,false,eventDriven=true)
+        c.dirty(a,Any(),2300,eventDriven=true) { x,y->x===y }
+        val local=c.begin(a,2380)!!
+        assertFalse(local.full)
+        c.finish(local,2400,true,eventDriven=true)
+        assertEquals(17200L,c.nextAt())
+        c.full(a,2500)
+        assertEquals(2600L,c.nextAt())
+    }
     @Test fun canceledPassCannotPublishRetry() {
         val a=Any();val c=UiCleanupCore<Any,Any>(2)
         c.full(a,2000);val old=c.begin(a,2100)!!

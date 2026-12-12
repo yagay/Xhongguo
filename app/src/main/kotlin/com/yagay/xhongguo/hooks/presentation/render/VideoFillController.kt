@@ -31,6 +31,7 @@ internal object VideoFillController {
     private data class Measured(val width:Int,val height:Int,var mode:Int=0)
     private val measured=WeakIdentityStore<View,Measured>()
     private val watched=WeakIdentityStore<View,Unit>()
+    private val pendingMeasure=WeakIdentityStore<View,Unit>()
     private class PlacementProbe(val tree:android.view.ViewTreeObserver,val listener:android.view.ViewTreeObserver.OnPreDrawListener)
     private val probes=WeakIdentityStore<View,PlacementProbe>()
     private var refreshPending=false
@@ -111,9 +112,13 @@ internal object VideoFillController {
         })
     }
     private fun requestFor(view:View,reason:String) {
+        if(!mainThread()) { main.post { requestFor(view,reason) };return }
+        if(pendingMeasure[view]!=null)return
+        pendingMeasure[view]=Unit
         val ref=WeakReference(view)
         main.post {
             val v=ref.get() ?:return@post
+            pendingMeasure.remove(v)
             val owner=ownerOf(v) ?:return@post
             val sample=measured[v]
             if(owner!==foreground() || (configuredMode(owner)==0 && (sample?.mode ?:0)==0))return@post
@@ -123,7 +128,9 @@ internal object VideoFillController {
         }
     }
     private fun invalidateMeasure(view:View) {
-        // requestLayout alone can be folded into the old native measuring pass.
+        // Native surface callbacks and focus recovery may coincide. A pending
+        // layout already owns the next measure; do not restart it.
+        if(view.isLayoutRequested)return
         view.forceLayout()
         view.requestLayout()
     }
@@ -203,8 +210,9 @@ internal object VideoFillController {
                         val width=View.MeasureSpec.getSize(w);val height=View.MeasureSpec.getSize(h)
                         if(width<=0 || height<=0)return@prepare null
                         val previous=measured[view]
-                        val record=Measured(width,height,previous?.mode ?:0)
-                        measured[view]=record;measured.trimOldest(128);sample=record
+                        val record=previous?.takeIf { it.width==width && it.height==height }
+                            ?:Measured(width,height,previous?.mode ?:0).also { measured[view]=it;measured.trimOldest(128) }
+                        sample=record
                         if(options.master && (options.portrait!=0 || options.landscape!=0))watchRenderer(view)
                         val owner=scope(view,width,height) ?:return@prepare null
                         val mode=selected(owner,view)
@@ -219,6 +227,7 @@ internal object VideoFillController {
                     if(candidate==null)pass.remove() else pass.set(candidate)
                     try {
                         val result=chain.proceed()
+                        val priorMode=sample?.mode ?:0
                         sample?.mode=0
                         if(candidate!=null) {
                             val wanted=candidate.expected
@@ -226,7 +235,8 @@ internal object VideoFillController {
                             val v=candidate.view
                             if(wanted!=null && sampleNow!=null && v.measuredWidth==wanted.width && v.measuredHeight==wanted.height) {
                                 sampleNow.mode=candidate.mode
-                                verifyPlaced(candidate.owner,v,sampleNow,candidate.key,wanted)
+                                if(priorMode!=candidate.mode || v.width!=wanted.width || v.height!=wanted.height)
+                                    verifyPlaced(candidate.owner,v,sampleNow,candidate.key,wanted)
                             } else FeatureTrace.featureBatched(candidate.key,FeatureTrace.Stage.OBSERVED,
                                 if(wanted==null)"native measure produced no replacement"
                                 else "native measured size differed from replacement",ROUTE)

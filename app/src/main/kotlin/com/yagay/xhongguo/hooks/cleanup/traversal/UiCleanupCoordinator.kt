@@ -11,14 +11,17 @@ import java.lang.ref.WeakReference
 /** Android port for owner-scoped full/dirty reconciliation. */
 internal class UiCleanupCoordinator(
     private val current:()->Activity?,
-    private val full:(Activity)->Unit,
-    private val dirty:(Activity,List<View>)->Boolean
+    private val full:(Activity)->Boolean,
+    private val dirty:(Activity,List<View>)->Boolean,
+    private val eventDriven:(Activity)->Boolean={false}
 ) {
     private val main=Handler(Looper.getMainLooper())
     private val core=UiCleanupCore<Activity,View>(48)
     private var fullPasses=0L
     private var dirtyPasses=0L
     private var lastReport=0L
+    private var continuing:UiCleanupCore.Pass<View>?=null
+    private var continuingOwner=WeakReference<Activity>(null)
     private val task=Runnable { drain() }
     private fun valid(a:Activity)=!a.isFinishing && !a.isDestroyed
     private fun onOwner(block:(Activity)->Unit) {
@@ -34,7 +37,7 @@ internal class UiCleanupCoordinator(
         }
     }
     fun requestLayoutHint()=onOwner { owner->
-        core.hint(owner,SystemClock.uptimeMillis());arm()
+        core.hint(owner,SystemClock.uptimeMillis(),eventDriven(owner));arm()
     }
     fun requestFull()=onOwner { owner->
         core.full(owner,SystemClock.uptimeMillis());arm()
@@ -43,7 +46,7 @@ internal class UiCleanupCoordinator(
         val ref=WeakReference(root)
         onOwner { owner->
             val view=ref.get() ?: return@onOwner
-            core.dirty(owner,view,SystemClock.uptimeMillis(),::covers);arm()
+            core.dirty(owner,view,SystemClock.uptimeMillis(),eventDriven(owner),::covers);arm()
         }
     }
     private fun covers(ancestor:View,child:View)=UiTraversalEngine.contains(ancestor,child)
@@ -56,10 +59,11 @@ internal class UiCleanupCoordinator(
             return
         }
         core.cancel()
+        continuing=null;continuingOwner.clear()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_CLEANUP)
     }
     private fun arm() {
-        val next=core.nextAt() ?: return
+        val next=if(continuing!=null)SystemClock.uptimeMillis()+16L else core.nextAt() ?: return
         RuntimeWorkScheduler.submit(RuntimeWorkScheduler.Route.UI_CLEANUP,
             (next-SystemClock.uptimeMillis()).coerceAtLeast(0L),task)
     }
@@ -78,18 +82,30 @@ internal class UiCleanupCoordinator(
             core.full(a,SystemClock.uptimeMillis())
             arm();return
         }
-        val pass=core.begin(a,SystemClock.uptimeMillis()) ?: run { arm();return }
+        if(continuingOwner.get()!==a) { continuing=null;continuingOwner.clear() }
+        val resumed=continuing
+        val pass=resumed ?: core.begin(a,SystemClock.uptimeMillis()) ?: run { arm();return }
         var retry=false
+        var done=true
         try {
-            if(pass.full) { fullPasses++;full(a) }
-            else { dirtyPasses++;retry=dirty(a,pass.roots) }
+            if(pass.full) {
+                if(resumed==null)fullPasses++
+                done=full(a)
+            } else { dirtyPasses++;retry=dirty(a,pass.roots) }
         } catch(error:Exception) {
             LogUtil.error("UI清理执行失败",error);retry=true
         } catch(error:LinkageError) {
             LogUtil.error("UI清理合同执行失败",error);retry=true
         } finally {
-            if(current()===a && valid(a))core.finish(pass,SystemClock.uptimeMillis(),retry)
-            else core.retire(pass)
+            if(current()===a && valid(a) && core.owns(a)) {
+                if(!done && !retry) { continuing=pass;continuingOwner=WeakReference(a) }
+                else {
+                    continuing=null;continuingOwner.clear()
+                    core.finish(pass,SystemClock.uptimeMillis(),retry,eventDriven(a))
+                }
+            } else {
+                continuing=null;continuingOwner.clear();core.retire(pass)
+            }
             report();arm()
         }
     }

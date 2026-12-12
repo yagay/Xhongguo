@@ -325,11 +325,20 @@ internal class LegacyUiController(
         UiTraversalEngine.scoped { if(gCurrentActivity===owner)MineUiCleaner.scan(owner,scanRoots) }
     }
 
+    // Use the already committed native playback state; no SDK poll or
+    // hierarchy search in the global layout callback.
+    private fun playbackEventDriven(owner:Activity):Boolean =
+        (NativeBusinessResolver.knownPage(owner.javaClass)==NativeBusinessResolver.Page.SERIES ||
+            NativeBusinessResolver.isLandscapePage(owner.javaClass) ||
+            NativeBusinessResolver.isAlbumDetail(owner.javaClass)) &&
+            NativePlaybackSession.pausedFor(owner)==false
+    private fun steadyPlayback():Boolean=gCurrentActivity?.let(::playbackEventDriven)==true
     private val cleanupCoordinator by lazy {
         UiCleanupCoordinator(
             current={gCurrentActivity},
             full={owner->performFullScan(owner)},
-            dirty={owner,roots->scanDirtyRoots(owner,roots)}
+            dirty={owner,roots->scanDirtyRoots(owner,roots)},
+            eventDriven=::playbackEventDriven
         )
     }
     private val firstDraw by lazy {
@@ -379,9 +388,9 @@ internal class LegacyUiController(
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
         if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
-        if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view)) { requestFullScan();return }
+        if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view)) { if(!steadyPlayback())requestFullScan();return }
         if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !PlayerTimelineOverlay.active() && !PlayerControlCleaner.active()) {
-            requestFullScan();return
+            if(!steadyPlayback())requestFullScan();return
         }
         cleanupCoordinator.requestDirty(view)
     }
@@ -395,7 +404,8 @@ internal class LegacyUiController(
         val mask=activeLegacyMask() or seriesToolbar.guardMask()
         for(view in roots) {
             if(!stillCurrent())return gCurrentActivity===owner
-            if(!view.isAttachedToWindow || !isInsideCurrentActivityDecor(view)) { fallback=true;continue }
+            if(!view.isAttachedToWindow)continue
+            if(!isInsideCurrentActivityDecor(view)) { fallback=true;continue }
             if(!scanLegacyRules(view,mask,128,stillCurrent))fallback=true
             if(!stillCurrent())return gCurrentActivity===owner
             PlayerTimelineOverlay.onViewAdded(view)
@@ -414,6 +424,27 @@ internal class LegacyUiController(
                 return false
             }
         }
+        if(playbackEventDriven(owner)) {
+            // Non-right native controls already have a bounded region scanner.
+            // Never promote an ordinary progress/label update to a page scan.
+            val regions=roots.filter { it.isAttachedToWindow && PlayerControlCleaner.firstDrawCandidate(it) }
+                .map(PlayerControlCleaner::firstDrawRegion).distinct()
+            if(!pauseUiPending && PlayerControlCleaner.active() && regions.isNotEmpty()) {
+                for(region in regions) {
+                    if(!stillCurrent())return true
+                    if(android.os.SystemClock.uptimeMillis()-started>=4L) {
+                        cleanupCoordinator.requestDirty(region);continue
+                    }
+                    PlayerControlCleaner.scan(owner,true,{ NativeUiContract.isVideoSeekBar(it) },
+                        { bottom.isKnownFullSeriesEntry(it) },
+                        { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
+                        { v->legacyViews.owns(v) || isKnownShoppingTabView(v) },stillCurrent,
+                        early=true,earlyRoots=listOf(region))
+                }
+            }
+            UiWorkBudget.record("dirty-playback-regions",started)
+            return fallback
+        }
         UiWorkBudget.record("dirty-subtrees",started)
         return fallback || PlayerControlCleaner.active() ||
             (MineUiCleaner.active() && MineUiCleaner.isMain(gCurrentActivity)) ||
@@ -426,23 +457,22 @@ internal class LegacyUiController(
     private val reconciliation=UiReconciliationCore<Activity>(
         current={gCurrentActivity},valid={ !it.isDestroyed && !it.isFinishing },
         isolate={ route,work->FeatureFaultGuard.run(route,work) })
-    private fun performFullScan(owner:Activity) {
-        if(gCurrentActivity!==owner || MessagePageBoundary.protected(owner))return
-        val scanStarted=android.os.SystemClock.uptimeMillis()
+    private class FullScan(val owner:Activity,val valid:()->Boolean,
+        val ports:List<UiReconciliationCore.Port<Activity>>,var next:Int=0)
+    private var fullScan:FullScan?=null
+    private fun buildFullScan(owner:Activity):FullScan {
         val passCurrent=captureUiRevision()
-        try {
-            UiTraversalEngine.scoped { index->
-                val decor=owner.window.decorView
-                var roots:List<View> = listOf(decor)
-                val port=UiReconciliationCore.Port<Activity>("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(it) }
-                reconciliation.run(owner,listOf(
+        val decor=owner.window.decorView
+        var roots:List<View> = listOf(decor)
+        val port=UiReconciliationCore.Port<Activity>("timeline-ui-scan") { PlayerTimelineOverlay.onUiScan(it) }
+        return FullScan(owner,passCurrent,listOf(
                     port,
                     UiReconciliationCore.Port("ui-scan-shopping") { scanShoppingTabIfNeeded(it) },
                     UiReconciliationCore.Port("ui-scan-roots") { a->
                         val observed=NativeWindowRoots.collect(a)
                         roots=(if(observed.isEmpty())listOf(decor) else observed).distinct()
                         scanMineUiIfNeeded(roots=roots)
-                        index.nextPhase()
+                        UiTraversalEngine.current()?.nextPhase()
                     },
                     UiReconciliationCore.Port("ui-scan-pause-restore") {
                         if(pauseUiPending) {
@@ -471,7 +501,7 @@ internal class LegacyUiController(
                     },
                     UiReconciliationCore.Port("ui-scan-release-claims") {
                         restoreKnownLegacyViews(gMasterOn && !(gRestoreControlsOnPause && gVideoPaused))
-                        index.nextPhase()
+                        UiTraversalEngine.current()?.nextPhase()
                     },
                     UiReconciliationCore.Port("ui-scan-independent-controls") { scanIndependentPlayerControls(it,passCurrent) },
                     UiReconciliationCore.Port("series-episode-label") { SeriesEpisodeLabel.scan(it) },
@@ -480,13 +510,41 @@ internal class LegacyUiController(
                             bottom.enforceNativeMainBottomHidden(a)
                     },
                     UiReconciliationCore.Port("ui-scan-viewport") { enforceKnownFeedViewportBottomMargin() }
-                ),passCurrent)
-            }
-        } catch(e:Exception) { LogUtil.error("full-ui-scan failed",e) }
-        finally {
-            if(gCurrentActivity===owner && !passCurrent())requestFullScan()
-            UiWorkBudget.record("full-ui-scan",scanStarted)
+                ))
+    }
+    private fun performFullScan(owner:Activity):Boolean {
+        if(gCurrentActivity!==owner || MessagePageBoundary.protected(owner)) { fullScan=null;return true }
+        var scan=fullScan
+        if(scan==null || scan.owner!==owner) {
+            scan=buildFullScan(owner);fullScan=scan
         }
+        val work=scan
+        if(!work.valid()) {
+            fullScan=null;requestFullScan();return true
+        }
+        val started=android.os.SystemClock.uptimeMillis()
+        try {
+            if(playbackEventDriven(owner)) {
+                // Resume at a phase boundary with fresh traversal caches. Do
+                // not retain a flattened view tree across native layout.
+                val port=work.ports[work.next++]
+                UiTraversalEngine.scoped { reconciliation.run(owner,listOf(port),work.valid) }
+                UiWorkBudget.record(port.id,started)
+            } else {
+                UiTraversalEngine.scoped { reconciliation.run(owner,work.ports.drop(work.next),work.valid) }
+                work.next=work.ports.size
+                UiWorkBudget.record("full-ui-scan",started)
+            }
+        } catch(e:Exception) { fullScan=null;throw e }
+        catch(e:LinkageError) { fullScan=null;throw e }
+        if(!work.valid()) {
+            fullScan=null
+            if(gCurrentActivity===owner)requestFullScan()
+            return true
+        }
+        if(work.next<work.ports.size)return false
+        fullScan=null
+        return true
     }
 
     private val uiScanScheduler by lazy {
@@ -539,6 +597,7 @@ internal class LegacyUiController(
         restorePauseForcedViews()
         viewport.cancel()
         seriesLayoutTasks.cancel()
+        fullScan=null
         cleanupCoordinator.cancel()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.MINE_UI_SCAN)
         mineScanRevision++
@@ -641,7 +700,7 @@ internal class LegacyUiController(
         if (result is ViewGroup && gMasterOn && !MessagePageBoundary.protected(gCurrentActivity)) {
             if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(result);return }
             val stillCurrent=captureHotViewRevision(result)
-            if(!stillCurrent()) { requestFullScan();return }
+            if(!stillCurrent()) { if(!steadyPlayback())requestFullScan();return }
             requestFirstDraw(result)
             if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !gRestoreControlsOnPause)return
             if(UiWorkBudget.fastInteractive()) {
@@ -727,7 +786,7 @@ internal class LegacyUiController(
                 PlayerGuideCleaner.observe(v)
                 if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,v) ||
                     (parent!=null && !NativeWindowRoots.acceptsHotView(gCurrentActivity,parent))) {
-                    requestFullScan();return
+                    if(!steadyPlayback())requestFullScan();return
                 }
                 requestFirstDraw(v)
                 if(gMasterOn && UiWorkBudget.fastInteractive()) {

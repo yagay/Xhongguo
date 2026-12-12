@@ -30,8 +30,20 @@ internal object DexContractDiscovery {
     private var finished=false
     private var attempts=0
     private var nextAttempt=0L
+    private val retryHandler=Handler(Looper.getMainLooper())
+    private var retryQueued=false
     @Synchronized fun arm(pkg:String,loader:ClassLoader,complete:(Context,List<Method>,DexSignatureIndex.Popup?,DexSignatureIndex.QualitySelector?,DexSignatureIndex.QualityController?,List<String>,List<LiveFeedRoutes.Match>,String)->Unit) {
         if(job==null)job=Job(pkg,loader,complete)
+    }
+    private fun retryDelay():Long=if(attempts<=1)60_000L else 180_000L
+    private fun queueRetry(app:Context,delay:Long) {
+        synchronized(this) { if(retryQueued || finished)return;retryQueued=true }
+        retryHandler.postDelayed({
+            synchronized(this) { retryQueued=false }
+            val owner=NativePlaybackSession.owner()
+            if(owner!=null && NativePlaybackSession.pausedFor(owner)==false)queueRetry(app,30_000L)
+            else attach(app)
+        },delay)
     }
     fun attach(context:Context) {
         val app=context.applicationContext ?: context
@@ -39,6 +51,12 @@ internal object DexContractDiscovery {
             val j=job ?: return
             if(running || finished || attempts>=3 || SystemClock.uptimeMillis()<nextAttempt ||
                 app.packageName!=j.pkg || Application.getProcessName()!=j.pkg)return
+            if(attempts>0) {
+                val owner=NativePlaybackSession.owner()
+                if(owner!=null && NativePlaybackSession.pausedFor(owner)==false) {
+                    queueRetry(app,30_000L);return
+                }
+            }
             running=true;attempts++;j
         }
         Thread({
@@ -82,10 +100,10 @@ internal object DexContractDiscovery {
         val retry=synchronized(this) {
             running=false
             finished=(!result.retry && !publicationFailed) || attempts>=3
-            nextAttempt=SystemClock.uptimeMillis()+15000L
+            nextAttempt=SystemClock.uptimeMillis()+retryDelay()
             !finished
         }
-        if(retry)Handler(Looper.getMainLooper()).postDelayed({ attach(app) },15100L)
+        if(retry)queueRetry(app,retryDelay()+100L)
     }
     private data class ApkIdentity(val fingerprint:String,val entries:List<Entry>)
     private fun apkIdentity(ctx:Context):ApkIdentity {
