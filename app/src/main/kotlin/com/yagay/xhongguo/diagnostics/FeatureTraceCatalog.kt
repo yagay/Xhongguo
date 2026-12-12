@@ -138,6 +138,8 @@ internal object FeatureTraceCatalog {
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys
         route.startsWith("adPause")->setOf("ad_hide_pause")
+        route.startsWith("adBottomCommercePromo") || route=="dex-contract:bottom-commerce-promo" ||
+            route=="ad:bottom-commerce-promo"->setOf("ad_hide_bottom_commerce_promo")
         route.startsWith("adFeed")->setOf("ad_hide_feed")
         route.startsWith("adMotion")->setOf("ad_hide_motion")
         route.startsWith("adStory")->setOf("ad_hide_story")

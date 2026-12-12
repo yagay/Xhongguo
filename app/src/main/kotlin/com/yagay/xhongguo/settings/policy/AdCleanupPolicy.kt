@@ -16,6 +16,7 @@ internal object AdCleanupPolicy {
         COIN("ad_hide_coin", "悬浮金币 / 金宝箱", "金币挂件及金宝箱启用条件，不含我的页面金币入口"),
         PENDANT("ad_hide_pendant", "悬浮推广挂件", "原生推广挂件事件"),
         RED_PACKET("ad_hide_red_packet", "红包推广组件", "原生视频红包组件"),
+        BOTTOM_PROMO("ad_hide_bottom_commerce_promo", "底栏电商促销", "隐藏原生底栏消费券等电商气泡，不影响导航、消息红点或剧场顶部提示"),
         MINE("ad_hide_mine", "我的页面广告", "已识别的广告卡片和广告容器")
     }
     val keys: Set<String> = Category.entries.map { it.key }.toSet()

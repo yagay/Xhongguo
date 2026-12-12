@@ -198,6 +198,10 @@ internal object DexContractDiscovery {
         var extraOutput=cached(extraOutputCached,"extra-surface-output",ExtraSurfaceMiniBackend.OutputRole::decode) { ExtraSurfaceMiniBackend.accept(loader,it) }
         val feedAdCached=encoded("feed-ad")
         var feedAd=cached(feedAdCached,"feed-ad",FeedAdCleaner.Match::decode) { FeedAdCleaner.accept(loader,it) }
+        val promoRoute=BottomCommercePromoContract.ROUTE
+        var bottomPromo=cached(encoded(promoRoute),promoRoute,BottomCommercePromoContract.Match::decode) {
+            BottomCommercePromoCleaner.accept(loader,it)
+        }
         val pauseAdCached=encoded("pause-ad-request")
         var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
         val feedRefreshCached=encoded(NativeFeedRefresh.ROUTE)
@@ -293,6 +297,7 @@ internal object DexContractDiscovery {
         val extraOutputs=rolePool("extra-surface-output","extraOutputs") { it.extraSurfaceOutputs }
         val extraSdk=rolePool("extra-surface-output","extraSdk") { it.extraSurfaceSdk }
         val feedAds=rolePool("feed-ad","feedAds") { it.feedAdQueues }
+        val bottomPromos=rolePool(promoRoute,"bottomCommercePromos") { it.bottomCommercePromos }
         val pauseAds=rolePool("pause-ad-request","pauseAds") { it.pauseAdRequests }
         val feedRefreshGates=rolePool(NativeFeedRefresh.ROUTE,"feedRefreshGates") { it.nativeFeedRefresh }
         val nativeTabSwitches=rolePool(NativeTabSwitchContract.ROUTE,"nativeTabSwitches") { it.nativeTabSwitches }
@@ -332,7 +337,7 @@ internal object DexContractDiscovery {
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
-            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,
+            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,
             feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val roleNanos=linkedMapOf<String,Long>()
@@ -504,6 +509,9 @@ internal object DexContractDiscovery {
         if("feed-ad" in requested) {
             feedAd=resolveUnique("feed-ad",feedAds) { FeedAdCleaner.accept(loader,it) }
         }
+        if(promoRoute in requested) {
+            bottomPromo=resolveUnique(promoRoute,bottomPromos) { BottomCommercePromoCleaner.accept(loader,it) }
+        }
         if("pause-ad-request" in requested) {
             pauseAd=resolveUnique("pause-ad-request",pauseAds) { PauseAdRequestContract.accept(loader,it) }
         }
@@ -556,6 +564,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("same-product-hotspots"),hotspots?.encode())
             .putString(DexRoleCache.storageKey("extra-surface-output"),extraOutput?.encode())
             .putString(DexRoleCache.storageKey("feed-ad"),feedAd?.encode())
+            .putString(DexRoleCache.storageKey(promoRoute),bottomPromo?.encode())
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .putString(DexRoleCache.storageKey(NativePauseIcon.ROUTE),pauseIcon?.toString())
             .putString(DexRoleCache.storageKey(NativeComposeCatalog.ROUTE),composeCatalog?.encode())

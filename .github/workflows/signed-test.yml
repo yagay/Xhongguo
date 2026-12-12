@@ -120,3 +120,5 @@ jobs:
 # Build signed Test with both native renderer geometry contracts.
 
 # Build signed Test for native app-bottom evidence and FeedDraw diagnostics.
+
+# Signed test for the native bottom-commerce promotion admission.

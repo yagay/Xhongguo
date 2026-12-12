@@ -6,7 +6,7 @@ import com.yagay.xhongguo.MainHook
 /** One catalog of ad feature registration obligations. Each port is retryable
  * independently; dynamic roles are never guessed from unrelated signatures. */
 internal object NativeAdFeatureInstaller {
-    private enum class Role { GATES, LAYERS, RED_PACKET, FEED, PAUSE_REQUEST, LIVE }
+    private enum class Role { GATES, LAYERS, RED_PACKET, FEED, PAUSE_REQUEST, LIVE, BOTTOM_PROMO }
     private fun register(role:Role,module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
         cn:Boolean,enabled:(Category)->Boolean,live:List<LiveFeedRoutes.Match>,
         port:(String,()->Boolean,()->Unit)->Unit) {
@@ -26,6 +26,9 @@ internal object NativeAdFeatureInstaller {
             Role.PAUSE_REQUEST->port("ad:pause-request",{ PauseAdRequestContract.scopedReady(loader) }) {
                 PauseAdRequestContract.install(module,loader,audit) { enabled(Category.PAUSE) }
             }
+            Role.BOTTOM_PROMO->port("ad:bottom-commerce-promo",{ audit.count(BottomCommercePromoContract.AUDIT_ID)>0 }) {
+                BottomCommercePromoCleaner.install(module,loader,audit) { enabled(Category.BOTTOM_PROMO) }
+            }
             Role.LIVE->port("ad:live",{ LiveFeedCleaner.auditIds.all { audit.count(it)>0 } }) {
                 LiveFeedCleaner.installResolved(module,loader,audit,live) { enabled(Category.LIVE) }
             }
@@ -38,7 +41,7 @@ internal object NativeAdFeatureInstaller {
     }
     fun discovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,live:List<LiveFeedRoutes.Match>,
         enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
-        listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE)
+        listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE,Role.BOTTOM_PROMO)
             .forEach { register(it,module,loader,audit,true,enabled,live,port) }
     }
 }

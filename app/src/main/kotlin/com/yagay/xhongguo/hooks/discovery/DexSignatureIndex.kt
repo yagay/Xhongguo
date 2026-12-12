@@ -1359,6 +1359,53 @@ internal object DexSignatureIndex {
             }
             return results.toList()
         }
+        fun bottomCommercePromos():List<BottomCommercePromoContract.Match> {
+            val contract=BottomCommercePromoContract
+            val bubble="L"+contract.BUBBLE.replace('.','/')+";"
+            val string="Ljava/lang/String;"
+            val marker=findString(contract.MARKER) ?: return emptyList()
+            val keyMarker=findString("task_key") ?: return emptyList()
+            if(findType(bubble)==null || findType(contract.TIPS_TYPE)==null)return emptyList()
+            val indexes=methodsForProtos((0 until protos).filter {
+                val p=proto(it)
+                p.first=="Z" && p.second.size==2 && p.second[1]==bubble &&
+                    p.second[0].startsWith("L") && p.second[0]!=bubble
+            }).toSet()
+            val matches=linkedSetOf<BottomCommercePromoContract.Match>()
+            for(off in classesFor(indexes.map { u16(methodOff+8*it) }.toSet())) {
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.index !in indexes || d.code<=0 || d.code.toLong()+16>bytes.size || u32(d.code+12) !in 1..2048 || d.access and 8!=0 ||
+                        d.access and (0x40 or 0x100 or 0x400 or 0x1000)!=0)continue
+                    var admission=false
+                    var taskKey=false
+                    if(!walkCode(d.code,2048) { at,_,opcode->
+                        when(stringOperand(at,opcode)) {
+                            marker->admission=true
+                            keyMarker->taskKey=true
+                        }
+                    } || !admission || !taskKey)continue
+                    val body=swipeCode(d.code) ?: continue
+                    val method=call(d.index)
+                    val payload=body.calls.filter {
+                        it.name=="<init>" && it.result=="V" && it.owner!=method.owner &&
+                            it.args==listOf(string,string,contract.TIPS_TYPE)
+                    }.distinct().singleOrNull()
+                    val fields=setOf("text","iconUrl","taskKey").all {
+                        FieldUse(bubble,string,it,0x54) in body.fields
+                    }
+                    val queues=body.calls.filter {
+                        payload!=null && it.name!="<init>" && it.owner!=payload.owner && it.owner!=method.owner &&
+                            it.result=="V" && it.args==listOf(payload.owner)
+                    }.distinct()
+                    if(BottomCommercePromoContract.Evidence(admission,taskKey,fields,payload!=null,queues.size==1).matches()) {
+                        val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(method.args[0]))
+                        if(BottomCommercePromoContract.Match.decode(match.encode())==match)matches.add(match)
+                        require(matches.size<=8)
+                    }
+                }
+            }
+            return matches.toList()
+        }
         /** Locate the ad-only request and cache transfer that share the same queue. */
         fun feedAdQueues():List<FeedAdCleaner.Match> {
             val manager="L"+FeedAdCleaner.MANAGER.replace('.','/')+";"
@@ -3016,7 +3063,8 @@ internal object DexSignatureIndex {
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
         val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
-        val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap())
+        val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap(),
+        val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -3066,7 +3114,8 @@ internal object DexSignatureIndex {
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
             query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
-            query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap())
+            query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap(),
+            query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
