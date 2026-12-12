@@ -134,3 +134,5 @@ jobs:
 # Manual Original Debug build request: 2026-12-12 23:26 UTC.
 
 # Validate event-driven series cleanup, phased reconciliation and renderer recovery.
+
+# Validate playback generation isolation, one-root dirty batches and media caching.

@@ -147,7 +147,7 @@ internal class LegacyUiController(
 
     private val controlRecognition=NativeControlRecognition(current,::keepNativeNavigation,
         bottom,::isInsideCurrentActivityDecor)
-    private val uiRules by lazy {
+    private val uiRules:PlayerUiRuleEngine by lazy {
         PlayerUiRuleEngine(bottom,refreshCleaner,seriesToolbar,legacyViews,
             controlRecognition,{ if(steadyPlayback())cleanupCoordinator.requestLayoutHint() else requestFullScan() })
     }
@@ -333,7 +333,7 @@ internal class LegacyUiController(
             NativeBusinessResolver.isAlbumDetail(owner.javaClass)) &&
             NativePlaybackSession.pausedFor(owner)==false
     private fun steadyPlayback():Boolean=gCurrentActivity?.let(::playbackEventDriven)==true
-    private val cleanupCoordinator by lazy {
+    private val cleanupCoordinator:UiCleanupCoordinator by lazy {
         UiCleanupCoordinator(
             current={gCurrentActivity},
             full={owner->performFullScan(owner)},
