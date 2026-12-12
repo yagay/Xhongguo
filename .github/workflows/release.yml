@@ -2,6 +2,9 @@ name: Signed Release APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [rewrite]
+    paths: ['.github/workflows/release.yml']
 
 permissions:
   actions: read
@@ -9,7 +12,10 @@ permissions:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/rewrite'
+    if: >-
+      github.ref == 'refs/heads/rewrite' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.before == '7e1b79ad76b5d3cf31bb94ab8f2372e380c67220' && github.event.head_commit.message == 'Trigger requested signed Xhongguo release once'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     concurrency:
