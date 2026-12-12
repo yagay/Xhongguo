@@ -124,3 +124,5 @@ jobs:
 # Signed test for the native bottom-commerce promotion admission.
 
 # Signed test includes the dedicated coupon admission alongside the common commerce role.
+
+# Signed test covers the native pendant coupon and Mine activity carousel roles.

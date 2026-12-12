@@ -140,6 +140,8 @@ internal object FeatureTraceCatalog {
         route.startsWith("adPause")->setOf("ad_hide_pause")
         route.startsWith("adBottomCommercePromo") || route=="dex-contract:bottom-commerce-promo" ||
             route in setOf("ad:bottom-commerce-promo","ad:bottom-commerce-coupon","dex-contract:bottom-commerce-coupon")->setOf("ad_hide_bottom_commerce_promo")
+        route.startsWith("adPendantCouponTip") || route in setOf("ad:pendant-coupon-tip","dex-contract:pendant-coupon-tip")->setOf("ad_hide_pendant_coupon")
+        route.startsWith("adMineActivityCarousel") || route in setOf("ad:mine-activity-carousel","dex-contract:mine-activity-carousel")->setOf("ad_hide_mine_carousel")
         route.startsWith("adFeed")->setOf("ad_hide_feed")
         route.startsWith("adMotion")->setOf("ad_hide_motion")
         route.startsWith("adStory")->setOf("ad_hide_story")

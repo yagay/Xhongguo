@@ -206,6 +206,10 @@ internal object DexContractDiscovery {
         var bottomCoupon=cached(encoded(couponRoute),couponRoute,BottomCommercePromoContract.Match::decode) {
             BottomCommercePromoCleaner.accept(loader,it,couponOnly=true)
         }
+        val pendantRoute=DynamicPromoPolicy.COUPON_ROUTE
+        val carouselRoute=DynamicPromoPolicy.MINE_ROUTE
+        var pendantCoupon=cached(encoded(pendantRoute),pendantRoute,DynamicPromoPolicy.Coupon::decode) { DynamicPromoCleaner.acceptCoupon(loader,it) }
+        var mineCarousel=cached(encoded(carouselRoute),carouselRoute,DynamicPromoPolicy.Carousel::decode) { DynamicPromoCleaner.acceptMine(loader,it) }
         val pauseAdCached=encoded("pause-ad-request")
         var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
         val feedRefreshCached=encoded(NativeFeedRefresh.ROUTE)
@@ -303,6 +307,8 @@ internal object DexContractDiscovery {
         val feedAds=rolePool("feed-ad","feedAds") { it.feedAdQueues }
         val bottomPromos=rolePool(promoRoute,"bottomCommercePromos") { it.bottomCommercePromos }
         val bottomCoupons=rolePool(couponRoute,"bottomCommerceCoupons") { it.bottomCommerceCoupons }
+        val pendantCoupons=rolePool(pendantRoute,"pendantCoupons") { it.pendantCouponTips }
+        val mineCarousels=rolePool(carouselRoute,"mineCarousels") { it.mineActivityCarousels }
         val pauseAds=rolePool("pause-ad-request","pauseAds") { it.pauseAdRequests }
         val feedRefreshGates=rolePool(NativeFeedRefresh.ROUTE,"feedRefreshGates") { it.nativeFeedRefresh }
         val nativeTabSwitches=rolePool(NativeTabSwitchContract.ROUTE,"nativeTabSwitches") { it.nativeTabSwitches }
@@ -342,7 +348,7 @@ internal object DexContractDiscovery {
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
-            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,
+            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,pendantCoupons,mineCarousels,
             feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val roleNanos=linkedMapOf<String,Long>()
@@ -520,6 +526,8 @@ internal object DexContractDiscovery {
         if(couponRoute in requested) {
             bottomCoupon=resolveUnique(couponRoute,bottomCoupons) { BottomCommercePromoCleaner.accept(loader,it,couponOnly=true) }
         }
+        if(pendantRoute in requested)pendantCoupon=resolveUnique(pendantRoute,pendantCoupons) { DynamicPromoCleaner.acceptCoupon(loader,it) }
+        if(carouselRoute in requested)mineCarousel=resolveUnique(carouselRoute,mineCarousels) { DynamicPromoCleaner.acceptMine(loader,it) }
         if("pause-ad-request" in requested) {
             pauseAd=resolveUnique("pause-ad-request",pauseAds) { PauseAdRequestContract.accept(loader,it) }
         }
@@ -574,6 +582,8 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("feed-ad"),feedAd?.encode())
             .putString(DexRoleCache.storageKey(promoRoute),bottomPromo?.encode())
             .putString(DexRoleCache.storageKey(couponRoute),bottomCoupon?.encode())
+            .putString(DexRoleCache.storageKey(pendantRoute),pendantCoupon?.encode())
+            .putString(DexRoleCache.storageKey(carouselRoute),mineCarousel?.encode())
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .putString(DexRoleCache.storageKey(NativePauseIcon.ROUTE),pauseIcon?.toString())
             .putString(DexRoleCache.storageKey(NativeComposeCatalog.ROUTE),composeCatalog?.encode())

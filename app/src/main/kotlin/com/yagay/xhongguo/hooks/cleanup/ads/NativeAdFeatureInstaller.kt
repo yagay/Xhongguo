@@ -6,7 +6,7 @@ import com.yagay.xhongguo.MainHook
 /** One catalog of ad feature registration obligations. Each port is retryable
  * independently; dynamic roles are never guessed from unrelated signatures. */
 internal object NativeAdFeatureInstaller {
-    private enum class Role { GATES, LAYERS, RED_PACKET, FEED, PAUSE_REQUEST, LIVE, BOTTOM_PROMO }
+    private enum class Role { GATES, LAYERS, RED_PACKET, FEED, PAUSE_REQUEST, LIVE, BOTTOM_PROMO, DYNAMIC_PROMOS }
     private fun register(role:Role,module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
         cn:Boolean,enabled:(Category)->Boolean,live:List<LiveFeedRoutes.Match>,
         port:(String,()->Boolean,()->Unit)->Unit) {
@@ -36,6 +36,16 @@ internal object NativeAdFeatureInstaller {
                     BottomCommercePromoCleaner.install(module,loader,audit,couponOnly=true) { enabled(Category.BOTTOM_PROMO) }
                 }
             }
+            Role.DYNAMIC_PROMOS->{
+                if(DynamicPromoCleaner.hasCoupon(loader))port("ad:pendant-coupon-tip",
+                    { audit.count(DynamicPromoPolicy.COUPON_ID)>0 }) {
+                    DynamicPromoCleaner.installCoupon(module,loader,audit) { enabled(Category.PENDANT_COUPON) }
+                }
+                if(DynamicPromoCleaner.hasMine(loader))port("ad:mine-activity-carousel",
+                    { audit.count(DynamicPromoPolicy.MINE_ID)>0 }) {
+                    DynamicPromoCleaner.installMine(module,loader,audit) { enabled(Category.MINE_CAROUSEL) }
+                }
+            }
             Role.LIVE->port("ad:live",{ LiveFeedCleaner.auditIds.all { audit.count(it)>0 } }) {
                 LiveFeedCleaner.installResolved(module,loader,audit,live) { enabled(Category.LIVE) }
             }
@@ -48,7 +58,7 @@ internal object NativeAdFeatureInstaller {
     }
     fun discovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,live:List<LiveFeedRoutes.Match>,
         enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
-        listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE,Role.BOTTOM_PROMO)
+        listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE,Role.BOTTOM_PROMO,Role.DYNAMIC_PROMOS)
             .forEach { register(it,module,loader,audit,true,enabled,live,port) }
     }
 }

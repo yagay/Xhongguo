@@ -6,8 +6,8 @@ import org.junit.Test
 class AdCleanupPolicyTest {
     @Test fun upgradePreservesExistingDefaults() {
         val selected = AdCleanupPolicy.selected { _, default -> default }
-        assertEquals(12, selected.size)
-        assertEquals(12, AdCleanupPolicy.keys.size)
+        assertEquals(14, selected.size)
+        assertEquals(14, AdCleanupPolicy.keys.size)
         for (category in AdCleanupPolicy.Category.entries) {
             assertTrue(SettingsCatalog.definition(category.key).defaultEnabled)
             assertEquals(listOf(AdCleanupPolicy.MASTER), SettingsCatalog.definition(category.key).parentKeys)

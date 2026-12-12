@@ -57,6 +57,8 @@ internal object DexRoleCache {
         NativePauseIcon.ROUTE to Descriptor("native_pause_icon",emptySet(),Owner.NONE,mapOf("pauseIcons" to 8)),
         BottomCommercePromoContract.ROUTE to Descriptor("bottom_commerce_promo",emptySet(),Owner.NONE,mapOf("bottomCommercePromos" to 8)),
         BottomCommercePromoContract.COUPON_ROUTE to Descriptor("bottom_commerce_coupon",emptySet(),Owner.NONE,mapOf("bottomCommerceCoupons" to 8)),
+        DynamicPromoPolicy.COUPON_ROUTE to Descriptor("pendant_coupon_tip",emptySet(),Owner.NONE,mapOf("pendantCoupons" to 8)),
+        DynamicPromoPolicy.MINE_ROUTE to Descriptor("mine_activity_carousel",emptySet(),Owner.NONE,mapOf("mineCarousels" to 8)),
         "pause-ad-request" to Descriptor("pause_ad_request",emptySet(),Owner.NONE,mapOf("pauseAds" to 8)),
         NativeFeedRefresh.ROUTE to Descriptor("native_feed_manual_refresh",emptySet(),Owner.NONE,mapOf("feedRefreshGates" to 8)),
         VideoShopEngineRead.ROUTE to Descriptor("videoshop_engine_read",emptySet(),Owner.NONE,mapOf("videoShopReads" to 8)),

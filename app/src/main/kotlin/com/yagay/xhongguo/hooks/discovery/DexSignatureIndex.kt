@@ -1455,6 +1455,115 @@ internal object DexSignatureIndex {
             }
             return out.toList()
         }
+        /** Find the typed pendant admission and prove its successor hands off
+         * to the dedicated floating-tip service. The business key is not UI text. */
+        fun pendantCouponTips():List<DynamicPromoPolicy.Coupon> {
+            val policy=DynamicPromoPolicy
+            val coupon=findString(policy.COUPON_KIND) ?: return emptyList()
+            val floating="Lcom/bytedance/ug/sdk/novel/pendant/api/IPendantFloatTipsService;"
+            if(findType(floating)==null)return emptyList()
+            val string="Ljava/lang/String;"
+            val function="L"+policy.FUNCTION.replace('.','/')+";"
+            val prefix="L"+policy.PENDANT_OWNER_PREFIX.replace('.','/')
+            val indexes=methodsForProtos((0 until protos).filter {
+                val (ret,a)=proto(it)
+                ret=="V" && a.size==7 && a.take(5)==listOf(string,"I",string,function,function) &&
+                    a[5].startsWith("L") && a[6]==function
+            }).filter { descriptor(u16(methodOff+8*it)).startsWith(prefix) }.toSet()
+            val out=linkedSetOf<DynamicPromoPolicy.Coupon>()
+            for(off in classesFor(indexes.map { u16(methodOff+8*it) }.toSet())) {
+                val declarations=declaredMembers(off)?.declarations.orEmpty()
+                for(d in declarations) {
+                    if(d.index !in indexes || d.code<=0 || u32(d.code+12) !in 1..4096 ||
+                        d.access and (8 or 0x40 or 0x100 or 0x400 or 0x1000)!=0)continue
+                    var hasCoupon=false
+                    if(!walkCode(d.code,4096) { at,_,op->if(stringOperand(at,op)==coupon)hasCoupon=true } || !hasCoupon)continue
+                    val entry=call(d.index)
+                    val body=swipeCode(d.code) ?: continue
+                    if(Call(function,"invoke","Ljava/lang/Object;",emptyList()) !in body.calls)continue
+                    val expected=listOf(entry.owner)+entry.args.dropLast(1)+listOf("Z",function,"I")
+                    val handoff=body.calls.filter { it.owner==entry.owner && it.result=="V" && it.args==expected }
+                        .distinct().singleOrNull() ?: continue
+                    val presenter=declarations.singleOrNull { it.code>0 && it.access and 8!=0 && call(it.index)==handoff }
+                        ?: continue
+                    if(swipeCode(presenter.code)?.calls?.none {
+                            it.owner==floating && it.name=="tryShowFloatTips" && it.result=="V"
+                        }!=false)continue
+                    val match=DynamicPromoPolicy.Coupon(javaName(entry.owner),entry.name,javaName(entry.args[5]))
+                    if(DynamicPromoPolicy.Coupon.decode(match.encode())==match)out.add(match)
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
+
+        /** Both cache and refreshed state render through the same dedicated
+         * carousel. Recover the typed activity/material fields from the data
+         * class formatter, never match displayed banner text or schema URLs. */
+        fun mineActivityCarousels():List<DynamicPromoPolicy.Carousel> {
+            val policy=DynamicPromoPolicy
+            val owner="L"+policy.CAROUSEL.replace('.','/')+";"
+            val composer="L"+policy.COMPOSER.replace('.','/')+";"
+            val list="Ljava/util/List;"
+            val string="Ljava/lang/String;"
+            val root=findType(owner) ?: return emptyList()
+            val modelLabel=findString("MineBannerItem(id=") ?: return emptyList()
+            val materialLabel=findString(", bannerMaterialId=") ?: return emptyList()
+            val activityLabel=findString(", activityId=") ?: return emptyList()
+            val render=classesFor(listOf(root)).singleOrNull()?.let(::declaredMembers)?.declarations.orEmpty()
+                .mapNotNull { d->
+                    if(d.code<=0 || d.access and 8==0 || d.access and (0x40 or 0x100 or 0x400 or 0x1000)!=0)return@mapNotNull null
+                    val m=call(d.index)
+                    val ix=m.args.indexOf(composer)
+                    val masks=m.args.drop(ix+1)
+                    if(m.result!="V" || m.args.firstOrNull()!=list || ix<1 ||
+                        masks.size !in 2..3 || masks.any { it!="I" })return@mapNotNull null
+                    val body=swipeCode(d.code) ?: return@mapNotNull null
+                    if(Call(list,"isEmpty","Z",emptyList()) !in body.calls ||
+                        body.calls.none { c->c.owner==composer && c.name=="startRestartGroup" })return@mapNotNull null
+                    val adapter=body.calls.filter { c->c.owner.startsWith(owner.removeSuffix(";")+"$") &&
+                        c.name=="<init>" && c.args.size in 2..6 && c.args.all { it=="Landroidx/compose/runtime/State;" } }
+                        .distinct().singleOrNull() ?: return@mapNotNull null
+                    m to adapter.owner
+                }.singleOrNull() ?: return emptyList()
+            val adapter=findType(render.second) ?: return emptyList()
+            val castOwners=linkedSetOf<Int>()
+            for(d in classesFor(listOf(adapter)).singleOrNull()?.let(::declaredMembers)?.declarations.orEmpty()) {
+                if(d.code<=0 || u32(d.code+12) !in 1..4096)continue
+                if(!walkCode(d.code,4096) { at,_,op->if(op==0x1f)castOwners.add(u16(at+2)) })return emptyList()
+            }
+            val matches=linkedSetOf<DynamicPromoPolicy.Carousel>()
+            val toString=findString("toString") ?: return emptyList()
+            val indexes=methodsNamed(toString).filter { u16(methodOff+8*it) in castOwners }.toSet()
+            for(off in classesFor(castOwners)) {
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.index !in indexes || d.code<=0 || u32(d.code+12) !in 1..2048)continue
+                    val m=call(d.index)
+                    if(m.result!=string || m.args.isNotEmpty())continue
+                    val found=linkedMapOf<Int,MutableSet<String>>()
+                    var isBanner=false
+                    var label:Int?=null
+                    if(!walkCode(d.code,2048) { at,_,op->
+                        val literal=stringOperand(at,op)
+                        if(literal!=null) {
+                            if(literal==modelLabel)isBanner=true
+                            label=literal.takeIf { it==materialLabel || it==activityLabel }
+                        }
+                        if(op==0x54)label?.let {
+                            val f=fieldUse(u16(at+2),op)
+                            if(f.owner==m.owner && f.type==string)found.getOrPut(it) { linkedSetOf() }.add(f.name)
+                            label=null
+                        }
+                    } || !isBanner)continue
+                    val material=found[materialLabel]?.singleOrNull() ?: continue
+                    val activity=found[activityLabel]?.singleOrNull() ?: continue
+                    val match=DynamicPromoPolicy.Carousel(render.first.name,javaName(m.owner),material,activity)
+                    if(DynamicPromoPolicy.Carousel.decode(match.encode())==match)matches.add(match)
+                    require(matches.size<=8)
+                }
+            }
+            return matches.toList()
+        }
         /** Locate the ad-only request and cache transfer that share the same queue. */
         fun feedAdQueues():List<FeedAdCleaner.Match> {
             val manager="L"+FeedAdCleaner.MANAGER.replace('.','/')+";"
@@ -3114,7 +3223,9 @@ internal object DexSignatureIndex {
         val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
         val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap(),
         val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList(),
-        val bottomCommerceCoupons:List<BottomCommercePromoContract.Match> = emptyList())
+        val bottomCommerceCoupons:List<BottomCommercePromoContract.Match> = emptyList(),
+        val pendantCouponTips:List<DynamicPromoPolicy.Coupon> = emptyList(),
+        val mineActivityCarousels:List<DynamicPromoPolicy.Carousel> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -3166,7 +3277,9 @@ internal object DexSignatureIndex {
             query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
             query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap(),
             query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() },
-            query(BottomCommercePromoContract.COUPON_ROUTE) { reader.bottomCommerceCoupons() })
+            query(BottomCommercePromoContract.COUPON_ROUTE) { reader.bottomCommerceCoupons() },
+            query(DynamicPromoPolicy.COUPON_ROUTE) { reader.pendantCouponTips() },
+            query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
