@@ -122,3 +122,5 @@ jobs:
 # Build signed Test for native app-bottom evidence and FeedDraw diagnostics.
 
 # Signed test for the native bottom-commerce promotion admission.
+
+# Signed test includes the dedicated coupon admission alongside the common commerce role.

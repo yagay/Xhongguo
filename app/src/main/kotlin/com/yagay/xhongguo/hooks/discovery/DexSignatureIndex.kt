@@ -1406,6 +1406,55 @@ internal object DexSignatureIndex {
             }
             return matches.toList()
         }
+        /** The dedicated coupon branch may bypass the common ecommerce adapter.
+         * Its mixed badge dispatcher is safe only with an exact runtime task guard. */
+        fun bottomCommerceCoupons():List<BottomCommercePromoContract.Match> {
+            val contract=BottomCommercePromoContract
+            val bubble="L"+contract.BUBBLE.replace('.','/')+";"
+            val activity="Landroid/app/Activity;"
+            val string="Ljava/lang/String;"
+            val coupon=findString(contract.COUPON_TASK) ?: return emptyList()
+            val marker=findString("tryShowCommerceBadge，taskKey = ") ?: return emptyList()
+            if(findType(bubble)==null || findType(activity)==null)return emptyList()
+            val indexes=methodsForProtos((0 until protos).filter {
+                val (result,args)=proto(it)
+                result=="Z" && args.size==3 && args[0]==activity && args[2]==bubble &&
+                    args[1].startsWith("L") && args[1]!=activity && args[1]!=bubble
+            }).toSet()
+            val out=linkedSetOf<BottomCommercePromoContract.Match>()
+            for(off in classesFor(indexes.map { u16(methodOff+8*it) }.toSet())) {
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.index !in indexes || d.code<=0 || d.code.toLong()+16>bytes.size ||
+                        u32(d.code+12) !in 1..2048 || d.access and (8 or 0x40 or 0x100 or 0x400 or 0x1000)!=0)continue
+                    var task=false
+                    var identified=false
+                    if(!walkCode(d.code,2048) { at,_,op->
+                        when(stringOperand(at,op)) {
+                            coupon->task=true
+                            marker->identified=true
+                        }
+                    } || !task || !identified)continue
+                    val body=swipeCode(d.code) ?: continue
+                    if(FieldUse(bubble,string,"taskKey",0x54) !in body.fields ||
+                        FieldUse(bubble,"I","displayStyle",0x52) !in body.fields ||
+                        body.calls.none { it==Call("Lkotlin/jvm/internal/Intrinsics;","areEqual","Z",
+                            listOf("Ljava/lang/Object;","Ljava/lang/Object;")) } ||
+                        body.calls.none { it==Call("Lcom/dragon/read/component/biz/api/NsUgDepend;","isInLuckyCatTab","Z",listOf(activity)) })continue
+                    val method=call(d.index)
+                    val carrier=method.args[1]
+                    val schedule=body.calls.filter { candidate->
+                        candidate.owner==carrier && candidate.result=="V" && candidate.args.size==2 &&
+                            candidate.args[0]==bubble && candidate.args[1].startsWith("L") &&
+                            body.calls.any { it.owner==candidate.args[1] && it.name=="<init>" && bubble in it.args }
+                    }.distinct().singleOrNull() ?: continue
+                    if(schedule.name=="<init>")continue
+                    val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(carrier))
+                    if(BottomCommercePromoContract.Match.decode(match.encode())==match)out.add(match)
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
         /** Locate the ad-only request and cache transfer that share the same queue. */
         fun feedAdQueues():List<FeedAdCleaner.Match> {
             val manager="L"+FeedAdCleaner.MANAGER.replace('.','/')+";"
@@ -3064,7 +3113,8 @@ internal object DexSignatureIndex {
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
         val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
         val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap(),
-        val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList())
+        val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList(),
+        val bottomCommerceCoupons:List<BottomCommercePromoContract.Match> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -3115,7 +3165,8 @@ internal object DexSignatureIndex {
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
             query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
             query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap(),
-            query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() })
+            query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() },
+            query(BottomCommercePromoContract.COUPON_ROUTE) { reader.bottomCommerceCoupons() })
     }
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())

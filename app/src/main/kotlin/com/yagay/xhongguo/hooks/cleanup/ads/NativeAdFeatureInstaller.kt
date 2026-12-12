@@ -26,8 +26,15 @@ internal object NativeAdFeatureInstaller {
             Role.PAUSE_REQUEST->port("ad:pause-request",{ PauseAdRequestContract.scopedReady(loader) }) {
                 PauseAdRequestContract.install(module,loader,audit) { enabled(Category.PAUSE) }
             }
-            Role.BOTTOM_PROMO->port("ad:bottom-commerce-promo",{ audit.count(BottomCommercePromoContract.AUDIT_ID)>0 }) {
-                BottomCommercePromoCleaner.install(module,loader,audit) { enabled(Category.BOTTOM_PROMO) }
+            Role.BOTTOM_PROMO->{
+                port("ad:bottom-commerce-promo",{ audit.count(BottomCommercePromoContract.AUDIT_ID)>0 }) {
+                    BottomCommercePromoCleaner.install(module,loader,audit) { enabled(Category.BOTTOM_PROMO) }
+                }
+                // Older hosts have no dedicated coupon route. Its absence is not a failure.
+                if(BottomCommercePromoCleaner.hasCouponRoute(loader))port("ad:bottom-commerce-coupon",
+                    { audit.count(BottomCommercePromoContract.COUPON_AUDIT_ID)>0 }) {
+                    BottomCommercePromoCleaner.install(module,loader,audit,couponOnly=true) { enabled(Category.BOTTOM_PROMO) }
+                }
             }
             Role.LIVE->port("ad:live",{ LiveFeedCleaner.auditIds.all { audit.count(it)>0 } }) {
                 LiveFeedCleaner.installResolved(module,loader,audit,live) { enabled(Category.LIVE) }

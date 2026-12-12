@@ -3,6 +3,12 @@ package com.yagay.xhongguo.hooks
 /** Recognizes the commerce-specific bottom-tab admission, not its shared popup shell. */
 internal object BottomCommercePromoContract {
     const val ROUTE = "bottom-commerce-promo"
+    const val COUPON_ROUTE = "bottom-commerce-coupon"
+    const val COUPON_TASK = "e_commerce_coupon_v1_tab"
+    const val COUPON_AUDIT_ID = "adBottomCommercePromoCoupon"
+    fun blocksAdmission(enabled: Boolean, couponOnly: Boolean, taskKey: String?) =
+        enabled && (!couponOnly || taskKey == COUPON_TASK)
+
     const val AUDIT_ID = "adBottomCommercePromo"
     const val BUBBLE = "com.dragon.read.model.TabBubble"
     const val TIPS_TYPE = "Lcom/dragon/read/component/biz/api/ecom/tips/model/EComBottomTabTipsType;"

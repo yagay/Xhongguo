@@ -27,6 +27,17 @@ class BottomCommercePromoContractTest {
         }
     }
 
+    @Test fun dedicatedCouponRouteUsesExactTaskIdentityOnly() {
+        val key = "e_commerce_coupon_v1_tab"
+        assertTrue(BottomCommercePromoContract.blocksAdmission(true, true, key))
+        assertFalse(BottomCommercePromoContract.blocksAdmission(false, true, key))
+        assertFalse(BottomCommercePromoContract.blocksAdmission(true, true, "message_red_dot"))
+        assertFalse(BottomCommercePromoContract.blocksAdmission(true, true, key + "_other"))
+        assertFalse(BottomCommercePromoContract.blocksAdmission(true, true, null))
+        assertTrue(BottomCommercePromoContract.blocksAdmission(true, false, null))
+        assertFalse(BottomCommercePromoContract.blocksAdmission(false, false, key))
+    }
+
     @Test fun promoSwitchDoesNotDependOnMallSettings() {
         val promo = AdCleanupPolicy.Category.BOTTOM_PROMO
         val default = AdCleanupPolicy.selected { _, fallback -> fallback }
