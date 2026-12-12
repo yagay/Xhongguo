@@ -34,6 +34,28 @@ class SyncTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sync.verify_metadata(tag, badge, sig, dict(manifest, sha256='0'*64), apk)
 
+    def test_release_version_code_matches_signed_apk_not_tag_sequence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / sync.APK_NAME
+            apk.write_bytes(b'published fixture')
+            tag, code = 'v1.1.0-release.37', 297073108
+            badge = f"package: name='{sync.PACKAGE}' versionCode='{code}' versionName='{tag[1:]}'"
+            sig = 'V2 Signer: certificate SHA-256 digest: ' + sync.PINNED_CERT
+            manifest = dict(packageName=sync.PACKAGE, versionName=tag[1:], versionCode=code,
+                            tag=tag, channel='release', size=apk.stat().st_size, sha256=sync.digest(apk),
+                            signerSha256=sync.PINNED_CERT)
+            self.assertEqual((code, tag[1:]), sync.verify_metadata(tag, badge, sig, manifest, apk))
+            with self.assertRaises(ValueError):
+                sync.verify_metadata(tag, badge, sig, dict(manifest, versionCode=100000037), apk)
+            with self.assertRaises(ValueError):
+                sync.verify_metadata(tag, badge, sig, dict(manifest, versionCode=str(code)), apk)
+            with self.assertRaises(ValueError):
+                sync.verify_metadata(tag, badge.replace(tag[1:], '1.1.0-release.36'), sig, manifest, apk)
+            for invalid_code in (0, 2147483648):
+                with self.assertRaises(ValueError):
+                    sync.verify_metadata(tag, badge.replace(str(code), str(invalid_code)), sig,
+                                         dict(manifest, versionCode=invalid_code), apk)
+
     def test_asset_plan_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk = Path(tmp) / sync.APK_NAME

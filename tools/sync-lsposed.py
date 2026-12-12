@@ -92,12 +92,17 @@ def digest(path):
 
 
 def verify_metadata(tag, badging, signature, manifest, apk):
-    checked_tag(tag)
-    seq = int(tag.rsplit('.', 1)[1])
-    code, version = 100000000 + seq, tag[1:]
-    match = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
-    if not match or match.groups() != (PACKAGE, str(code), version) or 'application-debuggable' in badging:
-        raise ValueError('APK package/version/debuggable state does not match the LSPosed distribution')
+    if not checked_tag(tag):
+        raise ValueError('Expected source release tag v1.1.0-release.N')
+    version = tag[1:]
+    match = re.search(r"^package: name='([^']+)' versionCode='([0-9]{1,10})' versionName='([^']+)'", badging, re.M)
+    if not match or match[1] != PACKAGE or match[3] != version or 'application-debuggable' in badging:
+        raise ValueError('APK package/version name/debuggable state does not match the LSPosed distribution')
+    # New releases use chronological version codes; legacy releases use sequence-based codes.
+    # The signed APK is authoritative, and the published manifest must agree with it.
+    code = int(match[2])
+    if not 0 < code <= 2147483647 or type(manifest.get('versionCode')) is not int or manifest['versionCode'] != code:
+        raise ValueError('Published LSPosed manifest versionCode does not match the signed APK versionCode')
     actual = signing_certificate(signature)
     if actual != PINNED_CERT:
         raise ValueError('APK does not use the pinned Xhongguo Release certificate')
