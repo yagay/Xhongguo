@@ -13,7 +13,8 @@ internal class UiCleanupCoordinator(
     private val current:()->Activity?,
     private val full:(Activity)->Boolean,
     private val dirty:(Activity,List<View>)->Boolean,
-    private val eventDriven:(Activity)->Boolean={false}
+    private val eventDriven:(Activity)->Boolean={false},
+    private val resetFull:()->Unit={}
 ) {
     private val main=Handler(Looper.getMainLooper())
     private val core=UiCleanupCore<Activity,View>(48)
@@ -22,6 +23,8 @@ internal class UiCleanupCoordinator(
     private var lastReport=0L
     private var continuing:UiCleanupCore.Pass<View>?=null
     private var continuingOwner=WeakReference<Activity>(null)
+    private var layoutOwner=WeakReference<Activity>(null)
+    private var layoutGeneration=-1L
     private val task=Runnable { drain() }
     private fun valid(a:Activity)=!a.isFinishing && !a.isDestroyed
     private fun onOwner(block:(Activity)->Unit) {
@@ -37,7 +40,13 @@ internal class UiCleanupCoordinator(
         }
     }
     fun requestLayoutHint()=onOwner { owner->
-        core.hint(owner,SystemClock.uptimeMillis(),eventDriven(owner));arm()
+        val playing=eventDriven(owner)
+        val generation=NativePlaybackSession.generation()
+        if(playing && (layoutOwner.get()!==owner || layoutGeneration!=generation)) {
+            layoutOwner=WeakReference(owner);layoutGeneration=generation
+            core.full(owner,SystemClock.uptimeMillis())
+        } else core.hint(owner,SystemClock.uptimeMillis(),playing)
+        arm()
     }
     fun requestFull()=onOwner { owner->
         core.full(owner,SystemClock.uptimeMillis());arm()
@@ -59,7 +68,7 @@ internal class UiCleanupCoordinator(
             return
         }
         core.cancel()
-        continuing=null;continuingOwner.clear()
+        continuing=null;continuingOwner.clear();layoutOwner.clear();layoutGeneration=-1L;resetFull()
         RuntimeWorkScheduler.cancel(RuntimeWorkScheduler.Route.UI_CLEANUP)
     }
     private fun arm() {
@@ -78,13 +87,14 @@ internal class UiCleanupCoordinator(
         val a=current()
         if(a==null || !valid(a) || !a.hasWindowFocus()) { cancel();return }
         if(!core.owns(a)) {
+            continuing=null;continuingOwner.clear();resetFull()
             core.cancel()
             core.full(a,SystemClock.uptimeMillis())
             arm();return
         }
-        if(continuingOwner.get()!==a) { continuing=null;continuingOwner.clear() }
+        if(continuing!=null && continuingOwner.get()!==a) { continuing=null;continuingOwner.clear();resetFull() }
         val resumed=continuing
-        val pass=resumed ?: core.begin(a,SystemClock.uptimeMillis()) ?: run { arm();return }
+        val pass=resumed ?: core.begin(a,SystemClock.uptimeMillis(),eventDriven(a)) ?: run { arm();return }
         var retry=false
         var done=true
         try {
@@ -104,7 +114,7 @@ internal class UiCleanupCoordinator(
                     core.finish(pass,SystemClock.uptimeMillis(),retry,eventDriven(a))
                 }
             } else {
-                continuing=null;continuingOwner.clear();core.retire(pass)
+                continuing=null;continuingOwner.clear();resetFull();core.retire(pass)
             }
             report();arm()
         }

@@ -240,7 +240,8 @@ internal object SystemMediaBridge {
             val activeActivity = foregroundActivity.get()
             val now = SystemClock.uptimeMillis()
             if (knownPlaying && activeActivity?.hasWindowFocus() == true &&
-                now - lastVisibleInfoAt >= 3200L) {
+                now - lastVisibleInfoAt >= (if(seriesTitle!=null && episodeTitle!=null &&
+                    lastSharedMediaRevision==MediaMetadataRepository.revision())30_000L else 3200L)) {
                 lastVisibleInfoAt = now
                 captureVisibleMediaInfo(activeActivity)
             }
@@ -419,8 +420,12 @@ internal object SystemMediaBridge {
         val expected=NativePlaybackSession.identity(engine)
         if(!reconcilePublicationIdentity(engine,expected,activity))return
         val now=SystemClock.uptimeMillis()
-        if(reason=="periodic" && now-lastNativeMetaProbeAt<4000L &&
-            lastSharedMediaRevision==MediaMetadataRepository.revision())return
+        if(reason=="periodic" && lastSharedMediaRevision==MediaMetadataRepository.revision()) {
+            // Complete stable metadata is event-driven, with a bounded
+            // watchdog for late official data when callbacks are missed.
+            val interval=if(seriesTitle!=null && episodeTitle!=null)30_000L else 4_000L
+            if(now-lastNativeMetaProbeAt<interval)return
+        }
         lastNativeMetaProbeAt=now
         resolveCurrentMedia(activity,engine,"native:$reason",includeUi=reason!="periodic",expected=expected)
     }

@@ -234,7 +234,7 @@ internal object EpisodeNavigator {
             owner!=null && !owner.isDestroyed && !owner.isFinishing && vid!=null &&
             NativePlaybackSession.engine()===engine && !PlaybackTransport.inProgress()
         if(cacheable)controlSample?.takeIf { it.engine.get()===engine && it.owner.get()===owner &&
-            it.generation==generation && it.vid==vid && it.revision==revision && now-it.at in 0L..180L }?.let { return it.value }
+            it.generation==generation && it.vid==vid && it.revision==revision && now-it.at in 0L..5000L }?.let { return it.value }
         val target=resolve(owner,engine) ?: return Controls()
         val result=Controls(previous=target.model.previousVideoId!=null,next=target.model.nextVideoId!=null)
         if(!stillCurrent())return Controls()

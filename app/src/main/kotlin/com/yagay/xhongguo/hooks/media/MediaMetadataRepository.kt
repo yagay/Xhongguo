@@ -106,7 +106,7 @@ internal object MediaMetadataRepository {
         val cached=shared ?: return null
         if(cached.ownership!=identity.ownership || cached.engine.get()!==engine || cached.owner.get()!==owner ||
             cached.generation!=NativePlaybackSession.generation() || cached.revision!=revision ||
-            android.os.SystemClock.uptimeMillis()-cached.at !in 0L..250L ||
+            android.os.SystemClock.uptimeMillis()-cached.at !in 0L..5000L ||
             cached.id!=NativePlaybackSession.videoId(engine))return null
         val b=verifiedBinding(engine) ?: return null
         if(b.engineId!=cached.id || !PlaybackDisplaySnapshot.valid(identity))return null

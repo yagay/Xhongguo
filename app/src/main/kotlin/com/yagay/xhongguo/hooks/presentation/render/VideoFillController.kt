@@ -267,7 +267,7 @@ internal object VideoFillController {
                 val v=ref.get()
                 (if(watcher.isAlive)watcher else v?.viewTreeObserver)?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
                 if(v!=null && probes[v]?.listener===this)probes.remove(v)
-                if(v!=null && measured[v]===sample && ownerOf(v)===activity.get()) {
+                if(v!=null && measured[v]===sample && sample.mode!=0 && ownerOf(v)===activity.get()) {
                     val placed=v.width==size.width && v.height==size.height
                     FeatureTrace.featureBatched(key,if(placed)FeatureTrace.Stage.APPLIED else FeatureTrace.Stage.OBSERVED,
                         "native layout "+v.width+"x"+v.height+" expected="+size.width+"x"+size.height,ROUTE)

@@ -44,7 +44,18 @@ class UiCleanupCoreTest {
         c.finish(local,2400,true,eventDriven=true)
         assertEquals(17200L,c.nextAt())
         c.full(a,2500)
-        assertEquals(2600L,c.nextAt())
+        assertEquals(3200L,c.nextAt())
+    }
+    @Test fun playbackDirtyWorkUsesOneRootPerPass() {
+        val a=Any();val c=UiCleanupCore<Any,Any>(4)
+        val roots=listOf(Any(),Any(),Any())
+        roots.forEach { c.dirty(a,it,2000,eventDriven=true) { x,y->x===y } }
+        val first=c.begin(a,2080,eventDriven=true)!!
+        assertEquals(1,first.roots.size)
+        assertSame(roots.first(),first.roots.single())
+        c.finish(first,2090,false,eventDriven=true)
+        assertEquals(2138L,c.nextAt())
+        assertSame(roots[1],c.begin(a,2138,eventDriven=true)!!.roots.single())
     }
     @Test fun canceledPassCannotPublishRetry() {
         val a=Any();val c=UiCleanupCore<Any,Any>(2)

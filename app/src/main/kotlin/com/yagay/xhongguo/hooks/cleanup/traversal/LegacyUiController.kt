@@ -149,7 +149,7 @@ internal class LegacyUiController(
         bottom,::isInsideCurrentActivityDecor)
     private val uiRules by lazy {
         PlayerUiRuleEngine(bottom,refreshCleaner,seriesToolbar,legacyViews,
-            controlRecognition,::requestFullScan)
+            controlRecognition,{ if(steadyPlayback())cleanupCoordinator.requestLayoutHint() else requestFullScan() })
     }
     private fun activeLegacyMask():Int {
         if(MessagePageBoundary.protected(gCurrentActivity))return 0
@@ -338,7 +338,8 @@ internal class LegacyUiController(
             current={gCurrentActivity},
             full={owner->performFullScan(owner)},
             dirty={owner,roots->scanDirtyRoots(owner,roots)},
-            eventDriven=::playbackEventDriven
+            eventDriven=::playbackEventDriven,
+            resetFull={fullScan=null}
         )
     }
     private val firstDraw by lazy {
@@ -387,7 +388,11 @@ internal class LegacyUiController(
     }
     private fun requestDirtyRoot(view:View?) {
         if(!gMasterOn || view==null)return
-        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) { requestFullScan();return }
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) {
+            val ref=java.lang.ref.WeakReference(view)
+            mainHandler.post { ref.get()?.let(::requestDirtyRoot) }
+            return
+        }
         if(!NativeWindowRoots.acceptsHotView(gCurrentActivity,view)) { if(!steadyPlayback())requestFullScan();return }
         if(activeLegacyMask()==0 && seriesToolbar.guardMask()==0 && !PlayerTimelineOverlay.active() && !PlayerControlCleaner.active()) {
             if(!steadyPlayback())requestFullScan();return
@@ -413,6 +418,7 @@ internal class LegacyUiController(
         if(!stillCurrent())return gCurrentActivity===owner
         index.nextPhase()
         if(!fallback && !pauseUiPending && !(gRestoreControlsOnPause && gVideoPaused) &&
+            (!playbackEventDriven(owner) || roots.all { PlayerControlCleaner.rightRegion(it)!=null }) &&
             PlayerControlCleaner.active() && FeatureFaultGuard.available("player-control-scan")) {
             val scoped=runCatching {
                 PlayerControlCleaner.scanRight(owner,roots,stillCurrent) { v->
@@ -432,9 +438,7 @@ internal class LegacyUiController(
             if(!pauseUiPending && PlayerControlCleaner.active() && regions.isNotEmpty()) {
                 for(region in regions) {
                     if(!stillCurrent())return true
-                    if(android.os.SystemClock.uptimeMillis()-started>=4L) {
-                        cleanupCoordinator.requestDirty(region);continue
-                    }
+                    if(android.os.SystemClock.uptimeMillis()-started>=4L) { fallback=true;break }
                     PlayerControlCleaner.scan(owner,true,{ NativeUiContract.isVideoSeekBar(it) },
                         { bottom.isKnownFullSeriesEntry(it) },
                         { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },

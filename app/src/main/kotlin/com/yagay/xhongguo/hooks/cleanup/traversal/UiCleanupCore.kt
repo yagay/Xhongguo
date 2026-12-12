@@ -56,7 +56,7 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
         fullAt=maxOf(now+100L,lastFullEnd+15_000L)
     }
     fun nextAt()=UiCleanupTiming.nextAt(fullAt,dirtyAt)
-    fun begin(value:O,now:Long):Pass<R>? {
+    fun begin(value:O,now:Long,eventDriven:Boolean=false):Pass<R>? {
         if(!owns(value) || running!=null || now<(nextAt() ?: return null))return null
         val full=fullAt?.let { now>=it }==true
         val pass=if(full) {
@@ -64,7 +64,7 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
             Pass<R>(true,emptyList())
         } else {
             dirtyAt=null
-            Pass(false,roots.take(4))
+            Pass(false,roots.take(if(eventDriven)1 else 4))
         }
         running=pass
         return pass
@@ -81,7 +81,7 @@ internal class UiCleanupCore<O:Any,R:Any>(capacity:Int) {
         } else {
             if(retry)requestFallback(now,eventDriven)
         }
-        if(!roots.isEmpty() && dirtyAt==null)dirtyAt=now+32L
+        if(!roots.isEmpty() && dirtyAt==null)dirtyAt=now+(if(eventDriven)48L else 32L)
     }
     fun retire(pass:Pass<R>) { if(running===pass)cancel() }
 }
