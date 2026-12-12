@@ -44,6 +44,8 @@ internal object PlayerControlCleaner {
     private val saved = WeakIdentityStore<View, Saved>()
     private val logged = mutableSetOf<String>()
     private var scanRevision=0L
+    private var bindingRevision=0L
+    fun nativeBindingChanged() { if(Looper.myLooper()==Looper.getMainLooper() && !ViewMutationRegistry.isMutating())bindingRevision++ }
     private fun capture(scope:Scope,item:Item,v:View)=Saved(scope,item,java.lang.ref.WeakReference(v.parent as? View),
         java.lang.ref.WeakReference(v.rootView),ownText(v),desc(v),stableNativeRole(v,item))
     private fun stableNativeRole(v:View,item:Item):Boolean {
@@ -78,7 +80,7 @@ internal object PlayerControlCleaner {
         if(before==next)return
         val apply=Runnable {
             if(selection!==next)return@Runnable
-            ++scanRevision
+            ++scanRevision;++bindingRevision
             retire("selection-disabled") { _,old->PlayerControlPolicy.Option(old.scope,old.item) !in next }
             // Compound text edits share a baseline. Rebuild only if a text
             // option was actually changed, not for unrelated visibility flags.
@@ -103,7 +105,7 @@ internal object PlayerControlCleaner {
     fun retireWindow(a:Activity) {
         if(Looper.myLooper()!=Looper.getMainLooper())return
         val root=a.window.peekDecorView() ?: return
-        ++scanRevision
+        ++scanRevision;++bindingRevision
         retire("window-destroyed") { _,old->old.root.get()===root }
         PlaybackTextCleanup.restoreWithin(root)
         val rights=NativeRightControls.managedRoots().filter { inside(it,root) }
@@ -134,7 +136,7 @@ internal object PlayerControlCleaner {
         if(root==null || !hasOwnedViews())return
         val prior=saved.snapshot().filter { (v,_)->inside(v,root) }
         if(prior.isNotEmpty()) {
-            ++scanRevision
+            ++scanRevision;++bindingRevision
             for((v,old) in prior)if(saved[v]===old) {
                 saved.remove(v);release(v,old,"holder-rebind")
             }
@@ -209,7 +211,7 @@ internal object PlayerControlCleaner {
     }
     fun restore(reason:String="explicit-restore") {
         if (Looper.myLooper() != Looper.getMainLooper()) return
-        ++scanRevision
+        ++scanRevision;++bindingRevision
         RightControlPacking.restoreAll()
         AuthorControlGroup.clear()
         PlaybackTextCleanup.restoreAll()
@@ -346,8 +348,10 @@ internal object PlayerControlCleaner {
         }
         val decor = activity.window.decorView
         val revision=++scanRevision
+        val binding=bindingRevision
         val playback=NativePlaybackSession.generation()
-        fun valid()=stillCurrent() && playback==NativePlaybackSession.generation() && revision==scanRevision && selected===selection && activity.window.decorView===decor &&
+        fun valid()=stillCurrent() && playback==NativePlaybackSession.generation() &&
+            (if(early)revision==scanRevision else binding==bindingRevision) && selected===selection && activity.window.decorView===decor &&
             !activity.isDestroyed && !activity.isFinishing
         fun children(root:View)=UiTraversalEngine.collect(root)
         val pageNodes=ArrayList<View>()
@@ -401,9 +405,15 @@ internal object PlayerControlCleaner {
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
             seriesTitleBars.none { it.isShown } && pugc.none { it.isShown } && catalogs.isEmpty()) { if(!early)deferScan("native-regions-not-ready"); return@sequence }
         val targets = LinkedHashMap<View, Item>()
+        val targetParents=java.util.IdentityHashMap<View,View?>()
         if(!early)for(item in chosen)FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.TRIGGERED,"visible playback scan")
         val textTargets=linkedMapOf<TextView,List<IntRange>>()
-        fun add(v: View?, item: Item) { if (v != null && item in chosen && v.isAttachedToWindow && v.rootView===decor) targets.putIfAbsent(v, item) }
+        val textBaselines=java.util.IdentityHashMap<TextView,String>()
+        fun add(v: View?, item: Item) {
+            if(v!=null && item in chosen && v.isAttachedToWindow && v.rootView===decor && !targets.containsKey(v)) {
+                targets[v]=item;targetParents[v]=v.parent as? View
+            }
+        }
         for (bar in seriesTitleBars) {
             // ShortSeriesSingleFragment uses this SDK title bar through gs4.b:
             // left/right click listeners and title text are independent APIs.
@@ -461,7 +471,7 @@ internal object PlayerControlCleaner {
                         if(ranges.isNotEmpty()) {
                             if(ranges.single()==source.indices) {
                                 add(v,Item.DESCRIPTION)
-                            } else textTargets[v]=ranges
+                            } else { textTargets[v]=ranges;textBaselines[v]=source }
                         }
                     }
                 }
@@ -562,6 +572,9 @@ internal object PlayerControlCleaner {
         // Legacy native group rules retain ownership of captured views; independent rules still handle the rest.
         // Visibility claims coexist; a legacy-owned hidden View can also have
         // an independent rule. Special non-registry native owners stay excluded.
+        if(!valid())return@sequence
+        targets.keys.removeAll { !it.isAttachedToWindow || it.rootView!==decor || targetParents[it]!==it.parent }
+        textTargets.keys.removeAll { !it.isAttachedToWindow || it.rootView!==decor || textBaselines[it]!=PlaybackTextCleanup.original(it).toString() }
         excludeSpecialOwners(targets,legacyOwns)
         textTargets.keys.filter { legacyOwns(it) || targets.keys.any { target->inside(it,target) } }.toList().forEach { textTargets.remove(it) }
         if(!valid())return@sequence
@@ -569,7 +582,7 @@ internal object PlayerControlCleaner {
         else PlaybackTextCleanup.retainWithin(textTargets.keys,listOf(decor))
         for((view,ranges) in textTargets) {
             yield(Unit)
-            if(!view.isAttachedToWindow || view.rootView!==decor)continue
+            if(!view.isAttachedToWindow || view.rootView!==decor || textBaselines[view]!=PlaybackTextCleanup.original(view).toString())continue
             if(!valid())return@sequence
             val before=PlaybackTextCleanup.original(view).toString()
             PlaybackTextCleanup.apply(view,ranges)
@@ -587,10 +600,10 @@ internal object PlayerControlCleaner {
             FeatureTrace.featureBatched(PlayerControlPolicy.Option(scope,item).key,Stage.MISSING,"no independent target on this scan")
         if(valid()) {
             if(partial) {
-                yieldAll(reconcileVisibilitySteps(scope,targets,::valid) { v->regions.any { inside(v,it) } })
+                yieldAll(reconcileVisibilitySteps(scope,targets,::valid,{ v->v.rootView===decor && targetParents[v]===v.parent }) { v->regions.any { inside(v,it) } })
                 if(valid() && rights.isNotEmpty())RightControlPacking.update(rights,ownedRightTargets(rights),scoped=true)
             } else {
-                yieldAll(reconcileVisibilitySteps(scope,targets,::valid))
+                yieldAll(reconcileVisibilitySteps(scope,targets,::valid,{ v->v.rootView===decor && targetParents[v]===v.parent }))
                 if(valid())RightControlPacking.update(rights,ownedRightTargets(rights),scoped=true)
             }
         }
@@ -623,10 +636,10 @@ internal object PlayerControlCleaner {
         s.item in rightItems && retained(v,s) && rights.any { inside(v,it) }
     }.map { it.first }.toSet()
     private fun reconcileVisibility(scope:Scope,targets:Map<View,Item>,valid:()->Boolean,affected:(View)->Boolean={true}) {
-        for(step in reconcileVisibilitySteps(scope,targets,valid,affected))Unit
+        for(step in reconcileVisibilitySteps(scope,targets,valid,affected=affected))Unit
     }
     private fun reconcileVisibilitySteps(scope:Scope,targets:Map<View,Item>,valid:()->Boolean,
-        affected:(View)->Boolean={true}):Sequence<Unit> = sequence {
+        targetValid:(View)->Boolean={true},affected:(View)->Boolean={true}):Sequence<Unit> = sequence {
         val currentRoots=targets.keys.map { it.rootView }.toSet()
         val stale = saved.keys().filter { v-> affected(v) && targets.keys.none { it===v } &&
             saved[v]?.let { !retained(v,it) || (v.rootView in currentRoots && it.scope!=scope) }==true }
@@ -638,7 +651,7 @@ internal object PlayerControlCleaner {
         }
         for ((v,item) in targets) {
             if(!valid())return@sequence
-            if(!v.isAttachedToWindow || v.rootView !in currentRoots)continue
+            if(!v.isAttachedToWindow || v.rootView !in currentRoots || !targetValid(v))continue
             val previous=saved[v]
             if(previous!=null && previous.scope==scope && previous.item==item &&
                 previous.parent.get()===v.parent && previous.root.get()===v.rootView &&

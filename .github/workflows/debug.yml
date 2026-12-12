@@ -138,3 +138,5 @@ jobs:
 # Validate playback generation isolation, one-root dirty batches and media caching.
 
 # Validate cooperative player-control role recognition and native contract caches.
+
+# Validate binding revision isolation and per-slice playback diagnostics.

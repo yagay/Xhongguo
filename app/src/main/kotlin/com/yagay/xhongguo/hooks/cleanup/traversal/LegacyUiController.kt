@@ -463,7 +463,7 @@ internal class LegacyUiController(
         isolate={ route,work->FeatureFaultGuard.run(route,work) })
     private class FullScan(val owner:Activity,val valid:()->Boolean,
         val ports:List<UiReconciliationCore.Port<Activity>>,var next:Int=0,
-        var controlSteps:Iterator<Unit>?=null)
+        var controlSteps:Iterator<Unit>?=null,var controlSlices:Int=0,var controlCpu:Long=0L,var controlMax:Long=0L)
     private var fullScan:FullScan?=null
     private fun buildFullScan(owner:Activity):FullScan {
         val passCurrent=captureUiRevision()
@@ -538,8 +538,13 @@ internal class LegacyUiController(
                     FeatureFaultGuard.run("player-control-scan") {
                         finished=UiTraversalEngine.scoped { ControlScanSlice.advance(steps,android.os.SystemClock::uptimeMillis) }
                     }
+                    val elapsed=android.os.SystemClock.uptimeMillis()-started
+                    work.controlSlices++;work.controlCpu+=elapsed;work.controlMax=maxOf(work.controlMax,elapsed)
                     UiWorkBudget.record("control-role-slice",started)
-                    if(finished) { work.controlSteps=null;work.next++ }
+                    if(finished) {
+                        LogUtil.info("播放器控件分批: slices="+work.controlSlices+" cpuMs="+work.controlCpu+" maxSliceMs="+work.controlMax)
+                        work.controlSteps=null;work.next++
+                    }
                 } else {
                     work.next++
                     UiTraversalEngine.scoped { reconciliation.run(owner,listOf(port),work.valid) }
@@ -699,9 +704,13 @@ internal class LegacyUiController(
             { item->if(bottom.hasRebindEvidence())bottom.beforeBind(item);PlayerControlCleaner.beforeBind(item) },
             ::onRecyclerBound,::onContentChanged,
         ).install(module,classLoader,bindingAudit,registrar)
-        NativeRightControls.onRootChanged={ view->requestFirstDraw(view,true) }
+        NativeRightControls.onRootChanged={ view->
+            PlayerControlCleaner.nativeBindingChanged()
+            requestFirstDraw(view,true)
+        }
         NativePresentationRoles.install(classLoader,registrar) { view->
             if(PlayerControlCleaner.active()) {
+                PlayerControlCleaner.nativeBindingChanged()
                 requestFirstDraw(view,true)
                 requestDirtyRoot(view)
             }
@@ -831,8 +840,10 @@ internal class LegacyUiController(
     private fun onRecyclerBound(item:View?) {
         if(Looper.myLooper()!=Looper.getMainLooper()) { requestDirtyRoot(item);return }
         if(item!=null && gMasterOn) {
-            if(PlayerControlCleaner.active() && PlayerControlCleaner.rebindCandidate(item))requestFirstDraw(item,true)
-            else requestFirstDraw(item)
+            if(PlayerControlCleaner.active() && PlayerControlCleaner.rebindCandidate(item)) {
+                PlayerControlCleaner.nativeBindingChanged()
+                requestFirstDraw(item,true)
+            } else requestFirstDraw(item)
         }
         if(gMasterOn && UiWorkBudget.fastInteractive()) {
             UiWorkBudget.deferHotPath(3);requestDirtyRoot(item);return

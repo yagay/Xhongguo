@@ -52,8 +52,10 @@ internal object RightActionGroup {
             if(v===snapshot.authorBinding?.avatar)found.add(Item.AUTHOR_CARD)
             found
         }
-        fun nodes(v:View)=(listOf(v)+snapshot.subtree(v)).distinct()
-        fun branchRoles(v:View)=nodes(v).flatMap { roles(it) }.toSet()
+        val branchNodes=java.util.IdentityHashMap<View,List<View>>()
+        val branchEvidence=java.util.IdentityHashMap<View,Set<Item>>()
+        fun nodes(v:View)=branchNodes.getOrPut(v) { (listOf(v)+snapshot.subtree(v)).distinct() }
+        fun branchRoles(v:View)=branchEvidence.getOrPut(v) { nodes(v).flatMap { roles(it) }.toSet() }
         val slots=RightControlPacking.actionSlots(root)
         val candidates=linkedMapOf<View,Item>()
         // Native presenter bindings are authoritative even if a Compose view has no text or accessibility label.
@@ -76,7 +78,7 @@ internal object RightActionGroup {
         // a unique clickable container. Never claim a standalone text label.
         for(role in requestedActions) {
             if(candidates.values.any { it==role })continue
-            val typed=snapshot.nodes.filter { v->role in nativeRoles(v) && v !is TextView }
+            val typed=snapshot.nodes.filter { v->v !is TextView && role in nativeRoles(v) }
             val anchors=if(typed.isNotEmpty())typed else snapshot.nodes.filter { roles(it)==setOf(role) }
             val fallback=anchors.mapNotNull { anchor->
                 if(anchor===root) return@mapNotNull null
