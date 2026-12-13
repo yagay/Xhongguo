@@ -192,6 +192,7 @@ internal object NativePresentationRoles {
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,changed:(View)->Unit) {
         NativeComposeCatalog.install(loader,registrar)
         NativeCatalogEpisode.install(registrar)
+        NativeTextCatalogEpisode.install(registrar)
         val owners=listOf(CATALOG,PANEL,
             "com.dragon.read.component.shortvideo.impl.infoheader.ShortSeriesInfoHeaderView",
             "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView",

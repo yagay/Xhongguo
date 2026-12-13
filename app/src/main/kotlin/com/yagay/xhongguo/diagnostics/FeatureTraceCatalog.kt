@@ -126,7 +126,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
         route.startsWith("timeline.") || route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")
         route in setOf("native-timeline-track","dex-contract:native-timeline-track","dex-publish:native-timeline")->setOf("timeline_enabled","timeline_home","timeline_series",SettingsKeys.LEGACY_HIDE_PROGRESS)
-        route in setOf("series-episode-label","native-catalog-episode","dex-contract:"+"native-catalog-episode")->setOf("series_current_episode_label")
+        route in setOf("series-episode-label","native-catalog-episode","dex-contract:native-catalog-episode","native-catalog-frame","native-catalog-handler","dex-contract:native-catalog-frame","dex-contract:native-catalog-handler")->setOf("series_current_episode_label")
         route=="runtime-config-bootstrap" || route=="startup:runtime-config-bootstrap"->setOf("master_on")
         route=="double-tap-comment-dialog"->VideoGesturePolicy.keys
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")

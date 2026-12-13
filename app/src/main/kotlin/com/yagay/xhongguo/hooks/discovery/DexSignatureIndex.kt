@@ -369,6 +369,111 @@ internal object DexSignatureIndex {
         /** Find the Compose catalogue render function by its Kotlin trace marker,
          * exact render signature and the model constructor parameter-to-field stores.
          * No field names or resource numbers are pinned to an APK version. */
+        /** Two native View catalogue binders coexist with Compose in 74732.
+         * Resolve the actual heading receiver from its DEX write, not text. */
+        fun nativeTextCatalog(handler:Boolean):List<NativeTextCatalogEpisode.Match> {
+            val detail="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoDetailModel;"
+            val album="Lcom/dragon/read/component/shortvideo/data/ugc/AlbumDetailModel;"
+            val text="Landroid/widget/TextView;"
+            val setText=Call(text,"setText","V",listOf("Ljava/lang/CharSequence;"))
+            val protos=(0 until this.protos).filter { i->
+                val (ret,args)=proto(i)
+                ret=="V" && if(handler)args.size==3 && args[0]=="I" && args[1].startsWith("L") && args[2]=="Z"
+                else args.size==1 && args[0].startsWith("L")
+            }
+            // Provider interface is identified by its native album/detail API.
+            // Restrict scanning to DEX methods calling the provider getters.
+            val providers=linkedSetOf<String>()
+            val albumProtos=(0 until this.protos).filter { proto(it)==(album to emptyList<String>()) }
+            val detailProtos=(0 until this.protos).filter { proto(it)==(detail to emptyList<String>()) }
+            val albumOwners=methodsForProtos(albumProtos).map { call(it).owner }.toSet()
+            providers.addAll(methodsForProtos(detailProtos).map { call(it).owner }.filter { it in albumOwners })
+            if(providers.isEmpty())return emptyList()
+            val out=linkedSetOf<NativeTextCatalogEpisode.Match>()
+            for(index in methodsForProtos(protos)) {
+                val m=call(index)
+                val provider=m.args[if(handler)1 else 0]
+                if(provider !in providers)continue
+                val off=declaredAt(m.owner) ?:continue
+                if(!handler && !declaresParent(off,"Landroid/widget/FrameLayout;"))continue
+                val method=declaredMembers(off)?.declarations?.singleOrNull {
+                    it.index==index && it.code>0 && it.access and (8 or 0x400 or 0x1000 or 0x40)==0
+                } ?:continue
+                if(u32(method.code+12) !in 1..2500)continue
+                val body=swipeCode(method.code) ?:continue
+                val ag=body.calls.filter { it.owner==provider && it.args.isEmpty() && it.result==album }.distinct().singleOrNull() ?:continue
+                val dg=body.calls.filter { it.owner==provider && it.args.isEmpty() && it.result==detail }.distinct().singleOrNull() ?:continue
+                if(setText !in body.calls || body.fields.none { it.owner==album && it.name=="episodeEntranceText" } ||
+                    !body.fields.any { it.owner==detail && it.name=="episodesStatus" } ||
+                    !body.fields.any { it.owner==detail && it.name=="episodeCnt" })continue
+                val reads=body.fields.filter { it.op==0x54 && it.type==text }.distinct()
+                if(reads.size!=2 || reads.map { it.owner }.distinct().size!=1)continue
+                val headingOwner=reads.first().owner
+                val titles=linkedSetOf<FieldUse>()
+                var seenDetail=false
+                var titleDone=false
+                var titleHelper:Call?=null
+                var titleField:FieldUse?=null
+                var titleReg=-1
+                var resultReg=-1
+                var phase=0
+                if(!handler) {
+                    titleHelper=body.calls.filter { it.owner==m.owner && it.result=="Ljava/lang/String;" && it.args==listOf(detail) }.distinct().singleOrNull() ?:continue
+                    if(headingOwner!=m.owner)continue
+                }
+                if(!walkCode(method.code,2500) { at,word,op->
+                    val invoke=invokeOperand(at,op)
+                    if(handler) {
+                        if(invoke==dg)seenDetail=true
+                        if(seenDetail && !titleDone) {
+                            if(op==0x54) {
+                                val f=fieldUse(u16(at+2),op)
+                                if(f.owner==headingOwner && f.type==text) {
+                                    titleField=f;titleReg=(word ushr 8) and 15
+                                }
+                            }
+                            if(invoke==setText) {
+                                if(op==0x6e && titleReg==(u16(at+4) and 15))titleField?.let(titles::add)
+                                titleDone=true
+                            }
+                        }
+                    } else {
+                        // iget TextView -> invoke native title helper ->
+                        // move-result-object -> setText on precisely that receiver.
+                        if(op==0x54) {
+                            val f=fieldUse(u16(at+2),op)
+                            if(f.owner==headingOwner && f.type==text) {
+                                titleField=f;titleReg=(word ushr 8) and 15;phase=1
+                            } else phase=0
+                        } else if(phase==1 && invoke==titleHelper)phase=2
+                        else if(phase==2 && op==0x0c) { resultReg=word ushr 8;phase=3 }
+                        else if(phase==3 && invoke==setText && op==0x6e &&
+                            (u16(at+4) and 15)==titleReg && ((u16(at+4) ushr 4) and 15)==resultReg) {
+                            titleField?.let(titles::add);phase=0
+                        } else phase=0
+                    }
+                })continue
+                val title=titles.singleOrNull() ?:continue
+                val detailField=reads.single { it.name!=title.name }
+                if(!handler) {
+                    val providerField=body.fields.filter { it.owner==m.owner && it.type==provider && it.op==0x5b }.distinct().singleOrNull() ?:continue
+                    out.add(NativeTextCatalogEpisode.Match(false,javaName(m.owner),m.name,javaName(provider),ag.name,dg.name,
+                        "-", "-", "-",javaName(headingOwner),title.name,detailField.name,providerField.name))
+                } else {
+                    val nested=body.fields.filter { it.type==headingOwner && it.op==0x54 }.distinct().singleOrNull() ?:continue
+                    val holder=body.calls.filter { it.owner==m.owner && it.args.isEmpty() && it.result==nested.owner }.distinct().singleOrNull() ?:continue
+                    val providerField=body.fields.filter { it.owner==nested.owner && it.type==provider && it.op==0x5b }.distinct().singleOrNull() ?:continue
+                    // The holder accessor must be backed by the host View, not a new object.
+                    val holderMethod=declaredMembers(off)?.declarations?.singleOrNull { call(it.index)==holder && it.code>0 } ?:continue
+                    val holderBody=swipeCode(holderMethod.code) ?:continue
+                    if(holderBody.fields.none { it.type=="Landroid/view/View;" && it.op==0x54 })continue
+                    out.add(NativeTextCatalogEpisode.Match(true,javaName(m.owner),m.name,javaName(provider),ag.name,dg.name,
+                        holder.name,javaName(nested.owner),nested.name,javaName(headingOwner),title.name,detailField.name,providerField.name))
+                }
+                require(out.size<=8)
+            }
+            return out.toList()
+        }
         fun nativeCatalogEpisode():List<NativeCatalogEpisode.Match> {
             val owner="L"+NativeCatalogEpisode.OWNER.replace('.','/')+";"
             val state="Landroidx/compose/runtime/MutableState;"
@@ -3304,7 +3409,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val nativeCatalogEpisodes:List<NativeCatalogEpisode.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val nativeCatalogEpisodes:List<NativeCatalogEpisode.Match> = emptyList(),val textCatalogFrames:List<NativeTextCatalogEpisode.Match> = emptyList(),val textCatalogHandlers:List<NativeTextCatalogEpisode.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
         val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap(),
         val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList(),
         val bottomCommerceCoupons:List<BottomCommercePromoContract.Match> = emptyList(),
@@ -3359,7 +3464,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCatalogEpisode.ROUTE) { reader.nativeCatalogEpisode() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCatalogEpisode.ROUTE) { reader.nativeCatalogEpisode() },query(NativeTextCatalogEpisode.FRAME) { reader.nativeTextCatalog(false) },query(NativeTextCatalogEpisode.HANDLER) { reader.nativeTextCatalog(true) },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
             query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap(),
             query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() },
             query(BottomCommercePromoContract.COUPON_ROUTE) { reader.bottomCommerceCoupons() },

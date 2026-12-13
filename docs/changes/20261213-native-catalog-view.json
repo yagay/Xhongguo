@@ -1,0 +1,1 @@
+{"category":"fix","zh":"选集当前集数支持正式版同版本的两条原生View绑定路径，按DEX数据流确定独立标题字段，保留完结状态、总集数和原生操作；记录实际绑定触发及替换结果。","en":"Discover both native View catalogue binding paths in the same official build, locate the actual heading receiver by DEX data flow, preserve the native status/count/actions, and record runtime binding and replacement evidence."}

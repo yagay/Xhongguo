@@ -1,0 +1,6 @@
+# Native View catalogue alternatives in 74732
+
+Diagnostic 20261213-123922, build 1048: Compose catalogue binding registered at 12:38:47.660, but no actual replacement was recorded. Playback visited MainFragmentActivity and ShortSeriesActivity. Static inspection of the same official APK classes18.dex confirms two additional paths:
+- n05.f0.i(xv4.h): writes provider h, reads native album/detail/video. The native title helper a(SaasVideoDetailModel):String feeds TextView d (multiple direct iget/invoke/move-result/setText sequences); TextView c holds the rest of the label/status and is not modified. 
+- j55.c.X(int,xv4.h,boolean): R() resolves native holder j55.b; field g is the j55.e widget; field i is the provider. TextView c is the native heading receiver after the detail getter; d receives status/count. Album branch hides the ordinary heading.
+The new DEX roles independently identify the exact native heading receiver and provider, not the displayed wording, class name or resource ID. Both native paths coexist in the official APK; the diagnostic did not show which one the live page chose. Compose remains independently supported. Only observed binding callbacks may change a title. Device runtime verification remains required.

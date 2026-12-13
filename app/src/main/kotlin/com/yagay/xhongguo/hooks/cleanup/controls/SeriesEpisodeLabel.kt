@@ -12,9 +12,10 @@ internal object SeriesEpisodeLabel {
         if(next==enabled)return
         enabled=next
         NativeCatalogEpisode.refresh()
+        NativeTextCatalogEpisode.refresh()
     }
     // Existing lifecycle entry points no longer drive renderer scans.
-    fun resume(a:Activity) { if(enabled)NativeCatalogEpisode.refresh() }
+    fun resume(a:Activity) { if(enabled) { NativeCatalogEpisode.refresh();NativeTextCatalogEpisode.refresh() } }
     fun leave(a:Activity?)=Unit
     fun onPlaybackEvent(a:Activity?)=Unit
     fun scan(a:Activity?)=Unit

@@ -78,6 +78,7 @@ internal object NativeCatalogEpisode {
         if(installed==b.bind)return
         if(r.exact(b.bind,ROUTE,"xh_native_catalog_episode_bind") { chain->
             val result=chain.proceed()
+            FeatureTrace.featureBatched(FEATURE,FeatureTrace.Stage.TRIGGERED,"native Compose catalogue bind invoked",ROUTE)
             val view=chain.thisObject as? View
             if(view!=null && Looper.myLooper()==Looper.getMainLooper())FeatureFaultGuard.run(ROUTE) {
                 // Host just generated a new state. Discard the previous
