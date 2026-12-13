@@ -148,3 +148,5 @@ jobs:
 # Validate identity-bound native audio handoff and conservative continuity settings.
 
 # Validate nested finish hook ownership and stale transfer invalidation.
+
+# Verify shared native selected-holder comment dispatch in both orientations.

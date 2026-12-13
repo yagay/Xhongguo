@@ -5,10 +5,7 @@ import android.app.Dialog
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
-import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.LogUtil
-import java.lang.ref.WeakReference
-import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -33,37 +30,16 @@ internal object NativeLandscapeCommentAction {
             }
         }
     }
-    private data class SelectionContract(val selected:Method,val activity:Field,val right:Field,
-        val vid:Field,val dialog:Field)
     private data class Binding(val owner:Class<*>,val click:Method,val data:Method,val helper:Method,val child:Method)
     private val key=NativeContractRegistry.Key(ROUTE,Binding::class.java)
-    private data class Selected(val control:WeakReference<View>,val helper:WeakReference<Any>,val vid:String)
-    private val selections=WeakIdentityStore<Activity,Selected>()
-    @Volatile private var selectionContract:SelectionContract?=null
-    private fun field(type:Class<*>,name:String,result:Class<*>)=type.getDeclaredField(name).apply {
-        require(this.type==result && !Modifier.isStatic(modifiers));isAccessible=true
-    }
     private fun concrete(m:Method)=!Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic
     private fun instance(m:Method)=concrete(m) && !Modifier.isStatic(m.modifiers)
-    private fun selectionContract(loader:ClassLoader):SelectionContract {
-        val helper=Class.forName(HELPER,false,loader)
-        val api=Class.forName(API,false,loader)
-        val data=Class.forName(DATA,false,loader)
-        require(api.isAssignableFrom(helper))
-        val selected=helper.declaredMethods.single { instance(it) && it.name=="onHolderSelected" &&
-            it.returnType==Void.TYPE && it.parameterCount==2 && it.parameterTypes[0].isInterface &&
-            it.parameterTypes[1]==data }.apply { isAccessible=true }
-        return SelectionContract(selected,field(helper,"activity",Activity::class.java),
-            field(helper,"curRightView",selected.parameterTypes[0]),
-            data.getField("vid").apply { require(type==String::class.java && !Modifier.isStatic(modifiers));isAccessible=true },
-            field(helper,"commentDialog",Dialog::class.java))
-    }
     fun accept(loader:ClassLoader,match:Match):Boolean=runCatching {
         require(Match.decode(match.encode())==match)
         val owner=Class.forName(match.owner,false,loader)
         val data=Class.forName(DATA,false,loader)
         val api=Class.forName(API,false,loader)
-        val selection=selectionContract(loader)
+        val selection=NativeCommentSelection.resolve(loader)
         require(FrameLayout::class.java.isAssignableFrom(owner) && selection.right.type.isAssignableFrom(owner))
         val getter=owner.getDeclaredMethod("getVideoData").apply {
             require(instance(this) && returnType==data);isAccessible=true
@@ -80,37 +56,9 @@ internal object NativeLandscapeCommentAction {
         NativeContractRegistry.accept(loader,key,Binding(owner,click,getter,helper,child))
     }.getOrDefault(false)
 
-    fun installSelectionObserver(loader:ClassLoader,registrar:NativeHookRegistrar) {
-        runCatching {
-            val contract=selectionContract(loader)
-            if(registrar.exact(contract.selected,ROUTE,"xh_landscape_comment_selected") { chain->
-                val result=chain.proceed()
-                FeatureFaultGuard.run(ROUTE) {
-                    if(Looper.myLooper()!=Looper.getMainLooper())return@run
-                    val helper=chain.thisObject ?:return@run
-                    val activity=contract.activity.get(helper) as? Activity ?:return@run
-                    val view=chain.getArg(0) as? View
-                    val model=chain.getArg(1)
-                    val vid=model?.let { contract.vid.get(it) as? String }
-                    // The callback supplies the selected video. The helper's separate
-                    // enter-comment VID is cleared when selection changes; it is not the selected VID.
-                    if(view==null || vid.isNullOrBlank() || contract.right.get(helper)!==view ||
-                        MessagePageBoundary.activity(view.context)!==activity) {
-                        selections.remove(activity);VideoDoubleTapDispatch.commentSelectionChanged(activity,null);return@run
-                    }
-                    VideoDoubleTapDispatch.commentSelectionChanged(activity,vid)
-                    if(!NativeBusinessResolver.isLandscapePage(activity.javaClass))return@run
-                    selections[activity]=Selected(WeakReference(view),WeakReference(helper),vid)
-                    selections.trimOldest(8)
-                    FeatureTrace.route(ROUTE,FeatureTrace.Stage.OBSERVED,"native landscape holder selected")
-                }
-                result
-            }) {
-                selectionContract=contract
-                LogUtil.info("横屏评论: native selected-holder observer registered")
-            }
-        }.onFailure { LogUtil.warn("横屏评论: selection contract "+it.javaClass.simpleName) }
-    }
+    fun installSelectionObserver(loader:ClassLoader,registrar:NativeHookRegistrar) =
+        NativeCommentSelection.install(loader,registrar)
+
     private fun missing(reason:String):NativeCommentAction.Result {
         LogUtil.info("横屏评论: "+reason)
         return NativeCommentAction.Result.MISSING
@@ -119,12 +67,13 @@ internal object NativeLandscapeCommentAction {
         if(Looper.myLooper()!=Looper.getMainLooper() || !LandscapePlaybackControls.isLandscape(activity) ||
             !activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed ||
             activity.isInPictureInPictureMode || MessagePageBoundary.protected(activity))return missing("inactive landscape window")
-        val contract=selectionContract ?:return missing("selected-holder observer unavailable")
+        val contract=runCatching { NativeCommentSelection.resolve(activity.javaClass.classLoader ?:return missing("class loader unavailable")) }.getOrNull()
+            ?:return missing("selected-holder contract unavailable")
         val loader=activity.javaClass.classLoader ?:return missing("class loader unavailable")
         val binding=NativeContractRegistry.get(loader,key) ?:return missing("DEX native click contract unavailable")
-        val record=selections[activity] ?:return missing("native holder selection unavailable")
-        val view=record.control.get() ?:return missing("selected control retired")
-        val helper=record.helper.get() ?:return missing("selected helper retired")
+        val record=NativeCommentSelection.current(activity) ?:return missing("native holder selection unavailable")
+        val view=record.right as? View ?:return missing("selected control is not a landscape view")
+        val helper=record.helper
         val decor=activity.window.peekDecorView() ?:return missing("window unavailable")
         return try {
             if(!binding.owner.isInstance(view) || !view.isAttachedToWindow ||
@@ -142,7 +91,7 @@ internal object NativeLandscapeCommentAction {
                 return missing("official comment click not bound or disabled")
             // The original click action ignores cosmetic visibility, but its
             // host still owns all argument generation and display conditions.
-            if(!activity.hasWindowFocus() || contract.right.get(helper)!==view ||
+            if(!NativeCommentSelection.stillCurrent(activity,record) ||
                 contract.vid.get(binding.data.invoke(view))!=record.vid)return missing("selection changed before dispatch")
             beforeDispatch(record.vid)
             binding.click.invoke(null,view,child)

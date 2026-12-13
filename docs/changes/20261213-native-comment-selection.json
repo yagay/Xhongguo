@@ -1,0 +1,1 @@
+{"category":"fix","zh":"统一竖屏和横屏双击评论的官方选中视频识别，竖屏不再以播放器 VID 匹配业务评论数据，按原生控件及评论助手归属校验评论入口；保留横屏原生点击路径。","en":"Share native selected-holder evidence across portrait and landscape double-tap comments. Resolve portrait comment receivers by native ownership rather than decoder VID, while preserving the native landscape click path."}

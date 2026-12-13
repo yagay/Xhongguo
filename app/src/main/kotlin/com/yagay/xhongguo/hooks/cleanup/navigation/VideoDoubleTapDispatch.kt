@@ -180,7 +180,7 @@ internal object VideoDoubleTapDispatch {
             }
             NativeCommentAction.Result.MISSING -> {
                 retireComment(owner)
-                FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,if(landscape)"no verified selected landscape comment control" else "no unique native comment receiver for active VID/window")
+                FeatureTrace.feature(key,FeatureTrace.Stage.MISSING,if(landscape)"no verified selected landscape comment control" else "no unique native comment receiver for selected holder/window")
             }
             NativeCommentAction.Result.FAILED -> {
                 retireComment(owner)
@@ -215,8 +215,9 @@ internal object VideoDoubleTapDispatch {
             }
             // The injected module and the host can load different Kotlin runtimes.
             val nativeSecond=if(video.type==android.util.Pair::class.java)null else {
-                val nativePair=Class.forName("kotlin.Pair",false,helper.classLoader)
-                require(video.type==nativePair) { "comment video pair type="+video.type.name }
+                val nativePair=video.type
+                // The host may rename its own Kotlin runtime. Bind the
+                // actual field type, not a guessed class-loader alias.
                 nativePair.getMethod("getSecond").apply {
                     require(!java.lang.reflect.Modifier.isStatic(modifiers) && returnType==Any::class.java)
                 }
