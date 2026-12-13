@@ -172,3 +172,5 @@ jobs:
 # Verify native bound catalogue episode identity independently of playback engine publication.
 
 # Native catalogue data-binding episode title regression.
+
+# Debug build: verify native View catalogue heading binders and current episode replacement.
