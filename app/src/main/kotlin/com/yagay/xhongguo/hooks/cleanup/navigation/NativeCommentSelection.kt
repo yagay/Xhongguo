@@ -72,6 +72,7 @@ internal object NativeCommentSelection {
         }.onFailure { LogUtil.warn("双击评论: shared selected-holder contract "+it.javaClass.simpleName+" "+it.message) }
     }
     fun retire(owner:Activity) { selections.remove(owner) }
+    fun installedContract():Contract?=contract
     fun current(owner:Activity):Selection? {
         if(Looper.myLooper()!=Looper.getMainLooper() || owner.isDestroyed || owner.isFinishing ||
             !owner.hasWindowFocus() || owner.isInPictureInPictureMode || MessagePageBoundary.protected(owner))return null

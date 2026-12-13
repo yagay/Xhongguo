@@ -150,3 +150,5 @@ jobs:
 # Validate nested finish hook ownership and stale transfer invalidation.
 
 # Verify shared native selected-holder comment dispatch in both orientations.
+
+# Validate common selected-holder boundaries and host field-type confirmation.

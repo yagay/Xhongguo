@@ -33,14 +33,24 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         action = (HOOKS / 'cleanup/navigation/NativeLandscapeCommentAction.kt').read_text()
         # onHolderSelected resets this separate enter-comment field when the holder changes.
         self.assertNotIn('curHolderSelectEnterCommentVid', action)
-        for evidence in ('chain.getArg(1)', 'contract.right.get(helper)!==view',
+        selection = (HOOKS / 'cleanup/navigation/NativeCommentSelection.kt').read_text()
+        portrait = (HOOKS / 'cleanup/navigation/NativeCommentAction.kt').read_text()
+        self.assertNotIn('curHolderSelectEnterCommentVid', selection)
+        for evidence in ('chain.getArg(1)', 'c.right.get(helper)!==selected',
+                         'c.right.get(helper)!==right', 'view.windowToken!==decor.windowToken'):
+            self.assertIn(evidence, selection)
+        for evidence in ('NativeCommentSelection.current(activity)', 'contract.right.get(helper)!==view',
                          'contract.vid.get(model)!=record.vid',
                          'contract.vid.get(binding.data.invoke(view))!=record.vid'):
             self.assertIn(evidence, action)
+        self.assertIn('NativeCommentSelection.current(activity)', portrait)
+        self.assertIn('NativeCommentSelection.stillCurrent(activity,selected)', portrait)
+        self.assertNotIn('NativePlaybackSession', portrait)
 
     def test_comment_dialog_pairs_use_native_loader(self):
         dispatch = (HOOKS / 'cleanup/navigation/VideoDoubleTapDispatch.kt').read_text()
-        self.assertIn('Class.forName("kotlin.Pair",false,helper.classLoader)', dispatch)
+        self.assertIn('val nativePair=video.type', dispatch)
+        self.assertNotIn('Class.forName("kotlin.Pair"', dispatch)
         self.assertIn('nativePair.getMethod("getSecond")', dispatch)
         self.assertNotIn('type==Pair::class.java', dispatch)
 

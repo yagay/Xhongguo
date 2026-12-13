@@ -67,8 +67,7 @@ internal object NativeLandscapeCommentAction {
         if(Looper.myLooper()!=Looper.getMainLooper() || !LandscapePlaybackControls.isLandscape(activity) ||
             !activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed ||
             activity.isInPictureInPictureMode || MessagePageBoundary.protected(activity))return missing("inactive landscape window")
-        val contract=runCatching { NativeCommentSelection.resolve(activity.javaClass.classLoader ?:return missing("class loader unavailable")) }.getOrNull()
-            ?:return missing("selected-holder contract unavailable")
+        val contract=NativeCommentSelection.installedContract() ?:return missing("selected-holder contract unavailable")
         val loader=activity.javaClass.classLoader ?:return missing("class loader unavailable")
         val binding=NativeContractRegistry.get(loader,key) ?:return missing("DEX native click contract unavailable")
         val record=NativeCommentSelection.current(activity) ?:return missing("native holder selection unavailable")

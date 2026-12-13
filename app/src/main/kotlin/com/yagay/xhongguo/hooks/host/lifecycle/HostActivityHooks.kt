@@ -175,6 +175,7 @@ internal object HostActivityHooks {
                             MessagePageBoundary.left(activity)
                             LandscapeGestureFallback.clear(activity)
                             VideoDoubleTapDispatch.retireComment(activity)
+                            NativeCommentSelection.retire(activity)
                             FeatureFaultGuard.run("activity-navigation-destroy") { NativeNavigationIndex.clear(activity) }
                             FeatureFaultGuard.run("activity-cleanup-destroy") { PlayerControlCleaner.retireWindow(activity) }
                             FeatureFaultGuard.run("activity-settings-destroy") { settingsEntry.onDestroyed(activity) }
