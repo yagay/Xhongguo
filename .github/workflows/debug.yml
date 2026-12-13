@@ -158,3 +158,5 @@ jobs:
 # Validate dynamic home categories, live pager ownership and native publication diagnostics.
 
 # Validate live 74732 native category aliases and settings migration.
+
+# Validate restored official settings list discovery and opt-in cleanup.

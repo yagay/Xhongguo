@@ -43,7 +43,7 @@ internal object SettingsCatalog {
     private val navigationKeys = PlayerControlPolicy.navigationKeys
     fun isNavigationKey(key:String)=key in navigationKeys
 
-    fun page(key: String): Page = if(HomeCategoryPolicy.isDynamic(key))Page.CONTROLS else when (key) {
+    fun page(key: String): Page = if(key==OfficialSettingsCleanupPolicy.MASTER || OfficialSettingsCleanupPolicy.isDynamic(key))Page.CONTENT else if(HomeCategoryPolicy.isDynamic(key))Page.CONTROLS else when (key) {
         PlayerControlPolicy.NAVIGATION_MASTER, in navigationKeys -> Page.CONTENT
         SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> Page.CONTROLS
         SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.DISPLAY
@@ -94,7 +94,7 @@ internal object SettingsCatalog {
         return result
     }
     private fun buildDefinition(key: String): Definition {
-        val parents = if(HomeCategoryPolicy.isDynamic(key))listOf(PlayerControlPolicy.MASTER) else when (key) {
+        val parents = if(OfficialSettingsCleanupPolicy.isDynamic(key))listOf(OfficialSettingsCleanupPolicy.MASTER) else if(HomeCategoryPolicy.isDynamic(key))listOf(PlayerControlPolicy.MASTER) else when (key) {
             in PanelPreferences.keys -> listOf(PanelPreferences.ENTRY)
             "player_control_home_red_dot" -> emptyList()
             in navigationKeys -> listOf(PlayerControlPolicy.NAVIGATION_MASTER)

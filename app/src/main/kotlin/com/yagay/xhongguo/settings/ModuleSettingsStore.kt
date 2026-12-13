@@ -69,7 +69,7 @@ object ModuleSettingsStore {
         val rev=RemoteConfigPolicy.nextRevision(current[RemoteConfigPolicy.REVISION] as? Long ?: 0L,ModuleRemoteConfig.publishedRevision())
         val ok=commit(prefs,plan,mode==SettingsTransaction.Mode.RESTORE,rev)
         if(ok) {
-            MineMenuPolicy.remember(prefs.all.keys);HomeCategoryPolicy.remember(prefs.all.keys)
+            MineMenuPolicy.remember(prefs.all.keys);HomeCategoryPolicy.remember(prefs.all.keys);OfficialSettingsCleanupPolicy.remember(prefs.all.keys)
             // A valid local commit must remain usable even when framework IPC
             // is unavailable; live targets receive the compatibility notice.
             ModuleRemoteConfig.publishLocked(ctx,prefs)
@@ -135,7 +135,7 @@ object ModuleSettingsStore {
         if(!RemoteConfigPolicy.usable(snapshot,existing))return@synchronized false
         val plan=SettingsTransaction.mirror(current,snapshot.values) ?: return@synchronized false
         val ok=commit(local,plan,revision=if(existing==snapshot.revision)null else snapshot.revision)
-        if(ok) { MineMenuPolicy.remember(local.all.keys);HomeCategoryPolicy.remember(local.all.keys) }
+        if(ok) { MineMenuPolicy.remember(local.all.keys);HomeCategoryPolicy.remember(local.all.keys);OfficialSettingsCleanupPolicy.remember(local.all.keys) }
         ok
     }
     /** Module-side migration: preserve a valid remote snapshot if local storage is pristine. */
@@ -160,7 +160,7 @@ object ModuleSettingsStore {
                 if((local.all[RemoteConfigPolicy.REVISION] as? Long ?: 0L)>0L)return@synchronized false
                 val plan=SettingsTransaction.mirror(local.all,values) ?: return@synchronized false
                 val ok=commit(local,plan)
-                if(ok) { MineMenuPolicy.remember(local.all.keys);HomeCategoryPolicy.remember(local.all.keys) }
+                if(ok) { MineMenuPolicy.remember(local.all.keys);HomeCategoryPolicy.remember(local.all.keys);OfficialSettingsCleanupPolicy.remember(local.all.keys) }
                 ok
             }
         }
@@ -185,8 +185,14 @@ class ModuleSettingsProvider : ContentProvider() {
         if(method=="feature_availability")return FeatureAvailabilityRegistry.accept(ctx,extras)
         return synchronized(ModuleSettingsStore.transactionLock) {
         val prefs = ModuleSettingsStore.prefs(ctx)
-        MineMenuPolicy.remember(prefs.all.keys);HomeCategoryPolicy.remember(prefs.all.keys)
+        MineMenuPolicy.remember(prefs.all.keys);HomeCategoryPolicy.remember(prefs.all.keys);OfficialSettingsCleanupPolicy.remember(prefs.all.keys)
         when (method) {
+            "official_settings_discovery" -> {
+                val proposed=extras?.getStringArrayList("keys").orEmpty().take(OfficialSettingsCleanupPolicy.LIMIT)
+                val keys=OfficialSettingsCleanupPolicy.newKeys(proposed,prefs.all.keys)
+                val ok=keys.isEmpty() || ModuleSettingsStore.transaction(ctx,keys.associateWith { false },SettingsTransaction.Mode.UPDATE)
+                Bundle().apply { putBoolean("ok",ok) }
+            }
             "home_category_discovery" -> {
                 val proposed=extras?.getStringArrayList("keys").orEmpty().take(HomeCategoryPolicy.LIMIT)
                 val keys=HomeCategoryPolicy.newKeys(proposed,prefs.all.keys)

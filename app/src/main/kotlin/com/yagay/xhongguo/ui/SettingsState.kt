@@ -27,7 +27,7 @@ import com.yagay.xhongguo.hooks.RuntimeSettingsValues
 
 /** Single snapshot for rendering, dependency checks and saved-value interpretation. */
 internal class SettingsState(private val activity:Activity,private val prefs:SharedPreferences) {
-    var revision=RuntimeSettingsValues(prefs.all).also { com.yagay.xhongguo.HomeCategoryPolicy.remember(it.keys) }
+    var revision=RuntimeSettingsValues(prefs.all).also { com.yagay.xhongguo.HomeCategoryPolicy.remember(it.keys);com.yagay.xhongguo.OfficialSettingsCleanupPolicy.remember(it.keys) }
         private set
     var availability=FeatureAvailabilityRegistry.forUi(activity)
         private set
@@ -35,6 +35,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
         val next=RuntimeSettingsValues(prefs.all)
         com.yagay.xhongguo.MineMenuPolicy.remember(next.keys)
         com.yagay.xhongguo.HomeCategoryPolicy.remember(next.keys)
+        com.yagay.xhongguo.OfficialSettingsCleanupPolicy.remember(next.keys)
         val features=FeatureAvailabilityRegistry.forUi(activity)
         val changed=revision!=next || availability!=features
         revision=next;availability=features

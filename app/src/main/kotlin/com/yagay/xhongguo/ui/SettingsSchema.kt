@@ -69,6 +69,7 @@ internal object SettingsSchema {
         Item("mine_hide_messages", "隐藏消息", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_games", "隐藏游戏", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_following", "隐藏追更", "隐藏对应快捷入口", "我的 · 快捷入口"),
+        Item(com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER,"清理官方设置页面","先打开红果官方设置以发现原生选项，再逐项选择；关闭本开关恢复原始列表，重新进入设置生效","我的 · 设置页面清理"),
         Item("hide_mine_drawer", "清理右侧菜单", "按原生业务身份过滤完整菜单项；重新打开菜单，必要时重启红果；保护及隐私入口保留", "我的 · 右侧菜单"),
         Item("mine_hide_creator", "隐藏创作者中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_wallet", "隐藏我的钱包", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
@@ -100,15 +101,16 @@ internal object SettingsSchema {
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
-    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val home:Map<String,String>,val items:List<Item>,val visible:List<Item>)
+    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val home:Map<String,String>,val official:Map<String,String>,val items:List<Item>,val visible:List<Item>)
     @Volatile private var snapshot:Snapshot?=null
     @Synchronized private fun snapshot():Snapshot {
         val shortcuts=MineMenuPolicy.shortcuts
         val drawer=MineMenuPolicy.drawer
         val home=com.yagay.xhongguo.HomeCategoryPolicy.discovered
-        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer && it.home===home }?.let { return it }
+        val official=com.yagay.xhongguo.OfficialSettingsCleanupPolicy.discovered
+        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer && it.home===home && it.official===official }?.let { return it }
         val all=buildItems()
-        return Snapshot(shortcuts,drawer,home,all,buildVisible(all)).also { snapshot=it }
+        return Snapshot(shortcuts,drawer,home,official,all,buildVisible(all)).also { snapshot=it }
     }
     val items:List<Item> get()=snapshot().items
     val visibleItems:List<Item> get()=snapshot().visible
@@ -151,7 +153,11 @@ internal object SettingsSchema {
         } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
             .filterKeys { it !in MineMenuPolicy.legacyShortcuts && it !in AdCleanupPolicy.minePromotionKeys }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
-            } else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
+            } else if (item.key==com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER) listOf(item)+
+                com.yagay.xhongguo.OfficialSettingsCleanupPolicy.discovered.map { (key,label)->
+                    Item(key,"隐藏"+label,"按当前官方 APK 的原生操作身份过滤整行；重新进入设置生效","我的 · 设置页面清理")
+                }
+            else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)

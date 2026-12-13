@@ -15,7 +15,7 @@ internal object SettingsGroups {
         PROGRESS("进度条隐藏","play"), TIME("播放时间","play"), TIME_STYLE("时间样式","tune"), EPISODE("集数显示","info"), IMMERSIVE("显示与亮度","display"),
         TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
         BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
-        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
+        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"), OFFICIAL_SETTINGS("设置页面清理","tune"),
         LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
         ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
         HOST_FEATURES("红果功能","grid"), APPEARANCE("模块外观","display"), ENTRY("模块入口","grid"),
@@ -63,6 +63,7 @@ internal object SettingsGroups {
             key==PlayerControlPolicy.NAVIGATION_MASTER || key in PlayerControlPolicy.navigationKeys || key==com.yagay.xhongguo.SettingsConsolidation.MALL -> Category.NAVIGATION
             key=="hide_mine_shortcuts" || key in MineMenuPolicy.shortcuts -> Category.SHORTCUTS
             key=="hide_mine_drawer" || key in MineMenuPolicy.drawer -> Category.DRAWER
+            key==com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER || com.yagay.xhongguo.OfficialSettingsCleanupPolicy.isDynamic(key) -> Category.OFFICIAL_SETTINGS
             key in setOf(com.yagay.xhongguo.SettingsKeys.LEGACY_CLEAR_SCREEN,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR) -> Category.LEGACY
             key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS -> Category.PROGRESS
             key in com.yagay.xhongguo.TimelinePreferences.keys -> Category.TIME_STYLE
@@ -85,7 +86,7 @@ internal object SettingsGroups {
     }
     fun groupName(item:SettingsSchema.Item)=category(item).title
     private fun itemOrder(item:SettingsSchema.Item):Int=when(item.key) {
-        PlayerControlPolicy.NAVIGATION_MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",
+        PlayerControlPolicy.NAVIGATION_MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER,
         com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE -> -30
         "disable_shopping_mall" -> 30
         "series_current_episode_label" -> 30
@@ -115,7 +116,7 @@ internal object SettingsGroups {
         else -> true
     }
     fun sectionLabel(page:SettingsCatalog.Page,g:Group):String=when(page) {
-        SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer"))"我的页面" else "首页与导航"
+        SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer") || g.id.endsWith(":official_settings"))"我的页面" else "首页与导航"
         SettingsCatalog.Page.MODULE -> if(g.id.endsWith(":host_features"))"" else "模块设置"
         SettingsCatalog.Page.ADS -> "广告与推广"
         else -> ""
@@ -135,6 +136,7 @@ internal object SettingsGroups {
         "extra" -> "暂停图标、搜同款浮层"
         "shortcuts" -> "我的页面快捷功能"
         "drawer" -> "我的页面侧边菜单"
+        "official_settings" -> "官方设置列表 · 进入官方设置后动态发现"
         "long_press" -> "原生长按菜单项目"
         "danmaku" -> "弹幕点击操作"
         "host_features" -> "会员、下载数量限制"
@@ -151,7 +153,7 @@ internal object SettingsGroups {
     }
     fun counted(items:List<SettingsSchema.Item>):List<SettingsSchema.Item> = items.filter { item ->
         (countable(item) || item.key==com.yagay.xhongguo.SettingsConsolidation.MALL) && !isGroupMaster(item,items) &&
-            item.key !in setOf(PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)
+            item.key !in setOf(PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER,com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)
     }
     /** Independent actions share a visual category but are not part of its batch or master. */
     fun timelineStyle(group:Group)=group.id.endsWith(":time_style")
@@ -183,7 +185,7 @@ internal object SettingsGroups {
     fun compact(item: SettingsSchema.Item): Boolean =
         item.kind == SettingsSchema.Kind.SWITCH && item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key) || item.key in AdCleanupPolicy.keys ||
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
-        item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer ||
+        item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer || com.yagay.xhongguo.OfficialSettingsCleanupPolicy.isDynamic(item.key) ||
         item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)
     fun copyScope(source:PlayerControlPolicy.Scope,selected:(String)->Boolean):Map<String,Boolean> =
         com.yagay.xhongguo.SettingsConsolidation.copyScope(source,selected)

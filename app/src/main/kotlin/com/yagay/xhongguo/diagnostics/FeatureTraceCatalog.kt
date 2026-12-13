@@ -5,6 +5,7 @@ import com.yagay.xhongguo.ui.SettingsSchema
 internal object FeatureTraceCatalog {
     data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
     fun contract(key:String):String=when {
+        key==OfficialSettingsCleanupPolicy.MASTER || OfficialSettingsCleanupPolicy.isDynamic(key)->"mine.native.settings.v1"
         key in com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys->"home.native.bottom.v1"
         key in com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys->"home.native.header.v1"
         key in com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys || HomeCategoryPolicy.isDynamic(key)->"home.native.pager.v2"
@@ -135,6 +136,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("native-home-header")->com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys
         route.startsWith("native-mine-badge")->setOf("player_control_home_red_dot")
         route.startsWith("video-double-tap") || route=="videoDoubleTapConsumed"->VideoGesturePolicy.keys
+        route.contains("official-settings-cleanup")->setOf(OfficialSettingsCleanupPolicy.MASTER)+OfficialSettingsCleanupPolicy.discovered.keys
         route.startsWith("mine-native-drawer")->setOf("hide_mine_drawer")+MineMenuPolicy.drawer.keys
         route.startsWith("mine-native-shortcuts") || route=="dex-contract:mine-shortcuts"->setOf("hide_mine_shortcuts")+MineMenuPolicy.shortcuts.keys
         route.startsWith("adPause")->setOf("ad_hide_pause")
