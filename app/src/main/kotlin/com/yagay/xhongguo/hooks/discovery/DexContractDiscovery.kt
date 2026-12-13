@@ -231,7 +231,10 @@ internal object DexContractDiscovery {
         var mineCarousel=cached(encoded(carouselRoute),carouselRoute,DynamicPromoPolicy.Carousel::decode) { DynamicPromoCleaner.acceptMine(loader,it) }
         val pauseAdCached=encoded("pause-ad-request")
         var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
-        var settingsRows=cached(encoded(NativeSettingsRows.ROUTE),NativeSettingsRows.ROUTE,NativeSettingsRows.Match::decode) { NativeSettingsRows.accept(loader,it) }
+        val settingsRowsRevision=2
+        val staleSettingsRows=prefs.getInt("official_settings_rows_revision",0)!=settingsRowsRevision
+        if(staleSettingsRows && NativeSettingsRows.ROUTE in completed)invalid.add(NativeSettingsRows.ROUTE)
+        var settingsRows=cached(encoded(NativeSettingsRows.ROUTE).takeUnless { staleSettingsRows },NativeSettingsRows.ROUTE,NativeSettingsRows.Match::decode) { NativeSettingsRows.accept(loader,it) }
         val feedRefreshCached=encoded(NativeFeedRefresh.ROUTE)
         var feedRefresh=cached(feedRefreshCached,NativeFeedRefresh.ROUTE,NativeFeedRefresh.Match::decode) { NativeFeedRefresh.accept(loader,it) }
         val nativeTabCached=encoded(NativeTabSwitchContract.ROUTE)
@@ -624,6 +627,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey(NativeLandscapeCommentAction.ROUTE),landscapeComment?.encode())
             .putString(DexRoleCache.storageKey(NativeCommentAction.ROUTE),commentAction?.encode())
             .remove("native_settings_row")
+            .putInt("official_settings_rows_revision",settingsRowsRevision)
             .putString(DexRoleCache.storageKey(NativeSettingsRows.ROUTE),settingsRows?.encode())
             .putString(DexRoleCache.storageKey(NativeFeedRefresh.ROUTE),feedRefresh?.encode())
             .putString(DexRoleCache.storageKey(NativeTabSwitchContract.ROUTE),nativeTab?.encode())

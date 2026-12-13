@@ -155,7 +155,7 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
             } else if (item.key==com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER) listOf(item)+
                 com.yagay.xhongguo.OfficialSettingsCleanupPolicy.discovered.map { (key,label)->
-                    Item(key,"隐藏"+label,"按当前官方 APK 的原生操作身份过滤整行；重新进入设置生效","我的 · 设置页面清理")
+                    Item(key,"隐藏"+label,"按当前官方 APK 的原生模型及操作身份折叠整行；保留官方列表索引，重新进入设置生效","我的 · 设置页面清理")
                 }
             else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->

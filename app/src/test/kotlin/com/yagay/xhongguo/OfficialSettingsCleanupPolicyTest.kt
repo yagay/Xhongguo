@@ -19,6 +19,22 @@ class OfficialSettingsCleanupPolicyTest {
         assertTrue(policy.removed(policy.unique(listOf(original)),setOf(original),1).isEmpty())
         assertNotEquals(policy.identity(original),policy.identity(row("ActionA","选项","b".repeat(64))))
     }
+    @Test fun actual74732SubclassesAndSharedActionsAreDistinct() {
+        val build="741f72f373f7335deca98d26cbc5dc776929bfd7fc730b59008f75b3f9676b58"
+        val base="fo6.e"
+        val cache=policy.nativeRecord(build,base,"dh4.n","dh4.m","清理缓存")!!
+        val other=policy.nativeRecord(build,base,"dh4.i","dh4.m","其他选项")!!
+        val subclass=policy.nativeRecord(build,base,"dh4.c1",null,"设置")!!
+        assertNotEquals(policy.identity(cache),policy.identity(other))
+        assertNotEquals(policy.identity(cache),policy.identity(subclass))
+        assertNull(policy.nativeRecord(build,base,base,null,"未知"))
+        assertEquals(policy.identity(cache),policy.identity(policy.nativeRecord(build,base,"dh4.n","dh4.m","新版标题")!!))
+        val original=listOf(cache,other,subclass)
+        val hide=policy.removed(policy.unique(original),setOf(other),original.size)
+        assertEquals(setOf(1),hide)
+        assertEquals(cache,original[0])
+        assertEquals(subclass,original[2])
+    }
     @Test fun settingsAreOptInAndPersisted() {
         val item=row("ActionA","选项")
         assertTrue(SettingsRegistry.typeOf(item,true)==SettingsRegistry.ValueType.BOOLEAN)

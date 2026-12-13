@@ -24,6 +24,13 @@ internal object OfficialSettingsCleanupPolicy {
             .take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
         return (PREFIX+id+"|"+label).takeIf(::isDynamic)
     }
+    /** The actual APK uses many model subclasses constructed with no-arg
+     * base constructor. Include their runtime native type, not just the base.
+     * Both native list builders use the same identity namespace. */
+    fun nativeRecord(fingerprint:String,base:String,model:String,callback:String?,title:CharSequence?):String? {
+        if(base==model && callback==null)return null
+        return record(fingerprint,"official-settings-row",model,callback ?: "native-model",title)
+    }
     fun unique(records:List<String?>):Map<Int,String> {
         val counts=records.mapNotNull { it?.let(::identity) }.groupingBy { it }.eachCount()
         return records.mapIndexedNotNull { i,key->key?.takeIf { counts[identity(it)]==1 }?.let { i to it } }.toMap()

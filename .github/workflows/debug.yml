@@ -160,3 +160,5 @@ jobs:
 # Validate live 74732 native category aliases and settings migration.
 
 # Validate restored official settings list discovery and opt-in cleanup.
+
+# Validate official 74732 native setting holder identities and preserved adapter indices.
