@@ -653,6 +653,9 @@ object Hooks {
                 port("dex-publish:mine-shortcuts",{ NativeMineMenu.shortcutsBound }) {
                     NativeMineMenu.installShortcuts(module,classLoader,bindingAudit)
                 }
+                if(NativeSettingsRows.discovered(classLoader))port("dex-publish:official-settings-cleanup",{ NativeSettingsRows.ready() }) {
+                    NativeSettingsRows.install(classLoader,registrar) { gPrefs?.all ?: settingsMirror.frameworkSnapshot()?.values.orEmpty() }
+                }
                 sharedNative.register("video-menu",publication::port)
                 port("dex-publish:download-ab",{ bindingAudit.count("downloadLimitAB")>0 }) {
                     NativeDownloadConfig.installAb(module,classLoader,bindingAudit,::downloadLimitsNow)

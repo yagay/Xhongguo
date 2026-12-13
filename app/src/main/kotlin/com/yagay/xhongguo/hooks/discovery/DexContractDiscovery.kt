@@ -148,6 +148,7 @@ internal object DexContractDiscovery {
         val identity=apkIdentity(ctx)
         val id=identity.fingerprint
         val entries=identity.entries
+        NativeSettingsRows.fingerprint(id)
         FeatureTrace.fingerprint(id)
         val prefs=cache(ctx)
         val menuOwner=MoreMenuContract.resolve(loader)?.model?.name
@@ -230,6 +231,7 @@ internal object DexContractDiscovery {
         var mineCarousel=cached(encoded(carouselRoute),carouselRoute,DynamicPromoPolicy.Carousel::decode) { DynamicPromoCleaner.acceptMine(loader,it) }
         val pauseAdCached=encoded("pause-ad-request")
         var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
+        var settingsRows=cached(encoded(NativeSettingsRows.ROUTE),NativeSettingsRows.ROUTE,NativeSettingsRows.Match::decode) { NativeSettingsRows.accept(loader,it) }
         val feedRefreshCached=encoded(NativeFeedRefresh.ROUTE)
         var feedRefresh=cached(feedRefreshCached,NativeFeedRefresh.ROUTE,NativeFeedRefresh.Match::decode) { NativeFeedRefresh.accept(loader,it) }
         val nativeTabCached=encoded(NativeTabSwitchContract.ROUTE)
@@ -328,6 +330,8 @@ internal object DexContractDiscovery {
         val pendantCoupons=rolePool(pendantRoute,"pendantCoupons") { it.pendantCouponTips }
         val mineCarousels=rolePool(carouselRoute,"mineCarousels") { it.mineActivityCarousels }
         val pauseAds=rolePool("pause-ad-request","pauseAds") { it.pauseAdRequests }
+        val settingsLists=rolePool(NativeSettingsRows.ROUTE,"settingsLists") { it.nativeSettingsLists }
+        val settingsActions=rolePool(NativeSettingsRows.ROUTE,"settingsActions") { it.nativeSettingsRows }
         val feedRefreshGates=rolePool(NativeFeedRefresh.ROUTE,"feedRefreshGates") { it.nativeFeedRefresh }
         val nativeTabSwitches=rolePool(NativeTabSwitchContract.ROUTE,"nativeTabSwitches") { it.nativeTabSwitches }
         val nativeTimelines=rolePool(NativeTimelineContract.ROUTE,"nativeTimelines") { it.nativeTimelines }
@@ -367,7 +371,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,pendantCoupons,mineCarousels,
-            feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
+            settingsLists,settingsActions,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val roleNanos=linkedMapOf<String,Long>()
         val scanStarted=SystemClock.uptimeMillis()
@@ -549,6 +553,11 @@ internal object DexContractDiscovery {
         if("pause-ad-request" in requested) {
             pauseAd=resolveUnique("pause-ad-request",pauseAds) { PauseAdRequestContract.accept(loader,it) }
         }
+        if(NativeSettingsRows.ROUTE in requested) {
+            val candidates=if(NativeSettingsRows.ROUTE in failed)emptyList() else NativeSettingsRows.join(settingsLists.values(),settingsActions.values())
+            settingsRows=candidates.singleOrNull()?.takeIf { NativeSettingsRows.accept(loader,it) }
+            complete(NativeSettingsRows.ROUTE,candidates.size!=1 || settingsRows!=null,candidates.size,settingsRows!=null)
+        }
         if(NativeFeedRefresh.ROUTE in requested) {
             feedRefresh=resolveUnique(NativeFeedRefresh.ROUTE,feedRefreshGates) { NativeFeedRefresh.accept(loader,it) }
         }
@@ -615,6 +624,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey(NativeLandscapeCommentAction.ROUTE),landscapeComment?.encode())
             .putString(DexRoleCache.storageKey(NativeCommentAction.ROUTE),commentAction?.encode())
             .remove("native_settings_row")
+            .putString(DexRoleCache.storageKey(NativeSettingsRows.ROUTE),settingsRows?.encode())
             .putString(DexRoleCache.storageKey(NativeFeedRefresh.ROUTE),feedRefresh?.encode())
             .putString(DexRoleCache.storageKey(NativeTabSwitchContract.ROUTE),nativeTab?.encode())
             .putString(DexRoleCache.storageKey(NativeTimelineContract.ROUTE),timeline?.encode())
