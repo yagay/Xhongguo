@@ -6,12 +6,10 @@ internal object HomeTopTabPolicy {
     data class Tab(val id:Int,val label:String?,val enumName:String?)
     data class Plan(val kept:List<Int>,val removedKeys:Set<String>,val selectedIndex:Int,val selectedId:Int,
                     val removedIds:Set<Int>,val retainedLast:Boolean,val remainingIds:List<Int>)
-    private val labels=mapOf("合集" to "album_tab","关注" to "follow_tab","漫剧" to "comic_tab",
-        "真人剧" to "real_tab","推荐" to "recommend_tab")
     private val enums=mapOf("video_episode" to "album_tab","follow" to "follow_tab","follow_feed" to "follow_tab",
         "motion_comic_feed" to "comic_tab","comic_series" to "comic_tab","dynamic_comic" to "comic_tab",
         "real_person_feed" to "real_tab","real_person_series" to "real_tab","video_feed" to "recommend_tab")
-    val keys=(labels.values+enums.values).map { "player_control_home_"+it }.toSet()
+    val keys=enums.values.map { "player_control_home_"+it }.toSet()
     fun key(tab:Tab):String?=enums[tab.enumName]?.let { "player_control_home_"+it }
     fun plan(tabs:List<Tab>,selected:Int,hidden:Set<String>):Plan? {
         if(tabs.size !in 1..100 || tabs.map { it.id }.distinct().size!=tabs.size)return null

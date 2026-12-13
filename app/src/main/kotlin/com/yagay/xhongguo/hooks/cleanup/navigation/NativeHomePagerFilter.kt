@@ -33,6 +33,13 @@ internal object NativeHomePagerFilter {
     private var cachePlan:Pair<Long,HomeTopTabPolicy.Plan>?=null
     private val mainHandler=android.os.Handler(Looper.getMainLooper())
     private val labelsById=linkedMapOf<Int,String>()
+    private val observedIds=linkedSetOf<Int>()
+    private val observedFragments=WeakIdentityStore<Any,Boolean>()
+    private val pendingVerify=WeakIdentityStore<Any,Boolean>()
+    private val diagnostics=WeakIdentityStore<Any,String>()
+    private var installedRead:Read?=null
+    private var installedRegistrar:NativeHookRegistrar?=null
+    private var enabledRevision:Set<String>?=null
     private fun field(c:Class<*>,name:String,type:Class<*>)=c.getDeclaredField(name).apply {
         require(this.type==type && !Modifier.isStatic(modifiers));isAccessible=true
     }
@@ -48,7 +55,10 @@ internal object NativeHomePagerFilter {
         return list.map { item->tab(r,r.item.id.getInt(item),r.item.title.get(item) as? String) }
     }
     private fun remember(tabs:List<HomeTopTabPolicy.Tab>) {
-        for(t in tabs)if(!t.label.isNullOrBlank() && labelsById.size<256)labelsById[t.id]=t.label
+        for(t in tabs) {
+            if(observedIds.size<256)observedIds.add(t.id)
+            if(!t.label.isNullOrBlank() && labelsById.size<256)labelsById[t.id]=t.label
+        }
     }
     private fun report(plan:HomeTopTabPolicy.Plan,stage:FeatureTrace.Stage,detail:String) {
         plan.removedKeys.forEach { FeatureTrace.featureBatched(it,stage,detail,ROUTE) }
@@ -64,7 +74,7 @@ internal object NativeHomePagerFilter {
         // The read may happen in the Fragment's initial construction or a
         // synthetic Runnable which captures that exact Fragment. No versioned
         // class name, generic global cache hook, or unrelated thread.
-        if(!main() || selected().isEmpty())return false
+        if(!main())return false
         val stack=Thread.currentThread().stackTrace
         if(stack.any { it.className==OWNER && it.methodName=="onCreateContent" })return true
         return stack.asSequence().filter { it.methodName=="run" && !it.className.startsWith("android.") &&
@@ -129,87 +139,206 @@ internal object NativeHomePagerFilter {
         }
         return Prepared(copy,plan)
     }
-    private data class PagerBinding(val ownerType:Class<*>,val pagerField:Field,val adapterType:Class<*>,
-        val adapterOwner:Field,val adapterIds:Field,val adapterNames:Field,val getAdapter:Method,val getCount:Method)
-    private var pagerBinding:PagerBinding?=null
-    private fun genericListField(owner:Class<*>,element:Class<*>):Field=owner.declaredFields.single {
-        !Modifier.isStatic(it.modifiers) && List::class.java.isAssignableFrom(it.type) &&
-            (it.genericType as? ParameterizedType)?.actualTypeArguments?.singleOrNull()==element
-    }.apply { isAccessible=true }
-    private fun installPagerEvidence(loader:ClassLoader,registrar:NativeHookRegistrar,owner:Class<*>,r:Read) {
-        runCatching {
-            val pager=Class.forName("androidx.viewpager.widget.ViewPager",false,loader)
-            val adapter=Class.forName("androidx.viewpager.widget.PagerAdapter",false,loader)
-            val base=Class.forName("com.dragon.read.widget.tab.SlidingTabLayout\$h",false,loader)
-            val pf=owner.declaredFields.single { !Modifier.isStatic(it.modifiers) && pager.isAssignableFrom(it.type) }.apply { isAccessible=true }
-            val af=owner.declaredFields.single { !Modifier.isStatic(it.modifiers) && base.isAssignableFrom(it.type) }.apply { isAccessible=true }
-            val at=af.type
-            val ao=at.declaredFields.single { !Modifier.isStatic(it.modifiers) && it.type==owner }.apply { isAccessible=true }
-            val ids=genericListField(base,java.lang.Integer::class.java)
-            val names=genericListField(base,String::class.java)
-            val get=pager.getMethod("getAdapter").apply { require(returnType==adapter) }
-            val count=adapter.getMethod("getCount").apply { require(returnType==Integer.TYPE) }
-            val bind=PagerBinding(owner,pf,at,ao,ids,names,get,count)
-            pagerBinding=bind
-            val method=pager.getMethod("setAdapter",adapter).apply { require(returnType==Void.TYPE) }
-            registrar.exact(method,ROUTE,"xh_home_pager_actual_adapter") { chain ->
-                val target=chain.thisObject
-                val supplied=chain.getArg(0)
-                val result=chain.proceed()
-                if(main() && supplied!=null && at.isInstance(supplied))FeatureFaultGuard.run(ROUTE) {
-                    val fragment=ao.get(supplied) ?: return@run
-                    if(home(fragment) && pf.get(fragment)===target && get.invoke(target)===supplied) {
-                        // Attach often happens after cache consumption and before
-                        // the tab layout binds. Only certify the real adapter.
-                        val pending=cachePlan
-                        if(pending!=null && android.os.SystemClock.uptimeMillis()-pending.first in 0L..5000L &&
-                            pending.second.remainingIds==(ids.get(supplied) as? List<*>)?.filterIsInstance<Int>()) {
-                            plans[fragment]=pending.second;cachePlan=null
-                        }
-                        scheduleVerify(fragment,r)
+    private data class PagerPort(val field:Field,val get:Method,val set:Method)
+    private data class AdapterPort(val ids:Field,val names:Field,val count:Method)
+    private data class LivePager(val adapter:Any,val port:AdapterPort,val ids:List<Int>,val names:List<String>)
+    private val pagerPorts=linkedMapOf<Class<*>,List<PagerPort>>()
+    private val adapterPorts=object:LinkedHashMap<Class<*>,AdapterPort>(16,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Class<*>,AdapterPort>)=size>32
+    }
+    private val observedAdapterMethods=mutableSetOf<Method>()
+    private val observedPagerMethods=mutableSetOf<Method>()
+    private fun fields(type:Class<*>)=generateSequence<Class<*>>(type) { it.superclass }
+        .flatMap { it.declaredFields.asSequence() }.filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }.toList()
+    private fun ports(owner:Class<*>):List<PagerPort> {
+        pagerPorts[owner]?.let { return it }
+        val found=fields(owner).mapNotNull { f->
+            runCatching {
+                if(!android.view.View::class.java.isAssignableFrom(f.type))return@runCatching null
+                val get=f.type.getMethod("getAdapter")
+                val current=f.type.getMethod("getCurrentItem")
+                val set=f.type.getMethod("setAdapter",get.returnType)
+                if(get.returnType.isPrimitive || current.returnType!=Integer.TYPE || set.returnType!=Void.TYPE ||
+                    f.type.methods.none { it.name=="setCurrentItem" && it.parameterCount in 1..2 &&
+                        it.parameterTypes.firstOrNull()==Integer.TYPE })return@runCatching null
+                f.isAccessible=true
+                PagerPort(f,get,set)
+            }.getOrNull()
+        }
+        if(found.isNotEmpty())pagerPorts[owner]=found
+        return found
+    }
+    private fun nativeOwner(fragment:Any,adapter:Any):Boolean =
+        fields(fragment.javaClass).any { f->
+            f.type.isInstance(adapter) && f.type!=Any::class.java &&
+                runCatching { f.isAccessible=true;f.get(fragment)===adapter }.getOrDefault(false)
+        } || fields(adapter.javaClass).any { f->
+            f.type.isInstance(fragment) && f.type!=Any::class.java &&
+                runCatching { f.isAccessible=true;f.get(adapter)===fragment }.getOrDefault(false)
+        }
+    private fun readLive(adapter:Any,p:AdapterPort,r:Read):LivePager? = runCatching {
+        val count=p.count.invoke(adapter) as? Int ?:return@runCatching null
+        val ids=p.ids.get(adapter) as? List<*> ?:return@runCatching null
+        val names=p.names.get(adapter) as? List<*> ?:return@runCatching null
+        if(count !in 1..100 || ids.size!=count || names.size!=count ||
+            ids.any { it !is Int } || names.any { it !is String })return@runCatching null
+        val integers=ids.filterIsInstance<Int>()
+        if(integers.distinct().size!=count || integers.none { it in r.enumNames || it in observedIds })
+            return@runCatching null
+        LivePager(adapter,p,integers,names.filterIsInstance<String>())
+    }.getOrNull()
+    private fun genericElement(field:Field)=runCatching {
+        (field.genericType as? ParameterizedType)?.actualTypeArguments?.singleOrNull()
+    }.getOrNull()
+    private fun discoverAdapter(adapter:Any,r:Read):LivePager? {
+        val type=adapter.javaClass
+        adapterPorts[type]?.let { cached->
+            readLive(adapter,cached,r)?.let { return it }
+            adapterPorts.remove(type)
+        }
+        val count=runCatching { type.getMethod("getCount") }.getOrNull() ?:return null
+        if(count.returnType!=Integer.TYPE)return null
+        val lists=fields(type).filter { List::class.java.isAssignableFrom(it.type) }.onEach { it.isAccessible=true }
+        val typedIds=lists.filter { genericElement(it)==java.lang.Integer::class.java }
+        val typedNames=lists.filter { genericElement(it)==String::class.java }
+        val exact=typedIds.flatMap { ids->typedNames.mapNotNull { names->readLive(adapter,AdapterPort(ids,names,count),r) } }
+        // Erased signatures require corroboration with the actual native data
+        // previously seen at the model boundary, never title-based filtering.
+        val live=if(exact.isNotEmpty())exact.singleOrNull() else lists.flatMap { ids->
+            lists.filter { it!==ids }.mapNotNull { names->
+                if(genericElement(ids)!=null && genericElement(ids)!=java.lang.Integer::class.java)return@mapNotNull null
+                if(genericElement(names)!=null && genericElement(names)!=String::class.java)return@mapNotNull null
+                readLive(adapter,AdapterPort(ids,names,count),r)?.takeIf { page->
+                    page.ids.all { it in observedIds } &&
+                        page.ids.zip(page.names).all { (id,name)->labelsById[id]==name }
+                }
+            }
+        }.singleOrNull()
+        if(live==null)return null
+        adapterPorts[type]=live.port
+        LogUtil.info("首页实际分页动态合同: adapter="+type.name+" ids="+live.port.ids.name+" names="+live.port.names.name)
+        return live
+    }
+    private fun livePager(fragment:Any,r:Read):LivePager? =
+        ports(fragment.javaClass).mapNotNull { p->
+            runCatching {
+                val pager=p.field.get(fragment) ?:return@runCatching null
+                val adapter=p.get.invoke(pager) ?:return@runCatching null
+                if(!nativeOwner(fragment,adapter))return@runCatching null
+                discoverAdapter(adapter,r)
+            }.getOrNull()
+        }.singleOrNull()
+    private fun watchAdapter(adapter:Any,r:Read) {
+        val registrar=installedRegistrar ?:return
+        val notify=runCatching { adapter.javaClass.getMethod("notifyDataSetChanged") }.getOrNull() ?:return
+        if(notify in observedAdapterMethods)return
+        if(registrar.exact(notify,ROUTE,"xh_home_pager_observed_notify") { chain->
+            val result=chain.proceed()
+            if(main())FeatureFaultGuard.run(ROUTE) {
+                val supplied=chain.thisObject ?:return@run
+                observedFragments.snapshot().forEach { (fragment,_)->
+                    if(home(fragment) && nativeOwner(fragment,supplied))scheduleVerify(fragment,r)
+                }
+            }
+            result
+        })observedAdapterMethods.add(notify)
+    }
+    private fun observe(fragment:Any,r:Read) {
+        if(!home(fragment))return
+        observedFragments[fragment]=true
+        observedFragments.trimOldest(8)
+        scheduleVerify(fragment,r)
+    }
+    private fun installPagerEvidence(registrar:NativeHookRegistrar,owner:Class<*>,r:Read) {
+        fun registerPorts() {
+            for(p in ports(owner))if(p.set !in observedPagerMethods) {
+                if(registrar.exact(p.set,ROUTE,"xh_home_pager_observed_adapter") { chain->
+                    val result=chain.proceed()
+                    if(main())FeatureFaultGuard.run(ROUTE) {
+                        val target=chain.thisObject ?:return@run
+                        val supplied=chain.getArg(0) ?:return@run
+                        val fragment=fields(supplied.javaClass).filter { owner.isAssignableFrom(it.type) }
+                            .mapNotNull { f->runCatching { f.isAccessible=true;f.get(supplied) }.getOrNull() }
+                            .distinct().singleOrNull()
+                        val candidates=(observedFragments.snapshot().map { it.first }+listOfNotNull(fragment)).distinct()
+                        candidates.filter { home(it) && ports(it.javaClass).any { port->
+                            runCatching { port.field.get(it)===target }.getOrDefault(false)
+                        } && nativeOwner(it,supplied) }.forEach { observe(it,r);watchAdapter(supplied,r) }
                     }
-                }
-                result
+                    result
+                })observedPagerMethods.add(p.set)
             }
-            val notify=adapter.getMethod("notifyDataSetChanged")
-            registrar.exact(notify,ROUTE,"xh_home_pager_actual_notify") { chain ->
-                val supplied=chain.thisObject
+        }
+        registerPorts()
+        val events=setOf("onCreateContent","onResume","onVisible","onSeriesMallTabChange","onPerformTabChanged","onConfigurationChanged")
+        owner.declaredMethods.filter { concrete(it) && it.name in events }.forEach { method->
+            registrar.exact(method,ROUTE,"xh_home_pager_lifecycle_"+method.name) { chain->
                 val result=chain.proceed()
-                if(main() && supplied!=null && at.isInstance(supplied))FeatureFaultGuard.run(ROUTE) {
-                    ao.get(supplied)?.takeIf(::home)?.let { scheduleVerify(it,r) }
+                if(main())FeatureFaultGuard.run(ROUTE) {
+                    registerPorts()
+                    chain.thisObject?.let { observe(it,r) }
                 }
                 result
             }
-        }.onFailure { LogUtil.warn("首页实际分页验证合同缺失 "+it.javaClass.simpleName) }
+        }
+        owner.declaredMethods.singleOrNull { concrete(it) && it.name=="onDestroyView" && it.parameterCount==0 }?.let { method->
+            registrar.exact(method,ROUTE,"xh_home_pager_retire") { chain->
+                if(main())chain.thisObject?.let { fragment->
+                    observedFragments.remove(fragment);pendingVerify.remove(fragment);plans.remove(fragment);diagnostics.remove(fragment)
+                }
+                chain.proceed()
+            }
+        }
+        LogUtil.info("首页实际分页动态发现: pagerFields="+ports(owner).size)
+    }
+    fun settingsChanged() {
+        if(!main()) { mainHandler.post { settingsChanged() };return }
+        val now=selected()
+        if(enabledRevision==now)return
+        enabledRevision=now
+        val r=installedRead ?:return
+        observedFragments.snapshot().forEach { (fragment,_)->scheduleVerify(fragment,r) }
+    }
+    private fun diagnostic(fragment:Any,message:String) {
+        if(diagnostics.put(fragment,message)!=message)LogUtil.info("首页分页实际验证: "+message)
     }
     private fun scheduleVerify(fragment:Any,r:Read) {
+        if(pendingVerify[fragment]==true)return
+        pendingVerify[fragment]=true
         val weak=WeakReference(fragment)
         mainHandler.post {
             FeatureFaultGuard.run(ROUTE) {
-                val owner=weak.get() ?: return@run
-                if(!home(owner))return@run
-                val b=pagerBinding ?: return@run
-                if(!b.ownerType.isInstance(owner))return@run
-                val pager=b.pagerField.get(owner) ?: return@run
-                val adapter=b.getAdapter.invoke(pager) ?: return@run
-                if(!b.adapterType.isInstance(adapter) || b.adapterOwner.get(adapter)!==owner)return@run
-                val ids=b.adapterIds.get(adapter) as? List<*> ?: return@run
-                val names=b.adapterNames.get(adapter) as? List<*> ?: return@run
-                val count=b.getCount.invoke(adapter) as? Int ?: return@run
-                if(count!=ids.size || names.size!=ids.size || ids.any { it !is Int } || names.any { it !is String })return@run
-                val tabs=ids.indices.map { tab(r,ids[it] as Int,names[it] as String) };remember(tabs)
+                val owner=weak.get() ?:return@run
+                if(pendingVerify.remove(owner)!=true || !home(owner))return@run
                 val enabled=selected()
+                val live=livePager(owner,r)
+                if(live==null) {
+                    if(enabled.isNotEmpty()) {
+                        diagnostic(owner,"no unique live native pager; retry on native lifecycle/publication")
+                        enabled.forEach { FeatureTrace.featureBatched(it,FeatureTrace.Stage.MISSING,"actual native pager not verified",ROUTE) }
+                    }
+                    return@run
+                }
+                watchAdapter(live.adapter,r)
+                val ids=live.ids;val names=live.names;val count=ids.size
+                val tabs=ids.indices.map { tab(r,ids[it],names[it]) };remember(tabs)
+                val pending=cachePlan
+                if(pending!=null && android.os.SystemClock.uptimeMillis()-pending.first in 0L..5000L &&
+                    pending.second.remainingIds==ids) {
+                    if(plans[owner]==null)plans[owner]=pending.second
+                    cachePlan=null
+                }
                 val stillPresent=tabs.mapNotNull(HomeTopTabPolicy::key).filter { it in enabled }.toSet()
                 val plan=plans[owner]
-                // The intentional last-page exception is not a failure.
-                val allowedLast=plan?.retainedLast==true && count==1 && ids.singleOrNull()==plan.selectedId
+                val allowedLast=count==1 && tabs.all { HomeTopTabPolicy.key(it) in enabled }
                 if(!allowedLast)for(key in stillPresent)
-                    FeatureTrace.featureBatched(key,FeatureTrace.Stage.MISSING,"native pager still contains selected category; count=$count",ROUTE)
-                if(plan!=null && plan.removedIds.none { it in ids } && count>0 && plan.remainingIds.all { it in ids }) {
-                    val verified=plan.removedKeys.filter { it in enabled && it !in stillPresent }
-                    for(key in verified)FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"actual ViewPager adapter excludes category; count=$count",ROUTE)
+                    FeatureTrace.featureBatched(key,FeatureTrace.Stage.MISSING,"native pager still contains selected category; awaiting native publication",ROUTE)
+                if(plan!=null && plan.removedIds.none { it in ids } && plan.remainingIds.all { it in ids }) {
+                    for(key in plan.removedKeys.filter { it in enabled && it !in stillPresent })
+                        FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"actual native adapter excludes category; count=$count",ROUTE)
                 }
-                LogUtil.info("首页分页实际验证: count=$count ids=$ids remainingHidden=$stillPresent retainedLast=$allowedLast")
+                diagnostic(owner,"count=$count ids=$ids enums="+tabs.map { it.enumName }+
+                    " remainingHidden=$stillPresent retainedLast=$allowedLast")
             }
         }
     }
@@ -222,14 +351,18 @@ internal object NativeHomePagerFilter {
             val value=enum.getMethod("getValue").apply { require(returnType==Integer.TYPE) }
             val r=Read(ItemReader(item,field(item,"tabType",Integer.TYPE),field(item,"tabName",String::class.java)),
                 enum.enumConstants.orEmpty().associate { (value.invoke(it) as Int) to (it as Enum<*>).name })
+            installedRead=r;installedRegistrar=registrar
             runCatching {
             val responseMethod=owner.declaredMethods.single { concrete(it) && it.returnType==Void.TYPE &&
                 it.parameterTypes.toList()==listOf(response) }
             registrar.exact(responseMethod,ROUTE,"xh_home_pager_response") { chain ->
                 val fragment=chain.thisObject
                 val prepared=FeatureFaultGuard.prepare(ROUTE) {
-                    if(fragment==null || !home(fragment) || selected().isEmpty())null
-                    else chain.getArg(0)?.let { responseCopy(it,r) }
+                    if(fragment==null || !home(fragment))null
+                    else {
+                        observe(fragment,r)
+                        chain.getArg(0)?.let { responseCopy(it,r) }
+                    }
                 }
                 if(prepared==null)chain.proceed() else {
                     if(fragment!=null)plans[fragment]=prepared.plan
@@ -286,7 +419,8 @@ internal object NativeHomePagerFilter {
                 val prepared=FeatureFaultGuard.prepare(ROUTE) {
                     if(fragment==null || !home(fragment) || ids==null || idx==null || ids.any { it !is Int })return@prepare null
                     val original=chain.getArg(6)
-                    val tabs=ids.map { tab(r,it as Int,null) }
+                    observe(fragment,r)
+                    val tabs=ids.map { tab(r,it as Int,null) };remember(tabs)
                     val plan=HomeTopTabPolicy.plan(tabs,idx,selected()) ?: return@prepare null
                     if(plan.removedIds.isEmpty()) { report(plan,FeatureTrace.Stage.BLOCKED,"commit");return@prepare null }
                     val args=chain.args.toTypedArray()
@@ -307,7 +441,7 @@ internal object NativeHomePagerFilter {
             }
             LogUtil.info("首页分页提交合同: "+commit.toGenericString())
             }.onFailure { LogUtil.warn("首页分页提交合同未匹配 "+it.javaClass.simpleName) }
-            installPagerEvidence(loader,registrar,owner,r)
+            installPagerEvidence(registrar,owner,r)
         }.onFailure { LogUtil.warn("首页分页动态合同未完整绑定 "+it.javaClass.simpleName+": "+it.message) }
     }
 }

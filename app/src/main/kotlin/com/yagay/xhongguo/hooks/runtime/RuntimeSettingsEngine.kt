@@ -67,6 +67,7 @@ internal object RuntimeSettingsEngine {
             RuntimeSettingsDelta.Feature.CONTROLS -> {
             val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected(prefs.navigationEnabled()) { prefs.getBoolean(it,false) }
                 .filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV,com.yagay.xhongguo.PlayerControlPolicy.Item.RED_DOT) || it.key in HomeTopTabPolicy.keys }.toSet() else emptySet()
+            NativeHomePagerFilter.settingsChanged()
             NativeHomeHeaderCleaner.configure(selection.any { it.key==NativeHomeHeaderCleaner.MENU_KEY },selection.any { it.key==NativeHomeHeaderCleaner.SEARCH_KEY })
             NativeBottomTabCleaner.configure(selection.map { it.key }.toSet(),settings.restorePause)
             NativeComposeCatalog.configure(settings.restorePause)

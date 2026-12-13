@@ -1,0 +1,1 @@
+{"category":"fix","zh":"主页顶部分类保留原生数据过滤路径，改为动态发现实际分页与适配器的字段及方法合同，按真实列表验证分类移除，避免依赖固定混淆类名；在原生分页事件及设置变化时局部重新验证。","en":"Retain native home category filtering and discover actual pager and adapter contracts structurally. Verify native lists without hard-coded obfuscated adapter class names and revalidate on native pager events and preference changes."}

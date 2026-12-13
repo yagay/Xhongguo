@@ -14,6 +14,13 @@ class HomeTopTabPolicyTest {
         val unknown=HomeTopTabPolicy.Tab(60,"新频道",null)
         assertEquals(listOf(5),HomeTopTabPolicy.plan(tabs+unknown,0,HomeTopTabPolicy.keys)!!.kept)
     }
+    @Test fun repeatedNativeFilteringIsIdempotent() {
+        val hidden=setOf("player_control_home_comic_tab","player_control_home_album_tab")
+        val plan=HomeTopTabPolicy.plan(tabs,0,hidden)!!
+        val filtered=plan.kept.map { tabs[it] }
+        assertNull(HomeTopTabPolicy.plan(filtered,plan.selectedIndex,hidden))
+        assertEquals(listOf(20,30,50),plan.remainingIds)
+    }
     @Test fun nativeEnumWinsOverConflictingDisplayName() {
         assertEquals("player_control_home_real_tab",HomeTopTabPolicy.key(HomeTopTabPolicy.Tab(1,"推荐","real_person_feed")))
     }
