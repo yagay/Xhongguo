@@ -132,7 +132,12 @@ internal object SeriesExitContext {
     fun enterFinish(owner:android.app.Activity,engine:Any?,generation:Long)=
         core.enter(owner,engine,generation,NavigationPlaybackCore.Phase.FINISH)
     fun leave(prior:NavigationPlaybackCore.Ticket<android.app.Activity,Any>?)=core.leave(prior)
-    fun commitFinish(owner:android.app.Activity,engine:Any?,generation:Long)=core.commitFinish(owner,engine,generation)
+    fun commitFinish(owner:android.app.Activity,engine:Any?,generation:Long) {
+        // A successful native transfer may have changed ownership/generation
+        // before finish unwinds. Never republish the departing owner's ticket.
+        val identity=engine?.let(NativePlaybackSession::identity) ?: return
+        if(identity.owner===owner && identity.generation==generation)core.commitFinish(owner,engine,generation)
+    }
     fun matches(owner:android.app.Activity,engine:Any,generation:Long)=core.exiting(owner,engine,generation)
     fun finishing(owner:android.app.Activity)=owner.isFinishing || core.finishing(owner)
     fun resumed(owner:android.app.Activity)=core.resumed(owner)

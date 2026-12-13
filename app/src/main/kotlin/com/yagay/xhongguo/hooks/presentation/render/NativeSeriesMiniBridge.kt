@@ -626,7 +626,12 @@ internal object NativeSeriesMiniBridge {
                         val candidate = Exit(owner,current,true)
                         // Use the same navigation transaction even when this
                         // hook is outermost in the native finish chain.
+                        val nested=SeriesExitContext.finishing(owner)
                         val prior=SeriesExitContext.enterFinish(owner,current,candidate.generation)
+                        if(!nested)FeatureFaultGuard.run("series-explicit-exit") {
+                            InAppPlaybackContinuity.beforeExplicitSeriesExit(owner,current)
+                            SystemMediaBridge.onSeriesExit(owner,current)
+                        }
                         val previousExit=exit
                         exit = candidate
                         log("全集 finish: 尝试官方共享交接")
