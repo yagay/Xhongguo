@@ -1,0 +1,1 @@
+{"category":"release","zh":"完善 LSPosed 发布同步的版本码校验，以签名 APK 的实际版本码为准；正式版继续使用手动发布流程。","en":"Validate LSPosed release synchronization against the signed APK's actual version code and retain the manual-only stable release workflow."}

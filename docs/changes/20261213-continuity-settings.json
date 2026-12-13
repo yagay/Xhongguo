@@ -1,0 +1,1 @@
+{"category":"ui","zh":"更新持续播放的暂停及停止保护选项名称与说明，仅允许已确认的页面切换获得保护；保留现有配置键及用户设置。","en":"Clarify the pause and stop protection settings so that only verified page transitions qualify for protection, while preserving existing preference keys and user settings."}
