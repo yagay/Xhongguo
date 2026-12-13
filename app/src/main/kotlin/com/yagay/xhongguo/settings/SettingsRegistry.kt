@@ -50,21 +50,22 @@ internal object SettingsRegistry {
     fun validSpeed(value:Float,strict:Boolean=true)=value.isFinite() && (!strict || PlaybackSpeedPolicy.valid(value))
     private val fixedBooleans=baseBooleans+PanelPreferences.booleans+VideoMenuPolicy.keys+VideoMenuPolicy.MASTER+
         DanmakuMenuPolicy.keys+AdCleanupPolicy.keys+PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
-    private data class Keys(val drawer:Map<String,String>,val shortcuts:Map<String,String>,val booleans:Set<String>,val all:Set<String>)
+    private data class Keys(val drawer:Map<String,String>,val shortcuts:Map<String,String>,val home:Map<String,String>,val booleans:Set<String>,val all:Set<String>)
     @Volatile private var snapshot:Keys?=null
     @Synchronized private fun keys():Keys {
         val drawer=MineMenuPolicy.drawer
         val shortcuts=MineMenuPolicy.shortcuts
-        snapshot?.takeIf { it.drawer===drawer && it.shortcuts===shortcuts }?.let { return it }
-        val booleans=fixedBooleans+drawer.keys+shortcuts.keys
-        return Keys(drawer,shortcuts,booleans,booleans+intKeys+floatKeys).also { snapshot=it }
+        val home=HomeCategoryPolicy.discovered
+        snapshot?.takeIf { it.drawer===drawer && it.shortcuts===shortcuts && it.home===home }?.let { return it }
+        val booleans=fixedBooleans+drawer.keys+shortcuts.keys+home.keys
+        return Keys(drawer,shortcuts,home,booleans,booleans+intKeys+floatKeys).also { snapshot=it }
     }
     val booleanKeys:Set<String> get()=keys().booleans
     val allKeys:Set<String> get()=keys().all
     fun defaultBoolean(key:String)=SettingsCatalog.definition(key).defaultEnabled
     enum class ValueType { BOOLEAN, INTEGER, FLOAT }
     fun typeOf(key:String,allowDynamic:Boolean=false):ValueType?=when {
-        key in booleanKeys || (allowDynamic && (MineMenuPolicy.isDynamicKey(key) || MineMenuPolicy.isShortcutKey(key)))->ValueType.BOOLEAN
+        key in booleanKeys || (allowDynamic && (MineMenuPolicy.isDynamicKey(key) || MineMenuPolicy.isShortcutKey(key) || HomeCategoryPolicy.isDynamic(key)))->ValueType.BOOLEAN
         key in intKeys->ValueType.INTEGER
         key in floatKeys->ValueType.FLOAT
         else->null

@@ -34,6 +34,25 @@ internal object NativeHomePagerFilter {
     private val mainHandler=android.os.Handler(Looper.getMainLooper())
     private val labelsById=linkedMapOf<Int,String>()
     private val observedIds=linkedSetOf<Int>()
+    private val reportedCategories=linkedSetOf<String>()
+    private val discoveryWorker=java.util.concurrent.Executors.newSingleThreadExecutor { task->
+        Thread(task,"xh-home-category-discovery").apply { isDaemon=true }
+    }
+    private fun discoverCategories(fragment:Any,tabs:List<HomeTopTabPolicy.Tab>) {
+        val ctx=(runCatching { fragment.javaClass.getMethod("getActivity").invoke(fragment) as? Activity }.getOrNull()
+            ?:return).applicationContext
+        val policy=com.yagay.xhongguo.HomeCategoryPolicy
+        val proposed=policy.newKeys(tabs.mapNotNull { policy.candidate(it.enumName,it.label) },settings().keys+reportedCategories)
+        if(proposed.isEmpty())return
+        reportedCategories.addAll(proposed)
+        discoveryWorker.execute {
+            val ok=runCatching {
+                ctx.contentResolver.call(com.yagay.xhongguo.ModuleSettingsStore.URI,"home_category_discovery",null,
+                    android.os.Bundle().apply { putStringArrayList("keys",ArrayList(proposed)) })?.getBoolean("ok")==true
+            }.getOrDefault(false)
+            if(!ok)mainHandler.post { reportedCategories.removeAll(proposed.toSet()) }
+        }
+    }
     private val observedFragments=WeakIdentityStore<Any,Boolean>()
     private val pendingVerify=WeakIdentityStore<Any,Boolean>()
     private val diagnostics=WeakIdentityStore<Any,String>()
@@ -47,7 +66,8 @@ internal object NativeHomePagerFilter {
     private fun selected():Set<String> {
         val p=RuntimeSettingsValues(settings())
         if(!p.getBoolean("master_on") || !p.getBoolean(PlayerControlPolicy.MASTER))return emptySet()
-        return HomeTopTabPolicy.keys.filterTo(linkedSetOf()) { p.getBoolean(it) }
+        return (HomeTopTabPolicy.keys+p.keys.filter(com.yagay.xhongguo.HomeCategoryPolicy::isDynamic))
+            .filterTo(linkedSetOf()) { p.getBoolean(it) }
     }
     private fun tab(r:Read,id:Int,title:String?)=HomeTopTabPolicy.Tab(id,title ?: labelsById[id],r.enumNames[id])
     private fun readItems(r:Read,list:List<*>):List<HomeTopTabPolicy.Tab>? {
@@ -322,15 +342,16 @@ internal object NativeHomePagerFilter {
                 watchAdapter(live.adapter,r)
                 val ids=live.ids;val names=live.names;val count=ids.size
                 val tabs=ids.indices.map { tab(r,ids[it],names[it]) };remember(tabs)
+                discoverCategories(owner,tabs)
                 val pending=cachePlan
                 if(pending!=null && android.os.SystemClock.uptimeMillis()-pending.first in 0L..5000L &&
                     pending.second.remainingIds==ids) {
                     if(plans[owner]==null)plans[owner]=pending.second
                     cachePlan=null
                 }
-                val stillPresent=tabs.mapNotNull(HomeTopTabPolicy::key).filter { it in enabled }.toSet()
+                val stillPresent=tabs.mapNotNull { com.yagay.xhongguo.HomeCategoryPolicy.key(it.enumName,enabled) }.filter { it in enabled }.toSet()
                 val plan=plans[owner]
-                val allowedLast=count==1 && tabs.all { HomeTopTabPolicy.key(it) in enabled }
+                val allowedLast=count==1 && tabs.all { com.yagay.xhongguo.HomeCategoryPolicy.key(it.enumName,enabled) in enabled }
                 if(!allowedLast)for(key in stillPresent)
                     FeatureTrace.featureBatched(key,FeatureTrace.Stage.MISSING,"native pager still contains selected category; awaiting native publication",ROUTE)
                 if(plan!=null && plan.removedIds.none { it in ids } && plan.remainingIds.all { it in ids }) {
@@ -420,7 +441,7 @@ internal object NativeHomePagerFilter {
                     if(fragment==null || !home(fragment) || ids==null || idx==null || ids.any { it !is Int })return@prepare null
                     val original=chain.getArg(6)
                     observe(fragment,r)
-                    val tabs=ids.map { tab(r,it as Int,null) };remember(tabs)
+                    val tabs=ids.map { tab(r,it as Int,null) };remember(tabs);discoverCategories(fragment,tabs)
                     val plan=HomeTopTabPolicy.plan(tabs,idx,selected()) ?: return@prepare null
                     if(plan.removedIds.isEmpty()) { report(plan,FeatureTrace.Stage.BLOCKED,"commit");return@prepare null }
                     val args=chain.args.toTypedArray()

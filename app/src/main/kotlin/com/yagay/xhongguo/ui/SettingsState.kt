@@ -34,6 +34,7 @@ internal class SettingsState(private val activity:Activity,private val prefs:Sha
     fun reload():Boolean {
         val next=RuntimeSettingsValues(prefs.all)
         com.yagay.xhongguo.MineMenuPolicy.remember(next.keys)
+        com.yagay.xhongguo.HomeCategoryPolicy.remember(next.keys)
         val features=FeatureAvailabilityRegistry.forUi(activity)
         val changed=revision!=next || availability!=features
         revision=next;availability=features

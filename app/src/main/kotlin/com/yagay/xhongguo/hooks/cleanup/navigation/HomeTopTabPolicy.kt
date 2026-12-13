@@ -6,14 +6,12 @@ internal object HomeTopTabPolicy {
     data class Tab(val id:Int,val label:String?,val enumName:String?)
     data class Plan(val kept:List<Int>,val removedKeys:Set<String>,val selectedIndex:Int,val selectedId:Int,
                     val removedIds:Set<Int>,val retainedLast:Boolean,val remainingIds:List<Int>)
-    private val enums=mapOf("video_episode" to "album_tab","follow" to "follow_tab","follow_feed" to "follow_tab",
-        "motion_comic_feed" to "comic_tab","comic_series" to "comic_tab","dynamic_comic" to "comic_tab",
-        "real_person_feed" to "real_tab","real_person_series" to "real_tab","video_feed" to "recommend_tab")
-    val keys=enums.values.map { "player_control_home_"+it }.toSet()
-    fun key(tab:Tab):String?=enums[tab.enumName]?.let { "player_control_home_"+it }
+    val keys=com.yagay.xhongguo.HomeCategoryPolicy.keys
+    fun key(tab:Tab):String?=com.yagay.xhongguo.HomeCategoryPolicy.key(tab.enumName)
     fun plan(tabs:List<Tab>,selected:Int,hidden:Set<String>):Plan? {
         if(tabs.size !in 1..100 || tabs.map { it.id }.distinct().size!=tabs.size)return null
-        val requested=tabs.indices.filter { key(tabs[it]) in hidden }
+        fun matched(tab:Tab)=com.yagay.xhongguo.HomeCategoryPolicy.key(tab.enumName,hidden)
+        val requested=tabs.indices.filter { matched(tabs[it]) in hidden }
         if(requested.isEmpty())return null
         val original=selected.coerceIn(0,tabs.lastIndex)
         val remaining=tabs.indices.filterNot { it in requested }
@@ -23,7 +21,7 @@ internal object HomeTopTabPolicy {
         val kept=remaining.ifEmpty { listOf(original) }
         val removed=requested.filterNot { it in kept }
         val target=original.takeIf { it in kept } ?: kept.minWithOrNull(compareBy<Int> { kotlin.math.abs(it-original) }.thenBy { it })!!
-        return Plan(kept,removed.mapNotNull { key(tabs[it]) }.toSet(),kept.indexOf(target),tabs[target].id,
+        return Plan(kept,removed.mapNotNull { matched(tabs[it]) }.toSet(),kept.indexOf(target),tabs[target].id,
             removed.map { tabs[it].id }.toSet(),retainedLast,kept.map { tabs[it].id })
     }
 }

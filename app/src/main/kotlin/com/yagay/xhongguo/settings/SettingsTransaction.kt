@@ -46,6 +46,9 @@ internal object SettingsTransaction {
             for((key,value) in VideoGesturePolicy.migrate(source))if(key !in writes && (mode==Mode.RESTORE || key !in current))writes[key]=value
         }
         val allKeys=(current.keys.filter(::known)+writes.keys).toSet()
+        val homeKeys=if(mode==Mode.RESTORE)writes.keys else allKeys
+        val homeIdentities=homeKeys.mapNotNull(HomeCategoryPolicy::identity)
+        if(homeIdentities.size>HomeCategoryPolicy.LIMIT || homeIdentities.distinct().size!=homeIdentities.size)return null
         if(allKeys.count(MineMenuPolicy::isShortcutKey)>100 && mode!=Mode.RESTORE)return null
         if(allKeys.count(MineMenuPolicy::isDynamicKey)>500 && mode!=Mode.RESTORE)return null
         if(mode==Mode.RESTORE && (writes.keys.count(MineMenuPolicy::isShortcutKey)>100 ||

@@ -20,6 +20,8 @@ internal object RemoteConfigPolicy {
             if(!SettingsRegistry.validValue(key,value,false,true))return null
             values[key]=value!!
         }
+        val homeIdentities=values.keys.mapNotNull(HomeCategoryPolicy::identity)
+        if(homeIdentities.size>HomeCategoryPolicy.LIMIT || homeIdentities.distinct().size!=homeIdentities.size)return null
         if(values.keys.count(MineMenuPolicy::isShortcutKey)>100 ||
             values.keys.count(MineMenuPolicy::isDynamicKey)>500)return null
         if(values["in_app_continuous_playback"]==true && values["in_app_mini_player"]==true)return null

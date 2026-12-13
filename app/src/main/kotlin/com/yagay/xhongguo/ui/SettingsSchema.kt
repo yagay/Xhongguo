@@ -100,14 +100,15 @@ internal object SettingsSchema {
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
-    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val items:List<Item>,val visible:List<Item>)
+    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val home:Map<String,String>,val items:List<Item>,val visible:List<Item>)
     @Volatile private var snapshot:Snapshot?=null
     @Synchronized private fun snapshot():Snapshot {
         val shortcuts=MineMenuPolicy.shortcuts
         val drawer=MineMenuPolicy.drawer
-        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer }?.let { return it }
+        val home=com.yagay.xhongguo.HomeCategoryPolicy.discovered
+        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer && it.home===home }?.let { return it }
         val all=buildItems()
-        return Snapshot(shortcuts,drawer,all,buildVisible(all)).also { snapshot=it }
+        return Snapshot(shortcuts,drawer,home,all,buildVisible(all)).also { snapshot=it }
     }
     val items:List<Item> get()=snapshot().items
     val visibleItems:List<Item> get()=snapshot().visible
@@ -138,6 +139,8 @@ internal object SettingsSchema {
     private fun buildItems():List<Item> = baseItems.flatMap { item ->
         if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
             Item(option.key, if(option.key in SettingsCatalog.progressKeys) "隐藏"+option.scope.title+"进度条" else "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
+        } + com.yagay.xhongguo.HomeCategoryPolicy.discovered.map { (key,label)->
+            Item(key,"隐藏"+label,"动态发现的原生首页分类，按业务类型匹配；重新进入首页生效","首页刷剧 · 顶部控件")
         } else if (item.key == AdCleanupPolicy.MASTER) listOf(item) + AdCleanupPolicy.Category.entries.map { category ->
             Item(category.key, "隐藏" + category.label, category.description, "广告清理")
         } + listOf(

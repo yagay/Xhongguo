@@ -26,7 +26,7 @@ internal object SettingsGroups {
     private val controls=PlayerControlPolicy.options.associateBy { it.key }
     private val extraControls=setOf(PlayerControlPolicy.Item.PAUSE_ICON,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,PlayerControlPolicy.Item.GUIDE_BUBBLES)
     fun scope(item:SettingsSchema.Item):PlayerControlPolicy.Scope? =
-        controls[item.key]?.scope?.takeIf { item.page==SettingsCatalog.Page.CONTROLS }
+        (if(com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key))PlayerControlPolicy.Scope.HOME else controls[item.key]?.scope)?.takeIf { item.page==SettingsCatalog.Page.CONTROLS }
     fun direct(item:SettingsSchema.Item):Boolean =
         item.page==SettingsCatalog.Page.TOOLS ||
         item.key in setOf(PlayerControlPolicy.MASTER,AdCleanupPolicy.MASTER,AdCleanupPolicy.Category.LIVE.key,"restore_controls_pause")
@@ -45,6 +45,7 @@ internal object SettingsGroups {
     }
     private fun category(item:SettingsSchema.Item):Category {
         val key=item.key
+        if(com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(key))return Category.TOP
         controls[key]?.let { return controlCategory(it.item) }
         return when {
             key=="master_on" -> Category.COMMON
@@ -180,7 +181,7 @@ internal object SettingsGroups {
         else -> "内容操作"
     }
     fun compact(item: SettingsSchema.Item): Boolean =
-        item.kind == SettingsSchema.Kind.SWITCH && item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || item.key in AdCleanupPolicy.keys ||
+        item.kind == SettingsSchema.Kind.SWITCH && item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key) || item.key in AdCleanupPolicy.keys ||
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
         item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer ||
         item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)
