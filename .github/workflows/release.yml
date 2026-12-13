@@ -2,6 +2,10 @@ name: Signed Release APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [rewrite]
+    paths:
+      - '.github/release-request.txt'
 
 permissions:
   actions: read
@@ -193,3 +197,47 @@ jobs:
       - name: Remove signing materials
         if: always()
         run: rm -f keystore.properties "$RUNNER_TEMP/xhongguo-release.jks" "$RUNNER_TEMP/xhongguo-keytool.log"
+
+  # A deliberately requested push release uses the same verified sync script.
+  # The existing workflow_run sync handles workflow_dispatch releases only.
+  sync-lsposed:
+    needs: release
+    if: github.event_name == 'push' && github.repository == 'yagay/Xhongguo' && github.ref == 'refs/heads/rewrite' && needs.release.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: xhongguo-lsposed-release-sync
+      cancel-in-progress: false
+    steps:
+      - name: Checkout exact released source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test synchronization logic
+        run: python3 -m unittest discover -s tools -p test_sync_lsposed.py -v
+      - name: Check publishing credentials
+        env:
+          SOURCE_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+          LSPOSED_PUBLISH_TOKEN: ${{ secrets.LSPOSED_PUBLISH_TOKEN }}
+        run: |
+          test -n "$SOURCE_TOKEN" || { echo "::error::Missing RELEASE_PUBLISH_TOKEN"; exit 1; }
+          test -n "$LSPOSED_PUBLISH_TOKEN" || { echo "::error::Missing LSPOSED_PUBLISH_TOKEN"; exit 1; }
+      - name: Set up Java 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android verification tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Verify and synchronize this exact public release
+        env:
+          SOURCE_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN }}
+          LSPOSED_PUBLISH_TOKEN: ${{ secrets.LSPOSED_PUBLISH_TOKEN }}
+          SOURCE_TAG: v1.1.0-release.${{ github.run_number }}
+        run: python3 tools/sync-lsposed.py
