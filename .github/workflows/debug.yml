@@ -174,3 +174,5 @@ jobs:
 # Native catalogue data-binding episode title regression.
 
 # Debug build: verify native View catalogue heading binders and current episode replacement.
+
+# Debug build: native-first selector with restored bounded playback-identity fallback.

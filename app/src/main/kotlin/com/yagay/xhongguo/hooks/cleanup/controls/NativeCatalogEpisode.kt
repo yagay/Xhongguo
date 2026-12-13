@@ -119,6 +119,23 @@ internal object NativeCatalogEpisode {
             (detail.javaClass.getField("episodeTotalCnt").get(detail) as? Number)?.toLong(),
             (detail.javaClass.getField("episodeCnt").get(detail) as? Number)?.toLong())
     }
+    fun reconcile(view:View,activity:android.app.Activity,vid:String):Boolean {
+        val b=binding ?:return false
+        if(!b.bind.declaringClass.isInstance(view) || !view.isShown || !view.isAttachedToWindow)return false
+        return runCatching {
+            if(MessagePageBoundary.activity(view.context)!==activity)return@runCatching false
+            val provider=b.provider.get(view) ?:return@runCatching false
+            val source=b.source.invoke(provider) ?:return@runCatching false
+            val video=b.video.invoke(source) ?:return@runCatching false
+            if(video.javaClass.getField("vid").get(video)!=vid)return@runCatching false
+            views.touch(view) { Unit };views.trimOldest(256)
+            update(b,view,provider)
+            val lease=leases[view] ?:return@runCatching false
+            val state=b.state.get(view) ?:return@runCatching false
+            val model=b.get.invoke(state) ?:return@runCatching false
+            b.fields[5].get(model)==lease.applied
+        }.getOrDefault(false)
+    }
     private fun update(b:Binding,view:View,expectedProvider:Any?=null) {
         val state=b.state.get(view) ?:return
         val model=b.get.invoke(state) ?:return
@@ -130,10 +147,17 @@ internal object NativeCatalogEpisode {
         val provider=b.provider.get(view)
         val activity=MessagePageBoundary.activity(view.context)
         val allowed=activity!=null && !MessagePageBoundary.protected(activity) &&
-            NativeBusinessResolver.knownPage(activity.javaClass) in setOf(NativeBusinessResolver.Page.FEED,NativeBusinessResolver.Page.SERIES)
+            (NativeBusinessResolver.knownPage(activity.javaClass) in setOf(NativeBusinessResolver.Page.FEED,NativeBusinessResolver.Page.SERIES) ||
+                NativeBusinessResolver.isAlbumDetail(activity.javaClass))
         val active=SeriesEpisodeLabel.active() && allowed && provider!=null &&
             (expectedProvider==null || expectedProvider===provider)
-        val index=if(active)runCatching { number(b,requireNotNull(provider)) }.getOrNull() else null
+        val index=if(active)runCatching { number(b,requireNotNull(provider)) }.getOrNull() ?: runCatching {
+            val source=b.source.invoke(provider) ?:return@runCatching null
+            val video=b.video.invoke(source) ?:return@runCatching null
+            val vid=video.javaClass.getField("vid").get(video) as? String ?:return@runCatching null
+            val album=b.album.invoke(provider)!=null
+            SeriesEpisodeLabel.confirmedEpisode(requireNotNull(activity),vid,album,values[6] as? String ?: "")
+        }.getOrNull() else null
         val title=policy.boundTitle(index,values[3]==true)
         val target=title ?:original
         if(current!=target) {

@@ -1,0 +1,1 @@
+{"category":"fix","zh":"恢复原有选集/合集播放事件刷新、真实集数来源及合集原生身份识别；优先使用新版原生绑定，错过绑定时有限次补处理，必要时仅对唯一可见底部选集区域替换标题。","en":"Restore playback-event reconciliation, verified episode metadata and album identity from the working test branch. Prefer native bindings, reconcile missed binds, and use a bounded unique visible selector fallback only when necessary."}

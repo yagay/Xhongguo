@@ -16,7 +16,9 @@ RULES = {
     "cleanup/navigation/VideoDoubleTapDispatch.kt": [r"nodeLabels", r"callOnClick", r"performClick"],
     "host/navigation/NativeNavigationIndex.kt": [r"nodeLabels", r"contentDescription", r"TextView", r"\.text\b"],
     "host/navigation/NativeNavigationController.kt": [r"hasExactText", r"TextView", r"contentDescription"],
-    "cleanup/controls/SeriesEpisodeLabel.kt": [r"getLocationOnScreen", r"prefixRange", r"UiTraversalEngine\.collect"],
+    # Explicit exception for the user-requested episode-label compatibility route.
+    # Keep broad scans and text-only recognition forbidden for other cleaners.
+    "cleanup/controls/SeriesEpisodeLabel.kt": [r"UiTraversalEngine\.collect"],
     "cleanup/navigation/MineUiCleaner.kt": [r"TextView", r"getLocationOnScreen", r"collectVisibleText", r"adLabel\("],
     "cleanup/controls/PlayerGuideCleaner.kt": [r"label\(anchor\)", r"PlayerGuidePolicy\.popupKind\("],
     "media/MediaMetadataRepository.kt": [r"NativeMediaInfo\.read\("],

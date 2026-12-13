@@ -34,7 +34,7 @@ internal object NativeTextCatalogEpisode {
     private data class Binding(val route:String,val bind:Method,val holder:Method?,val nested:Field?,
         val providerField:Field,val heading:Field,val detailText:Field,val album:Method,val detail:Method,
         val source:Method,val video:Method,val arg:Int)
-    private data class Bound(val binding:Binding,val owner:WeakReference<Any>,val provider:WeakReference<Any>)
+    private data class Bound(val binding:Binding,val holder:WeakReference<Any>,val provider:WeakReference<Any>)
     private data class Lease(val original:CharSequence,val applied:String)
     private val main=Handler(Looper.getMainLooper())
     private val bindings=java.util.concurrent.ConcurrentHashMap<String,Binding>()
@@ -91,7 +91,7 @@ internal object NativeTextCatalogEpisode {
                     // New native bind writes the official title. Do not restore
                     // the previous video's title onto a recycled view.
                     leases.remove(title)
-                    views[title]=Bound(b,WeakReference(owner),WeakReference(provider))
+                    views[title]=Bound(b,WeakReference(holder),WeakReference(provider))
                     views.trimOldest(256)
                     update(title,views[title] ?:return@run)
                 }
@@ -120,28 +120,67 @@ internal object NativeTextCatalogEpisode {
             get(detail,"episodesId") as? String,get(video,"episodesId") as? String,get(video,"seriesId") as? String,
             (get(detail,"episodeTotalCnt") as? Number)?.toLong(),(get(detail,"episodeCnt") as? Number)?.toLong())
     }
+    fun owns(view:TextView):Boolean=leases[view]?.let { view.text.toString()==it.applied }==true
+    fun reconcile(view:View,activity:android.app.Activity,vid:String):Boolean {
+        var applied=false
+        for(b in bindings.values) {
+            if(!b.providerField.declaringClass.isInstance(view))continue
+            runCatching {
+                if(MessagePageBoundary.activity(view.context)!==activity)return@runCatching
+                val provider=b.providerField.get(view) ?:return@runCatching
+                val source=b.source.invoke(provider) ?:return@runCatching
+                val video=b.video.invoke(source) ?:return@runCatching
+                if(video.javaClass.getField("vid").get(video)!=vid)return@runCatching
+                val title=title(b,view) ?:return@runCatching
+                if(!title.isShown)return@runCatching
+                val bound=Bound(b,WeakReference(view),WeakReference(provider))
+                views[title]=bound;views.trimOldest(256)
+                update(title,bound)
+                if(owns(title))applied=true
+            }
+        }
+        return applied
+    }
     private fun update(title:TextView,bound:Bound) {
         val b=bound.binding
-        val owner=bound.owner.get() ?:return
+        val holder=bound.holder.get() ?:return
         val provider=bound.provider.get() ?:return
-        val holder=holder(b,owner) ?:return
         if(b.providerField.get(holder)!==provider || title(b,holder)!==title)return
         val old=leases[title]
-        val current=title.text
-        val original=if(old!=null && current.toString()==old.applied)old.original else current
         val activity=MessagePageBoundary.activity(title.context)
         val active=SeriesEpisodeLabel.active() && activity!=null && !MessagePageBoundary.protected(activity) &&
-            NativeBusinessResolver.knownPage(activity.javaClass) in setOf(NativeBusinessResolver.Page.FEED,NativeBusinessResolver.Page.SERIES)
+            (NativeBusinessResolver.knownPage(activity.javaClass) in setOf(NativeBusinessResolver.Page.FEED,NativeBusinessResolver.Page.SERIES) ||
+                NativeBusinessResolver.isAlbumDetail(activity.javaClass))
         val index=if(active)runCatching { number(b,provider) }.onFailure {
             FeatureTrace.featureBatched(FEATURE,FeatureTrace.Stage.MISSING,"native model read failed: "+it.javaClass.simpleName,b.route)
+        }.getOrNull() ?: runCatching {
+            // Album widgets may put the heading and details in a different
+            // native field. Only update a visible, independently proven heading.
+            val source=b.source.invoke(provider) ?:return@runCatching null
+            val video=b.video.invoke(source) ?:return@runCatching null
+            val vid=video.javaClass.getField("vid").get(video) as? String ?:return@runCatching null
+            val album=b.album.invoke(provider)!=null
+            val widget=if(b.nested==null)holder else b.nested.get(holder) ?:return@runCatching null
+            val detail=(b.detailText.get(widget) as? TextView)?.text?.toString().orEmpty()
+            SeriesEpisodeLabel.confirmedEpisode(requireNotNull(activity),vid,album,detail)
         }.getOrNull() else null
-        val target=policy.boundTitle(index,title.visibility==View.VISIBLE)
+        val target=policy.boundTitle(index,title.isShown)
         if(target!=null) {
-            if(current.toString()!=target)title.text=target
-            leases[title]=Lease(original,target)
+            SeriesEpisodeLabel.releaseFallback(title)
+            val current=title.text
+            val original=if(old!=null && current.toString()==old.applied)old.original else current
+            // For a native combined heading preserve the suffix; for an
+            // independent heading the whole field is the selector title.
+            val replaced=policy.replace(original.toString(),index!!) ?: run {
+                if(b.album.invoke(provider)!=null)return
+                if(original.isBlank())return
+                target
+            }
+            if(current.toString()!=replaced)title.text=replaced
+            leases[title]=Lease(original,replaced)
             FeatureTrace.featureBatched(FEATURE,FeatureTrace.Stage.APPLIED,"native View heading="+target,b.route)
         } else {
-            if(old!=null && current.toString()==old.applied)title.text=original
+            if(old!=null && title.text.toString()==old.applied)title.text=old.original
             leases.remove(title)
             if(active)FeatureTrace.featureBatched(FEATURE,FeatureTrace.Stage.MISSING,"native View heading index or identity unavailable",b.route)
         }

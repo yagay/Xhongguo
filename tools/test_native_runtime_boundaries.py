@@ -82,6 +82,17 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         self.assertNotIn('earlyLabels', candidate)
         self.assertNotIn('contentDescription', candidate)
 
+    def test_episode_label_fallback_is_native_first_and_identity_bound(self):
+        source = (HOOKS / 'cleanup/controls/SeriesEpisodeLabel.kt').read_text()
+        self.assertLess(source.index('if(nativeFirst(a.window.decorView,a,vid))'),
+                        source.index('val (view,detail)=selector(a.window.decorView)'))
+        for evidence in ('PlaybackDisplaySnapshot.metadata(identity,activity)',
+                         'PlaybackDisplaySnapshot.valid(identity)', 'AlbumEpisodeIdentity.read(',
+                         'candidates.distinctBy { it.first }.singleOrNull()', 'hasDetail(detail)',
+                         'intArrayOf(2200)', 'if(retries<2)', 'releaseFallback(view:TextView)'):
+            self.assertIn(evidence, source)
+        self.assertNotIn('fun onPlaybackEvent(a:Activity?)=Unit', source)
+
     def test_dex_scan_reports_each_requested_role(self):
         discovery = (HOOKS / 'discovery/DexContractDiscovery.kt').read_text()
         self.assertIn('roleCostMs=', discovery)
