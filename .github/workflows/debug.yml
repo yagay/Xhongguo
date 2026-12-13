@@ -144,3 +144,5 @@ jobs:
 # Validate explicit series Back exit permission without disabling continuity.
 
 # Validate navigation-owned continuity leases and committed finish transactions.
+
+# Validate identity-bound native audio handoff and conservative continuity settings.

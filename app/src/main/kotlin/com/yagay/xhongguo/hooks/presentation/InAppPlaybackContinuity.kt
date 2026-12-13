@@ -412,7 +412,8 @@ internal object InAppPlaybackContinuity {
      * directly selects a presentation. Only verified visibility does. */
     private fun observePresentation(h:Hold) {
         if(held!==h || h.generation!=NativePlaybackSession.generation())return
-        if(!InAppMiniPlayer.displayEnabled && !InAppAudioBar.enabled)return
+        // Even audio-only mode needs a bounded visibility observation to
+        // retire a stale page lease on return. No decoder polling is added.
         PlayerVisibilityController.watch(h.owner,h.engine,{ foreground.get() ?: h.owner },
             { enabled && !userLeaving && held===h && h.generation==NativePlaybackSession.generation() },
             { state->
@@ -424,7 +425,8 @@ internal object InAppPlaybackContinuity {
                     InAppAudioBar.returnedToPlayer(h.owner)
                     if(held===h)clear("visibility-normal")
                 } else if(state==PlayerVisibilityPolicy.State.HIDDEN && held===h &&
-                    NativePlaybackSession.confirmedPlaying(h.engine)) {
+                    NativePlaybackSession.confirmedPlaying(h.engine) &&
+                    (InAppMiniPlayer.displayEnabled || InAppAudioBar.enabled)) {
                     PageMiniPresentation.navigationStarted(h.owner)
                     presentHidden(h)
                 }
@@ -471,6 +473,8 @@ internal object InAppPlaybackContinuity {
         if (tab == "首页") {
             PlayerVisibilityController.feedNavigation(a)
             clearDrawer()
+            // A verified native feed-visible callback will settle the
+            // lease; a touch alone must not change playback ownership.
             // Native selection/visible-host evidence, not touch alone,
             // returns page-owned video. Manager takeover remains explicit.
             held?.let { observePresentation(it) }
@@ -659,8 +663,8 @@ internal object InAppPlaybackContinuity {
             !confirmed ||
             SystemClock.uptimeMillis()<playerNavigationUntil) return false
         val owner=NativePlaybackSession.owner()
-        if(owner!=null && SeriesExitPolicy.isSeries(owner.javaClass) &&
-            (owner.isFinishing || SeriesExitContext.matches(owner,candidate,NativePlaybackSession.generation())))return false
+        if(owner!=null && (SeriesExitContext.finishing(owner) ||
+            SeriesExitContext.matches(owner,candidate,NativePlaybackSession.generation())))return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
         return valid(owner) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }

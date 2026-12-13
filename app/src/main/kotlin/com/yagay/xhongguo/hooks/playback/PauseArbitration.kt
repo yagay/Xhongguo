@@ -101,7 +101,7 @@ internal class NavigationPlaybackCore<O:Any,E:Any> {
         fun matches(value:O,candidate:E,generation:Long)=ownerIs(value) &&
             engine.get()===candidate && this.generation==generation
     }
-    private var finishing:Ticket<O,E>?=null
+    @Volatile private var finishing:Ticket<O,E>?=null
     private val scoped=ThreadLocal<Ticket<O,E>>()
     fun enter(owner:O,engine:E?,generation:Long,phase:Phase):Ticket<O,E>? {
         val prior=scoped.get()

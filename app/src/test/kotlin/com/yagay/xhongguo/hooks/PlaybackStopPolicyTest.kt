@@ -15,18 +15,20 @@ class PlaybackStopPolicyTest {
         assertFalse(protect(base.copy(lifecycle=true,navigationLease=true,defaultPause=false)))
     }
     @Test fun mandatoryReasonsAlwaysAllow() {
-        assertFalse(protect(base.copy(transport=true)))
-        assertFalse(protect(base.copy(audio=true)))
-        assertFalse(protect(base.copy(userGesture=true)))
-        assertFalse(protect(base.copy(cleanup=true)))
-        assertFalse(protect(base.copy(transition=true)))
-        assertFalse(protect(base.copy(verified=false)))
-        assertFalse(protect(base.copy(foreground=false)))
-        assertFalse(protect(base.copy(active=false)))
-        assertFalse(protect(base.copy(operation=PlaybackStopPolicy.Operation.RELEASE,defaultStop=true)))
+        val lease=base.copy(lifecycle=true,navigationLease=true)
+        assertTrue(protect(lease))
+        assertFalse(protect(lease.copy(transport=true)))
+        assertFalse(protect(lease.copy(audio=true)))
+        assertFalse(protect(lease.copy(userGesture=true,lifecycle=false)))
+        assertFalse(protect(lease.copy(cleanup=true)))
+        assertFalse(protect(lease.copy(transition=true)))
+        assertFalse(protect(lease.copy(verified=false)))
+        assertFalse(protect(lease.copy(foreground=false)))
+        assertFalse(protect(lease.copy(active=false)))
+        assertFalse(protect(lease.copy(operation=PlaybackStopPolicy.Operation.RELEASE,defaultStop=true)))
     }
     @Test fun mandatoryReasonsHaveOneSharedPriority() {
-        val evidence=base.copy(cleanup=true,transition=true,audio=true,userGesture=true)
+        val evidence=base.copy(cleanup=true,transition=true,audio=true,userGesture=true,lifecycle=true,navigationLease=true)
         assertEquals(PlaybackStopPolicy.Reason.CLEANUP,PlaybackStopPolicy.decide(evidence).reason)
         assertEquals(PlaybackStopPolicy.Reason.TRANSITION,
             PlaybackStopPolicy.hardReason(evidence.operation,false,true,false,true,true,false))

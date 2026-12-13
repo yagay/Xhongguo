@@ -52,7 +52,11 @@ internal object NativeSeriesMiniBridge {
     private fun dismiss(a:Active) {
         a.presentation.dismiss()
     }
-    private data class Exit(val owner: Activity, val engine: Any, val audioOnly: Boolean)
+    private data class Exit(val owner: Activity, val engine: Any, val audioOnly: Boolean,
+        val generation:Long=NativePlaybackSession.generation(),val videoId:String?=NativePlaybackSession.videoId(engine)) {
+        fun current():Boolean=NativePlaybackSession.matches(engine,engine,videoId,generation) &&
+            NativePlaybackSession.ownsForRetirement(owner,engine)
+    }
     private data class Active(val task: Int, val packageName: String, val seriesClass: Class<*>,
         val seriesId: String?, val queueVids: Set<String>, val initialWrapper: Any, val initialEngine: Any, val audioOnly: Boolean,
         var advanceDepth:Int=0, var display: WeakReference<Activity> = WeakReference<Activity>(null),
@@ -502,7 +506,9 @@ internal object NativeSeriesMiniBridge {
                     val selected = contract != null && modeEligible() &&
                         onMain() && owner != null && alive(owner) && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
-                        !AudioFocusCoordinator.blocksPauseProtection() && !busy()
+                        !AudioFocusCoordinator.blocksPauseProtection() && active==null &&
+                        (exit==null || exit?.let { it.owner===owner && it.engine===current && it.current() }==true) &&
+                        SeriesExitContext.matches(owner,current,NativePlaybackSession.generation())
                     val bundle = if (selected && f != null) runCatching {
                         val adapterObject = c.adapter.invoke(f)
                         val w = c.handlerWrapper.get(c.handler.invoke(adapterObject))
@@ -539,17 +545,18 @@ internal object NativeSeriesMiniBridge {
                     val result = chain.proceed()
                     val e = exit
                     if (contract == null || e == null || chain.thisObject !== e.owner || !onMain() ||
-                        result !is Bundle) result
+                        !e.current() || result !is Bundle) result
                     else Bundle(result).apply { putBoolean(SHARE,true); if(modern)putBoolean(AUDIO,true) }
                 },
                 hook(eh,"series-mini-exit-mode") { chain ->
-                    if (contract != null && onMain() && phScope != null && chain.thisObject === phScope) true
+                    if (contract != null && onMain() && exit?.current()==true &&
+                        phScope != null && chain.thisObject === phScope) true
                     else chain.proceed()
                 },
                 hook(ph,"series-mini-native-transfer") { chain ->
                     val e = exit
                     val f = chain.thisObject
-                    val valid = contract != null && e != null && f != null && onMain() && runCatching {
+                    val valid = contract != null && e != null && f != null && onMain() && e.current() && runCatching {
                         val owner = NativeMetadataAccess.call(f,"getActivity")
                         val adapterObject = c.adapter.invoke(f) ?: return@runCatching false
                         val playerHandler = c.handler.invoke(adapterObject) ?: return@runCatching false
@@ -581,7 +588,8 @@ internal object NativeSeriesMiniBridge {
                             log("ph 交接证据 wrapper=" + (w != null) + " sameEngine=" + (actual === e.engine) +
                                 " modelVid=" + (vid != null) + " vidMatches=$identityMatches seriesId=" + (sid != null) +
                                 " queueCount=" + nativeQueue.size + " queueMatches=$queueMatches")
-                            if (w != null && actual === e.engine && nativeIdentity && active==null) {
+                            if (w != null && actual === e.engine && nativeIdentity && active==null &&
+                                NativePlaybackSession.matches(e.engine,e.engine,e.videoId,e.generation)) {
                                 val a = Active(e.owner.taskId,e.owner.packageName,e.owner.javaClass,sid,nativeQueue,w,e.engine,e.audioOnly)
                                 cancelLeaseTasks()
                                 active = a
@@ -611,15 +619,23 @@ internal object NativeSeriesMiniBridge {
                     val can = contract != null && modeEligible() && onMain() && owner != null &&
                         alive(owner) && !busy() && current != null &&
                         NativePlaybackSession.playing(current) && PlaybackCoordinator.permitsAutomaticPlayback() &&
+                        !AudioFocusCoordinator.blocksPauseProtection() &&
                         runCatching { wrapper(c) == null }.getOrDefault(false)
                     if (!can || owner == null || current == null) chain.proceed()
                     else {
                         val candidate = Exit(owner,current,true)
+                        // Use the same navigation transaction even when this
+                        // hook is outermost in the native finish chain.
+                        val prior=SeriesExitContext.enterFinish(owner,current,candidate.generation)
                         val previousExit=exit
                         exit = candidate
                         log("全集 finish: 尝试官方共享交接")
                         LogUtil.incr("seriesMiniExitRequested")
-                        try { chain.proceed() } finally { if (exit === candidate) exit = previousExit }
+                        try { chain.proceed() } finally {
+                            if(owner.isFinishing)SeriesExitContext.commitFinish(owner,current,candidate.generation)
+                            SeriesExitContext.leave(prior)
+                            if (exit === candidate) exit = previousExit
+                        }
                     }
                 },
                 hookEpisode(next,"series-mini-native-next"),
