@@ -1,0 +1,1 @@
+{"category":"fix","zh":"修复正式版KMP设置列表静态方法被实例方法验证器拒绝的问题；新增独立静态方法合同验证及回归测试，并记录验证失败原因。","en":"Fix the KMP settings list producer being rejected by the instance-only method validator. Add a distinct exact static contract, regression tests and validation failure diagnostics."}

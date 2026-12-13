@@ -15,3 +15,6 @@ The 1043 diagnostic registered the old RecyclerView settings ports but recorded 
 - Device verification still required; reopening the official settings screen refreshes Compose remembered presentation state.
 
 The older fo6.d RecyclerView implementation is intentionally removed, not retained as a fallback.
+
+## 1045 real-device diagnosis
+The 20261213-121147 diagnostic found exactly the expected q/v96.e/v96.a/tf6.c candidate but reported DEFERRED. The actual APK declares q as public static final (DEX flags 0x19), whereas the instance-only verifiedDeclared validator rejects static methods. Use an explicit staticConcrete contract with exact argument and result types; do not loosen the instance or interface validators. Contract validation failures now record the error and match, and the KMP role revision invalidates stale negative results.

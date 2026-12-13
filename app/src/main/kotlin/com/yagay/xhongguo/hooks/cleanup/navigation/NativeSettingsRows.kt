@@ -42,7 +42,7 @@ internal object NativeSettingsRows {
             val state=load("androidx.compose.runtime.State")
             val mutable=load("androidx.compose.runtime.MutableState")
             require(page.isInterface && state.isAssignableFrom(mutable))
-            val ordered=NativeMethodRole.concrete(owner,match.ordered,List::class.java,controller,page)
+            val ordered=NativeMethodRole.staticConcrete(owner,match.ordered,List::class.java,controller,page)
             require(Modifier.isStatic(ordered.modifiers))
             val pageId=NativeMethodRole.interfaceDispatch(page,match.pageId,String::class.java)
             val pageItems=NativeMethodRole.interfaceDispatch(page,match.pageItems,List::class.java)
@@ -53,6 +53,9 @@ internal object NativeSettingsRows {
             val getValue=state.getMethod("getValue").apply { require(returnType==Any::class.java) }
             Binding(ordered,pageId,pageItems,model,field(match.businessId,String::class.java),
                 field(match.titleState,mutable),getValue)
+        }.onFailure { error->
+            LogUtil.warn("官方KMP设置合同验证失败: "+match.encode()+" / "+error.javaClass.simpleName+
+                ": "+error.message.orEmpty().take(240))
         }.getOrNull() ?:return false
         return NativeContractRegistry.accept(loader,key,b)
     }

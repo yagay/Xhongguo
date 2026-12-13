@@ -102,6 +102,14 @@ internal object ContractResolver {
             else require(!Modifier.isAbstract(m.modifiers))
             m.apply { isAccessible=true }
         } as? Method
+    /** Explicit static role; never relax the instance/interface validators. */
+    fun verifiedStatic(owner:Class<*>,name:String,result:Class<*>,args:Array<out Class<*>>):Method? =
+        resolve(Key(owner,"static-hook:"+name,listOf(result)+args)) {
+            val m=owner.getDeclaredMethod(name,*args)
+            require(m.returnType==result && Modifier.isStatic(m.modifiers) &&
+                !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic)
+            m.apply { isAccessible=true }
+        } as? Method
     /** Nearest concrete implementation, with exact signature and no guessed overload. */
     fun concreteInHierarchy(owner:Class<*>,name:String,result:Class<*>,vararg args:Class<*>):Method? =
         resolve(Key(owner,"hierarchy-concrete:"+name,listOf(result)+args)) {

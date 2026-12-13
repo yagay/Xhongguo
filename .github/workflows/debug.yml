@@ -166,3 +166,5 @@ jobs:
 # Validate KMP-only official settings native business-ID list cleanup.
 
 # Verify single-pass KMP root presentation filtering without rebuilding the provider.
+
+# Regression: distinguish static KMP list producer from instance-only native roles.

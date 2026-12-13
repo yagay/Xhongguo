@@ -230,7 +230,7 @@ internal object DexContractDiscovery {
         var mineCarousel=cached(encoded(carouselRoute),carouselRoute,DynamicPromoPolicy.Carousel::decode) { DynamicPromoCleaner.acceptMine(loader,it) }
         val pauseAdCached=encoded("pause-ad-request")
         var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
-        val settingsRowsRevision=3
+        val settingsRowsRevision=4
         val staleSettingsRows=prefs.getInt("official_settings_rows_revision",0)!=settingsRowsRevision
         if(staleSettingsRows && NativeSettingsRows.ROUTE in completed)invalid.add(NativeSettingsRows.ROUTE)
         var settingsRows=cached(encoded(NativeSettingsRows.ROUTE).takeUnless { staleSettingsRows },NativeSettingsRows.ROUTE,NativeSettingsRows.Match::decode) { NativeSettingsRows.accept(loader,it) }
