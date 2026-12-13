@@ -114,17 +114,28 @@ internal object NativeComposeCatalog {
                     NativeBusinessResolver.Page.SERIES->Scope.SERIES
                     else->return@prepare null
                 }
-                val catalogue=NativePresentationRoles.catalogBinding(view) ?:return@prepare null
+                val catalogue=NativePresentationRoles.catalogBinding(view) ?:run {
+                    if(SeriesEpisodeLabel.active())FeatureTrace.featureBatched("series_current_episode_label",FeatureTrace.Stage.MISSING,
+                        "native catalogue provider not bound",ROUTE)
+                    return@prepare null
+                }
                 val values=b.fields.map { it.get(original) }.toTypedArray()
                 val changed=linkedSetOf<Item>()
                 var episodeChanged=false
                 val album=catalogue.role==Item.ALBUM_ENTRY
-                val engine=NativePlaybackSession.currentFor(activity)
-                val vid=engine?.let(NativePlaybackSession::videoId)
-                if(SeriesEpisodeLabel.active() && values[3]==true && vid!=null && NativePresentationRoles.videoId(catalogue)==vid &&
-                    (album || scope==Scope.SERIES)) {
-                    val number=NativePresentationRoles.episodeIndex(catalogue)
-                    if(number!=null && values[5]!="第"+number+"集") { values[5]="第"+number+"集";episodeChanged=true }
+                if(SeriesEpisodeLabel.active() && values[3]==true) {
+                    // This exact catalogue is already bound to its own current
+                    // video. Ordinary series labels must work even before the
+                    // engine publishes its VID, and in both HOME and SERIES.
+                    // UGC album identity still needs an exact engine match.
+                    val boundVid=NativePresentationRoles.videoId(catalogue)
+                    val engineVid=if(album)NativePlaybackSession.currentFor(activity)?.let(NativePlaybackSession::videoId) else null
+                    val number=if(!boundVid.isNullOrBlank() && (!album || boundVid==engineVid))
+                        NativePresentationRoles.episodeIndex(catalogue) else null
+                    if(number!=null && values[5]!="第"+number+"集") {
+                        values[5]="第"+number+"集";episodeChanged=true
+                    } else if(number==null)FeatureTrace.featureBatched("series_current_episode_label",FeatureTrace.Stage.MISSING,
+                        "native catalogue video/series identity or episode number unavailable; scope="+scope.name+" album="+album,ROUTE)
                 }
                 // Constructor slot 2 controls the catalogue icon branch.
                 if(album && PlayerControlCleaner.selected(scope,Item.ALBUM_ICON) && values[2]==true) {

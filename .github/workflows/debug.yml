@@ -168,3 +168,5 @@ jobs:
 # Verify single-pass KMP root presentation filtering without rebuilding the provider.
 
 # Regression: distinguish static KMP list producer from instance-only native roles.
+
+# Verify native bound catalogue episode identity independently of playback engine publication.

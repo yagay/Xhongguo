@@ -15,4 +15,12 @@ class SeriesEpisodeLabelPolicyTest {
         assertNull(SeriesEpisodeLabelPolicy.current("第74集","选集 · 已完结 · 全73集"))
         assertNull(SeriesEpisodeLabelPolicy.replace("选集设置",1))
     }
+    @Test fun nativeCatalogueBoundEpisodeWithoutEngineVid() {
+        assertEquals(17,SeriesEpisodeLabelPolicy.nativeSeriesNumber(17L,"series-A","series-A",null,118L,118L))
+        assertEquals(4,SeriesEpisodeLabelPolicy.nativeSeriesNumber(4L,"series-A",null,"series-A",0L,10L))
+        assertNull(SeriesEpisodeLabelPolicy.nativeSeriesNumber(4L,"series-A","series-B",null,118L,118L))
+        assertNull(SeriesEpisodeLabelPolicy.nativeSeriesNumber(119L,"series-A","series-A",null,118L,118L))
+        assertNull(SeriesEpisodeLabelPolicy.nativeSeriesNumber(0L,"series-A","series-A",null,118L,118L))
+        assertEquals("第17集 · 已完结 · 全118集",SeriesEpisodeLabelPolicy.replace("选集 · 已完结 · 全118集",17))
+    }
 }

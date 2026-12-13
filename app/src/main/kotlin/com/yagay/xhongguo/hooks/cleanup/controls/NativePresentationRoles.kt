@@ -28,12 +28,17 @@ internal object NativePresentationRoles {
             }.singleOrNull() ?:return@runCatching null
             provider.isAccessible=true
             val bound=provider.get(v) ?:return@runCatching null
-            val album=methods(provider.type,ALBUM).single().invoke(bound)
-            val detail=if(album==null)methods(provider.type,DETAIL).single().invoke(bound) else null
+            // Invoke the actual public interface declarations, not methods
+            // on an obfuscated/non-public provider implementation.
+            val album=methods(provider.type,ALBUM).single().apply { isAccessible=true }.invoke(bound)
+            val detail=if(album==null)methods(provider.type,DETAIL).single().apply { isAccessible=true }.invoke(bound) else null
             val model=album ?: detail ?:return@runCatching null
-            val dataProvider=provider.type.methods.singleOrNull { it.name=="getDataProvider" && it.parameterCount==0 }?.invoke(bound)
+            val dataGetter=provider.type.methods.singleOrNull { it.name=="getDataProvider" && it.parameterCount==0 &&
+                !Modifier.isStatic(it.modifiers) && it.returnType.isInterface }
+            val dataProvider=dataGetter?.apply { isAccessible=true }?.invoke(bound)
             val video=dataProvider?.let { source ->
-                methods(source.javaClass,DATA).singleOrNull { it.name=="getVideoData" }?.invoke(source)
+                methods(dataGetter.returnType,DATA).singleOrNull { it.name=="getVideoData" }
+                    ?.apply { isAccessible=true }?.invoke(source)
             }
             CatalogBinding(if(album!=null)Item.ALBUM_ENTRY else Item.SERIES_SELECTOR,model,video)
         }.getOrNull()
@@ -43,8 +48,17 @@ internal object NativePresentationRoles {
         binding.video?.let { it.javaClass.getField("vid").get(it) as? String }
     }.getOrNull()
     fun episodeIndex(binding:CatalogBinding):Int?=runCatching {
-        binding.video?.let { (it.javaClass.getField("vidIndex").get(it) as? Number)?.toInt() }
-    }.getOrNull()?.takeIf { it in 1..5000 }
+        val video=binding.video ?:return@runCatching null
+        val number=(video.javaClass.getField("vidIndex").get(video) as? Number)?.toLong()
+        if(binding.role==Item.SERIES_SELECTOR) {
+            val detailId=binding.model.javaClass.getField("episodesId").get(binding.model) as? String
+            val videoSeriesId=video.javaClass.getField("episodesId").get(video) as? String
+            val seriesId=video.javaClass.getField("seriesId").get(video) as? String
+            val total=(binding.model.javaClass.getField("episodeTotalCnt").get(binding.model) as? Number)?.toLong()
+            val count=(binding.model.javaClass.getField("episodeCnt").get(binding.model) as? Number)?.toLong()
+            SeriesEpisodeLabelPolicy.nativeSeriesNumber(number,detailId,videoSeriesId,seriesId,total,count)
+        } else number?.takeIf { it in 1L..5000L }?.toInt()
+    }.getOrNull()
     /** Verify the actual native AlbumDetailModel list before changing any
      * composed detail. Unknown server text remains unchanged. */
     fun albumDetail(binding:CatalogBinding,rendered:String,hideName:Boolean,hideCount:Boolean):Pair<String,Set<Item>>?=runCatching {

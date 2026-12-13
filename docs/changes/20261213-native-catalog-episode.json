@@ -1,0 +1,1 @@
+{"category":"fix","zh":"修复首页和全集原生选集入口当前集数替换：优先采用已绑定原生视频和同系列集数，不再依赖普通短剧播放引擎 VID 同步，保留完结状态、总集数及原有点击。","en":"Restore current episode labels on home and series catalogue entries using the bound native video and matching series identity, without waiting for the playback-engine VID. Preserve completion status, total episodes and native actions."}

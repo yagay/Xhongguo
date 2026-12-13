@@ -6,6 +6,17 @@ internal object SeriesEpisodeLabelPolicy {
     private val episode=Regex("^\\s*第\\s*([0-9]{1,4})\\s*集(?:\\s|[·・•/／]|$)")
     private val total=Regex("(?:全|更新至\\s*第?)\\s*([0-9]{1,4})\\s*集")
     private val detail=Regex("(?:全\\s*[0-9]{1,4}\\s*集|已完结|连载中|更新至\\s*第?\\s*[0-9]{1,4}\\s*集)")
+    /** Read the business episode number of the actual bound catalogue.
+     * Never use a feed index or a different series' cached number. */
+    fun nativeSeriesNumber(number:Long?,detailId:String?,videoEpisodesId:String?,videoSeriesId:String?,
+                           total:Long?,count:Long?):Int? {
+        if(number==null || number !in 1L..5000L)return null
+        val ids=listOfNotNull(videoEpisodesId,videoSeriesId).filter { it.isNotBlank() }
+        if(detailId.isNullOrBlank() || detailId !in ids)return null
+        val limit=listOfNotNull(total,count).filter { it>0 }.maxOrNull()
+        if(limit!=null && number>limit)return null
+        return number.toInt()
+    }
     fun prefixRange(text:CharSequence):IntRange? {
         val match=prefix.find(text) ?: return null
         return match.groups[1]?.range
