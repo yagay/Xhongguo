@@ -36,10 +36,10 @@ internal object NativePresentationRoles {
             val dataGetter=provider.type.methods.singleOrNull { it.name=="getDataProvider" && it.parameterCount==0 &&
                 !Modifier.isStatic(it.modifiers) && it.returnType.isInterface }
             val dataProvider=dataGetter?.apply { isAccessible=true }?.invoke(bound)
-            val video=dataProvider?.let { source ->
+            val video=if(dataProvider!=null && dataGetter!=null)
                 methods(dataGetter.returnType,DATA).singleOrNull { it.name=="getVideoData" }
-                    ?.apply { isAccessible=true }?.invoke(source)
-            }
+                    ?.apply { isAccessible=true }?.invoke(dataProvider)
+                else null
             CatalogBinding(if(album!=null)Item.ALBUM_ENTRY else Item.SERIES_SELECTOR,model,video)
         }.getOrNull()
     }
