@@ -9,7 +9,7 @@ internal object HomeCategoryPolicy {
         "motion_comic_feed" to "comic_tab","comic_series" to "comic_tab","dynamic_comic" to "comic_tab",
         "real_person_feed" to "real_tab","real_person_series" to "real_tab","video_feed" to "recommend_tab")
     val keys=known.values.map { "player_control_home_"+it }.toSet()
-    fun knownKey(name:String?)=known[name]?.let { "player_control_home_"+it }
+    fun knownKey(name:String?)=known[name?.lowercase(java.util.Locale.ROOT)]?.let { "player_control_home_"+it }
     fun identity(key:String):String? {
         if(!key.startsWith(PREFIX) || key.length>160)return null
         val rest=key.removePrefix(PREFIX)

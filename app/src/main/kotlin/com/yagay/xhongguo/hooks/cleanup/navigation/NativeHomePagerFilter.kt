@@ -56,6 +56,16 @@ internal object NativeHomePagerFilter {
     private val observedFragments=WeakIdentityStore<Any,Boolean>()
     private val pendingVerify=WeakIdentityStore<Any,Boolean>()
     private val diagnostics=WeakIdentityStore<Any,String>()
+    private val adapterOwners=WeakIdentityStore<Any,WeakReference<Any>>()
+    private val sourceDiagnostics=linkedMapOf<String,String>()
+    private fun sourcePlan(source:String,tabs:List<HomeTopTabPolicy.Tab>,index:Int):HomeTopTabPolicy.Plan? {
+        val enabled=selected()
+        val plan=HomeTopTabPolicy.plan(tabs,index,enabled)
+        val detail="ids="+tabs.map { it.id }+" enums="+tabs.map { it.enumName }+
+            " enabled="+enabled+" removed="+plan?.removedIds.orEmpty()
+        if(sourceDiagnostics.put(source,detail)!=detail)LogUtil.info("首页分页数据 "+source+": "+detail)
+        return plan
+    }
     private var installedRead:Read?=null
     private var installedRegistrar:NativeHookRegistrar?=null
     private var enabledRevision:Set<String>?=null
@@ -114,7 +124,7 @@ internal object NativeHomePagerFilter {
         if(ids.size!=names.size || ids.any { it !is Int } || names.any { it !is String })return null
         val tabs=ids.indices.map { tab(r,ids[it] as Int,names[it] as String) };remember(tabs)
         val idx=field(c,"selectIndex",Integer.TYPE).getInt(model)
-        val plan=HomeTopTabPolicy.plan(tabs,idx,selected()) ?: return null
+        val plan=sourcePlan("cache",tabs,idx) ?: return null
         if(plan.removedIds.isEmpty()) { report(plan,FeatureTrace.Stage.BLOCKED,"cache");return null }
         val data=field(c,"bookMallTabDataList",List::class.java).get(model) as? List<*>
         val filteredData=if(data==null)null else {
@@ -137,7 +147,7 @@ internal object NativeHomePagerFilter {
         val tabs=readItems(r,source) ?: return null;remember(tabs)
         val index=field(c,"selectIndex",Integer.TYPE)
         val defaultType=field(c,"defaultTabType",Integer.TYPE)
-        val plan=HomeTopTabPolicy.plan(tabs,index.getInt(model),selected()) ?: return null
+        val plan=sourcePlan("response",tabs,index.getInt(model)) ?: return null
         if(plan.removedIds.isEmpty()) { report(plan,FeatureTrace.Stage.BLOCKED,"response");return null }
         val fields=c.declaredFields.filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
         // The response has a native no-argument constructor and mutable
@@ -160,7 +170,7 @@ internal object NativeHomePagerFilter {
         return Prepared(copy,plan)
     }
     private data class PagerPort(val field:Field,val get:Method,val set:Method)
-    private data class AdapterPort(val ids:Field,val names:Field,val count:Method)
+    private data class AdapterPort(val ids:Field,val names:Field,val count:Method,val corroborated:Boolean=false)
     private data class LivePager(val adapter:Any,val port:AdapterPort,val ids:List<Int>,val names:List<String>)
     private val pagerPorts=linkedMapOf<Class<*>,List<PagerPort>>()
     private val adapterPorts=object:LinkedHashMap<Class<*>,AdapterPort>(16,.75f,true) {
@@ -205,7 +215,10 @@ internal object NativeHomePagerFilter {
         val integers=ids.filterIsInstance<Int>()
         if(integers.distinct().size!=count || integers.none { it in r.enumNames || it in observedIds })
             return@runCatching null
-        LivePager(adapter,p,integers,names.filterIsInstance<String>())
+        val titles=names.filterIsInstance<String>()
+        if(p.corroborated && (integers.any { it !in observedIds } ||
+            integers.zip(titles).any { (id,title)->labelsById[id]!=title }))return@runCatching null
+        LivePager(adapter,p,integers,titles)
     }.getOrNull()
     private fun genericElement(field:Field)=runCatching {
         (field.genericType as? ParameterizedType)?.actualTypeArguments?.singleOrNull()
@@ -228,10 +241,7 @@ internal object NativeHomePagerFilter {
             lists.filter { it!==ids }.mapNotNull { names->
                 if(genericElement(ids)!=null && genericElement(ids)!=java.lang.Integer::class.java)return@mapNotNull null
                 if(genericElement(names)!=null && genericElement(names)!=String::class.java)return@mapNotNull null
-                readLive(adapter,AdapterPort(ids,names,count),r)?.takeIf { page->
-                    page.ids.all { it in observedIds } &&
-                        page.ids.zip(page.names).all { (id,name)->labelsById[id]==name }
-                }
+                readLive(adapter,AdapterPort(ids,names,count,corroborated=true),r)
             }
         }.singleOrNull()
         if(live==null)return null
@@ -248,7 +258,9 @@ internal object NativeHomePagerFilter {
                 discoverAdapter(adapter,r)
             }.getOrNull()
         }.singleOrNull()
-    private fun watchAdapter(adapter:Any,r:Read) {
+    private fun watchAdapter(fragment:Any,adapter:Any,r:Read) {
+        adapterOwners[adapter]=WeakReference(fragment)
+        adapterOwners.trimOldest(16)
         val registrar=installedRegistrar ?:return
         val notify=runCatching { adapter.javaClass.getMethod("notifyDataSetChanged") }.getOrNull() ?:return
         if(notify in observedAdapterMethods)return
@@ -256,9 +268,8 @@ internal object NativeHomePagerFilter {
             val result=chain.proceed()
             if(main())FeatureFaultGuard.run(ROUTE) {
                 val supplied=chain.thisObject ?:return@run
-                observedFragments.snapshot().forEach { (fragment,_)->
-                    if(home(fragment) && nativeOwner(fragment,supplied))scheduleVerify(fragment,r)
-                }
+                val fragment=adapterOwners[supplied]?.get() ?:return@run
+                if(home(fragment))scheduleVerify(fragment,r)
             }
             result
         })observedAdapterMethods.add(notify)
@@ -283,7 +294,7 @@ internal object NativeHomePagerFilter {
                         val candidates=(observedFragments.snapshot().map { it.first }+listOfNotNull(fragment)).distinct()
                         candidates.filter { home(it) && ports(it.javaClass).any { port->
                             runCatching { port.field.get(it)===target }.getOrDefault(false)
-                        } && nativeOwner(it,supplied) }.forEach { observe(it,r);watchAdapter(supplied,r) }
+                        } && nativeOwner(it,supplied) }.forEach { observe(it,r);watchAdapter(it,supplied,r) }
                     }
                     result
                 })observedPagerMethods.add(p.set)
@@ -305,6 +316,7 @@ internal object NativeHomePagerFilter {
             registrar.exact(method,ROUTE,"xh_home_pager_retire") { chain->
                 if(main())chain.thisObject?.let { fragment->
                     observedFragments.remove(fragment);pendingVerify.remove(fragment);plans.remove(fragment);diagnostics.remove(fragment)
+                    adapterOwners.snapshot().filter { it.second.get()===fragment }.forEach { adapterOwners.remove(it.first) }
                 }
                 chain.proceed()
             }
@@ -339,7 +351,7 @@ internal object NativeHomePagerFilter {
                     }
                     return@run
                 }
-                watchAdapter(live.adapter,r)
+                watchAdapter(owner,live.adapter,r)
                 val ids=live.ids;val names=live.names;val count=ids.size
                 val tabs=ids.indices.map { tab(r,ids[it],names[it]) };remember(tabs)
                 discoverCategories(owner,tabs)
@@ -429,10 +441,15 @@ internal object NativeHomePagerFilter {
             // its selected index. Reconcile these again; report only observed
             // publication, not a successful label hide.
             runCatching {
-            val commitSource=load(SOURCE)
-            val commit=owner.declaredMethods.single { concrete(it) && it.returnType==Void.TYPE &&
-                it.parameterTypes.toList()==listOf(commitSource,List::class.java,Integer.TYPE,String::class.java,
-                    String::class.java,String::class.java,response) }
+            val commit=owner.declaredMethods.single { method->
+                val types=method.parameterTypes
+                concrete(method) && method.returnType==Void.TYPE && types.size==7 &&
+                    (types[0].name==SOURCE || types[0].isEnum) &&
+                    types.drop(1)==listOf(List::class.java,Integer.TYPE,String::class.java,
+                        String::class.java,String::class.java,response) &&
+                    ((method.genericParameterTypes[1] as? ParameterizedType)?.actualTypeArguments?.singleOrNull()
+                        ?.let { it==java.lang.Integer::class.java } ?: (types[0].name==SOURCE))
+            }
             registrar.exact(commit,ROUTE,"xh_home_pager_commit") { chain ->
                 val fragment=chain.thisObject
                 val ids=chain.getArg(1) as? List<*>
@@ -442,13 +459,25 @@ internal object NativeHomePagerFilter {
                     val original=chain.getArg(6)
                     observe(fragment,r)
                     val tabs=ids.map { tab(r,it as Int,null) };remember(tabs);discoverCategories(fragment,tabs)
-                    val plan=HomeTopTabPolicy.plan(tabs,idx,selected()) ?: return@prepare null
+                    val plan=sourcePlan("commit",tabs,idx) ?: return@prepare null
                     if(plan.removedIds.isEmpty()) { report(plan,FeatureTrace.Stage.BLOCKED,"commit");return@prepare null }
                     val args=chain.args.toTypedArray()
                     args[1]=ArrayList(plan.kept.map { ids[it] });args[2]=plan.selectedIndex
                     if(original!=null) {
-                        val filtered=responseCopy(original,r)
-                        if(filtered!=null)args[6]=filtered.value
+                        val source=field(original.javaClass,"bookMallTabDataList",List::class.java).get(original) as? List<*>
+                            ?:return@prepare null
+                        val sourceTabs=readItems(r,source) ?:return@prepare null
+                        // Native publication and response must agree; never
+                        // commit a filtered ID list alongside removed response entries.
+                        if(sourceTabs.any { it.id in plan.removedIds }) {
+                            val filtered=responseCopy(original,r)
+                            if(filtered==null || !filtered.plan.removedIds.containsAll(
+                                    sourceTabs.map { it.id }.filter { it in plan.removedIds })) {
+                                LogUtil.warn("首页分页提交保留原始数据: response copy could not corroborate removed IDs")
+                                return@prepare null
+                            }
+                            args[6]=filtered.value
+                        }
                     }
                     args to plan
                 }

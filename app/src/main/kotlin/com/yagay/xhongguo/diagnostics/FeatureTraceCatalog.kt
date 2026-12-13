@@ -7,7 +7,7 @@ internal object FeatureTraceCatalog {
     fun contract(key:String):String=when {
         key in com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys->"home.native.bottom.v1"
         key in com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys->"home.native.header.v1"
-        key in com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys->"home.native.pager.v2"
+        key in com.yagay.xhongguo.hooks.HomeTopTabPolicy.keys || HomeCategoryPolicy.isDynamic(key)->"home.native.pager.v2"
         key in VideoFillPolicy.keys->"player.native.geometry.v1"
         PlayerControlPolicy.options.any { it.key==key && it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }->"player.guide.presentation.v1"
         key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER || key==PlayerControlPolicy.NAVIGATION_MASTER->"player.control.v2"
@@ -130,7 +130,7 @@ internal object FeatureTraceCatalog {
         route=="double-tap-comment-dialog"->VideoGesturePolicy.keys
         route=="landscape-orientation"->setOf("landscape_reverse_rotation")
         route=="native-video-fill" || route=="native-install:video-fill"->VideoFillPolicy.keys
-        route in setOf("native-home-top-tabs","native-home-pager-filter")->setOf("player_control_home_album_tab","player_control_home_follow_tab","player_control_home_comic_tab","player_control_home_real_tab","player_control_home_recommend_tab")
+        route in setOf("native-home-top-tabs","native-home-pager-filter")->HomeCategoryPolicy.keys+HomeCategoryPolicy.discovered.keys
         route.startsWith("native-bottom-tab")->com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys
         route.startsWith("native-home-header")->com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys
         route.startsWith("native-mine-badge")->setOf("player_control_home_red_dot")

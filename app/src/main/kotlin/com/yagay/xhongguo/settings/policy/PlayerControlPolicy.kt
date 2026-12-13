@@ -78,7 +78,7 @@ internal object PlayerControlPolicy {
         }.toSet()
     }
     fun description(item: Item): String = when (item) {
-        Item.ALBUM_TAB, Item.FOLLOW_TAB, Item.COMIC_TAB, Item.REAL_TAB, Item.RECOMMEND_TAB -> "从原生首页分页移除分类，左右滑动同步跳过；至少保留一个可用分类，重新进入页面或重启红果后完整加载"
+        Item.ALBUM_TAB, Item.FOLLOW_TAB, Item.COMIC_TAB, Item.REAL_TAB, Item.RECOMMEND_TAB -> "从原生首页分页移除分类，左右滑动同步跳过；至少保留一个可用分类。设置改变后在原生分页下次加载时重新协调，必要时重启红果"
         Item.MENU -> "隐藏首页独立原生侧栏按钮，不影响搜索、分类或侧滑手势"
         Item.SEARCH -> "隐藏首页折叠搜索图标及展开搜索栏，不影响其他页面搜索"
         Item.SERIES_BACK -> "仅隐藏返回图标，保留系统返回键和返回手势"

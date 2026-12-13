@@ -27,7 +27,7 @@ import com.yagay.xhongguo.hooks.RuntimeSettingsValues
 
 /** Single snapshot for rendering, dependency checks and saved-value interpretation. */
 internal class SettingsState(private val activity:Activity,private val prefs:SharedPreferences) {
-    var revision=RuntimeSettingsValues(prefs.all)
+    var revision=RuntimeSettingsValues(prefs.all).also { com.yagay.xhongguo.HomeCategoryPolicy.remember(it.keys) }
         private set
     var availability=FeatureAvailabilityRegistry.forUi(activity)
         private set
