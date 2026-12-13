@@ -147,6 +147,10 @@ internal object PlayerControlCleaner {
             if(rights.isNotEmpty())RightControlPacking.update(rights,emptySet(),scoped=true)
         }
     }
+    /** Cheap seed anchors, not descendants guessed from their labels. */
+    fun firstDrawAnchor(view:View):Boolean=active() && !ControlRevealController.revealed() &&
+        (nativeRegion(view) || NativeUiContract.isVideoSeekBar(view) || NativePauseIcon.matches(view) ||
+            NativePresentationRoles.isNativeEntry(view))
     fun firstDrawRegion(view:View):View=rightRegion(view) ?: exactEarlyRegion(view) ?: view
     fun rightRegion(view:View):View?=exactAncestor(view,RIGHT)
     /** The setter fast path is deliberately restricted to dedicated native
@@ -331,7 +335,8 @@ internal object PlayerControlCleaner {
              bottomMask: (View) -> Boolean, legacyOwns: (View) -> Boolean = { false },stillCurrent:()->Boolean={true},
               early:Boolean=false,earlyRoots:List<View> = emptyList()):Sequence<Unit> = sequence {
         if (Looper.myLooper() != Looper.getMainLooper() || !stillCurrent()) return@sequence
-        val scope=when(PageEnvironment.capture(activity).page) {
+        val page=if(early)NativeBusinessResolver.knownPage(activity?.javaClass) else PageEnvironment.capture(activity).page
+        val scope=when(page) {
             NativeBusinessResolver.Page.FEED->Scope.HOME
             NativeBusinessResolver.Page.SERIES->Scope.SERIES
             else->if(NativeBusinessResolver.isAlbumDetail(activity?.javaClass))Scope.SERIES else null
@@ -371,7 +376,7 @@ internal object PlayerControlCleaner {
             }
         }
         val partial=early
-        val regions=if(partial)earlyRoots.mapNotNull(::exactEarlyRegion).distinct().filter {
+        val regions=if(partial)earlyRoots.mapNotNull { exactEarlyRegion(it) ?: it.takeIf(::firstDrawAnchor) }.distinct().filter {
             it.isAttachedToWindow && inside(it,decor) && UiTraversalEngine.collect(it,FirstDrawPolicy.MAX_REGION_NODES+1).size<=FirstDrawPolicy.MAX_REGION_NODES
         }.take(4) else emptyList()
         if(partial && regions.isEmpty())return@sequence
@@ -398,10 +403,11 @@ internal object PlayerControlCleaner {
         // AlbumDetailActivity also has non-player detail content; require a
         // native playback surface before using series settings there.
         if(NativeBusinessResolver.isAlbumDetail(activity.javaClass) &&
-            (rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { if(!early)deferScan("album-player-not-ready");return@sequence }
+            (if(early)NativePlaybackSession.currentFor(activity)==null
+             else rights.none { it.isShown } || nodes.none { progress(it) && it.isShown })) { if(!early)deferScan("album-player-not-ready");return@sequence }
         // MainFragmentActivity also hosts other tabs; no video controls means
         // no safe identification of a visible feed.
-        if (rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
+        if (!early && rights.none { it.isShown } && headers.none { it.isShown } && infoPanels.none { it.isShown } &&
             speedEntries.none { it.isShown || saved.containsKey(it) || saved.containsKey(it.parent as? View) } &&
             seriesTitleBars.none { it.isShown } && pugc.none { it.isShown } && catalogs.isEmpty()) { if(!early)deferScan("native-regions-not-ready"); return@sequence }
         val targets = LinkedHashMap<View, Item>()

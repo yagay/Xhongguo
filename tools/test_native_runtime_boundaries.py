@@ -93,6 +93,21 @@ class NativeRuntimeBoundaries(unittest.TestCase):
             self.assertIn(evidence, source)
         self.assertNotIn('fun onPlaybackEvent(a:Activity?)=Unit', source)
 
+    def test_essential_first_draw_is_independent_of_optional_playback_protection(self):
+        first = (HOOKS / 'cleanup/traversal/FirstDrawCleanup.kt').read_text()
+        self.assertNotIn('UiWorkBudget.busy()', first)
+        self.assertNotIn('UiWorkBudget.fastInteractive()', first)
+        self.assertNotIn('RuntimeWorkScheduler.', first)
+        self.assertNotIn('MIN_PASS_INTERVAL_MS', first)
+        self.assertIn('FirstDrawPolicy.retryRemaining(p.continuation,elapsed)', first)
+        controller = (HOOKS / 'cleanup/traversal/LegacyUiController.kt').read_text()
+        port = controller.split('private fun performFirstDraw(', 1)[1].split('private fun requestDirtyRoot(', 1)[0]
+        self.assertIn('PlayerControlCleaner.scanRight(', port)
+        self.assertIn('PlayerControlCleaner.scan(owner,true', port)
+        self.assertIn('MineUiCleaner.firstDraw(', port)
+        self.assertNotIn('rightRegion(region)==null)return', port)
+        self.assertIn('::discoverFirstDrawRegions,::performFirstDraw', controller)
+
     def test_dex_scan_reports_each_requested_role(self):
         discovery = (HOOKS / 'discovery/DexContractDiscovery.kt').read_text()
         self.assertIn('roleCostMs=', discovery)

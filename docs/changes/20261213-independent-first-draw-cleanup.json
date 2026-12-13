@@ -1,0 +1,1 @@
+{"category":"fix","zh":"首帧必要清理与播放交接、切页性能保护及延迟扫描独立；恢复右侧、顶部、底部等原生区域首帧处理，有限发现和一次补绘制，保留页面身份及暂停保护。","en":"Separate essential first-draw cleanup from playback handoff and optional scanning. Process confirmed right, top and bottom native regions, with bounded discovery and a single redraw retry while preserving page and pause guards."}

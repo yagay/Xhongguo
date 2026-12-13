@@ -46,18 +46,18 @@ internal object MineUiCleaner {
         roots[owner]?.get()?.takeIf { it!==root }?.let(::release)
         roots[owner]=WeakReference(root)
     }
-    fun install(loader:ClassLoader,registrar:NativeHookRegistrar) {
+    fun install(loader:ClassLoader,registrar:NativeHookRegistrar,changed:(View)->Unit={}) {
         for(name in fragments)runCatching {
             val type=Class.forName(name,false,loader)
             for(method in type.declaredMethods.filter { !java.lang.reflect.Modifier.isAbstract(it.modifiers) && !java.lang.reflect.Modifier.isStatic(it.modifiers) }) {
                 val p=method.parameterTypes.toList()
                 if(method.name=="onViewCreated" && p==listOf(View::class.java,Bundle::class.java) && method.returnType==Void.TYPE) {
                     registrar.exact(method,"mine-native-root","mine-root:"+name+":"+method.name) { chain->
-                        val result=chain.proceed();bind(chain.thisObject,chain.getArg(0) as? View);result
+                        val result=chain.proceed();val root=chain.getArg(0) as? View;bind(chain.thisObject,root);root?.let(changed);result
                     }
                 } else if(method.name=="onCreateContent" && p==listOf(LayoutInflater::class.java,ViewGroup::class.java,Bundle::class.java) && View::class.java.isAssignableFrom(method.returnType)) {
                     registrar.exact(method,"mine-native-root","mine-root:"+name+":"+method.name) { chain->
-                        val result=chain.proceed();bind(chain.thisObject,result as? View);result
+                        val result=chain.proceed();val root=result as? View;bind(chain.thisObject,root);root?.let(changed);result
                     }
                 } else if(method.name=="onDestroyView" && p.isEmpty() && method.returnType==Void.TYPE) {
                     registrar.exact(method,"mine-native-root","mine-root:"+name+":"+method.name) { chain->
@@ -67,6 +67,21 @@ internal object MineUiCleaner {
                 }
             }
         }.onFailure { LogUtil.info("我的页面原生宿主待确认: "+name) }
+    }
+    fun isNativeAdTarget(view:View)=selection.ads && target(view) && isBoundSurface(view)
+    /** No full Mine sweep or row restoration in this narrow first-draw port. */
+    fun firstDraw(activity:Activity,region:View,valid:()->Boolean):Boolean {
+        if(!selection.ads || !isMain(activity) || !isBoundSurface(region))return true
+        val nodes=UiTraversalEngine.collect(region,FirstDrawPolicy.MAX_REGION_NODES+1)
+        if(nodes.size>FirstDrawPolicy.MAX_REGION_NODES)return false
+        for(v in nodes) {
+            if(!valid())return false
+            if(!target(v) || !isBoundSurface(v))continue
+            val before=v.visibility
+            adOwner.hide(v)
+            ViewLayoutMutation.ensureLayout(v,before!=v.visibility)
+        }
+        return true
     }
     fun hasOwnedRows()=adOwner.active()
     fun beforeBind(item:View?) { if(item!=null)release(item) }

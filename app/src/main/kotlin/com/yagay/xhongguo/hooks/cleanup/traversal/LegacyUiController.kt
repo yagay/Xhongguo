@@ -344,7 +344,8 @@ internal class LegacyUiController(
     }
     private val firstDraw by lazy {
         FirstDrawCleanup(current,{gMasterOn && (activeLegacyMask()!=0 || seriesToolbar.guardMask()!=0 ||
-            PlayerControlCleaner.active() || MineUiCleaner.active() || isShoppingMallDisabled())},::performFirstDraw,::deferFirstDraw)
+            PlayerControlCleaner.active() || MineUiCleaner.active() || isShoppingMallDisabled())},
+            ::discoverFirstDrawRegions,::performFirstDraw,::deferFirstDraw)
     }
     private fun firstDrawCandidate(view:View):Boolean {
         if(!gMasterOn || ViewMutationRegistry.isMutating())return false
@@ -353,6 +354,29 @@ internal class LegacyUiController(
         if(MineUiCleaner.active() && MineUiCleaner.isBoundSurface(view))return true
         if(isShoppingMallDisabled() && NativeMetadataAccess.extendsType(view.javaClass,"com.dragon.read.widget.BottomTabFrameLayout"))return true
         return false
+    }
+    /** A bounded initial inventory only schedules known anchors. Complex
+     * page recognition remains in UiCleanupCoordinator. */
+    private fun discoverFirstDrawRegions(owner:Activity,root:View):List<View> {
+        if(gCurrentActivity!==owner || MessagePageBoundary.protected(owner))return emptyList()
+        val anchors=linkedSetOf<View>()
+        val queue=java.util.ArrayDeque<View>()
+        queue.add(root)
+        var visited=0
+        while(queue.isNotEmpty() && visited++<FirstDrawPolicy.MAX_PAGE_NODES && anchors.size<24) {
+            val node=queue.removeFirst()
+            if(!node.isAttachedToWindow || node.rootView!==root || node.visibility!=View.VISIBLE)continue
+            if(PlayerControlCleaner.firstDrawAnchor(node) ||
+                (activeLegacyMask()!=0 && NativeUiContract.isVideoSeekBar(node)) ||
+                (MineUiCleaner.active() && MineUiCleaner.isNativeAdTarget(node))) {
+                anchors.add(PlayerControlCleaner.firstDrawRegion(node))
+            }
+            for(child in UiTraversalEngine.childList(node)) {
+                if(visited+queue.size>=FirstDrawPolicy.MAX_PAGE_NODES)break
+                queue.addLast(child)
+            }
+        }
+        return anchors.toList()
     }
     private fun requestFirstDraw(view:View?,force:Boolean=false) {
         if(view==null || !gMasterOn || ViewMutationRegistry.isMutating() || MessagePageBoundary.protected(gCurrentActivity))return
@@ -371,19 +395,31 @@ internal class LegacyUiController(
         val valid={revision() && budget()}
         val decor=owner.window.peekDecorView() ?: return false
         return UiTraversalEngine.scoped {
-            val mask=activeLegacyMask() or seriesToolbar.guardMask()
-            if(mask!=0 && !scanLegacyRules(region,mask,FirstDrawPolicy.MAX_EARLY_LEGACY_NODES,valid))return@scoped false
-            if(!valid())return@scoped false
+            var complete=true
+            // Prioritize configured native controls before legacy traversal;
+            // a partial legacy scan may not suppress the independent port.
             val allowed=!(gRestoreControlsOnPause && gVideoPaused) && !pauseUiPending
-            if(root===decor && allowed && PlayerControlCleaner.active()) {
-                if(PlayerControlCleaner.rightRegion(region)==null)return@scoped false
-                if(!PlayerControlCleaner.scanRight(owner,listOf(region),valid,early=true) {
-                    legacyViews.owns(it) || isKnownShoppingTabView(it)
-                })return@scoped false
+            if(root===decor && allowed && PlayerControlCleaner.active() && valid()) {
+                val right=PlayerControlCleaner.rightRegion(region)
+                if(right!=null) {
+                    if(!PlayerControlCleaner.scanRight(owner,listOf(right),valid,early=true) {
+                        legacyViews.owns(it) || isKnownShoppingTabView(it)
+                    })complete=false
+                } else if(PlayerControlCleaner.firstDrawAnchor(region)) {
+                    PlayerControlCleaner.scan(owner,true,{ NativeUiContract.isVideoSeekBar(it) },
+                        { bottom.isKnownFullSeriesEntry(it) },
+                        { bottom.isKnownBottomBackdrop(it) || bottom.isNativeVideoFeedBottomMask(it) },
+                        { legacyViews.owns(it) || isKnownShoppingTabView(it) },valid,early=true,earlyRoots=listOf(region))
+                    if(!valid())complete=false
+                }
             }
-            if(MineUiCleaner.active() && MineUiCleaner.isMain(owner) && MineUiCleaner.isBoundSurface(region))return@scoped false
-            if(isShoppingMallDisabled() && NativeMetadataAccess.extendsType(region.javaClass,"com.dragon.read.widget.BottomTabFrameLayout"))return@scoped false
-            valid()
+            if(valid() && MineUiCleaner.active() && MineUiCleaner.isMain(owner) && MineUiCleaner.isBoundSurface(region)) {
+                if(!MineUiCleaner.firstDraw(owner,region,valid))complete=false
+            }
+            val mask=activeLegacyMask() or seriesToolbar.guardMask()
+            if(valid() && mask!=0 && !scanLegacyRules(region,mask,FirstDrawPolicy.MAX_EARLY_LEGACY_NODES,valid))complete=false
+            if(isShoppingMallDisabled() && NativeMetadataAccess.extendsType(region.javaClass,"com.dragon.read.widget.BottomTabFrameLayout"))complete=false
+            complete && valid()
         }
     }
     private fun requestDirtyRoot(view:View?) {
@@ -716,7 +752,7 @@ internal class LegacyUiController(
             }
         }
         PlayerGuideCleaner.install(classLoader,registrar,current)
-        MineUiCleaner.install(classLoader,registrar)
+        MineUiCleaner.install(classLoader,registrar) { root->requestFirstDraw(root,true) }
     }
 
     private fun onContentChanged(view:View?) {

@@ -176,3 +176,5 @@ jobs:
 # Debug build: verify native View catalogue heading binders and current episode replacement.
 
 # Debug build: native-first selector with restored bounded playback-identity fallback.
+
+# Debug build: independent essential first-draw cleanup and scoped native region regression.
