@@ -9,6 +9,7 @@ The 1043 diagnostic registered the old RecyclerView settings ports but recorded 
 - classes7.dex: KmpSettingsPageKt.q(v96.e,v96.a):List is loadOrderedItems: reads page ID via v96.a.c(), source rows via v96.a.a(), applies native visibility state, server ordering, and sorting.
 - KmpSettingsPageKt.h calls q and stores the ordered list in Compose MutableState before grouping/presentation.
 - classes8.dex: tf6.c is the shared native row base; field a is native business identity, getType is row type, e is title MutableState, f is secondary text, g is visibility MutableState. KmpSettingsPageKt.n uses a for switch identity and e for title; ordinary action renderers c/j also use e.
+- classes18.dex: vg4.h implements the root provider; a() constructs new lists and row objects on each call. Do not re-invoke it to validate the ordered result; validate the returned model types instead.
 - Only settings_root is included; other KMP pages (audio/reader) remain unchanged. Ordered results are filtered without modifying the page source, click callbacks, or values.
 - The DEX discovery proves the presentation list producer and native row renderer, then reflection validates field and method types. No hardcoded obfuscated names in the hook. IDs persist across host updates while the native business ID remains stable. Unknown/duplicate IDs stay visible.
 - Device verification still required; reopening the official settings screen refreshes Compose remembered presentation state.

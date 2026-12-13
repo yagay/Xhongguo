@@ -88,13 +88,10 @@ internal object NativeSettingsRows {
                 // The shared KMP UI also serves reader/audio pages.
                 // Restrict this feature to the official Mine settings root.
                 if(!policy.supportsPage(pageId))return@prepare null
-                val source=b.pageItems.invoke(page) as? List<*> ?:return@prepare null
-                if(source.size !in 1..200)return@prepare null
-                // Prove that each ordered item belongs to the actual page,
-                // without calling model equality or changing the source list.
-                val owned=java.util.IdentityHashMap<Any,Boolean>()
-                source.forEach { if(it!=null)owned[it]=true }
-                if(original.any { it==null || !b.model.isInstance(it) || !owned.containsKey(it) })return@prepare null
+                // The real root provider vg4.h.a() allocates a fresh list and
+                // fresh models per call. Do not invoke it again. The proven
+                // native producer has already called it and applied visibility.
+                if(original.any { it==null || !b.model.isInstance(it) })return@prepare null
                 val prefs=read()
                 val values=RuntimeSettingsValues(prefs)
                 val observed=original.map { model->
@@ -110,7 +107,7 @@ internal object NativeSettingsRows {
                 val active=values.getBoolean("master_on") && values.getBoolean(policy.MASTER)
                 val selected=values.keys.filter { policy.isDynamic(it) && values.getBoolean(it) }.toSet()
                 val removed=if(active)policy.removed(unique,selected,original.size) else emptySet()
-                val evidence="page="+pageId+" ordered="+original.size+" source="+source.size+" confirmed="+unique.size+
+                val evidence="page="+pageId+" ordered="+original.size +" confirmed="+unique.size+
                     " removed="+removed.size+" ids="+original.map { runCatching { b.id.get(it) }.getOrNull() }+
                     " keys="+unique.values.joinToString()
                 if(evidence!=lastEvidence) {
