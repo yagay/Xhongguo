@@ -69,7 +69,7 @@ internal object SettingsSchema {
         Item("mine_hide_messages", "隐藏消息", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_games", "隐藏游戏", "隐藏对应快捷入口", "我的 · 快捷入口"),
         Item("mine_hide_following", "隐藏追更", "隐藏对应快捷入口", "我的 · 快捷入口"),
-        Item(com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER,"清理官方设置页面","先打开红果官方设置以发现原生选项，再逐项选择；关闭本开关恢复原始列表，重新进入设置生效","我的 · 设置页面清理"),
+        Item(com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER,"隐藏官方设置内的选项","先打开红果官方设置以发现原生选项，再逐项选择；不隐藏设置页面，重新进入设置生效","我的 · 设置页面清理"),
         Item("hide_mine_drawer", "清理右侧菜单", "按原生业务身份过滤完整菜单项；重新打开菜单，必要时重启红果；保护及隐私入口保留", "我的 · 右侧菜单"),
         Item("mine_hide_creator", "隐藏创作者中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_wallet", "隐藏我的钱包", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
@@ -155,7 +155,7 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
             } else if (item.key==com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER) listOf(item)+
                 com.yagay.xhongguo.OfficialSettingsCleanupPolicy.discovered.map { (key,label)->
-                    Item(key,"隐藏"+label,"按当前官方 APK 的原生模型及操作身份折叠整行；保留官方列表索引，重新进入设置生效","我的 · 设置页面清理")
+                    Item(key,"隐藏"+label,"按原生设置业务 ID 从 KMP 显示列表移除整项；不改变原有设置值，重新进入设置生效","我的 · 设置页面清理")
                 }
             else if (item.key == "mine_hide_game_center") listOf(item) + MineMenuPolicy.drawer
             .filterKeys { it !in MineMenuPolicy.legacyDrawer }.map { (key, label) ->

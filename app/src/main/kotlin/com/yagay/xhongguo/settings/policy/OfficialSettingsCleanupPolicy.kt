@@ -1,6 +1,6 @@
 package com.yagay.xhongguo
 
-/** User opt-in only. Never reuse obfuscated identities across changed APKs. */
+/** User opt-in only. Stable native KMP page/business IDs, never text or obfuscated class identities. */
 internal object OfficialSettingsCleanupPolicy {
     const val MASTER="official_settings_cleanup"
     const val PREFIX="official_settings_item:"
@@ -15,21 +15,16 @@ internal object OfficialSettingsCleanupPolicy {
             title.none { c->c.isISOControl() || c=='|' } }
     }
     fun isDynamic(key:String)=identity(key)!=null
-    fun record(fingerprint:String,producer:String,item:String,action:String,title:CharSequence?):String? {
-        if(fingerprint.length<32 || listOf(producer,item,action).any { it.isBlank() })return null
+    private val business=Regex("[A-Za-z0-9_.:/-]{1,128}")
+    fun supportsPage(page:String)=page=="settings_root"
+    fun record(page:String,id:String,title:CharSequence?):String? {
+        if(!supportsPage(page) || !business.matches(id))return null
         val label=title?.toString()?.filterNot { it.isISOControl() || it=='|' }?.trim()?.take(50).orEmpty()
         if(label.isBlank())return null
-        val raw=listOf(fingerprint,producer,item,action).joinToString("|")
-        val id=java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        val raw="kmp-settings|"+page+"|"+id
+        val identity=java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             .take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
-        return (PREFIX+id+"|"+label).takeIf(::isDynamic)
-    }
-    /** The actual APK uses many model subclasses constructed with no-arg
-     * base constructor. Include their runtime native type, not just the base.
-     * Both native list builders use the same identity namespace. */
-    fun nativeRecord(fingerprint:String,base:String,model:String,callback:String?,title:CharSequence?):String? {
-        if(base==model && callback==null)return null
-        return record(fingerprint,"official-settings-row",model,callback ?: "native-model",title)
+        return (PREFIX+identity+"|"+label).takeIf(::isDynamic)
     }
     fun unique(records:List<String?>):Map<Int,String> {
         val counts=records.mapNotNull { it?.let(::identity) }.groupingBy { it }.eachCount()

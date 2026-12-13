@@ -1,13 +1,16 @@
 # Official settings evidence — 7.4.7.32 (74732)
 
-Inspected user-supplied APK, manifest package `com.phoenix.read`, versionName 7.4.7.32, versionCode 74732.
-SHA-256: `741f72f373f7335deca98d26cbc5dc776929bfd7fc730b59008f75b3f9676b58`.
+APK: com.phoenix.read, SHA-256 741f72f373f7335deca98d26cbc5dc776929bfd7fc730b59008f75b3f9676b58.
+The 1043 diagnostic registered the old RecyclerView settings ports but recorded no settings-item producer activity. The user requested no legacy compatibility.
 
-- classes18.dex: SettingsActivity.onCreate creates SettingsActivity$d, sets ConcatAdapter, calls c1/d1 (List-returning producer accepting native recycler adapter), and passes the original result to K2(List, boolean).
-- classes18.dex: SettingsActivity$d.onCreateViewHolder creates fo6.d (ViewGroup, boolean); SettingsActivity$c overrides getItemOffsets(Rect, View, RecyclerView, State).
-- classes27.dex: fo6.d.onBind(Object,int) casts to fo6.e; field e feeds the title TextView. fo6.b.onClick obtains getBoundData, dispatches field o (fo6.a.b(View,fo6.e,int)) with the native adapter position.
-- classes2.dex: native recycler adapter onBindViewHolder(AbsRecyclerViewHolder,int) calls setBoundData and onBind; K2 copies the original list and notifies.
-- classes18.dex: dh4.n extends fo6.e; its clear-cache observer dh4.l reads stored field x and calls notifyItemChanged(x). Other rows also subclass fo6.e (dh4.c1, dh4.i, etc.).
-- classes27.dex: ho6.a maintains separate settings groups and applies group metadata. Removing rows from a returned list without updating all consumers can corrupt native index and group semantics.
+## KMP production path
 
-Implementation uses dynamic DEX proof and runtime ownership, not these obfuscated class names as fixed hook targets. Model titles are display metadata only. The full official list is retained and only verified row holders collapse; recycling restores layout. Unknown or ambiguous identities stay visible. APK updates invalidate version-scoped identities rather than silently reuse stale obfuscated IDs. Device-level presentation, spacing and accessibility still require a real-host test.
+- classes18.dex: KmpRootSettingsActivity.onCreate uses settings_root and KmpRootSettings, with a native provider. KmpSettingsActivity also renders KmpSettingsPageKt.
+- classes7.dex: KmpSettingsPageKt.q(v96.e,v96.a):List is loadOrderedItems: reads page ID via v96.a.c(), source rows via v96.a.a(), applies native visibility state, server ordering, and sorting.
+- KmpSettingsPageKt.h calls q and stores the ordered list in Compose MutableState before grouping/presentation.
+- classes8.dex: tf6.c is the shared native row base; field a is native business identity, getType is row type, e is title MutableState, f is secondary text, g is visibility MutableState. KmpSettingsPageKt.n uses a for switch identity and e for title; ordinary action renderers c/j also use e.
+- Only settings_root is included; other KMP pages (audio/reader) remain unchanged. Ordered results are filtered without modifying the page source, click callbacks, or values.
+- The DEX discovery proves the presentation list producer and native row renderer, then reflection validates field and method types. No hardcoded obfuscated names in the hook. IDs persist across host updates while the native business ID remains stable. Unknown/duplicate IDs stay visible.
+- Device verification still required; reopening the official settings screen refreshes Compose remembered presentation state.
+
+The older fo6.d RecyclerView implementation is intentionally removed, not retained as a fallback.

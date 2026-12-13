@@ -162,3 +162,5 @@ jobs:
 # Validate restored official settings list discovery and opt-in cleanup.
 
 # Validate official 74732 native setting holder identities and preserved adapter indices.
+
+# Validate KMP-only official settings native business-ID list cleanup.

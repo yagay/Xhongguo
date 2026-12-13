@@ -148,7 +148,6 @@ internal object DexContractDiscovery {
         val identity=apkIdentity(ctx)
         val id=identity.fingerprint
         val entries=identity.entries
-        NativeSettingsRows.fingerprint(id)
         FeatureTrace.fingerprint(id)
         val prefs=cache(ctx)
         val menuOwner=MoreMenuContract.resolve(loader)?.model?.name
@@ -231,7 +230,7 @@ internal object DexContractDiscovery {
         var mineCarousel=cached(encoded(carouselRoute),carouselRoute,DynamicPromoPolicy.Carousel::decode) { DynamicPromoCleaner.acceptMine(loader,it) }
         val pauseAdCached=encoded("pause-ad-request")
         var pauseAd=cached(pauseAdCached,"pause-ad-request",PauseAdRequestContract.Match::decode) { PauseAdRequestContract.accept(loader,it) }
-        val settingsRowsRevision=2
+        val settingsRowsRevision=3
         val staleSettingsRows=prefs.getInt("official_settings_rows_revision",0)!=settingsRowsRevision
         if(staleSettingsRows && NativeSettingsRows.ROUTE in completed)invalid.add(NativeSettingsRows.ROUTE)
         var settingsRows=cached(encoded(NativeSettingsRows.ROUTE).takeUnless { staleSettingsRows },NativeSettingsRows.ROUTE,NativeSettingsRows.Match::decode) { NativeSettingsRows.accept(loader,it) }
@@ -333,8 +332,7 @@ internal object DexContractDiscovery {
         val pendantCoupons=rolePool(pendantRoute,"pendantCoupons") { it.pendantCouponTips }
         val mineCarousels=rolePool(carouselRoute,"mineCarousels") { it.mineActivityCarousels }
         val pauseAds=rolePool("pause-ad-request","pauseAds") { it.pauseAdRequests }
-        val settingsLists=rolePool(NativeSettingsRows.ROUTE,"settingsLists") { it.nativeSettingsLists }
-        val settingsActions=rolePool(NativeSettingsRows.ROUTE,"settingsActions") { it.nativeSettingsRows }
+        val settingsRowsPool=rolePool(NativeSettingsRows.ROUTE,"settingsRows") { it.nativeSettingsRows }
         val feedRefreshGates=rolePool(NativeFeedRefresh.ROUTE,"feedRefreshGates") { it.nativeFeedRefresh }
         val nativeTabSwitches=rolePool(NativeTabSwitchContract.ROUTE,"nativeTabSwitches") { it.nativeTabSwitches }
         val nativeTimelines=rolePool(NativeTimelineContract.ROUTE,"nativeTimelines") { it.nativeTimelines }
@@ -374,7 +372,7 @@ internal object DexContractDiscovery {
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,pendantCoupons,mineCarousels,
-            settingsLists,settingsActions,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
+            settingsRowsPool,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val roleNanos=linkedMapOf<String,Long>()
         val scanStarted=SystemClock.uptimeMillis()
@@ -557,9 +555,7 @@ internal object DexContractDiscovery {
             pauseAd=resolveUnique("pause-ad-request",pauseAds) { PauseAdRequestContract.accept(loader,it) }
         }
         if(NativeSettingsRows.ROUTE in requested) {
-            val candidates=if(NativeSettingsRows.ROUTE in failed)emptyList() else NativeSettingsRows.join(settingsLists.values(),settingsActions.values())
-            settingsRows=candidates.singleOrNull()?.takeIf { NativeSettingsRows.accept(loader,it) }
-            complete(NativeSettingsRows.ROUTE,candidates.size!=1 || settingsRows!=null,candidates.size,settingsRows!=null)
+            settingsRows=resolveUnique(NativeSettingsRows.ROUTE,settingsRowsPool) { NativeSettingsRows.accept(loader,it) }
         }
         if(NativeFeedRefresh.ROUTE in requested) {
             feedRefresh=resolveUnique(NativeFeedRefresh.ROUTE,feedRefreshGates) { NativeFeedRefresh.accept(loader,it) }

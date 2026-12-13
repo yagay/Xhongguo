@@ -60,7 +60,7 @@ internal object DexRoleCache {
         DynamicPromoPolicy.COUPON_ROUTE to Descriptor("pendant_coupon_tip",emptySet(),Owner.NONE,mapOf("pendantCoupons" to 8)),
         DynamicPromoPolicy.MINE_ROUTE to Descriptor("mine_activity_carousel",emptySet(),Owner.NONE,mapOf("mineCarousels" to 8)),
         "pause-ad-request" to Descriptor("pause_ad_request",emptySet(),Owner.NONE,mapOf("pauseAds" to 8)),
-        NativeSettingsRows.ROUTE to Descriptor("native_official_settings_rows",emptySet(),Owner.NONE,mapOf("settingsLists" to 8,"settingsActions" to 8)),
+        NativeSettingsRows.ROUTE to Descriptor("native_official_settings_rows",emptySet(),Owner.NONE,mapOf("settingsRows" to 8)),
         NativeFeedRefresh.ROUTE to Descriptor("native_feed_manual_refresh",emptySet(),Owner.NONE,mapOf("feedRefreshGates" to 8)),
         VideoShopEngineRead.ROUTE to Descriptor("videoshop_engine_read",emptySet(),Owner.NONE,mapOf("videoShopReads" to 8)),
         NativeDownloadConfig.ROUTE to Descriptor("download_config",emptySet(),Owner.NONE,mapOf("downloads" to 8)),
