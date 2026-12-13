@@ -9,9 +9,9 @@ internal object SettingsTransaction {
     data class Plan(val writes:Map<String,Any>,val removals:Set<String>)
     fun known(key:String)=SettingsRegistry.typeOf(key,true)!=null
     fun snapshot(values:Map<String,*>,strictSpeed:Boolean=false):Map<String,Any> =
-        values.mapNotNull { (key,value)->
+        HomeCategoryPolicy.canonicalize(values.mapNotNull { (key,value)->
             if(value!=null && SettingsRegistry.validValue(key,value,strictSpeed,true))key to value else null
-        }.toMap()
+        }.toMap())
     fun plan(current:Map<String,*>,incoming:Map<String,*>,mode:Mode,strictSpeed:Boolean=true,freezeNavigation:Boolean=true,freezeGestures:Boolean=true):Plan? {
         val writes=linkedMapOf<String,Any>()
         for((key,value) in incoming) {
@@ -20,6 +20,16 @@ internal object SettingsTransaction {
                 return null
             }
             writes[key]=value!!
+        }
+        val legacyHomeKeys=(current.keys+writes.keys).filterTo(linkedSetOf()) { HomeCategoryPolicy.legacyCanonical(it)!=null }
+        val normalizedIncoming=HomeCategoryPolicy.canonicalize(writes).toMap()
+        val normalizedCurrent=HomeCategoryPolicy.canonicalize(current)
+        writes.clear();writes.putAll(LinkedHashMap(normalizedIncoming))
+        if(mode!=Mode.RESTORE)for(key in HomeCategoryPolicy.keys) {
+            if(key !in writes && key !in current) {
+                val old=normalizedCurrent[key] as? Boolean ?:continue
+                writes[key]=old
+            }
         }
         // Native ID aliases may retain an old title in a backup. Editing any
         // one alias must update the same identity atomically; reject conflicts.
@@ -58,19 +68,20 @@ internal object SettingsTransaction {
             writes[MINI]=false
         } else if(writes[CONTINUOUS]==true)writes[MINI]=false
         else if(writes[MINI]==true)writes[CONTINUOUS]=false
-        val removals=if(mode==Mode.RESTORE)current.keys.filterTo(linkedSetOf()) { known(it) && it !in writes } else emptySet()
-        return Plan(writes,removals)
+        val removals=if(mode==Mode.RESTORE)current.keys.filterTo(linkedSetOf()) { known(it) && it !in writes } else linkedSetOf()
+        return Plan(writes,removals+legacyHomeKeys)
     }
     /** A malformed known value invalidates the entire remote snapshot;
      * unknown provider metadata is ignored, never written into host prefs. */
     fun mirror(current:Map<String,*>,remote:Map<String,*>):Plan? {
+        for((key,value) in remote)if(known(key) && !SettingsRegistry.validValue(key,value,false,true))return null
+        val canonical=HomeCategoryPolicy.canonicalize(remote)
         val writes=linkedMapOf<String,Any>()
-        for((key,value) in remote) {
+        for((key,value) in canonical) {
             if(!known(key))continue
-            if(!SettingsRegistry.validValue(key,value,false,true))return null
             if(current[key]!=value)writes[key]=value!!
         }
-        return Plan(writes,current.keys.filterTo(linkedSetOf()) { known(it) && it !in remote })
+        return Plan(writes,current.keys.filterTo(linkedSetOf()) { known(it) && it !in canonical })
     }
     fun backupValue(key:String,value:Any):Any?=when(SettingsRegistry.typeOf(key,true)) {
         SettingsRegistry.ValueType.BOOLEAN->value.takeIf { it is Boolean }

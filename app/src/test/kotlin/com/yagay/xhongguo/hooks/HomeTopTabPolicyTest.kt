@@ -14,6 +14,19 @@ class HomeTopTabPolicyTest {
         val unknown=HomeTopTabPolicy.Tab(60,"新频道",null)
         assertEquals(listOf(5),HomeTopTabPolicy.plan(tabs+unknown,0,HomeTopTabPolicy.keys)!!.kept)
     }
+    @Test fun observed74732AlbumAndComicAreFilteredByExistingSwitches() {
+        val observed=listOf(HomeTopTabPolicy.Tab(55,"合集","short_story_feed"),
+            HomeTopTabPolicy.Tab(45,"关注","follow_feed"),
+            HomeTopTabPolicy.Tab(36,"漫剧","motion_comic_feed"),
+            HomeTopTabPolicy.Tab(39,"真人剧","real_person_feed"),
+            HomeTopTabPolicy.Tab(16,"推荐","video_feed"))
+        val hidden=setOf("player_control_home_album_tab","player_control_home_comic_tab")
+        val plan=HomeTopTabPolicy.plan(observed,0,hidden)!!
+        assertEquals(setOf(55,36),plan.removedIds)
+        assertEquals(listOf(45,39,16),plan.remainingIds)
+        assertEquals(45,plan.selectedId)
+        assertEquals(0,plan.selectedIndex)
+    }
     @Test fun repeatedNativeFilteringIsIdempotent() {
         val hidden=setOf("player_control_home_comic_tab","player_control_home_album_tab")
         val plan=HomeTopTabPolicy.plan(tabs,0,hidden)!!

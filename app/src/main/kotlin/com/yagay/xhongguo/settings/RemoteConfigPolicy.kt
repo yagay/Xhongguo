@@ -25,7 +25,7 @@ internal object RemoteConfigPolicy {
         if(values.keys.count(MineMenuPolicy::isShortcutKey)>100 ||
             values.keys.count(MineMenuPolicy::isDynamicKey)>500)return null
         if(values["in_app_continuous_playback"]==true && values["in_app_mini_player"]==true)return null
-        return Snapshot(revision,values)
+        return Snapshot(revision,HomeCategoryPolicy.canonicalize(values))
     }
     fun usable(snapshot:Snapshot?,localRevision:Long):Boolean = snapshot!=null && snapshot.revision>=localRevision
     fun encode(values:Map<String,*>,revision:Long):Map<String,Any> =

@@ -1,0 +1,1 @@
+{"category":"fix","zh":"将当前官方首页的 short_story_feed 合集业务类型归并到原有合集清理开关，兼容此前动态发现的重复设置，保留用户已保存的原开关，并记录实际分类名称与业务标识。","en":"Map the current native short_story_feed category to the existing album cleanup switch, reconcile previously discovered duplicate preferences while preserving an explicitly saved canonical switch, and log observed category titles and identities."}

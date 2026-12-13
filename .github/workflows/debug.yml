@@ -156,3 +156,5 @@ jobs:
 # Validate structural home pager discovery and repeated native filtering.
 
 # Validate dynamic home categories, live pager ownership and native publication diagnostics.
+
+# Validate live 74732 native category aliases and settings migration.

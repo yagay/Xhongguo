@@ -61,7 +61,7 @@ internal object NativeHomePagerFilter {
     private fun sourcePlan(source:String,tabs:List<HomeTopTabPolicy.Tab>,index:Int):HomeTopTabPolicy.Plan? {
         val enabled=selected()
         val plan=HomeTopTabPolicy.plan(tabs,index,enabled)
-        val detail="ids="+tabs.map { it.id }+" enums="+tabs.map { it.enumName }+
+        val detail="ids="+tabs.map { it.id }+" enums="+tabs.map { it.enumName }+" titles="+tabs.map { it.label }+
             " enabled="+enabled+" removed="+plan?.removedIds.orEmpty()
         if(sourceDiagnostics.put(source,detail)!=detail)LogUtil.info("首页分页数据 "+source+": "+detail)
         return plan
@@ -371,7 +371,7 @@ internal object NativeHomePagerFilter {
                         FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"actual native adapter excludes category; count=$count",ROUTE)
                 }
                 diagnostic(owner,"count=$count ids=$ids enums="+tabs.map { it.enumName }+
-                    " remainingHidden=$stillPresent retainedLast=$allowedLast")
+                    " titles=$names remainingHidden=$stillPresent retainedLast=$allowedLast")
             }
         }
     }

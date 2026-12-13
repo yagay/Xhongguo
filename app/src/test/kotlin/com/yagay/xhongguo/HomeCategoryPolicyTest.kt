@@ -15,6 +15,25 @@ class HomeCategoryPolicyTest {
         assertEquals(SettingsRegistry.ValueType.BOOLEAN,SettingsRegistry.typeOf(first,true))
         assertEquals(listOf(PlayerControlPolicy.MASTER),SettingsCatalog.definition(first).parentKeys)
     }
+    @Test fun discoveredAlbumAliasMigratesToExistingSwitch() {
+        val alias="player_control_home_dynamic_tab:short_story_feed:合集"
+        val key="player_control_home_album_tab"
+        assertEquals(key,HomeCategoryPolicy.knownKey("short_story_feed"))
+        assertEquals(key,HomeCategoryPolicy.legacyCanonical(alias))
+        assertFalse(HomeCategoryPolicy.isDynamic(alias))
+        assertNull(HomeCategoryPolicy.candidate("short_story_feed","合集"))
+        assertEquals(mapOf(key to true),HomeCategoryPolicy.canonicalize(mapOf(alias to false,key to true)))
+        assertEquals(mapOf(key to true),HomeCategoryPolicy.canonicalize(mapOf(alias to true)))
+        assertEquals(mapOf(key to false),HomeCategoryPolicy.canonicalize(mapOf(alias to true,key to false)))
+        val current=mapOf(alias to true)
+        val update=SettingsTransaction.plan(current,mapOf("master_on" to true),SettingsTransaction.Mode.UPDATE)!!
+        assertEquals(true,update.writes[key])
+        assertTrue(alias in update.removals)
+        val mirror=SettingsTransaction.mirror(current,mapOf(alias to true))!!
+        assertEquals(true,mirror.writes[key])
+        assertTrue(alias in mirror.removals)
+        assertEquals(mapOf(key to true),SettingsTransaction.snapshot(current))
+    }
     @Test fun newCategoriesAreBoundedAndDuplicateIdentitiesRejected() {
         val keys=(1..80).map { HomeCategoryPolicy.candidate("channel_"+it,"频道"+it)!! }
         assertEquals(HomeCategoryPolicy.LIMIT,HomeCategoryPolicy.newKeys(keys,emptyList()).size)
