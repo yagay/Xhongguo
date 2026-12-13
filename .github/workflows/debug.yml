@@ -140,3 +140,5 @@ jobs:
 # Validate cooperative player-control role recognition and native contract caches.
 
 # Validate binding revision isolation and per-slice playback diagnostics.
+
+# Validate explicit series Back exit permission without disabling continuity.

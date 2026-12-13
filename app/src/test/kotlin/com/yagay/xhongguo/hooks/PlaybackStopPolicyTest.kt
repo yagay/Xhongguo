@@ -36,6 +36,21 @@ class PlaybackStopPolicyTest {
         assertFalse(protect(stop.copy(defaultStop=true,transition=true)))
         assertFalse(protect(stop.copy(defaultStop=true,cleanup=true)))
     }
+    @Test fun explicitSeriesExitNeverRetainsTheDepartingPlayer() {
+        assertTrue(SeriesExitPolicy.allows(true,true,false,true,false))
+        assertTrue(SeriesExitPolicy.allows(true,true,true,false,false))
+        assertTrue(SeriesExitPolicy.allows(true,true,false,false,true))
+        assertFalse(SeriesExitPolicy.allows(true,true,false,false,false))
+        assertFalse(SeriesExitPolicy.allows(false,true,true,true,true))
+        assertFalse(SeriesExitPolicy.allows(true,false,true,true,true))
+    }
+    @Test fun backStackEvidenceIsNotOrdinaryLifecycle() {
+        fun frame(cls:String,method:String)=StackTraceElement(cls,method,"Test",1)
+        assertTrue(SeriesExitPolicy.explicitStack(arrayOf(frame("androidx.activity.OnBackPressedDispatcher","onBackPressed"))))
+        assertTrue(SeriesExitPolicy.explicitStack(arrayOf(frame("com.dragon.read.component.shortvideo.impl.ShortSeriesActivity","finish"))))
+        assertFalse(SeriesExitPolicy.explicitStack(arrayOf(frame("com.dragon.read.component.shortvideo.impl.ShortSeriesActivity","onPause"))))
+        assertFalse(SeriesExitPolicy.explicitStack(arrayOf(frame("com.other.Player","finish"))))
+    }
     @Test fun navigationClicksAreNotManualPause() {
         assertTrue(protect(base.copy(userGesture=true,lifecycle=true)))
     }

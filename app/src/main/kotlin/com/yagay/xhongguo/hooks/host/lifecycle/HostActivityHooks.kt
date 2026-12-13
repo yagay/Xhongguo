@@ -84,6 +84,7 @@ internal object HostActivityHooks {
                     }
                 } catch (_: Exception) {}
                 val result = chain.proceed()
+                if(a!=null)SeriesExitContext.resumed(a)
                 if(a==null || revision==null || !lifecycle.valid(revision,current()) || a.isDestroyed || a.isFinishing)
                     return@Hooker result
                 try {
@@ -198,7 +199,20 @@ internal object HostActivityHooks {
                     .firstOrNull { it.returnType==Void.TYPE }
                 if(back!=null)registrar.exact(back,"background-series-return","xh_background_series_back") { chain->
                     val owner=chain.thisObject as? Activity
-                    if(BackgroundSeriesTransitionGuard.onExplicitBack(owner))null else chain.proceed()
+                    if(owner==null || !SeriesExitPolicy.isSeries(owner.javaClass) || owner.isDestroyed ||
+                        owner.isFinishing || current()!==owner)chain.proceed()
+                    else {
+                        val engine=NativePlaybackSession.currentFor(owner)
+                        val previous=SeriesExitContext.enter(owner,engine,NativePlaybackSession.generation())
+                        try {
+                            LogUtil.info("全集返回: native Back owner="+owner.javaClass.simpleName+" engine="+(engine!=null))
+                            FeatureFaultGuard.run("series-explicit-exit") { InAppPlaybackContinuity.beforeExplicitSeriesExit(owner,engine) }
+                            if(BackgroundSeriesTransitionGuard.onExplicitBack(owner))null else chain.proceed()
+                        } finally {
+                            SeriesExitContext.leave(previous)
+                            LogUtil.info("全集返回: native Back completed finishing="+owner.isFinishing)
+                        }
+                    }
                 }
             } catch(e:Throwable) {
                 LogUtil.warn("后台切集返回 Hook 未匹配 "+e.javaClass.simpleName)

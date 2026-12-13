@@ -75,3 +75,42 @@ internal object PlaybackStopPolicy {
         it.methodName in gestureMethods
     }
 }
+
+
+/** Navigation is independent of playback continuity. Back/finish may need
+ * the native pause callback to complete before the Activity can exit. */
+internal object SeriesExitPolicy {
+    fun isSeries(type:Class<*>?):Boolean=NativeBusinessResolver.knownPage(type)==NativeBusinessResolver.Page.SERIES ||
+        NativeBusinessResolver.isLandscapePage(type)
+    fun explicitStack(stack:Array<StackTraceElement>):Boolean = stack.any {
+        it.methodName in setOf("onBackPressed","onBackInvoked","handleOnBackPressed","finish","finishAfterTransition") &&
+            (it.className.startsWith("com.dragon.read.") || it.className.startsWith("androidx.activity.") ||
+                it.className=="android.app.Activity")
+    }
+    fun allows(sameEngine:Boolean,seriesOwner:Boolean,finishing:Boolean,explicit:Boolean,scoped:Boolean):Boolean =
+        sameEngine && seriesOwner && (finishing || explicit || scoped)
+}
+
+/** Exact synchronous native invocation; nested callbacks restore the prior
+ * ticket, and no delayed blanket exemption can leak to a new episode. */
+internal object SeriesExitContext {
+    data class Ticket(val owner:android.app.Activity,val engine:Any?,val generation:Long)
+    private val local=ThreadLocal<Ticket>()
+    fun enter(owner:android.app.Activity,engine:Any?,generation:Long):Ticket? {
+        val prior=local.get()
+        local.set(Ticket(owner,engine,generation))
+        return prior
+    }
+    fun leave(prior:Ticket?) { if(prior==null)local.remove() else local.set(prior) }
+    fun matches(owner:android.app.Activity,engine:Any,generation:Long):Boolean =
+        local.get()?.let { it.owner===owner && it.engine===engine && it.generation==generation }==true
+    fun resumed(owner:android.app.Activity) {
+        if(local.get()?.owner?.let { it!==owner }==true)local.remove()
+    }
+    fun allows(engine:Any?,stack:Array<StackTraceElement>):Boolean {
+        if(engine==null || android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())return false
+        val owner=NativePlaybackSession.owner() ?: return false
+        return SeriesExitPolicy.allows(NativePlaybackSession.engine()===engine,SeriesExitPolicy.isSeries(owner.javaClass),
+            owner.isFinishing,SeriesExitPolicy.explicitStack(stack),matches(owner,engine,NativePlaybackSession.generation()))
+    }
+}

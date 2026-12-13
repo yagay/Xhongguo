@@ -78,6 +78,11 @@ internal object PlaybackCoordinator {
             return PauseDecision.ALLOW
         }
         val stack=call?.stack ?: Thread.currentThread().stackTrace
+        if(SeriesExitContext.allows(engine,stack)) {
+            reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.TRANSITION,false)
+            com.yagay.xhongguo.LogUtil.info("全集返回: 放行原生 "+operation+" layer="+layer)
+            return PauseDecision.ALLOW
+        }
         val transition=isTransitionPause(engine) || PlaybackStopPolicy.episodeSelection(stack)
         val audio=AudioFocusCoordinator.blocksPauseProtection(stack) || !permitsAutomaticPlayback()
         val cleanup=PlaybackStopPolicy.cleanup(stack,operation)

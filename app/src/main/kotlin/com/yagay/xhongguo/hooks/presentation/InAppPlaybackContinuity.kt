@@ -516,6 +516,15 @@ internal object InAppPlaybackContinuity {
         internalUntil = SystemClock.uptimeMillis() + 2500L
         begin(a,"activity:" + target.className.substringAfterLast('.'))
     }
+    fun beforeExplicitSeriesExit(owner:Activity,engine:Any?) {
+        if(!onMain() || !SeriesExitPolicy.isSeries(owner.javaClass))return
+        // Do not pause or finish here. Retire only module presentation
+        // protection so the original back handler remains authoritative.
+        if(engine!=null && held?.owner===owner && held?.engine===engine) {
+            clearDetail()
+            clear("explicit-series-back")
+        }
+    }
     fun beforeActivityPause(a: Activity?) {
         if (a == null || !enabled || userLeaving) return
         if (SystemClock.uptimeMillis() <= internalUntil) begin(a,"internal-activity-pause")
@@ -649,8 +658,11 @@ internal object InAppPlaybackContinuity {
         if(!enabled || !onMain() || candidate==null || userLeaving ||
             !confirmed ||
             SystemClock.uptimeMillis()<playerNavigationUntil) return false
+        val owner=NativePlaybackSession.owner()
+        if(owner!=null && SeriesExitPolicy.isSeries(owner.javaClass) &&
+            (owner.isFinishing || SeriesExitContext.matches(owner,candidate,NativePlaybackSession.generation())))return false
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
-        return valid(NativePlaybackSession.owner()) && !NativeSeriesMiniBridge.ownsEngine(candidate)
+        return valid(owner) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }
     fun keepLifecyclePause(candidate:Any?,decision:PauseDecisionContext):Boolean {
         val allowUnclassified=decision.permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION
