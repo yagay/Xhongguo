@@ -1,0 +1,1 @@
+{"category":"fix","zh":"将选集当前集数替换重构到正式版原生选集绑定及 MutableState 数据层，移除渲染层集数替换；直接校验视频与剧集身份，仅替换标题并保留其他字段及开关恢复能力。","en":"Move current episode replacement into the native catalogue binding and presentation state. Remove the renderer-based episode replacement; validate bound video/series identity, copy only the heading and restore it without overwriting other fields."}

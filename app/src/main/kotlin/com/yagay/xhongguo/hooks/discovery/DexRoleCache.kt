@@ -54,6 +54,7 @@ internal object DexRoleCache {
         NativeLandscapeCommentAction.ROUTE to Descriptor("native_landscape_comment",emptySet(),Owner.NONE,mapOf("landscapeCommentActions" to 8)),
         NativeCommentAction.ROUTE to Descriptor("native_comment_event",emptySet(),Owner.NONE,mapOf("commentActions" to 8)),
         NativeComposeCatalog.ROUTE to Descriptor("native_compose_catalog",emptySet(),Owner.NONE,mapOf("composeCatalogs" to 8)),
+        NativeCatalogEpisode.ROUTE to Descriptor("native_catalog_episode",setOf(NativeComposeCatalog.ROUTE),Owner.NONE,mapOf("catalogEpisodes" to 8)),
         NativePauseIcon.ROUTE to Descriptor("native_pause_icon",emptySet(),Owner.NONE,mapOf("pauseIcons" to 8)),
         BottomCommercePromoContract.ROUTE to Descriptor("bottom_commerce_promo",emptySet(),Owner.NONE,mapOf("bottomCommercePromos" to 8)),
         BottomCommercePromoContract.COUPON_ROUTE to Descriptor("bottom_commerce_coupon",emptySet(),Owner.NONE,mapOf("bottomCommerceCoupons" to 8)),

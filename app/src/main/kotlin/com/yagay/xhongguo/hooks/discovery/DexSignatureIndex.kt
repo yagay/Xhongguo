@@ -369,6 +369,43 @@ internal object DexSignatureIndex {
         /** Find the Compose catalogue render function by its Kotlin trace marker,
          * exact render signature and the model constructor parameter-to-field stores.
          * No field names or resource numbers are pinned to an APK version. */
+        fun nativeCatalogEpisode():List<NativeCatalogEpisode.Match> {
+            val owner="L"+NativeCatalogEpisode.OWNER.replace('.','/')+";"
+            val state="Landroidx/compose/runtime/MutableState;"
+            val album="Lcom/dragon/read/component/shortvideo/data/ugc/AlbumDetailModel;"
+            val detail="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoDetailModel;"
+            val data="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
+            val composer="Landroidx/compose/runtime/Composer;"
+            val off=declaredAt(owner) ?:return emptyList()
+            val methods=declaredMembers(off)?.declarations.orEmpty().filter { it.code>0 && it.access and (8 or 0x400 or 0x1000 or 0x40)==0 }
+                .mapNotNull { m->swipeCode(m.code)?.let { call(m.index) to it } }
+            val get=Call(state,"getValue","Ljava/lang/Object;",emptyList())
+            val set=Call(state,"setValue","V",listOf("Ljava/lang/Object;"))
+            val suffix=listOf("Lkotlin/jvm/functions/Function0;","Landroidx/compose/ui/Modifier;",composer,"I","I")
+            val full=listOf("Z","Z","Z","Z","Z","Ljava/lang/String;","Ljava/lang/String;","I","I","Z","Z")
+            val default=listOf("Z","Z","Z","Z","Ljava/lang/String;","Ljava/lang/String;","I","I","Z","Z")
+            val output=linkedSetOf<NativeCatalogEpisode.Match>()
+            for((bind,body) in methods) {
+                if(bind.result!="V" || bind.args.size!=1 || !bind.args[0].startsWith("L") || set !in body.calls)continue
+                val provider=bind.args.single()
+                val providerField=body.fields.filter { it.owner==owner && it.type==provider && it.op==0x5b }.distinct().singleOrNull() ?:continue
+                val stateField=body.fields.filter { it.owner==owner && it.type==state && it.op==0x54 }.distinct().singleOrNull() ?:continue
+                val albumGetter=body.calls.filter { it.owner==provider && it.result==album && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
+                val detailGetter=body.calls.filter { it.owner==provider && it.result==detail && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
+                val sourceGetter=body.calls.filter { it.owner==provider && it.name=="getDataProvider" && it.args.isEmpty() && it.result.startsWith("L") }.distinct().singleOrNull() ?:continue
+                val videoGetter=body.calls.filter { it.owner==sourceGetter.result && it.result==data && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
+                val models=body.calls.filter { ctor->ctor.name=="<init>" && ctor.result=="V" && ctor.args.size==12 &&
+                    (ctor.args.take(11)==full || (ctor.args.take(10)==default && ctor.args.last()=="I")) }.map { it.owner }.distinct()
+                val model=models.singleOrNull() ?:continue
+                // The exact same state feeds the independently verified
+                // Compose catalogue renderer; never guess by field order.
+                if(methods.none { (m,code)->m.result=="V" && m.args==listOf(composer,"I") &&
+                    stateField in code.fields && get in code.calls && code.calls.any { it.result=="V" && it.args==listOf(model)+suffix } })continue
+                output.add(NativeCatalogEpisode.Match(bind.name,javaName(provider),providerField.name,stateField.name,
+                    javaName(model),albumGetter.name,detailGetter.name,sourceGetter.name,javaName(sourceGetter.result),videoGetter.name))
+            }
+            return output.toList()
+        }
         fun composeCatalogs():List<NativeComposeCatalog.Match> {
             val marker="com.dragon.read.kmp.playerui.bottomview.KmpShortSeriesCatalogScreen ("
             val markers=(0 until strings).filter { i->
@@ -3267,7 +3304,7 @@ internal object DexSignatureIndex {
         val nativeTabSwitches:List<NativeTabSwitchContract.Match> = emptyList(),
         val nativeTimelines:List<NativeTimelineContract.Match> = emptyList(),
         val nativeOledActions:List<NativeOledActions.Match> = emptyList(),
-        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
+        val nativeEpisodeQueues:List<NativeEpisodeQueue.Match> = emptyList(),val pauseIcons:List<Int> = emptyList(),val composeCatalogs:List<NativeComposeCatalog.Match> = emptyList(),val nativeCatalogEpisodes:List<NativeCatalogEpisode.Match> = emptyList(),val commentActions:List<NativeCommentAction.Match> = emptyList(),val mineBadgeActions:List<NativeMineBadgeAction.Match> = emptyList(),val mineBadgeDot:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeText:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeGate:List<NativeMineBadgePorts.Match> = emptyList(),val mineBadgeSidebar:List<NativeMineBadgePorts.Match> = emptyList(),val bottomTabFactories:List<NativeBottomTabFactory.Match> = emptyList(),val landscapeCapabilities:List<NativeLandscapeCapability.Match> = emptyList(),val landscapeCommentActions:List<NativeLandscapeCommentAction.Match> = emptyList(),
         val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap(),
         val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList(),
         val bottomCommerceCoupons:List<BottomCommercePromoContract.Match> = emptyList(),
@@ -3322,7 +3359,7 @@ internal object DexSignatureIndex {
             query(NativeTabSwitchContract.ROUTE) { reader.nativeTabSwitch() },
             query(NativeTimelineContract.ROUTE) { reader.nativeTimeline() },
             query(NativeOledActions.ROUTE) { reader.nativeOledActions() },
-            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
+            query(NativeEpisodeQueue.ROUTE) { reader.nativeEpisodeQueue() },query(NativePauseIcon.ROUTE) { reader.pauseIcons() },query(NativeComposeCatalog.ROUTE) { reader.composeCatalogs() },query(NativeCatalogEpisode.ROUTE) { reader.nativeCatalogEpisode() },query(NativeCommentAction.ROUTE) { reader.commentActions() },query(NativeMineBadgeAction.ROUTE) { reader.mineBadgeActions() },query(NativeMineBadgePorts.Kind.DOT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.DOT) },query(NativeMineBadgePorts.Kind.TEXT.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.TEXT) },query(NativeMineBadgePorts.Kind.GATE.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.GATE) },query(NativeMineBadgePorts.Kind.SIDEBAR.route) { reader.mineBadgePorts(NativeMineBadgePorts.Kind.SIDEBAR) },query(NativeBottomTabFactory.ROUTE) { reader.bottomTabFactories() },query(NativeLandscapeCapability.ROUTE) { reader.landscapeCapabilities() },query(NativeLandscapeCommentAction.ROUTE) { reader.landscapeCommentActions() },
             query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap(),
             query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() },
             query(BottomCommercePromoContract.COUPON_ROUTE) { reader.bottomCommerceCoupons() },

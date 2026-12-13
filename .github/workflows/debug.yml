@@ -170,3 +170,5 @@ jobs:
 # Regression: distinguish static KMP list producer from instance-only native roles.
 
 # Verify native bound catalogue episode identity independently of playback engine publication.
+
+# Native catalogue data-binding episode title regression.

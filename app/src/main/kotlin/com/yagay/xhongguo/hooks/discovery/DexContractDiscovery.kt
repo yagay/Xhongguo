@@ -298,6 +298,9 @@ internal object DexContractDiscovery {
         var landscapeComment=cached(encoded(NativeLandscapeCommentAction.ROUTE),NativeLandscapeCommentAction.ROUTE,NativeLandscapeCommentAction.Match::decode) { NativeLandscapeCommentAction.accept(loader,it) }
         var commentAction=cached(encoded(NativeCommentAction.ROUTE),NativeCommentAction.ROUTE,NativeCommentAction.Match::decode) { NativeCommentAction.accept(loader,it) }
         var composeCatalog=cached(encoded(NativeComposeCatalog.ROUTE),NativeComposeCatalog.ROUTE,NativeComposeCatalog.Match::decode) { NativeComposeCatalog.accept(loader,it) }
+        var catalogEpisode=cached(encoded(NativeCatalogEpisode.ROUTE),NativeCatalogEpisode.ROUTE,NativeCatalogEpisode.Match::decode) {
+            composeCatalog?.let { model->NativeCatalogEpisode.accept(loader,it,model) }==true
+        }
         var pauseIcon=cached(encoded(NativePauseIcon.ROUTE),NativePauseIcon.ROUTE,{ it.toIntOrNull() }) { NativePauseIcon.accept(ctx,it) }
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
@@ -367,12 +370,13 @@ internal object DexContractDiscovery {
         val landscapeComments=rolePool(NativeLandscapeCommentAction.ROUTE,"landscapeCommentActions") { it.landscapeCommentActions }
         val commentActions=rolePool(NativeCommentAction.ROUTE,"commentActions") { it.commentActions }
         val composeCatalogs=rolePool(NativeComposeCatalog.ROUTE,"composeCatalogs") { it.composeCatalogs }
+        val catalogEpisodes=rolePool(NativeCatalogEpisode.ROUTE,"catalogEpisodes") { it.nativeCatalogEpisodes }
         val pauseIcons=rolePool(NativePauseIcon.ROUTE,"pauseIcons") { it.pauseIcons }
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
             feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,pendantCoupons,mineCarousels,
-            settingsRowsPool,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
+            settingsRowsPool,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,catalogEpisodes,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val roleNanos=linkedMapOf<String,Long>()
         val scanStarted=SystemClock.uptimeMillis()
@@ -588,6 +592,9 @@ internal object DexContractDiscovery {
         if(NativeLandscapeCommentAction.ROUTE in requested)landscapeComment=resolveUnique(NativeLandscapeCommentAction.ROUTE,landscapeComments) { NativeLandscapeCommentAction.accept(loader,it) }
         if(NativeCommentAction.ROUTE in requested)commentAction=resolveUnique(NativeCommentAction.ROUTE,commentActions) { NativeCommentAction.accept(loader,it) }
         if(NativeComposeCatalog.ROUTE in requested)composeCatalog=resolveUnique(NativeComposeCatalog.ROUTE,composeCatalogs) { NativeComposeCatalog.accept(loader,it) }
+        if(NativeCatalogEpisode.ROUTE in requested)catalogEpisode=resolveUnique(NativeCatalogEpisode.ROUTE,catalogEpisodes) {
+            composeCatalog?.let { model->NativeCatalogEpisode.accept(loader,it,model) }==true
+        }
         if(NativePauseIcon.ROUTE in requested)pauseIcon=resolveUnique(NativePauseIcon.ROUTE,pauseIcons) { NativePauseIcon.accept(ctx,it) }
         val editor=prefs.edit()
         if(!same)editor.clear()
@@ -613,6 +620,7 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
             .putString(DexRoleCache.storageKey(NativePauseIcon.ROUTE),pauseIcon?.toString())
             .putString(DexRoleCache.storageKey(NativeComposeCatalog.ROUTE),composeCatalog?.encode())
+            .putString(DexRoleCache.storageKey(NativeCatalogEpisode.ROUTE),catalogEpisode?.encode())
             .putString(DexRoleCache.storageKey(NativeBottomTabFactory.ROUTE),tabFactory?.encode())
             .putString(DexRoleCache.storageKey(NativeLandscapeCapability.ROUTE),landscapeCapability?.encode())
             .putString(DexRoleCache.storageKey(NativeMineBadgePorts.Kind.DOT.route),mineBadgeDot?.encode())

@@ -17,6 +17,12 @@ internal object SeriesEpisodeLabelPolicy {
         if(limit!=null && number>limit)return null
         return number.toInt()
     }
+    /** A title lease restores only our own title, never a host's newer title
+     * or any other field of the currently published model. */
+    fun baselineTitle(current:String,original:String?,applied:String?):String =
+        if(original!=null && applied!=null && current==applied)original else current
+    fun boundTitle(number:Int?,visible:Boolean):String? =
+        number?.takeIf { visible && it in 1..5000 }?.let { "第"+it+"集" }
     fun prefixRange(text:CharSequence):IntRange? {
         val match=prefix.find(text) ?: return null
         return match.groups[1]?.range
