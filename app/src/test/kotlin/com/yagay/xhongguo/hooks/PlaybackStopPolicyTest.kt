@@ -6,10 +6,13 @@ import org.junit.Test
 class PlaybackStopPolicyTest {
     private val base=PlaybackStopPolicy.Evidence(PlaybackStopPolicy.Operation.PAUSE,true,true,true)
     private fun protect(e:PlaybackStopPolicy.Evidence)=PlaybackStopPolicy.decide(e).protect
-    @Test fun unknownPauseProtectedByDefault() {
-        assertTrue(protect(base))
+    @Test fun unknownPauseNeverCreatesNavigationLease() {
+        assertFalse(protect(base))
         assertFalse(protect(base.copy(defaultPause=false)))
-        assertTrue(protect(base.copy(defaultPause=false,lifecycle=true)))
+        assertFalse(protect(base.copy(lifecycle=true)))
+        assertFalse(protect(base.copy(navigationLease=true)))
+        assertTrue(protect(base.copy(lifecycle=true,navigationLease=true)))
+        assertFalse(protect(base.copy(lifecycle=true,navigationLease=true,defaultPause=false)))
     }
     @Test fun mandatoryReasonsAlwaysAllow() {
         assertFalse(protect(base.copy(transport=true)))
@@ -30,7 +33,7 @@ class PlaybackStopPolicyTest {
         assertNull(PlaybackStopPolicy.hardReason(base.operation,false,false,false,false,true,true))
     }
     @Test fun stopProtectionIsOptIn() {
-        val stop=base.copy(operation=PlaybackStopPolicy.Operation.STOP)
+        val stop=base.copy(operation=PlaybackStopPolicy.Operation.STOP,lifecycle=true,navigationLease=true)
         assertFalse(protect(stop))
         assertTrue(protect(stop.copy(defaultStop=true)))
         assertFalse(protect(stop.copy(defaultStop=true,transition=true)))
@@ -44,6 +47,29 @@ class PlaybackStopPolicyTest {
         assertFalse(SeriesExitPolicy.allows(false,true,true,true,true))
         assertFalse(SeriesExitPolicy.allows(true,false,true,true,true))
     }
+    @Test fun backScopeDoesNotLeakToAnotherOwnerOrGeneration() {
+        val core=NavigationPlaybackCore<Any,Any>();val owner=Any();val engine=Any()
+        val prior=core.enter(owner,engine,7,NavigationPlaybackCore.Phase.BACK)
+        assertTrue(core.exiting(owner,engine,7))
+        assertFalse(core.finishing(owner))
+        assertFalse(core.exiting(owner,engine,8))
+        assertFalse(core.exiting(Any(),engine,7))
+        val nested=core.enter(owner,engine,7,NavigationPlaybackCore.Phase.FINISH)
+        assertTrue(core.finishing(owner))
+        core.leave(nested);assertFalse(core.finishing(owner))
+        core.leave(prior);assertFalse(core.exiting(owner,engine,7))
+    }
+    @Test fun committedFinishIsRetiredByResumeOrReplacement() {
+        val core=NavigationPlaybackCore<Any,Any>();val owner=Any();val engine=Any()
+        core.commitFinish(owner,engine,7)
+        assertTrue(core.exiting(owner,engine,7))
+        core.sessionChanged(owner,engine,8)
+        assertFalse(core.finishing(owner))
+        core.commitFinish(owner,engine,8)
+        core.resumed(Any());assertFalse(core.finishing(owner))
+        core.commitFinish(owner,engine,8)
+        core.destroyed(owner);assertFalse(core.finishing(owner))
+    }
     @Test fun backStackEvidenceIsNotOrdinaryLifecycle() {
         fun frame(cls:String,method:String)=StackTraceElement(cls,method,"Test",1)
         assertTrue(SeriesExitPolicy.explicitStack(arrayOf(frame("androidx.activity.OnBackPressedDispatcher","onBackPressed"))))
@@ -52,7 +78,7 @@ class PlaybackStopPolicyTest {
         assertFalse(SeriesExitPolicy.explicitStack(arrayOf(frame("com.other.Player","finish"))))
     }
     @Test fun navigationClicksAreNotManualPause() {
-        assertTrue(protect(base.copy(userGesture=true,lifecycle=true)))
+        assertTrue(protect(base.copy(userGesture=true,lifecycle=true,navigationLease=true)))
     }
     @Test fun innerPagerSelectionIsDifferentFromOuterDetailPager() {
         fun frame(cls:String,method:String)=StackTraceElement(cls,method,"Test",1)

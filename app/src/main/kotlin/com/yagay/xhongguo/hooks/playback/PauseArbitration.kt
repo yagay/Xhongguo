@@ -13,8 +13,7 @@ internal object PauseArbitration {
     }
 }
 
-/** Pure stop permission rules. Lifecycle evidence is only required by the
- * compatibility mode; the default mode protects a verified active session.
+/** Pure stop permission rules. Only verified navigation leases may protect playback.
  * Never suppress cleanup, explicit transport, audio interruption or a real
  * episode change. Unknown stop() is opt-in, release is never protected. */
 /** Lazy evidence belongs to one synchronous native invocation only. */
@@ -34,7 +33,7 @@ internal object PlaybackStopPolicy {
         val operation:Operation, val active:Boolean, val verified:Boolean,
         val foreground:Boolean, val transition:Boolean=false, val transport:Boolean=false,
         val audio:Boolean=false, val cleanup:Boolean=false, val userGesture:Boolean=false,
-        val lifecycle:Boolean=false, val defaultPause:Boolean=true,val defaultStop:Boolean=false
+        val lifecycle:Boolean=false, val defaultPause:Boolean=true,val defaultStop:Boolean=false, val navigationLease:Boolean=false
     )
     data class Decision(val protect:Boolean,val reason:Reason)
     /** Shared mandatory-allow priority, independent of which optional
@@ -55,9 +54,9 @@ internal object PlaybackStopPolicy {
         return when {
         !e.verified -> Decision(false,Reason.UNVERIFIED)
         !e.foreground -> Decision(false,Reason.BACKGROUND)
-        e.operation==Operation.STOP -> if(e.defaultStop) Decision(true,Reason.DEFAULT_PROTECTION) else Decision(false,Reason.NATIVE)
-        e.lifecycle -> Decision(true,Reason.LIFECYCLE)
-        e.defaultPause -> Decision(true,Reason.DEFAULT_PROTECTION)
+        !e.navigationLease || !e.lifecycle -> Decision(false,Reason.NATIVE)
+        e.operation==Operation.STOP -> if(e.defaultStop) Decision(true,Reason.LIFECYCLE) else Decision(false,Reason.NATIVE)
+        e.defaultPause -> Decision(true,Reason.LIFECYCLE)
         else -> Decision(false,Reason.NATIVE)
         }
     }
@@ -91,26 +90,62 @@ internal object SeriesExitPolicy {
         sameEngine && seriesOwner && (finishing || explicit || scoped)
 }
 
-/** Exact synchronous native invocation; nested callbacks restore the prior
- * ticket, and no delayed blanket exemption can leak to a new episode. */
-internal object SeriesExitContext {
-    data class Ticket(val owner:android.app.Activity,val engine:Any?,val generation:Long)
-    private val local=ThreadLocal<Ticket>()
-    fun enter(owner:android.app.Activity,engine:Any?,generation:Long):Ticket? {
-        val prior=local.get()
-        local.set(Ticket(owner,engine,generation))
+/** Exact owner, decoder and generation, with a synchronous Back scope and
+ * a committed finish record. Back may merely dismiss a panel. */
+internal class NavigationPlaybackCore<O:Any,E:Any> {
+    enum class Phase { BACK, FINISH }
+    class Ticket<O:Any,E:Any>(owner:O,engine:E?,val generation:Long,val phase:Phase) {
+        private val owner=java.lang.ref.WeakReference(owner)
+        private val engine=java.lang.ref.WeakReference(engine)
+        fun ownerIs(value:O)=owner.get()===value
+        fun matches(value:O,candidate:E,generation:Long)=ownerIs(value) &&
+            engine.get()===candidate && this.generation==generation
+    }
+    private var finishing:Ticket<O,E>?=null
+    private val scoped=ThreadLocal<Ticket<O,E>>()
+    fun enter(owner:O,engine:E?,generation:Long,phase:Phase):Ticket<O,E>? {
+        val prior=scoped.get()
+        scoped.set(Ticket(owner,engine,generation,phase))
         return prior
     }
-    fun leave(prior:Ticket?) { if(prior==null)local.remove() else local.set(prior) }
-    fun matches(owner:android.app.Activity,engine:Any,generation:Long):Boolean =
-        local.get()?.let { it.owner===owner && it.engine===engine && it.generation==generation }==true
-    fun resumed(owner:android.app.Activity) {
-        if(local.get()?.owner?.let { it!==owner }==true)local.remove()
+    fun leave(prior:Ticket<O,E>?) {
+        if(prior==null)scoped.remove() else scoped.set(prior)
+    }
+    fun commitFinish(owner:O,engine:E?,generation:Long) {
+        finishing=Ticket(owner,engine,generation,Phase.FINISH)
+    }
+    fun exiting(owner:O,engine:E,generation:Long):Boolean =
+        scoped.get()?.matches(owner,engine,generation)==true ||
+            finishing?.matches(owner,engine,generation)==true
+    fun finishing(owner:O)=finishing?.ownerIs(owner)==true ||
+        scoped.get()?.let { it.phase==Phase.FINISH && it.ownerIs(owner) }==true
+    fun resumed(owner:O) { finishing=null }
+    fun destroyed(owner:O) { if(finishing?.ownerIs(owner)==true)finishing=null }
+    fun sessionChanged(owner:O?,engine:E,generation:Long) {
+        if(owner==null || finishing?.matches(owner,engine,generation)!=true)finishing=null
+    }
+}
+internal object SeriesExitContext {
+    private val core=NavigationPlaybackCore<android.app.Activity,Any>()
+    fun enter(owner:android.app.Activity,engine:Any?,generation:Long)=
+        core.enter(owner,engine,generation,NavigationPlaybackCore.Phase.BACK)
+    fun enterFinish(owner:android.app.Activity,engine:Any?,generation:Long)=
+        core.enter(owner,engine,generation,NavigationPlaybackCore.Phase.FINISH)
+    fun leave(prior:NavigationPlaybackCore.Ticket<android.app.Activity,Any>?)=core.leave(prior)
+    fun commitFinish(owner:android.app.Activity,engine:Any?,generation:Long)=core.commitFinish(owner,engine,generation)
+    fun matches(owner:android.app.Activity,engine:Any,generation:Long)=core.exiting(owner,engine,generation)
+    fun finishing(owner:android.app.Activity)=owner.isFinishing || core.finishing(owner)
+    fun resumed(owner:android.app.Activity)=core.resumed(owner)
+    fun destroyed(owner:android.app.Activity)=core.destroyed(owner)
+    fun playback(event:PlaybackEvent) {
+        if(event.kind==PlaybackEventKind.PLAY)core.sessionChanged(event.owner,event.engine,event.generation)
     }
     fun allows(engine:Any?,stack:Array<StackTraceElement>):Boolean {
         if(engine==null || android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())return false
-        val owner=NativePlaybackSession.owner() ?: return false
-        return SeriesExitPolicy.allows(NativePlaybackSession.engine()===engine,SeriesExitPolicy.isSeries(owner.javaClass),
-            owner.isFinishing,SeriesExitPolicy.explicitStack(stack),matches(owner,engine,NativePlaybackSession.generation()))
+        // owner() filters finishing Activities. Read the committed identity.
+        val identity=NativePlaybackSession.identity(engine) ?: return false
+        val owner=identity.owner ?: return false
+        return SeriesExitPolicy.allows(true,SeriesExitPolicy.isSeries(owner.javaClass),finishing(owner),
+            SeriesExitPolicy.explicitStack(stack),matches(owner,engine,identity.generation))
     }
 }

@@ -607,8 +607,16 @@ internal object SystemMediaBridge {
     private data class BackgroundEvidence(val owner:WeakReference<Activity>,val playerPage:Boolean,
                                           val wasPlaying:Boolean,val ticket:PlaybackTransport.Ticket?)
     private var pendingBackground:BackgroundEvidence?=null
+    fun onSeriesExit(activity:Activity,engine:Any?) {
+        if(pendingBackground?.owner?.get()===activity)pendingBackground=null
+        if(engine!=null && videoEngine.get()===engine) {
+            background.end()
+            background.clearPause()
+            background.clearLeave()
+        }
+    }
     fun onActivityPaused(activity: Activity?) {
-        if (!enabled || activity == null) return
+        if (!enabled || activity == null || SeriesExitContext.finishing(activity)) return
         if (activity.packageName != appContext?.packageName) return
         val isPlayerActivity = NativeBusinessResolver.page(activity, videoEngine.get()) !=
             NativeBusinessResolver.Page.UNKNOWN
@@ -637,7 +645,8 @@ internal object SystemMediaBridge {
         val evidence=pendingBackground ?: return
         if(evidence.owner.get()!==activity)return
         pendingBackground=null
-        if(!enabled || foregroundActivity.get()!==activity || AudioFocusCoordinator.interrupted() ||
+        if(!enabled || SeriesExitContext.finishing(activity) || activity.isDestroyed ||
+            foregroundActivity.get()!==activity || AudioFocusCoordinator.interrupted() ||
             !PlaybackTransport.valid(evidence.ticket))return
         val isPlayerPage=evidence.playerPage
         val wasPlayingBeforePause=evidence.wasPlaying

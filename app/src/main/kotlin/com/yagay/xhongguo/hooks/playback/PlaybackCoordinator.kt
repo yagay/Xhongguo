@@ -41,7 +41,7 @@ internal object PlaybackCoordinator {
     fun configureStopPolicy(pause:Boolean,stop:Boolean) {
         if(protectUnknownPause==pause && protectUnknownStop==stop)return
         protectUnknownPause=pause;protectUnknownStop=stop
-        com.yagay.xhongguo.LogUtil.info("统一停止许可: defaultPause=$pause defaultStop=$stop")
+        com.yagay.xhongguo.LogUtil.info("统一停止许可: verifiedNavigationPause=$pause verifiedNavigationStop=$stop")
     }
     private fun reportPermission(layer:PauseLayer,operation:PlaybackStopPolicy.Operation,
                                  engine:Any?,reason:PlaybackStopPolicy.Reason,protect:Boolean) {
@@ -103,7 +103,8 @@ internal object PlaybackCoordinator {
         val evidence=PlaybackStopPolicy.Evidence(operation,
             InAppPlaybackContinuity.enabled,
             InAppPlaybackContinuity.canProtectCurrent(engine,verified),!appBackground,
-            transition,transport,audio,cleanup,gesture,lifecycle,protectUnknownPause,protectUnknownStop)
+            transition,transport,audio,cleanup,gesture,lifecycle,protectUnknownPause,protectUnknownStop,
+            navigationLease=InAppPlaybackContinuity.hasNavigationLease(engine))
         val permission=PlaybackStopPolicy.decide(evidence)
         val context=PauseDecisionContext(evidence,permission,NativePlaybackSession.generation())
         val result=PauseArbitration.choose(false,
@@ -138,10 +139,11 @@ internal object PlaybackCoordinator {
     fun onActivityPaused(activity: android.app.Activity?) {
         if (activity == null || !continuityRequested()) return
         backgroundTasks.cancel()
+        if(SeriesExitContext.finishing(activity))return
         val owner=java.lang.ref.WeakReference(activity)
         backgroundTasks.postDelayed({
             val activity=owner.get() ?: return@postDelayed
-            if(!continuityRequested())return@postDelayed
+            if(!continuityRequested() || SeriesExitContext.finishing(activity) || activity.isDestroyed)return@postDelayed
             val evidence=LifecycleEvidence.snapshot(activity)
             val importance=evidence.importance
             if(LifecycleEvidence.processHidden(importance)) {

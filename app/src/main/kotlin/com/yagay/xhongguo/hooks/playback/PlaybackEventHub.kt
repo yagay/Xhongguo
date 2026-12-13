@@ -34,6 +34,7 @@ internal object PlaybackEventHub {
         PlaybackEventRouter.Port(id,accept,effect)
     private val ports=listOf(
         port("playback-invalidate") { e->
+            if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper())SeriesExitContext.playback(e)
             PlaybackDisplaySnapshot.invalidate()
             PlaybackTransport.onRecoveryPlaybackEvent(e.engine)
             if(e.kind!=PlaybackEventKind.PAUSE)EpisodeNavigator.invalidateControls()
@@ -118,6 +119,7 @@ internal object PlaybackEventHub {
         lifecyclePort("lifecycle-display-destroy",true) { VideoPresentationCoordinator.activityDestroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-media-destroy",true) { SystemMediaBridge.onActivityDestroyed(it.owner) },
         lifecyclePort("lifecycle-background-destroy",true) { BackgroundSeriesTransitionGuard.onDestroyed(requireNotNull(it.owner)) },
+        lifecyclePort("lifecycle-navigation-destroy",true) { SeriesExitContext.destroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-session-destroy",true) { NativePlaybackSession.onDestroyed(it.owner) }
     )
     private fun route(a:Activity?,ports:List<LifecyclePortRouter.Port<Lifecycle>>,valid:()->Boolean,preserve:Boolean=false) {

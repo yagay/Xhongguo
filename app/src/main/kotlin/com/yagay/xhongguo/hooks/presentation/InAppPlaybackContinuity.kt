@@ -382,6 +382,7 @@ internal object InAppPlaybackContinuity {
             !valid(a) || userLeaving ||
             AudioFocusCoordinator.blocksPauseProtection() || !PlaybackCoordinator.permitsAutomaticPlayback()) return
         val e = currentEngine(a) ?: return
+        if(SeriesExitContext.finishing(a) || SeriesExitContext.matches(a,e,NativePlaybackSession.generation()))return
         if(NativeBusinessResolver.page(a,e)==NativeBusinessResolver.Page.UNKNOWN)return
         if (!NativePlaybackSession.confirmedPlaying(e) || NativeSeriesMiniBridge.ownsEngine(e)) return
         val explicit=reason.startsWith("tab:") || reason.startsWith("activity:") ||
@@ -518,16 +519,15 @@ internal object InAppPlaybackContinuity {
     }
     fun beforeExplicitSeriesExit(owner:Activity,engine:Any?) {
         if(!onMain() || !SeriesExitPolicy.isSeries(owner.javaClass))return
-        // Do not pause or finish here. Retire only module presentation
-        // protection so the original back handler remains authoritative.
-        if(engine!=null && held?.owner===owner && held?.engine===engine) {
-            clearDetail()
-            clear("explicit-series-back")
-        }
+        // Only actual finish retires the presentation lease. Back can dismiss a panel.
+        internalUntil=0L
+        clearDetail()
+        if(engine!=null && held?.owner===owner && held?.engine===engine)clear("explicit-series-finish")
     }
     fun beforeActivityPause(a: Activity?) {
-        if (a == null || !enabled || userLeaving) return
-        if (SystemClock.uptimeMillis() <= internalUntil) begin(a,"internal-activity-pause")
+        if (a == null || !enabled || userLeaving || SeriesExitContext.finishing(a)) return
+        // Activity pause alone never creates in-app navigation ownership.
+        held?.takeIf { it.owner===a && it.generation==NativePlaybackSession.generation() }?.let(::observePresentation)
     }
     fun onUserLeave(a: Activity?) {
         // Home/Recents/external navigation are governed by the existing
@@ -664,31 +664,23 @@ internal object InAppPlaybackContinuity {
         if(NativeSeriesMiniBridge.audioOwned(candidate))return true
         return valid(owner) && !NativeSeriesMiniBridge.ownsEngine(candidate)
     }
+    fun hasNavigationLease(candidate:Any?):Boolean {
+        if(candidate==null || !onMain())return false
+        val h=held ?: return false
+        return h.engine===candidate && h.generation==NativePlaybackSession.generation() &&
+            NativePlaybackSession.currentFor(h.owner)===candidate &&
+            !SeriesExitContext.finishing(h.owner) &&
+            !SeriesExitContext.matches(h.owner,candidate,h.generation)
+    }
     fun keepLifecyclePause(candidate:Any?,decision:PauseDecisionContext):Boolean {
-        val allowUnclassified=decision.permission.reason==PlaybackStopPolicy.Reason.DEFAULT_PROTECTION
-        if(!decision.permission.protect || decision.generation!=NativePlaybackSession.generation() ||
+        if(!decision.permission.protect || !decision.evidence.lifecycle || !decision.evidence.navigationLease ||
+            decision.generation!=NativePlaybackSession.generation() ||
             !enabled || !onMain() || nativeEntry.get()!=null || isNativeBusinessPause() || isHandoffPause(candidate) ||
             candidate==null || AudioFocusCoordinator.interrupted() || !PlaybackCoordinator.permitsAutomaticPlayback() ||
-            PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive() ||
-            (!allowUnclassified && !decision.evidence.lifecycle))return false
-        // Revalidate live engine identity, not the already evaluated stack.
-        if(!canProtectCurrent(candidate))return false
-        if(NativeSeriesMiniBridge.audioOwned(candidate))return allowUnclassified
-        val owner = NativePlaybackSession.owner() ?: return false
-        if (!valid(owner) || NativeSeriesMiniBridge.ownsEngine(candidate)) return false
-        // No page-specific arm is required: verified current session plus
-        // native lifecycle evidence is sufficient. Explicit pause and exit
-        // still go through native business/ownership gates.
-        if (held?.engine !== candidate || held?.owner !== owner || held?.generation!=decision.generation)
-            begin(owner,"confirmed-session-lifecycle")
-        val h = held
-        // The UI hold is best effort; a confirmed current session is the
-        // playback authority, even when the original fragment is invisible.
-        if (h?.engine !== candidate || h.owner !== owner || h.generation!=decision.generation) {
-            if(!allowUnclassified)return false
-            LogUtil.incr("continuityDefaultWithoutPresentation")
-            return true
-        }
+            PlaybackTransport.inProgress() || SystemMediaBridge.userTransportActive())return false
+        if(!canProtectCurrent(candidate) || !hasNavigationLease(candidate))return false
+        val h=held ?: return false
+        // A pause hook cannot create a navigation lease.
         LogUtil.incr("inAppContinuityLifecyclePause")
         log("保留已确认会话的页面生命周期播放 reason=" + h.reason)
         return true

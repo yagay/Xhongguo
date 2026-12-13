@@ -206,7 +206,6 @@ internal object HostActivityHooks {
                         val previous=SeriesExitContext.enter(owner,engine,NativePlaybackSession.generation())
                         try {
                             LogUtil.info("全集返回: native Back owner="+owner.javaClass.simpleName+" engine="+(engine!=null))
-                            FeatureFaultGuard.run("series-explicit-exit") { InAppPlaybackContinuity.beforeExplicitSeriesExit(owner,engine) }
                             if(BackgroundSeriesTransitionGuard.onExplicitBack(owner))null else chain.proceed()
                         } finally {
                             SeriesExitContext.leave(previous)
@@ -216,6 +215,40 @@ internal object HostActivityHooks {
                 }
             } catch(e:Throwable) {
                 LogUtil.warn("后台切集返回 Hook 未匹配 "+e.javaClass.simpleName)
+            }
+            // Native finish is authoritative, including predictive Back paths
+            // that do not dispatch onBackPressed. Never force ordinary finish.
+            try {
+                val series=Class.forName(NativeHookContract.SERIES,false,classLoader)
+                val finishMethods=listOfNotNull(
+                    runCatching { series.getDeclaredMethod("finish") }.getOrNull(),
+                    runCatching { c.getDeclaredMethod("finish") }.getOrNull(),
+                    runCatching { c.getDeclaredMethod("finishAfterTransition") }.getOrNull()
+                ).distinct()
+                for((index,method) in finishMethods.withIndex())registrar.exact(method,
+                    "series-navigation-finish","xh_series_navigation_finish_"+index) { chain->
+                    val owner=chain.thisObject as? Activity
+                    if(owner==null || !SeriesExitPolicy.isSeries(owner.javaClass))chain.proceed()
+                    else {
+                        val engine=NativePlaybackSession.engine()?.takeIf { NativePlaybackSession.ownsForRetirement(owner,it) }
+                        val generation=NativePlaybackSession.generation()
+                        val nested=SeriesExitContext.finishing(owner)
+                        val previous=SeriesExitContext.enterFinish(owner,engine,generation)
+                        try {
+                            if(!nested)FeatureFaultGuard.run("series-explicit-exit") {
+                                InAppPlaybackContinuity.beforeExplicitSeriesExit(owner,engine)
+                                SystemMediaBridge.onSeriesExit(owner,engine)
+                            }
+                            chain.proceed()
+                        } finally {
+                            if(owner.isFinishing)SeriesExitContext.commitFinish(owner,engine,generation)
+                            SeriesExitContext.leave(previous)
+                            if(!nested)LogUtil.info("全集导航: finish completed="+owner.isFinishing+" generation="+generation)
+                        }
+                    }
+                }
+            } catch(e:Throwable) {
+                LogUtil.warn("全集导航 finish 观察未匹配 "+e.javaClass.simpleName)
             }
             // Preserve both platform overload families, share the decision and event path.
             for((name,id) in listOf("startActivity" to "shoppingStartActivity",
