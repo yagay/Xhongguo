@@ -8,6 +8,9 @@ on:
       - '.github/workflows/test2-debug.yml'
       - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/presentation/**'
       - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/playback/**'
+      - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/host/**'
+      - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/diagnostics/**'
+      - 'app/src/test/**'
 
 permissions:
   contents: read
