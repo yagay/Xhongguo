@@ -238,8 +238,15 @@ internal object InAppPlaybackContinuity {
                 val scope = nativeEntry.get()
                 val selected = nativeEntryReady && enabled && scope != null && scope.adapter === chain.thisObject &&
                     chain.getArg(1) == "share_current_player"
+                val test2CacheAt = if (selected) SystemClock.uptimeMillis() else 0L
+                val test2CacheBefore = if (selected) actual(chain.thisObject) else null
                 val result = chain.proceed()
                 if (selected && scope != null) {
+                    log("test2-handoff cache result=" + result +
+                        " elapsedMs=" + (SystemClock.uptimeMillis() - test2CacheAt) +
+                        " beforeEngine=" + test2CacheBefore?.let { System.identityHashCode(it) } +
+                        " afterEngine=" + actual(chain.thisObject)?.let { System.identityHashCode(it) } +
+                        " entryEngine=" + scope.engine?.let { System.identityHashCode(it) })
                     scope.shared = true
                     LogUtil.incr("continuityNativeShareCache")
                     log("原生共享缓存路径已执行，保留原共享实例")
@@ -247,6 +254,7 @@ internal object InAppPlaybackContinuity {
                 result
             }
             val y = hook(restore,"continuity-native-share-restore") { chain ->
+                val test2RestoreAt = SystemClock.uptimeMillis()
                 val result = chain.proceed()
                 if (nativeEntryReady && PlaybackCoordinator.continuityRequested() && result == true && onMain()) {
                     val obj = chain.thisObject
@@ -262,7 +270,9 @@ internal object InAppPlaybackContinuity {
                             wrapperRef = WeakReference(actualWrapper)
                     }
                     log("原生共享恢复 engine=" + candidate?.let { System.identityHashCode(it) } +
-                        " owner=" + owner?.javaClass?.simpleName + " adopted=$transferred")
+                        " owner=" + owner?.javaClass?.simpleName + " adopted=$transferred" +
+                        " test2ElapsedMs=" + (SystemClock.uptimeMillis() - test2RestoreAt) +
+                        " test2Hidden=" + (owner?.let { BackgroundSeriesTransitionGuard.hiddenFeed(it) } == true))
                 }
                 result
             }
