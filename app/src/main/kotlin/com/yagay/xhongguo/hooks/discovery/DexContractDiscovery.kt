@@ -158,7 +158,7 @@ internal object DexContractDiscovery {
         // Physical contract revisions are independent of the APK fingerprint.
         // A changed rule invalidates both positive and negative cached outcomes.
         val roleRevisions=mapOf(
-            "menu-layout" to 2,"menu-entry" to 2,
+            "menu-layout" to 2,"menu-entry" to 3,
             "mine-shortcuts" to 2,NativeComposeCatalog.ROUTE to 2,
             NativeCatalogEpisode.ROUTE to 2,NativeSettingsRows.ROUTE to 2,
             DynamicPromoPolicy.MINE_ROUTE to 2,

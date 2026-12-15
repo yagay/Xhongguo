@@ -3328,14 +3328,16 @@ internal object DexSignatureIndex {
                 val eventField=fields(event).single()
                 val actionEvent=extensions.singleOrNull { off->declaresParent(off,eventField.type) &&
                     named(off,"getItemId",roles.STRING)!=null && constructor(off,listOf(roles.STRING))!=null } ?: continue
-                val expected=roles.rowArgs(item,image)
-                val row=methodsForProtos((0 until protos).filter { proto(it)==("V" to expected) }).map(::call)
+                val row=methodsForProtos((0 until protos).filter {
+                    val (result,args)=proto(it)
+                    result=="V" && roles.rowComposer(args,item,image)!=null
+                }).map(::call)
                     .distinct().filter { c->declaredAt(c.owner)?.let { off->declaredMembers(off)?.declarations.orEmpty().any { d->
                         d.code>0 && d.access and 8!=0 && d.access and (0x1000 or 0x40)==0 && call(d.index)==c } }==true }
                     .singleOrNull() ?: continue
                 output.add(MoreMenuEntryRoles.Model(item,sourceType,owner(source),external,getter.name,owner(action),visual,
                     image,stored[0].name,stored[1].name,stored[2].name,eventField.type,owner(event),eventField.name,owner(actionEvent),
-                    row.owner,row.name))
+                    row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image))))
                 require(output.size<=8)
             }
             return output.toList()

@@ -184,3 +184,5 @@ jobs:
 # Original Debug: official 74932 dynamic Compose, download, cache and continuity contract repairs.
 
 # Rebuild Original Debug after Kotlin syntax repair (5c06874).
+
+# Original Debug: verify dynamic Compose long-press menu entry repair.
