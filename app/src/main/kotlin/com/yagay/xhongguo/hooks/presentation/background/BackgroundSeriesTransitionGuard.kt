@@ -155,13 +155,11 @@ internal object BackgroundSeriesTransitionGuard {
             intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 &&
             runCatching { !intent.getBooleanExtra("xhongguo_return_to_video",false) }.getOrDefault(false)
         if (verifiedAutoLaunch) {
-            run {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                if (intent.categories?.none { it.startsWith(PREVIEW_MARK) } != false) {
-                    marker = PREVIEW_MARK + SystemClock.uptimeMillis()
-                }
-                LogUtil.incr("backgroundSeriesNoAnimation")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            if (intent.categories?.none { it.startsWith(PREVIEW_MARK) } != false) {
+                marker = PREVIEW_MARK + SystemClock.uptimeMillis()
             }
+            LogUtil.incr("backgroundSeriesNoAnimation")
             launchTaskId = activity.taskId
             launchAt = SystemClock.uptimeMillis()
         }
