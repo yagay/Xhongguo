@@ -30,8 +30,9 @@ class MainHook : XposedModule() {
         LogUtil.info("══════════════════════════════")
         log(Log.INFO, TAG, "模块已加载 | 进程=${param.processName} | API=${apiVersion}")
 
-        if (param.isSystemServer || currentProcessName !in TARGET_PACKAGES &&
-            currentProcessName != DEMO_PACKAGE) return // no network checks in child/system processes
+        // Update checks belong to the standalone module process, never the video host.
+        // Keep playback process initialization free of update network/UI work.
+        if (param.isSystemServer || currentProcessName != DEMO_PACKAGE) return
         try {
             val ver = BuildConfig.VERSION_NAME.substringBefore(' ').substringBefore('(')
             LogUtil.info("更新检查启动 | 当前版本=$ver")
@@ -106,7 +107,7 @@ class MainHook : XposedModule() {
                 } catch (_: Throwable) { "unknown" }
                 OfficialPlaybackProbe.install(this, param.classLoader, pkg, version)
             } catch (e: Throwable) {
-                LogUtil.warn("HGPROBE install skipped: " + e.javaClass.simpleName)
+                LogUtil.error("HGPROBE install failed", e)
             }
         }
     }
