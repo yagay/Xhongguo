@@ -58,7 +58,7 @@ internal class MoreMenuContract private constructor(
             val ui=load(PREFIX+"ui.MorePanelScreenKt\$a")
             val ctor=ui.declaredConstructors.single { c->
                 val p=c.parameterTypes
-                p.size in 13..14 && (p.size==13 || p[13].name=="androidx.compose.runtime.MutableState") &&
+                p.size in 13..14 && (p.size==13 || ComposeRuntimeRoles.mutableState(p[13])) &&
                     p[0].name==PREFIX+"state.MorePanelPresentation" &&
                     p[1].name=="androidx.compose.ui.Modifier" && p[2]==Boolean::class.javaPrimitiveType &&
                     !p[3].isPrimitive && p[4]==Long::class.javaPrimitiveType &&
