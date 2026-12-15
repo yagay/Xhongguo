@@ -224,10 +224,21 @@ internal object InAppPlaybackContinuity {
                     try {
                         NativeTransitionContext.withOldEngine(old) {
                             LogUtil.incr("continuityNativeAdapterPause")
+                            val oldPlayingBeforePause = old?.let { NativePlaybackSession.playing(it) }
+                            val hiddenAtPause = activityOf(chain.thisObject)?.let {
+                                BackgroundSeriesTransitionGuard.hiddenFeed(it)
+                            } == true
                             log("放行原生全集入口主动暂停 shared="+scope?.shared+
                                 " test2OldEngine="+old?.let { System.identityHashCode(it) }+
-                                " test2Playing="+old?.let { NativePlaybackSession.playing(it) })
+                                " test2Playing="+oldPlayingBeforePause+
+                                " test2HiddenAtPause="+hiddenAtPause+
+                                " test2PauseAlreadyStopped="+(oldPlayingBeforePause == false))
                             chain.proceed()
+                            val oldPlayingAfterPause = old?.let { NativePlaybackSession.playing(it) }
+                            log("test2-handoff pause-complete before="+oldPlayingBeforePause+
+                                " after="+oldPlayingAfterPause+
+                                " shared="+scope?.shared+
+                                " engine="+old?.let { System.identityHashCode(it) })
                         }
                     } finally {
                         if(previousBusiness==null)nativeBusinessPause.remove() else nativeBusinessPause.set(previousBusiness)
