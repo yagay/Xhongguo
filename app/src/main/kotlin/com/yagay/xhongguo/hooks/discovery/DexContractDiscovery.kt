@@ -155,6 +155,21 @@ internal object DexContractDiscovery {
         val same=prefs.getString("fingerprint",null)==id
         val completed=if(same)prefs.getStringSet("complete_roles",emptySet()).orEmpty() else emptySet()
         val invalid=DexRoleCache.invalidOutcomes(completed) { role->prefs.getString("outcome:"+role,null) }.toMutableSet()
+        // Physical contract revisions are independent of the APK fingerprint.
+        // A changed rule invalidates both positive and negative cached outcomes.
+        val roleRevisions=mapOf(
+            "menu-layout" to 2,"menu-entry" to 2,
+            "mine-shortcuts" to 2,NativeComposeCatalog.ROUTE to 2,
+            NativeCatalogEpisode.ROUTE to 2,NativeSettingsRows.ROUTE to 2,
+            DynamicPromoPolicy.MINE_ROUTE to 2,
+            "series-exit" to 2,"surface-flag" to 2,"feed-continuity" to 2,
+            "native-entry" to 2,NativeCommentAction.ROUTE to 2,
+            NativeMineBadgePorts.Kind.DOT.route to 2,NativeMineBadgePorts.Kind.SIDEBAR.route to 2,
+            DynamicPromoPolicy.COUPON_ROUTE to 2,NativeOledActions.ROUTE to 2
+        )
+        for((role,revision) in roleRevisions) {
+            if(prefs.getInt("rule_revision:"+role,0)!=revision)invalid.add(role)
+        }
         // Invalidate only this role, including terminal NO_MATCH from previous builds.
         val geometryRevision=2
         if(prefs.getInt("geometry_rule_revision",0)!=geometryRevision)
@@ -304,6 +319,8 @@ internal object DexContractDiscovery {
         var pauseIcon=cached(encoded(NativePauseIcon.ROUTE),NativePauseIcon.ROUTE,{ it.toIntOrNull() }) { NativePauseIcon.accept(ctx,it) }
         var textCatalogFrame=cached(encoded(NativeTextCatalogEpisode.FRAME),NativeTextCatalogEpisode.FRAME,NativeTextCatalogEpisode.Match::decode) { NativeTextCatalogEpisode.accept(loader,it,false) }
         var textCatalogHandler=cached(encoded(NativeTextCatalogEpisode.HANDLER),NativeTextCatalogEpisode.HANDLER,NativeTextCatalogEpisode.Match::decode) { NativeTextCatalogEpisode.accept(loader,it,true) }
+        val catalogueRoles=setOf(NativeComposeCatalog.ROUTE,NativeCatalogEpisode.ROUTE)
+        if(catalogueRoles.any { it !in completed || it in invalid })invalid.addAll(catalogueRoles)
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
         if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),
@@ -595,7 +612,19 @@ internal object DexContractDiscovery {
         if(NativeMineBadgeAction.ROUTE in requested)mineBadge=resolveUnique(NativeMineBadgeAction.ROUTE,mineBadgeActions) { NativeMineBadgeAction.accept(loader,it) }
         if(NativeLandscapeCommentAction.ROUTE in requested)landscapeComment=resolveUnique(NativeLandscapeCommentAction.ROUTE,landscapeComments) { NativeLandscapeCommentAction.accept(loader,it) }
         if(NativeCommentAction.ROUTE in requested)commentAction=resolveUnique(NativeCommentAction.ROUTE,commentActions) { NativeCommentAction.accept(loader,it) }
-        if(NativeComposeCatalog.ROUTE in requested)composeCatalog=resolveUnique(NativeComposeCatalog.ROUTE,composeCatalogs) { NativeComposeCatalog.accept(loader,it) }
+        if(NativeComposeCatalog.ROUTE in requested) {
+            // A stripped trace string is not a failure if the stable native
+            // catalogue bind and content path independently prove the model.
+            val anchors=catalogEpisodes.values().map { it.model }.toSet()
+            val candidates=composeCatalogs.values().filter { it.model in anchors }
+            val role=NativeComposeCatalog.ROUTE
+            if(NativeCatalogEpisode.ROUTE in failed)failed.add(role)
+            val match=if(role in failed)null else candidates.singleOrNull()
+            composeCatalog=match?.takeIf { NativeComposeCatalog.accept(loader,it) }
+            complete(role,candidates.size!=1 || composeCatalog!=null,candidates.size,composeCatalog!=null)
+            LogUtil.info("DEX catalogue evidence: models="+anchors.size+" renderers="+candidates.size+
+                " matched="+(composeCatalog!=null))
+        }
         if(NativeTextCatalogEpisode.FRAME in requested)textCatalogFrame=resolveUnique(NativeTextCatalogEpisode.FRAME,textCatalogFrames) { NativeTextCatalogEpisode.accept(loader,it,false) }
         if(NativeTextCatalogEpisode.HANDLER in requested)textCatalogHandler=resolveUnique(NativeTextCatalogEpisode.HANDLER,textCatalogHandlers) { NativeTextCatalogEpisode.accept(loader,it,true) }
         if(NativeCatalogEpisode.ROUTE in requested)catalogEpisode=resolveUnique(NativeCatalogEpisode.ROUTE,catalogEpisodes) {
@@ -606,7 +635,10 @@ internal object DexContractDiscovery {
         if(!same)editor.clear()
         editor.putInt("geometry_rule_revision",geometryRevision)
             .putInt("feed_ad_evidence_revision",feedAdEvidenceRevision)
-        for((role,outcome) in outcomes)editor.putString("outcome:"+role,outcome.name)
+        for((role,outcome) in outcomes) {
+            editor.putString("outcome:"+role,outcome.name)
+            roleRevisions[role]?.let { editor.putInt("rule_revision:"+role,it) }
+        }
         editor.putString("fingerprint",id).putStringSet("complete_roles",done.toSet())
             .putStringSet(DexRoleCache.storageKey("gesture"),verified.map { it.declaringClass.name }.toSet())
             .putString(DexRoleCache.storageKey("popup"),popup?.encode()).putString(DexRoleCache.storageKey("selector"),quality?.encode())
