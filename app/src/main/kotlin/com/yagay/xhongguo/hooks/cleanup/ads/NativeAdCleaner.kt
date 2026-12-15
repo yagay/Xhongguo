@@ -38,6 +38,7 @@ internal object NativeAdCleaner {
                 LogUtil.warn("广告位判断: 未找到精确双 String 布尔签名")
                 return
             }
+            runCatching { module.deoptimize(method) }.onFailure { LogUtil.warn("广告位门面 deoptimize 未生效: " + it.javaClass.simpleName) }
             audit.attempt("adPositionGate", method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_ad_position_gate", Hooker { chain ->
                     val position = chain.getArg(0) as? String
@@ -65,6 +66,7 @@ internal object NativeAdCleaner {
             val method = cls.getDeclaredMethod("checkAdAvailable", String::class.java, String::class.java)
             if (method.returnType != Boolean::class.javaPrimitiveType ||
                 java.lang.reflect.Modifier.isAbstract(method.modifiers)) return
+            runCatching { module.deoptimize(method) }.onFailure { LogUtil.warn("广告位实现 deoptimize 未生效: " + it.javaClass.simpleName) }
             audit.attempt("adPositionImplementation", method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_ad_position_implementation", Hooker { chain ->
                     val category = passivePositions[chain.getArg(0) as? String]
@@ -95,6 +97,7 @@ internal object NativeAdCleaner {
                 require(method.returnType == Boolean::class.javaPrimitiveType &&
                     !java.lang.reflect.Modifier.isAbstract(method.modifiers) &&
                     !method.isBridge && !method.isSynthetic)
+                runCatching { module.deoptimize(method) }
                 val id = "adSupplementaryBanner" + index
                 audit.attempt(id, method.toGenericString()) {
                     NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
@@ -124,6 +127,7 @@ internal object NativeAdCleaner {
                 (method.parameterTypes[1] != Class::class.java &&
                  method.parameterTypes[1] != java.lang.reflect.Type::class.java)) continue
             val id = "adGsonConfig" + method.parameterTypes.joinToString("") { it.simpleName }
+            runCatching { module.deoptimize(method) }
             audit.attempt(id, method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
                     val result = chain.proceed()
