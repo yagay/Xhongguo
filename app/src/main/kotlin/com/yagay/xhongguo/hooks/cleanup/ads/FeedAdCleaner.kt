@@ -104,8 +104,11 @@ internal object FeedAdCleaner {
         hook(module,audit,binding.transfer,"adFeedCacheTransfer",enabled,source="DEX")
         hook(module,audit,binding.offer,"adFeedOffer",enabled,source="DEX")
     }
-    /** Gclean-inspired layout fallback: exact host resource IDs, bounded descendant scan.
-     * RecyclerView dispatch must always proceed to preserve adapter bookkeeping. */
+    /** Conservative fallback for legacy Gclean resource anchors.
+     * Tracks only changes made by this module and restores them on view recycling. */
+    private data class HiddenView(val visibility: Int, val height: Int)
+    private val hiddenViews = java.util.WeakHashMap<android.view.View, HiddenView>()
+    private val resolvedIds = java.util.WeakHashMap<android.content.res.Resources, Pair<Int, Int>>()
     private fun installViewFallback(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                                     enabled: () -> Boolean) {
         try {
@@ -113,30 +116,44 @@ internal object FeedAdCleaner {
             val method = owner.getDeclaredMethod("dispatchChildAttached", android.view.View::class.java)
             audit.attempt("adFeedViewFallback", method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_ad_feed_view_fallback", Hooker { chain ->
-                    if (enabled()) try {
+                    try {
                         val recycler = chain.thisObject as? android.view.View
                         val child = chain.getArg(0) as? android.view.View
                         if (recycler != null && child != null) {
-                            val resources = recycler.resources
-                            val pkg = recycler.context.packageName
-                            val feedId = resources.getIdentifier("hap", "id", pkg)
-                            val adId = resources.getIdentifier("fzp", "id", pkg)
-                            if (feedId != 0 && adId != 0 && recycler.id == feedId) {
-                                fun containsAd(view: android.view.View, depth: Int): Boolean {
-                                    if (view.id == adId) return true
-                                    if (depth == 0 || view !is android.view.ViewGroup) return false
-                                    for (i in 0 until view.childCount) {
-                                        if (containsAd(view.getChildAt(i), depth - 1)) return true
-                                    }
-                                    return false
+                            val res = recycler.resources
+                            val ids = synchronized(resolvedIds) {
+                                resolvedIds[res] ?: Pair(
+                                    res.getIdentifier("hap", "id", recycler.context.packageName),
+                                    res.getIdentifier("fzp", "id", recycler.context.packageName)
+                                ).also { resolvedIds[res] = it }
+                            }
+                            fun containsAd(view: android.view.View, depth: Int): Boolean {
+                                if (view.id == ids.second) return true
+                                if (depth <= 0 || view !is android.view.ViewGroup) return false
+                                for (i in 0 until view.childCount) {
+                                    if (containsAd(view.getChildAt(i), depth - 1)) return true
                                 }
-                                if (containsAd(child, 6)) {
-                                    child.visibility = android.view.View.GONE
-                                    child.layoutParams?.let { params ->
-                                        if (params.height != 0) params.height = 0
+                                return false
+                            }
+                            val shouldHide = enabled() && ids.first != 0 && ids.second != 0 &&
+                                recycler.id == ids.first && containsAd(child, 6)
+                            val prior = synchronized(hiddenViews) { hiddenViews[child] }
+                            if (shouldHide) {
+                                if (prior == null) {
+                                    val lp = child.layoutParams
+                                    if (lp != null) {
+                                        synchronized(hiddenViews) {
+                                            hiddenViews[child] = HiddenView(child.visibility, lp.height)
+                                        }
                                     }
-                                    AdRuntimeEvidence.record("adFeedViewFallback")
                                 }
+                                child.visibility = android.view.View.GONE
+                                child.layoutParams?.height = 0
+                                AdRuntimeEvidence.record("adFeedViewFallback")
+                            } else if (prior != null) {
+                                child.visibility = prior.visibility
+                                child.layoutParams?.height = prior.height
+                                synchronized(hiddenViews) { hiddenViews.remove(child) }
                             }
                         }
                     } catch (e: Throwable) {
