@@ -49,7 +49,10 @@ internal object MineShortcutCleaner {
             val groupCtor = group.getDeclaredConstructor(List::class.java).apply { isAccessible = true }
             val presentationCopy = MineShortcutPresentationCopy(presentation, prompt, match.presentationFields)
             field(lambda, match.captureField, presentation)
-            val ctor = lambda.getDeclaredConstructor(*match.parameters.map(::load).toTypedArray()).apply { isAccessible = true }
+            val parameters=match.parameters.map(::load)
+            require(ComposeRuntimeRoles.readableState(parameters[4]) && ComposeRuntimeRoles.readableState(parameters[5]))
+            if(parameters.size==16)require(ComposeRuntimeRoles.readableState(parameters[12]))
+            val ctor = lambda.getDeclaredConstructor(*parameters.toTypedArray()).apply { isAccessible = true }
             NativeContractRegistry.accept(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy)) { old,new->
                 old.copy(presentationCopy=new.presentationCopy)==new && old.presentationCopy.samePhysical(new.presentationCopy)
             }
