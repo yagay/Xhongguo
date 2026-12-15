@@ -140,6 +140,11 @@ internal object BackgroundSeriesTransitionGuard {
         var marker: String? = null
         val destination = intent.component?.className
         if (destination != SERIES) return null
+        // A launch token belongs to one native start request. Invalidate any
+        // previous request before evaluating this one: a later explicit series
+        // launch must never inherit an earlier background relocation token.
+        launchTaskId = -1
+        launchAt = 0L
         val visibility = taskVisible(activity)
         if (!taskBackgrounded && activity.javaClass.name == FEED &&
             visibility == false) {
