@@ -139,12 +139,19 @@ internal object AudioFocusCoordinator {
         val active = PlaybackTransport.current() ?: return false
         if (activity?.hasWindowFocus() == true || owner?.hasWindowFocus() == true) return false
         if (engine !== active && (owner == null || activity !== owner)) return false
-        LogUtil.info("音频协调: 已阻止后台自动开始播放")
+        LogUtil.info("音频协调: 已阻止后台自动开始播放 blockers=${PlaybackCoordinator.gate.description()} " +
+            "engineCurrent=${engine === active} ownerFocused=${owner?.hasWindowFocus()} " +
+            "activityFocused=${activity?.hasWindowFocus()} generation=${NativePlaybackSession.generation()}")
         LogUtil.incr("audioBackgroundStartBlocked")
         return true
     }
 
-    fun blocksEpisodeNavigation(): Boolean = hardInterrupted()
+    fun blocksEpisodeNavigation(): Boolean {
+        val blocked = hardInterrupted()
+        if (blocked) LogUtil.info("音频协调: 拦截切集 blockers=${PlaybackCoordinator.gate.description()} " +
+            "generation=${NativePlaybackSession.generation()}")
+        return blocked
+    }
 
     private fun configureExternal(ctx: Context) {
         if (!externalEnabled) {
