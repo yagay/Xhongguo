@@ -83,7 +83,48 @@ internal object NativeAdCleaner {
             }
         }
     }
+    /** Gclean/Peeler-style Gson post-parse switch rewrite, narrowly scoped to three ad flags. */
+    private fun installConfigGates(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                                   enabled: (Category) -> Boolean) {
+        val gson = try { Class.forName("com.google.gson.Gson", false, loader) }
+                   catch (_: Throwable) { return }
+        val targets = setOf("shortVideoAdEnable", "landscapeInsertAdEnable", "enableMultiSeriesFlowAd")
+        val fields = java.util.concurrent.ConcurrentHashMap<Class<*>, List<java.lang.reflect.Field>>()
+        for (method in gson.declaredMethods) {
+            if (method.name != "fromJson" || method.parameterCount != 2 ||
+                (method.parameterTypes[0] != String::class.java &&
+                 method.parameterTypes[0].name != "com.google.gson.stream.JsonReader") ||
+                (method.parameterTypes[1] != Class::class.java &&
+                 method.parameterTypes[1] != java.lang.reflect.Type::class.java)) continue
+            val id = "adGsonConfig" + method.parameterTypes.joinToString("") { it.simpleName }
+            audit.attempt(id, method.toGenericString()) {
+                NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
+                    val result = chain.proceed()
+                    if (result != null && enabled(Category.STORY)) {
+                        val matching = fields.computeIfAbsent(result.javaClass) { cls ->
+                            cls.declaredFields.filter { field ->
+                                field.name in targets && !java.lang.reflect.Modifier.isStatic(field.modifiers) &&
+                                    (field.type == Boolean::class.javaPrimitiveType ||
+                                     field.type == java.lang.Boolean::class.java)
+                            }
+                        }
+                        for (field in matching) {
+                            try {
+                                field.isAccessible = true
+                                if (field.get(result) == true) {
+                                    field.set(result, false)
+                                    AdRuntimeEvidence.record(id)
+                                }
+                            } catch (_: Throwable) { }
+                        }
+                    }
+                    result
+                })
+            }
+        }
+    }
     fun installGates(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,enabled:(Category)->Boolean) {
+        installConfigGates(module,loader,audit,enabled)
         installSupplementaryGates(module,loader,audit,enabled)
         installPositionGate(module,loader,audit,enabled)
         fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category,physicalId:String="xh_ad_"+id) {
