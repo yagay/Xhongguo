@@ -11,7 +11,52 @@ import io.github.libxposed.api.XposedInterface.Hooker
 /** Exact APK contracts: gate ad-specific eligibility or display, never fake reward/entitlement. */
 internal object NativeAdCleaner {
     val requiredGates=listOf("adPauseEnabledBlocked","adCoinBoxBlocked","adMotionEnabledBlocked","adStoryInsertBlocked")
+    /** Gclean-inspired passive-position gate. Deliberately allow unknown and reward positions. */
+    private val passivePositions = mapOf(
+        "short_series_ad" to Category.STORY,
+        "landscape_short_series_ad" to Category.STORY,
+        "landscape_short_series_pause_ad" to Category.PAUSE,
+        "series_pause_ad" to Category.PAUSE,
+        "short_series_banner" to Category.ICON,
+        "recommend_video" to Category.FEED,
+        "comment_list_ad" to Category.FEED,
+        "series_comment_ad" to Category.FEED,
+        "story_ad" to Category.STORY,
+        "creator_ad" to Category.STORY,
+        "processed_ad" to Category.STORY
+    )
+    private fun installPositionGate(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                                    enabled: (Category) -> Boolean) {
+        val owner = "com.dragon.read.component.biz.impl.NsAdImpl"
+        try {
+            val clazz = Class.forName(owner, false, loader)
+            val method = clazz.declaredMethods.singleOrNull { m ->
+                m.name == "checkAdAvailable" &&
+                    m.parameterTypes.contentEquals(arrayOf(String::class.java, String::class.java)) &&
+                    (m.returnType == Boolean::class.javaPrimitiveType || m.returnType == java.lang.Boolean::class.java) &&
+                    !java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic
+            }
+            if (method == null) {
+                LogUtil.warn("广告位判断: 未找到精确双 String 布尔签名")
+                return
+            }
+            audit.attempt("adPositionGate", method.toGenericString()) {
+                NativeHookRegistrar.install(module, method, "xh_ad_position_gate", Hooker { chain ->
+                    val position = chain.getArg(0) as? String
+                    val category = passivePositions[position]
+                    if (category != null && enabled(category)) {
+                        FeatureTrace.feature(category.key, Stage.APPLIED, owner + "#checkAdAvailable", "adPositionGate")
+                        AdRuntimeEvidence.record("adPositionGate")
+                        false
+                    } else chain.proceed()
+                })
+            }
+        } catch (e: Throwable) {
+            LogUtil.warn("广告位判断: 绑定失败 " + e.javaClass.simpleName)
+        }
+    }
     fun installGates(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,enabled:(Category)->Boolean) {
+        installPositionGate(module,loader,audit,enabled)
         fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category,physicalId:String="xh_ad_"+id) {
             require(!java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isSynthetic && !m.isBridge)
             audit.attempt(id,m.toGenericString()) {
