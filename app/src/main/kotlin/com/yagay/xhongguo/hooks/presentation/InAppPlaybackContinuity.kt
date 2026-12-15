@@ -80,7 +80,25 @@ internal object InAppPlaybackContinuity {
     fun isHandoffPause(candidate:Any?):Boolean=NativeTransitionContext.matches(candidate)
     // J2 is the official feed-to-series business transition, not a generic
     // lifecycle event. q() is scoped to the current adapter only.
-    private data class NativeEntry(val adapter: Any, val engine: Any?, var shared: Boolean = false)
+    private data class NativeEntry(
+        val adapter: Any, val engine: Any?, var shared: Boolean = false,
+        val startedPlaying: Boolean = engine?.let { NativePlaybackSession.playing(it) } == true,
+        val startedVideoId: String? = engine?.let { NativePlaybackSession.videoId(it) },
+        var firstObservedStop: String? = null
+    )
+    /** Diagnostic only: never bypass native pause, release or audio ownership. */
+    private fun observeNativeHandoff(scope: NativeEntry, stage: String) {
+        val source = scope.engine ?: return
+        if (scope.startedPlaying && !NativePlaybackSession.playing(source) && scope.firstObservedStop == null) {
+            scope.firstObservedStop = stage
+            LogUtil.incr("test2NativeHandoffSourceStopped")
+            log("test2-handoff first-source-stop stage=" + stage +
+                " engine=" + System.identityHashCode(source) +
+                " sourceVid=" + scope.startedVideoId +
+                " currentVid=" + NativePlaybackSession.videoId(source) +
+                " shared=" + scope.shared)
+        }
+    }
     private val nativeEntry = ThreadLocal<NativeEntry?>()
     private val nativeBusinessPause = ThreadLocal<Boolean>()
     fun isNativeBusinessPause() = nativeBusinessPause.get() == true
@@ -199,12 +217,15 @@ internal object InAppPlaybackContinuity {
                     log("test2-handoff entry hidden=$test2Hidden owner="+test2Owner?.javaClass?.simpleName+
                         " sourceEngine="+scope.engine?.let { System.identityHashCode(it) })
                     UiWorkBudget.beginSeriesHandoff(actual(obj),activityOf(obj))
+                    log("test2-handoff source-baseline playing=" + scope.startedPlaying + " vid=" + scope.startedVideoId)
                     nativeEntry.set(scope)
                     try {
                         // Let the native implementation decide whether to cache
                         // the current VID, including its SurfaceView transition.
                         chain.proceed()
                     } finally {
+                        observeNativeHandoff(scope, "native-entry-return")
+                        log("test2-handoff source-stop-stage=" + (scope.firstObservedStop ?: "not-observed"))
                         log("原生全集入口结束 shared=" + scope.shared+" sourceBound="+(scope.engine!=null)+" sameEngine="+(scope.engine!=null && actual(obj)===scope.engine)+
                             " test2Hidden=$test2Hidden elapsedMs="+(SystemClock.uptimeMillis()-test2EntryAt))
                         if (previous == null) nativeEntry.remove() else nativeEntry.set(previous)
@@ -217,6 +238,7 @@ internal object InAppPlaybackContinuity {
                 if (!selected) chain.proceed()
                 else {
                     val old = actual(chain.thisObject)
+                    observeNativeHandoff(scope, "before-native-adapter-pause")
                     if (held?.engine === old) clear("native-adapter-pause")
                     if (navigationEvidence.drawerEngine() === old) clearDrawer()
                     val previousBusiness=nativeBusinessPause.get()
@@ -235,6 +257,7 @@ internal object InAppPlaybackContinuity {
                                 " test2PauseAlreadyStopped="+(oldPlayingBeforePause == false))
                             chain.proceed()
                             val oldPlayingAfterPause = old?.let { NativePlaybackSession.playing(it) }
+                            observeNativeHandoff(scope, "after-native-adapter-pause")
                             log("test2-handoff pause-complete before="+oldPlayingBeforePause+
                                 " after="+oldPlayingAfterPause+
                                 " shared="+scope?.shared+
@@ -251,8 +274,10 @@ internal object InAppPlaybackContinuity {
                     chain.getArg(1) == "share_current_player"
                 val test2CacheAt = if (selected) SystemClock.uptimeMillis() else 0L
                 val test2CacheBefore = if (selected) actual(chain.thisObject) else null
+                if (selected && scope != null) observeNativeHandoff(scope, "before-native-share-cache")
                 val result = chain.proceed()
                 if (selected && scope != null) {
+                    observeNativeHandoff(scope, "after-native-share-cache")
                     log("test2-handoff cache result=" + result +
                         " elapsedMs=" + (SystemClock.uptimeMillis() - test2CacheAt) +
                         " beforeEngine=" + test2CacheBefore?.let { System.identityHashCode(it) } +
