@@ -12,6 +12,12 @@ on:
       - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/diagnostics/**'
       - 'app/src/test/**'
 
+# Only the newest test2 revision needs a full Gradle build.
+# Prevent obsolete commits from occupying runners and wasting build minutes.
+concurrency:
+  group: test2-background-debug-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
