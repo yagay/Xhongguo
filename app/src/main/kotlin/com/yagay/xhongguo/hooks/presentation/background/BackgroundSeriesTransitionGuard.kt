@@ -357,17 +357,22 @@ internal object BackgroundSeriesTransitionGuard {
         // A window can become focused slightly after onResume. One bounded
         // check covers that race, but must not keep forcing the task back.
         val owner = WeakReference(activity)
-        for (delayMs in longArrayOf(180L, 900L)) {
+        for (delayMs in longArrayOf(60L, 180L, 900L)) {
             relocationTasks.postDelayed({
                 val target = owner.get() ?: return@postDelayed
                 if (!active() || target.isDestroyed || target.isFinishing ||
                     !taskBackgrounded ||
                     relocationOwner.get()!==target) return@postDelayed
-                if (taskVisible(target) == true && target.hasWindowFocus()) {
+                // A visible task may steal the screen before window focus is
+                // reported. In test2, react to confirmed visibility rather
+                // than waiting for both signals; never act on unknown state.
+                val visibleNow = taskVisible(target)
+                val focusedNow = target.hasWindowFocus()
+                if (visibleNow == true) {
                     val retry = try { target.moveTaskToBack(true) }
                         catch (_: Throwable) { false }
                     LogUtil.info("后台切集守护: 原生窗口延迟获得焦点，限次退回后台" +
-                        " delayMs=" + delayMs + " moved=" + retry)
+                        " delayMs=" + delayMs + " focused=" + focusedNow + " moved=" + retry)
                     LogUtil.incr("systemMediaSeriesFocusRetry")
                 }
             }, delayMs)
