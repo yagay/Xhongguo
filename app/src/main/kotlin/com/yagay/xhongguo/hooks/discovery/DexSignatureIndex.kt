@@ -2075,7 +2075,7 @@ internal object DexSignatureIndex {
                     val body=swipeCode(d.code) ?: continue
                     val a=access(body,"isPlaying","Z") ?: continue
                     val g=Call(adapter,a.getter,handler,emptyList())
-                    if(body.calls==listOf(g,Call(a.player,"isPlaying","Z",emptyList()),g,Call(a.player,"pause","V",emptyList())))
+                    if(body.calls.takeLast(4)==listOf(g,Call(a.player,"isPlaying","Z",emptyList()),g,Call(a.player,"pause","V",emptyList())))
                         pauses.add(Pause(m.name,a))
                 } else if(m.result=="V" && m.args==cacheArgs && hasStrings(d.code,"cacheSharePlayerAndUnBindCurPlayer from: ")) {
                     val body=swipeCode(d.code) ?: continue
@@ -2089,7 +2089,9 @@ internal object DexSignatureIndex {
                     val body=swipeCode(d.code) ?: continue
                     val a=access(body,"isPlaying","Z") ?: continue
                     val entity=body.fields.filter { it.op==0x54 && it.owner!=adapter && it.owner!=handler && it.type==a.player }
-                        .map { it.owner }.distinct().singleOrNull() ?: continue
+                        .map { it.owner }.distinct().filter { owner->
+                            body.calls.any { it.result==owner && it.args==listOf(string) }
+                        }.singleOrNull() ?: continue
                     val repository=body.calls.filter { it.result==entity && it.args==listOf(string) }
                         .map { it.owner }.distinct().singleOrNull() ?: continue
                     if(body.fields.none { it.owner==handler && it.name==a.current && it.type==a.player && it.op==0x5b } ||
