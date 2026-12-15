@@ -33,10 +33,13 @@ internal object NativeDownloadQuality {
             try {
                 fun load(name:String)=Class.forName(name,false,loader)
                 val vm=load(p.owner);val state=load(p.state);val row=load(p.row)
-                val group=load("e56.g0");val candidate=load("e56.f0");val source=load("wt4.f")
-                val detail=load("wt4.b")
                 val coroutine=load(p.owner+"\$startDownload\$1")
                 val continuation=load("kotlin.coroutines.Continuation")
+                val detail=coroutine.getDeclaredField("\$detail").type
+                val group=row.getDeclaredField(p.group).type
+                require(!group.isPrimitive && !detail.isPrimitive)
+                // Both official captures keep their semantic fields. Resolve
+                // model identities from the verified field/candidate chain.
                 val getter=vm.getDeclaredMethod(p.getter).apply {
                     require(!Modifier.isStatic(modifiers) && returnType==state && !isBridge)
                     isAccessible=true
@@ -45,8 +48,6 @@ internal object NativeDownloadQuality {
                 val selected=field(row,p.selection,java.lang.Boolean.TYPE)
                 val rowGroup=field(row,p.group,group)
                 val candidates=field(group,"b",List::class.java)
-                val candidateSource=field(candidate,"a",source)
-                val quality=field(source,"b",String::class.java)
                 field(coroutine,"\$videos",List::class.java)
                 field(coroutine,"this\$0",vm)
                 field(coroutine,"\$detail",detail)
@@ -56,7 +57,26 @@ internal object NativeDownloadQuality {
                         if(!enabled())return@prepare null
                         val owner=chain.getArg(0)?.takeIf { vm.isInstance(it) } ?:return@prepare null
                         val original=chain.getArg(2) as? List<*> ?:return@prepare null
-                        if(original.isEmpty() || original.size>5000 || original.any { it==null || it.javaClass!=candidate })return@prepare null
+                        if(original.isEmpty() || original.size>5000)return@prepare null
+                        val candidate=original.firstOrNull()?.javaClass ?:return@prepare null
+                        if(original.any { it==null || it.javaClass!=candidate })return@prepare null
+                        val candidateSource=candidate.getDeclaredField("a")
+                        val source=candidateSource.type
+                        val quality=field(source,"b",String::class.java)
+                        require(!Modifier.isStatic(candidateSource.modifiers) &&
+                            !source.isPrimitive && candidate.declaredFields.count {
+                                !Modifier.isStatic(it.modifiers) && it.type==source
+                            }==1)
+                        candidateSource.isAccessible=true
+                        candidate.getDeclaredConstructor(source,java.lang.Long.TYPE)
+                        group.getDeclaredConstructor(String::class.java,List::class.java)
+                        require(source.declaredFields.count {
+                            !Modifier.isStatic(it.modifiers) && it.type==String::class.java
+                        }==1)
+                        val payload=source.declaredFields.single {
+                            !Modifier.isStatic(it.modifiers) && it.type!=String::class.java && it.type!=Map::class.java
+                        }
+                        source.getDeclaredConstructor(payload.type,String::class.java,Map::class.java)
                         val snapshot=getter.invoke(owner) ?:return@prepare null
                         val episodes=rows.get(snapshot) as? List<*> ?:return@prepare null
                         if(episodes.size>5000)return@prepare null
