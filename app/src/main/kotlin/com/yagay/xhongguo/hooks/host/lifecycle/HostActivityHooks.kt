@@ -61,6 +61,7 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onResume"),"or",Hooker { chain ->
                 LogUtil.incr("onResume")
                 val a = chain.thisObject as? Activity
+                BackgroundSeriesTransitionGuard.beforeResume(a)
                 val revision=a?.let(lifecycle::resume)
                 foreground(a)
                 if(a!=null) {
@@ -145,6 +146,7 @@ internal object HostActivityHooks {
                         val valid={ revision!=null && lifecycle.valid(revision,current()) }
                         PlaybackEventHub.stopping(a,valid)
                         val result=chain.proceed()
+                        BackgroundSeriesTransitionGuard.restoreWindow(a, "stop")
                         PlaybackEventHub.stopped(a,valid)
                         result
                     })

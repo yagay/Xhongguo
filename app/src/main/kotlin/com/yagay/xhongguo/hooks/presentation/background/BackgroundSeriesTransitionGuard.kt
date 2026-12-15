@@ -162,6 +162,70 @@ internal object BackgroundSeriesTransitionGuard {
         LogUtil.incr("systemMediaSeriesBackgroundLaunchObserved")
     }
 
+    fun beforeResume(a: Activity?) {
+        if (!active() || !pendingRelocation || pendingSeriesActivity.get() !== a ||
+            SystemClock.uptimeMillis() - pendingSeriesAt !in 0L..10_000L) restoreWindow(a, "resume")
+    }
+
+    private class Mask(activity: Activity) {
+        val owner = WeakReference(activity)
+        val alpha = activity.window.attributes.alpha
+        val animations = activity.window.attributes.windowAnimations
+        val touchable = activity.window.attributes.flags and
+            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
+    }
+    private var mask: Mask? = null
+
+    private fun traceWindow(a: Activity, stage: String) {
+        runCatching {
+            val power = a.getSystemService(android.os.PowerManager::class.java)
+            val keyguard = a.getSystemService(android.app.KeyguardManager::class.java)
+            val decor = a.window.peekDecorView()
+            LogUtil.info("后台全集窗口 stage=$stage interactive=${power?.isInteractive}" +
+                " keyguard=${keyguard?.isKeyguardLocked} taskVisible=${taskVisible(a)}" +
+                " focused=${a.hasWindowFocus()} windowVisibility=${decor?.windowVisibility}" +
+                " attached=${decor?.isAttachedToWindow} alpha=${a.window.attributes.alpha}")
+        }
+    }
+
+    fun restoreWindow(a: Activity?, reason: String) {
+        val saved = mask ?: return
+        if (a == null || saved.owner.get() !== a) return
+        runCatching {
+            val window = a.window
+            val attrs = window.attributes
+            if (attrs.alpha == 0f) attrs.alpha = saved.alpha
+            if (attrs.windowAnimations == 0) attrs.windowAnimations = saved.animations
+            if (saved.touchable) attrs.flags = attrs.flags and
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            window.attributes = attrs
+            mask = null
+            traceWindow(a, reason)
+        }.onFailure { LogUtil.warn("后台全集窗口恢复失败 " + it.message) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun maskBeforeAttach(a: Activity) {
+        mask?.owner?.get()?.let { restoreWindow(it, "replace") }
+        if (mask != null || a.hasWindowFocus()) return
+        val saved = Mask(a)
+        mask = saved
+        // Independent of relocation probes, including when the feature is disabled.
+        main.postDelayed({
+            if (mask === saved) restoreWindow(saved.owner.get(), "timeout")
+        }, 1500L)
+        runCatching {
+            val window = a.window
+            val attrs = window.attributes
+            attrs.alpha = 0f
+            attrs.windowAnimations = 0
+            attrs.flags = attrs.flags or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            window.attributes = attrs
+            traceWindow(a, "masked")
+            a.overridePendingTransition(0, 0)
+        }.onFailure { LogUtil.warn("后台全集窗口设置失败 " + it.message) }
+    }
+
     fun onActivityCreated(activity: Activity?) {
         if (!active() || activity?.javaClass?.name != SERIES ||
             activity.isFinishing || !taskBackgrounded) return
@@ -200,6 +264,8 @@ internal object BackgroundSeriesTransitionGuard {
         pendingSeriesActivity = WeakReference(activity)
         pendingSeriesAt = SystemClock.uptimeMillis()
         pendingRelocation = true
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION != 0 &&
+            intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0) maskBeforeAttach(activity)
         LogUtil.info("后台切集守护: 后台创建原生全集 Activity" +
             " taskVisible=" + taskVisible(activity) +
             " importance=" + processImportance())
@@ -251,6 +317,8 @@ internal object BackgroundSeriesTransitionGuard {
             LogUtil.warn("后台切集守护: 恢复任务后台失败 " +
                 e.javaClass.simpleName + ": " + e.message)
         }
+        traceWindow(activity, "move-$moved")
+        if (!moved) restoreWindow(activity, "move-failed")
         relocationOwner=WeakReference(activity)
         LogUtil.info("后台切集守护: 自动全集切换不允许抢前台" +
             " originalVisible=" + visibility +
@@ -307,6 +375,7 @@ internal object BackgroundSeriesTransitionGuard {
         }
     }
     fun onDestroyed(activity:Activity) {
+        if (mask?.owner?.get() === activity) mask = null
         if(automaticSeries.get()===activity) {
             automaticSeries.clear();automaticFeed.clear();automaticTaskId=-1
         } else if(automaticFeed.get()===activity)automaticFeed.clear()
