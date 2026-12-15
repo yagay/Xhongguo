@@ -101,11 +101,39 @@ internal object PlaybackTransport {
     }
     /** A single command boundary for the current decoder. The native page
      * and manager are the two implementation ports, not command authorities. */
-    fun navigate(engine:Any?,owner:android.app.Activity?,direction:Int):Boolean {
-        if(engine==null || current()!==engine || NativePlaybackSession.identity(engine)==null || direction !in setOf(-1,1) ||
-            !PlaybackCoordinator.permitsAutomaticPlayback() || AudioFocusCoordinator.blocksEpisodeNavigation())return false
-        val accepted=EpisodeNavigator.dispatch(direction,owner,engine)
-        if(accepted)PlaybackCoordinator.gate.userAction()
+    internal fun episodeRejected(reason:String):Boolean {
+        LogUtil.info("系统媒体切集: rejected reason="+reason+
+            " blockers="+PlaybackCoordinator.gate.description())
+        LogUtil.incr("systemMediaEpisodeCommandRejected")
+        return false
+    }
+    /** Explicit previous/next is not an automatic recovery command. A HOLD
+     * can be cleared only after the target is verified and normal user-play
+     * authorization succeeds. Real audio interruptions remain blocking. */
+    fun episodeAllowed(userInitiated:Boolean):Boolean =
+        !AudioFocusCoordinator.blocksEpisodeNavigation() &&
+            (userInitiated || PlaybackCoordinator.permitsAutomaticPlayback())
+
+    fun authorizeEpisode(identity:NativePlaybackSession.Identity,userInitiated:Boolean):Boolean {
+        if(current()!==identity.engine || !PlaybackDisplaySnapshot.valid(identity) ||
+            !episodeAllowed(userInitiated))return episodeRejected("authorization-changed")
+        if(PlaybackCoordinator.permitsAutomaticPlayback())return true
+        if(!userInitiated || PlaybackCoordinator.gate.hardBlocked())
+            return episodeRejected("automatic-playback-blocked")
+        if(!AudioFocusCoordinator.userPlayAllowed())
+            return episodeRejected("user-play-authorization-denied")
+        return (current()===identity.engine && PlaybackDisplaySnapshot.valid(identity) &&
+            PlaybackCoordinator.permitsAutomaticPlayback()) || episodeRejected("authorization-stale")
+    }
+
+    fun navigate(engine:Any?,owner:android.app.Activity?,direction:Int,userInitiated:Boolean=true):Boolean {
+        if(engine==null)return episodeRejected("no-engine")
+        if(current()!==engine)return episodeRejected("stale-engine")
+        if(NativePlaybackSession.identity(engine)==null)return episodeRejected("unconfirmed-engine")
+        if(direction !in setOf(-1,1))return episodeRejected("invalid-direction")
+        if(!episodeAllowed(userInitiated))return episodeRejected("audio-or-automatic-blocker")
+        val accepted=EpisodeNavigator.dispatch(direction,owner,engine,userInitiated)
+        if(accepted && userInitiated)PlaybackCoordinator.gate.userAction()
         return accepted
     }
     fun seek(engine:Any?,position:Long,legacyDuration:Long=-1L):Boolean {
