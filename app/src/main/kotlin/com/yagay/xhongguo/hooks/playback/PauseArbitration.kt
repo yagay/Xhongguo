@@ -62,6 +62,14 @@ internal object PlaybackStopPolicy {
     }
     /** An inner ViewPager2 selection is a video transition; an outer
      * ViewPager scroll-state change is only UI navigation. */
+    // Scoped to the synchronous dialog animation callback. No persistent lease.
+    fun catalogExpansion(op:Operation,stack:Array<StackTraceElement>):Boolean {
+        if(op!=Operation.PAUSE || userGesture(stack) || episodeSelection(stack) || cleanup(stack,op))return false
+        val prefix="com.dragon.read.component.shortvideo.impl."
+        val adapter=stack.indexOfFirst { it.className.startsWith(prefix+"v2.view.adapter.") }
+        val dialog=stack.indexOfFirst { it.className==prefix+"catalogdialog.v2.ShortSeriesEpisodesDialogV2" }
+        return adapter>=0 && dialog>adapter && stack.drop(dialog+1).any { it.methodName=="onAnimationEnd" }
+    }
     fun episodeSelection(stack:Array<StackTraceElement>) = stack.any {
         it.methodName=="onPageSelected" && (it.className.startsWith("androidx.viewpager2.") ||
             it.className.startsWith("com.dragon.read.component.shortvideo.impl.v2.view.adapter."))

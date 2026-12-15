@@ -100,6 +100,18 @@ internal object PlaybackCoordinator {
             reportPermission(layer,operation,engine,mandatory,false)
             return PauseDecision.ALLOW
         }
+        if(!appBackground && verified && engine!=null && protectUnknownPause &&
+            (layer==PauseLayer.WRAPPER || layer==PauseLayer.ENGINE) &&
+            PlaybackStopPolicy.catalogExpansion(operation,stack) &&
+            InAppPlaybackContinuity.canProtectCurrent(engine,verified) && !AudioFocusCoordinator.interrupted()) {
+            val owner=NativePlaybackSession.owner()
+            if(owner!=null && NativeBusinessResolver.knownPage(owner.javaClass)==NativeBusinessResolver.Page.SERIES &&
+                NativePlaybackSession.currentFor(owner)===engine) {
+                reportPermission(layer,operation,engine,PlaybackStopPolicy.Reason.LIFECYCLE,true)
+                com.yagay.xhongguo.LogUtil.info("持续播放: 选集面板展开动画暂停已拦截 layer="+layer)
+                return PauseDecision.IN_APP
+            }
+        }
         val evidence=PlaybackStopPolicy.Evidence(operation,
             InAppPlaybackContinuity.enabled,
             InAppPlaybackContinuity.canProtectCurrent(engine,verified),!appBackground,

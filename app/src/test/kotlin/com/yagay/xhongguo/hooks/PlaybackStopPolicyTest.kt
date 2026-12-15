@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackStopPolicyTest {
+    @Test fun catalogAnimationOnlyProtectsTheDialogPause() {
+        val prefix="com.dragon.read.component.shortvideo.impl."
+        fun frame(c:String,m:String)=StackTraceElement(c,m,null,1)
+        val stack=arrayOf(frame(prefix+"v2.view.adapter.Example","pause"),
+            frame(prefix+"catalogdialog.v2.ShortSeriesEpisodesDialogV2","expand"),
+            frame("example.Listener","onAnimationEnd"))
+        val pause=PlaybackStopPolicy.Operation.PAUSE
+        assertTrue(PlaybackStopPolicy.catalogExpansion(pause,stack))
+        assertFalse(PlaybackStopPolicy.catalogExpansion(pause,stack.take(2).toTypedArray()))
+        assertFalse(PlaybackStopPolicy.catalogExpansion(pause,stack+frame("example.View","onClick")))
+        assertFalse(PlaybackStopPolicy.catalogExpansion(pause,stack+frame("androidx.viewpager2.Callback","onPageSelected")))
+        assertFalse(PlaybackStopPolicy.catalogExpansion(PlaybackStopPolicy.Operation.STOP,stack))
+        assertFalse(PlaybackStopPolicy.catalogExpansion(PlaybackStopPolicy.Operation.RELEASE,stack))
+    }
     private val base=PlaybackStopPolicy.Evidence(PlaybackStopPolicy.Operation.PAUSE,true,true,true)
     private fun protect(e:PlaybackStopPolicy.Evidence)=PlaybackStopPolicy.decide(e).protect
     @Test fun unknownPauseNeverCreatesNavigationLease() {
