@@ -192,3 +192,5 @@ jobs:
 # Verify episode catalog expansion continuity.
 
 # Verify background series early relocation and starting window suppression.
+
+# Debug build: ad risk fixes 342ca4f (2026-12-15)
