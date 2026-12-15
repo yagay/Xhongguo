@@ -100,7 +100,8 @@ internal object NativeAdCleaner {
             audit.attempt(id, method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
                     val result = chain.proceed()
-                    if (result != null && enabled(Category.STORY)) {
+                    if (result != null && enabled(Category.STORY) &&
+                        result.javaClass.name.startsWith("com.dragon.read.")) {
                         val matching = fields.computeIfAbsent(result.javaClass) { cls ->
                             cls.declaredFields.filter { field ->
                                 field.name in targets && !java.lang.reflect.Modifier.isStatic(field.modifiers) &&
