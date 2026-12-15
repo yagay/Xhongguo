@@ -109,7 +109,6 @@ internal object FeedAdCleaner {
     private data class HiddenView(val visibility: Int, val height: Int)
     private val hiddenViews = java.util.WeakHashMap<android.view.View, HiddenView>()
     private val resolvedIds = java.util.WeakHashMap<android.content.res.Resources, Pair<Int, Int>>()
-    private val measuredZero = java.util.Collections.newSetFromMap(java.util.WeakHashMap<android.view.View, Boolean>())
     private fun installViewFallback(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                                     enabled: () -> Boolean) {
         try {
@@ -152,14 +151,12 @@ internal object FeedAdCleaner {
                                 }
                                 child.visibility = android.view.View.GONE
                                 child.layoutParams?.height = 0
-                                synchronized(measuredZero) { measuredZero.add(child) }
                                 stage("adFeedViewFallback", BLOCKED, "VIEW")
                                 AdRuntimeEvidence.record("adFeedViewFallback")
                             } else if (prior != null) {
                                 child.visibility = prior.visibility
                                 child.layoutParams?.height = prior.height
                                 synchronized(hiddenViews) { hiddenViews.remove(child) }
-                                synchronized(measuredZero) { measuredZero.remove(child) }
                             }
                         }
                     } catch (e: Throwable) {
