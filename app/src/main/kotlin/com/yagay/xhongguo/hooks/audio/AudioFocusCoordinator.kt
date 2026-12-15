@@ -529,7 +529,7 @@ internal object AudioFocusCoordinator {
             RecoveryAttempt(reservation,sent)
         } catch(error:Throwable) {
             PlaybackTransport.finishRecovery(reservation)
-            LogUtil.warn("音频恢复指令失败: "+error.javaClass.simpleName)
+            LogUtil.error("音频恢复指令失败", error)
             null
         } finally { recoveryDispatching=false }
     }
