@@ -145,11 +145,17 @@ internal object BackgroundSeriesTransitionGuard {
             visibility == false) {
             inspectBackground(activity,"native-series-launch-immediate",visibility)
         }
-        if (taskBackgrounded && visibility != true && !activity.hasWindowFocus()) {
-            if(sourceActivity.get()===activity && visibility==false && intent.action!=Intent.ACTION_VIEW &&
-                !intent.hasCategory(Intent.CATEGORY_BROWSABLE) &&
-                intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 &&
-                runCatching { !intent.getBooleanExtra("xhongguo_return_to_video",false) }.getOrDefault(false)) {
+        // Never register an automatic relocation from an unverified hidden
+        // state: the task may still be visible while the process importance
+        // is stale. Keep the entire launch token scoped to the same source.
+        val verifiedAutoLaunch = taskBackgrounded && visibility == false &&
+            !activity.hasWindowFocus() && sourceActivity.get() === activity &&
+            intent.action != Intent.ACTION_VIEW &&
+            !intent.hasCategory(Intent.CATEGORY_BROWSABLE) &&
+            intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 &&
+            runCatching { !intent.getBooleanExtra("xhongguo_return_to_video",false) }.getOrDefault(false)
+        if (verifiedAutoLaunch) {
+            run {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 if (intent.categories?.none { it.startsWith(PREVIEW_MARK) } != false) {
                     marker = PREVIEW_MARK + SystemClock.uptimeMillis()
