@@ -912,8 +912,11 @@ internal object DexSignatureIndex {
                             val value=word.toShort().toInt() shr 12
                             if(value==0 || value==1)literals[dst]=value==1 else literals.remove(dst)
                         }
-                        0x23->literals.remove((word ushr 8) and 15)
-                        0x1a,0x1b->literals.remove(word ushr 8)
+                        // The new compiler keeps the boolean in one register
+                        // while reading a different receiver field. Invalidate
+                        // only the actual destination; still clear at branches.
+                        0x23,in 0x52..0x58->literals.remove((word ushr 8) and 15)
+                        0x1a,0x1b,in 0x0a..0x0d->literals.remove(word ushr 8)
                         0x5c->{
                             val flag=fieldUse(u16(at+2),op)
                             if(flag.owner==owner && flag.type=="Z" && word ushr 12==self)
