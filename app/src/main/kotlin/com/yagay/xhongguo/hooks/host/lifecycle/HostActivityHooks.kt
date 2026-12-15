@@ -61,7 +61,6 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onResume"),"or",Hooker { chain ->
                 LogUtil.incr("onResume")
                 val a = chain.thisObject as? Activity
-                BackgroundSeriesTransitionGuard.beforeResume(a)
                 val revision=a?.let(lifecycle::resume)
                 foreground(a)
                 if(a!=null) {
@@ -146,7 +145,6 @@ internal object HostActivityHooks {
                         val valid={ revision!=null && lifecycle.valid(revision,current()) }
                         PlaybackEventHub.stopping(a,valid)
                         val result=chain.proceed()
-                        BackgroundSeriesTransitionGuard.restoreWindow(a, "stop")
                         PlaybackEventHub.stopped(a,valid)
                         result
                     })
@@ -264,11 +262,16 @@ internal object HostActivityHooks {
                     null
                 } else {
                     FeatureFaultGuard.run("message-launch-observation") { MessagePageBoundary.beforeLaunch(source,intent) }
+                    var marker: String? = null
                     FeatureFaultGuard.run("activity-launch-observation") {
                         InAppPlaybackContinuity.beforeLaunch(source,intent)
-                        BackgroundSeriesTransitionGuard.onLaunchRequested(source,intent)
+                        marker = BackgroundSeriesTransitionGuard.onLaunchRequested(source,intent)
                     }
-                    chain.proceed()
+                    val tag = marker
+                    if (tag == null || intent == null) chain.proceed() else {
+                        intent.addCategory(tag)
+                        try { chain.proceed() } finally { intent.removeCategory(tag) }
+                    }
                 }
             }
             LogUtil.info("  ✓ targeted shopping activity launch intercept")

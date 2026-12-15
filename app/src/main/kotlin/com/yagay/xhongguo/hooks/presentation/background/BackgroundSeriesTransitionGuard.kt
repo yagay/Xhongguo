@@ -25,7 +25,8 @@ import com.yagay.xhongguo.LogUtil
 internal object BackgroundSeriesTransitionGuard {
     private const val FEED =
         "com.dragon.read.pages.main.MainFragmentActivity"
-    private const val SERIES =
+    const val PREVIEW_MARK = "com.yagay.xhongguo.BACKGROUND_SERIES."
+    const val SERIES =
         "com.dragon.read.component.shortvideo.impl.ShortSeriesActivity"
 
     private val main = Handler(Looper.getMainLooper())
@@ -134,10 +135,11 @@ internal object BackgroundSeriesTransitionGuard {
         !a.isFinishing && !a.isDestroyed && !a.hasWindowFocus() && taskVisible(a)==false &&
         LifecycleEvidence.Snapshot(false,processImportance(),false).hidden
 
-    fun onLaunchRequested(activity: Activity?, intent: Intent?) {
-        if (!active() || activity == null || intent == null) return
+    fun onLaunchRequested(activity: Activity?, intent: Intent?): String? {
+        if (!active() || activity == null || intent == null) return null
+        var marker: String? = null
         val destination = intent.component?.className
-        if (destination != SERIES) return
+        if (destination != SERIES) return null
         val visibility = taskVisible(activity)
         if (!taskBackgrounded && activity.javaClass.name == FEED &&
             visibility == false) {
@@ -149,6 +151,9 @@ internal object BackgroundSeriesTransitionGuard {
                 intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 &&
                 runCatching { !intent.getBooleanExtra("xhongguo_return_to_video",false) }.getOrDefault(false)) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                if (intent.categories?.none { it.startsWith(PREVIEW_MARK) } != false) {
+                    marker = PREVIEW_MARK + SystemClock.uptimeMillis()
+                }
                 LogUtil.incr("backgroundSeriesNoAnimation")
             }
             launchTaskId = activity.taskId
@@ -160,6 +165,7 @@ internal object BackgroundSeriesTransitionGuard {
             " importance=" + processImportance() +
             " previouslyBackground=" + taskBackgrounded + " flags=0x" + intent.flags.toString(16) + " taskId=" + activity.taskId)
         LogUtil.incr("systemMediaSeriesBackgroundLaunchObserved")
+        return marker
     }
 
     fun beforeResume(a: Activity?) {
@@ -226,7 +232,13 @@ internal object BackgroundSeriesTransitionGuard {
         }.onFailure { LogUtil.warn("后台全集窗口设置失败 " + it.message) }
     }
 
+    private var earlyMove = WeakReference<Activity>(null)
+
     fun onActivityCreated(activity: Activity?) {
+        if (activity?.javaClass?.name == SERIES) {
+            val launch = activity.intent
+            launch?.categories?.firstOrNull { it.startsWith(PREVIEW_MARK) }?.let { launch.removeCategory(it) }
+        }
         if (!active() || activity?.javaClass?.name != SERIES ||
             activity.isFinishing || !taskBackgrounded) return
         val source = sourceActivity.get() ?: return
@@ -265,7 +277,15 @@ internal object BackgroundSeriesTransitionGuard {
         pendingSeriesAt = SystemClock.uptimeMillis()
         pendingRelocation = true
         if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION != 0 &&
-            intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0) maskBeforeAttach(activity)
+            intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0) {
+            maskBeforeAttach(activity)
+            // Once creation has begun, the client already owns the launch transaction.
+            if (mask?.owner?.get() === activity && taskVisible(activity) == true && !activity.hasWindowFocus()) {
+                val moved = runCatching { activity.moveTaskToBack(true) }.getOrDefault(false)
+                if (moved) earlyMove = WeakReference(activity)
+                traceWindow(activity, "create-move-$moved")
+            }
+        }
         LogUtil.info("后台切集守护: 后台创建原生全集 Activity" +
             " taskVisible=" + taskVisible(activity) +
             " importance=" + processImportance())
@@ -312,7 +332,9 @@ internal object BackgroundSeriesTransitionGuard {
         // ShortSeriesActivity can surface a moment later without another
         // onResume callback.
         try {
-            moved = activity.moveTaskToBack(true)
+            moved = (earlyMove.get() === activity && visibility == false && !activity.hasWindowFocus()) ||
+                activity.moveTaskToBack(true)
+            earlyMove.clear()
         } catch (e: Throwable) {
             LogUtil.warn("后台切集守护: 恢复任务后台失败 " +
                 e.javaClass.simpleName + ": " + e.message)

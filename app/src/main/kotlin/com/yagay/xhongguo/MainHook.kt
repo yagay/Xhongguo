@@ -114,6 +114,7 @@ class MainHook : XposedModule() {
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
         LogUtil.info("system_server 启动")
         com.yagay.xhongguo.hooks.SystemAudioActivity.install()
+        com.yagay.xhongguo.hooks.SeriesStartingWindow.install(this, param.classLoader)
     }
 
     override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean {

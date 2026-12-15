@@ -191,4 +191,4 @@ jobs:
 
 # Verify episode catalog expansion continuity.
 
-# Verify background series window masking and restoration.
+# Verify background series early relocation and starting window suppression.

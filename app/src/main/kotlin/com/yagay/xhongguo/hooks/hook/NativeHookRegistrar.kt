@@ -30,6 +30,12 @@ internal class NativeHookRegistrar(private val module:MainHook,private val audit
         }
     }
     companion object {
+        // System server must never run app-side audit callbacks under the WM lock.
+        fun installSystemPreview(module: MainHook, member: java.lang.reflect.Method, hooker: Hooker) {
+            module.hook(member).setId("seriesPreview" + member.parameterCount)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker)
+        }
+
         private val physical=linkedMapOf<Executable,MutableSet<String>>()
         private val physicalIds=linkedSetOf<String>()
         private class Registrations {
