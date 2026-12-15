@@ -109,15 +109,18 @@ internal object FeedAdCleaner {
     private data class HiddenView(val visibility: Int, val height: Int)
     private val hiddenViews = java.util.WeakHashMap<android.view.View, HiddenView>()
     private val resolvedIds = java.util.WeakHashMap<android.content.res.Resources, Pair<Int, Int>>()
+    private val measuredZero = java.util.Collections.newSetFromMap(java.util.WeakHashMap<android.view.View, Boolean>())
     private fun installViewFallback(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                                     enabled: () -> Boolean) {
         try {
             val owner = Class.forName("androidx.recyclerview.widget.RecyclerView", false, loader)
             val method = owner.getDeclaredMethod("dispatchChildAttached", android.view.View::class.java)
-            audit.attempt("adFeedViewFallback", method.toGenericString()) {
+            stage("adFeedViewFallback", MATCHED, "VIEW")
+            val bound = audit.attempt("adFeedViewFallback", method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_ad_feed_view_fallback", Hooker { chain ->
+                    stage("adFeedViewFallback", TRIGGERED, "VIEW")
                     try {
-                        val recycler = chain.thisObject as? android.view.View
+                        val recycler = chain.thisObject as? android.view
                         val child = chain.getArg(0) as? android.view.View
                         if (recycler != null && child != null) {
                             val res = recycler.resources
@@ -149,11 +152,14 @@ internal object FeedAdCleaner {
                                 }
                                 child.visibility = android.view.View.GONE
                                 child.layoutParams?.height = 0
+                                synchronized(measuredZero) { measuredZero.add(child) }
+                                stage("adFeedViewFallback", BLOCKED, "VIEW")
                                 AdRuntimeEvidence.record("adFeedViewFallback")
                             } else if (prior != null) {
                                 child.visibility = prior.visibility
                                 child.layoutParams?.height = prior.height
                                 synchronized(hiddenViews) { hiddenViews.remove(child) }
+                                synchronized(measuredZero) { measuredZero.remove(child) }
                             }
                         }
                     } catch (e: Throwable) {
@@ -162,6 +168,7 @@ internal object FeedAdCleaner {
                     chain.proceed()
                 })
             }
+            stage("adFeedViewFallback", if (bound) REGISTERED else REGISTRATION_FAILED, "VIEW")
         } catch (e: Throwable) {
             LogUtil.warn("Feed广告布局兜底未绑定: " + e.javaClass.simpleName)
         }
