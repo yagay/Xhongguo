@@ -332,9 +332,16 @@ internal object BackgroundSeriesTransitionGuard {
         // ShortSeriesActivity can surface a moment later without another
         // onResume callback.
         try {
-            moved = (earlyMove.get() === activity && visibility == false && !activity.hasWindowFocus()) ||
-                activity.moveTaskToBack(true)
+            // test2: a hidden, unfocused task is already in the desired state.
+            // Repeated moveTaskToBack() on that task can perturb the native
+            // Activity/Surface lifecycle while the shared player is adopting.
+            // Only relocate when visibility or focus proves the task surfaced.
+            val alreadyHidden = visibility == false && !activity.hasWindowFocus()
+            moved = if (alreadyHidden) true else activity.moveTaskToBack(true)
             earlyMove.clear()
+            LogUtil.info("test2-background-handoff: alreadyHidden=$alreadyHidden" +
+                " relocationAttempted=${!alreadyHidden} visible=$visibility" +
+                " focused=${activity.hasWindowFocus()}")
         } catch (e: Throwable) {
             LogUtil.warn("后台切集守护: 恢复任务后台失败 " +
                 e.javaClass.simpleName + ": " + e.message)
