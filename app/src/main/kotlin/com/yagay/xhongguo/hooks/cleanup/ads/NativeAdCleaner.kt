@@ -55,7 +55,38 @@ internal object NativeAdCleaner {
             LogUtil.warn("广告位判断: 绑定失败 " + e.javaClass.simpleName)
         }
     }
+    /** Additional request gates from Gclean/FanqieHook; no UI or reward paths touched. */
+    private fun installSupplementaryGates(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                                          enabled: (Category) -> Boolean) {
+        val candidates = listOf(
+            Triple("com.dragon.read.ad.onestop.seriesbanner.config.SeriesBannerAdConfig", "enableBanner", Category.ICON),
+            Triple("com.dragon.read.ad.onestop.seriesbanner.config.SeriesBannerAdConfig", "enableSdkSettings", Category.ICON),
+            Triple("com.dragon.read.ad.banner.impl.HongguoBannerServiceImpl", "enableShortSeriesAdJoinRevert", Category.ICON)
+        )
+        candidates.forEachIndexed { index, (owner, name, category) ->
+            try {
+                val clazz = Class.forName(owner, false, loader)
+                val method = clazz.getDeclaredMethod(name)
+                require(method.returnType == Boolean::class.javaPrimitiveType &&
+                    !java.lang.reflect.Modifier.isAbstract(method.modifiers) &&
+                    !method.isBridge && !method.isSynthetic)
+                val id = "adSupplementaryBanner" + index
+                audit.attempt(id, method.toGenericString()) {
+                    NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
+                        if (enabled(category)) {
+                            FeatureTrace.feature(category.key, Stage.APPLIED, owner + "#" + name, id)
+                            AdRuntimeEvidence.record(id)
+                            false
+                        } else chain.proceed()
+                    })
+                }
+            } catch (e: Throwable) {
+                LogUtil.warn("补充广告闸门: " + owner + "#" + name + " " + e.javaClass.simpleName)
+            }
+        }
+    }
     fun installGates(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,enabled:(Category)->Boolean) {
+        installSupplementaryGates(module,loader,audit,enabled)
         installPositionGate(module,loader,audit,enabled)
         fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category,physicalId:String="xh_ad_"+id) {
             require(!java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isSynthetic && !m.isBridge)
