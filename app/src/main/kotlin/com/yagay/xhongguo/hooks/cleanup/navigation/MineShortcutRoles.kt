@@ -18,8 +18,11 @@ internal object MineShortcutRoles {
     fun captureParameters(args: List<String>): Boolean {
         if (args.size != 14 && args.size != 16) return false
         if (!args[3].startsWith(UI) || args.take(2).any { !it.startsWith("L") }) return false
-        if (args.subList(4, 11) != listOf(STATE, STATE, F1, TONE, F1, F2, F2) || args[2] != FLOW) return false
-        return args.drop(11) == listOf(F2, F2, F0) || args.drop(11) == listOf(F3, STATE, F2, F2, F0)
+        if (!args.subList(4,6).all(ComposeRuntimeRoles::runtimeDescriptor) ||
+            args.subList(6,11)!=listOf(F1,TONE,F1,F2,F2) || args[2]!=FLOW) return false
+        val tail=args.drop(11)
+        return tail==listOf(F2,F2,F0) || (tail.size==5 && tail[0]==F3 &&
+            ComposeRuntimeRoles.runtimeDescriptor(tail[1]) && tail.drop(2)==listOf(F2,F2,F0))
     }
 
     data class Match(
