@@ -43,8 +43,8 @@ internal object NativeCatalogEpisode {
             require(Match.decode(match.encode())==match && match.model==modelMatch.model)
             fun load(name:String)=Class.forName(name,false,loader)
             val owner=load(OWNER);val provider=load(match.provider);val source=load(match.sourceType)
-            val model=load(match.model);val state=load("androidx.compose.runtime.MutableState")
-            require(View::class.java.isAssignableFrom(owner) && provider.isInterface && source.isInterface && state.isInterface)
+            val model=load(match.model);val state=owner.getDeclaredField(match.stateField).type
+            require(View::class.java.isAssignableFrom(owner) && provider.isInterface && source.isInterface && ComposeRuntimeRoles.mutableState(state))
             fun field(type:Class<*>,name:String,expected:Class<*>)=type.getDeclaredField(name).apply {
                 require(this.type==expected && !Modifier.isStatic(modifiers));isAccessible=true
             }
