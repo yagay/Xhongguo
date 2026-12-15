@@ -19,8 +19,6 @@ internal object NativeAdCleaner {
         "series_pause_ad" to Category.PAUSE,
         "short_series_banner" to Category.ICON,
         "recommend_video" to Category.FEED,
-        "comment_list_ad" to Category.FEED,
-        "series_comment_ad" to Category.FEED,
         "story_ad" to Category.STORY,
         "creator_ad" to Category.STORY,
         "processed_ad" to Category.STORY
