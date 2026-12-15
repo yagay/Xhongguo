@@ -27,3 +27,14 @@
 
 ## 安全边界
 本轮不宣称已证实 7.4.9.32 的完整方法体调用链；DEX 字符串命中不是调用关系证据。未验证原生切集入口前不直接调用它，以免播放中断或视频身份错乱。
+
+## 官方 7.4.9.32 DEX 方法表复核（2026-12-15）
+使用 APK 内 classes5.dex / classes9.dex / classes19.dex 的 string_ids、type_ids、proto_ids、method_ids 解析方法所属类和签名，未将普通字符串误判为方法。
+- classes5.dex：`Lcom/dragon/read/component/shortvideo/api/ShortSeriesApi;->openShortSeriesActivityForResult(Lcom/dragon/read/component/shortvideo/api/model/ShortSeriesLaunchArgs;)V`。
+- classes5.dex：`Lcom/dragon/read/component/shortvideo/saas/ShortSeriesImpl;->openShortSeriesActivityForResult(Lcom/dragon/read/component/shortvideo/api/model/ShortSeriesLaunchArgs;)V`。
+- classes5.dex：`Lcom/dragon/read/component/shortvideo/saas/ShortSeriesImpl;->openShortSeriesActivityForResultWithVideoData(Lcom/dragon/read/component/shortvideo/api/model/ShortSeriesLaunchArgs;Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;)V`。
+- classes19.dex：`Lcom/dragon/read/component/shortvideo/impl/ResolutionManager;->openShortSeriesActivityForResult(Lcom/dragon/read/component/shortvideo/api/model/ShortSeriesLaunchArgs;)V`。
+- classes9.dex：`playNextEpisode` 仅为字符串命中；该 DEX 的 method_ids 中没有同名方法，不能作为直接 Hook 的依据。
+- `share_current_player` 位于 classes5.dex 字符串表，但仍需分析指令调用点，才能确定其生产者和消费者。
+
+**结论：** 现阶段不应凭 `playNextEpisode` 字符串调用不存在的已知方法，也不应直接取消官方全集 Activity 启动；后续必须先建立 DEX code-item 调用链证据。
