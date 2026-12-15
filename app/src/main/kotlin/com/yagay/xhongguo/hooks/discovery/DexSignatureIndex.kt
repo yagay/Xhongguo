@@ -1686,7 +1686,10 @@ internal object DexSignatureIndex {
                     val presenter=declarations.singleOrNull { it.code>0 && it.access and 8!=0 && call(it.index)==handoff }
                         ?: continue
                     if(swipeCode(presenter.code)?.calls?.none {
-                            it.owner==floating && it.name=="tryShowFloatTips" && it.result=="V"
+                            (it.owner==floating && it.name=="tryShowFloatTips" && it.result=="V") ||
+                            (it.owner.startsWith(floating.removeSuffix(";")+"$") &&
+                                it.args.firstOrNull()==floating && it.result=="V" &&
+                                it.args.count { arg->arg==function }>=2 && it.args.lastOrNull()=="I")
                         }!=false)continue
                     val match=DynamicPromoPolicy.Coupon(javaName(entry.owner),entry.name,javaName(entry.args[5]))
                     if(DynamicPromoPolicy.Coupon.decode(match.encode())==match)out.add(match)
@@ -1702,7 +1705,6 @@ internal object DexSignatureIndex {
         fun mineActivityCarousels():List<DynamicPromoPolicy.Carousel> {
             val policy=DynamicPromoPolicy
             val owner="L"+policy.CAROUSEL.replace('.','/')+";"
-            val composer="L"+policy.COMPOSER.replace('.','/')+";"
             val list="Ljava/util/List;"
             val string="Ljava/lang/String;"
             val root=findType(owner) ?: return emptyList()
@@ -1713,15 +1715,17 @@ internal object DexSignatureIndex {
                 .mapNotNull { d->
                     if(d.code<=0 || d.access and 8==0 || d.access and (0x40 or 0x100 or 0x400 or 0x1000)!=0)return@mapNotNull null
                     val m=call(d.index)
-                    val ix=m.args.indexOf(composer)
+                    val ix=m.args.indexOfLast(ComposeRuntimeRoles::runtimeDescriptor)
                     val masks=m.args.drop(ix+1)
                     if(m.result!="V" || m.args.firstOrNull()!=list || ix<1 ||
                         masks.size !in 2..3 || masks.any { it!="I" })return@mapNotNull null
+                    val composer=m.args[ix]
                     val body=swipeCode(d.code) ?: return@mapNotNull null
                     if(Call(list,"isEmpty","Z",emptyList()) !in body.calls ||
-                        body.calls.none { c->c.owner==composer && c.name=="startRestartGroup" })return@mapNotNull null
+                        body.calls.none { c->c.owner==composer && c.args==listOf("I") &&
+                            ComposeRuntimeRoles.runtimeDescriptor(c.result) })return@mapNotNull null
                     val adapter=body.calls.filter { c->c.owner.startsWith(owner.removeSuffix(";")+"$") &&
-                        c.name=="<init>" && c.args.size in 2..6 && c.args.all { it=="Landroidx/compose/runtime/State;" } }
+                        c.name=="<init>" && c.args.size in 2..6 && c.args.all(ComposeRuntimeRoles::runtimeDescriptor) }
                         .distinct().singleOrNull() ?: return@mapNotNull null
                     m to adapter.owner
                 }.singleOrNull() ?: return emptyList()
