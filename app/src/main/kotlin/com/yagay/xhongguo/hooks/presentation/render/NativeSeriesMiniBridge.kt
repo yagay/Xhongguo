@@ -313,15 +313,15 @@ internal object NativeSeriesMiniBridge {
         if(id !in a.queueVids || queue.ids.indexOf(id)!=index || queue.ids.lastIndexOf(id)!=index)return null
         return EpisodeNavigationTransaction.Destination(queue.seriesId,index,id)
     }
-    private fun audioNavigationAvailable(a:Active,engine:Any?):Boolean =
+    private fun audioNavigationAvailable(a:Active,engine:Any?,forControls:Boolean=false):Boolean =
         onMain() && engine!=null && a.audioOnly && !a.returning && !a.advancing &&
             !EpisodeNavigationTransaction.busy() && managerEngine()===engine &&
-            !AudioFocusCoordinator.blocksEpisodeNavigation() && PlaybackCoordinator.permitsAutomaticPlayback()
+            PlaybackTransport.episodeAllowed(forControls)
 
     fun audioEpisodeControls(engine:Any?):EpisodeNavigator.Controls {
         val a=active ?: return EpisodeNavigator.Controls()
         val c=contract ?: return EpisodeNavigator.Controls()
-        if(!audioNavigationAvailable(a,engine))return EpisodeNavigator.Controls()
+        if(!audioNavigationAvailable(a,engine,forControls=true))return EpisodeNavigator.Controls()
         return runCatching {
             val queue=audioQueue(c,a) ?: return@runCatching EpisodeNavigator.Controls()
             EpisodeNavigator.Controls(destination(c,a,queue,-1)!=null,destination(c,a,queue,1)!=null)
