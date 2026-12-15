@@ -144,6 +144,49 @@ internal object InAppPlaybackContinuity {
                 audit.attempt(name,m.toGenericString()) {
                     NativeHookRegistrar.install(module,m,name,Hooker { chain -> block(chain) })
                 }
+            // These two native launchers read different flags. Scope changes to
+            // the synchronous call and restore even if the host throws.
+            if (registered==null) runCatching {
+                val root="com.dragon.read.component.shortvideo."
+                val impl=Class.forName(root+"saas.ShortSeriesImpl",false,loader)
+                val argsType=Class.forName(root+"api.model.ShortSeriesLaunchArgs",false,loader)
+                val video=Class.forName(root+"data.saas.video.SaasVideoData",false,loader)
+                val contextGetter=argsType.getMethod("getContext")
+                val vid=argsType.getDeclaredField("targetVid").apply { isAccessible=true }
+                val dataVid=video.getDeclaredField("vid").apply { isAccessible=true }
+                for(forResult in listOf(true,false)) runCatching {
+                    val method=if(forResult)impl.getDeclaredMethod("openShortSeriesActivityForResultWithVideoData",argsType,video)
+                        else impl.getDeclaredMethod("openShortSeriesActivityWithVideoData",argsType,video,Integer.TYPE)
+                    require(method.returnType==Void.TYPE && !java.lang.reflect.Modifier.isStatic(method.modifiers))
+                    val flag=argsType.getDeclaredField(if(forResult)"enableStartAnimation" else "startActivityWithoutAnyAnim")
+                    require(flag.type==java.lang.Boolean.TYPE && !java.lang.reflect.Modifier.isStatic(flag.modifiers))
+                    flag.isAccessible=true
+                    hook(method,"continuity-background-animation-"+forResult) { chain ->
+                        val args=chain.getArg(0)
+                        val before=if(args==null || !onMain())null else runCatching {
+                            var ctx=contextGetter.invoke(args) as? Context
+                            repeat(8) {
+                                val c=ctx
+                                if(c is android.content.ContextWrapper && c !is Activity)ctx=c.baseContext
+                            }
+                            val owner=ctx as? Activity ?: return@runCatching null
+                            if(!BackgroundSeriesTransitionGuard.hiddenFeed(owner))return@runCatching null
+                            val target=vid.get(args) as? String
+                            val actualVid=chain.getArg(1)?.let { dataVid.get(it) as? String }
+                            val match=if(target.isNullOrBlank() || actualVid.isNullOrBlank())"unknown" else (target==actualVid).toString()
+                            log("后台全集启动 forResult="+forResult+" targetVid="+!target.isNullOrBlank()+
+                                " dataVid="+!actualVid.isNullOrBlank()+" match="+match+" cacheObserved="+nativeEntry.get()?.shared)
+                            val old=flag.getBoolean(args)
+                            flag.setBoolean(args,!forResult)
+                            old
+                        }.getOrNull()
+                        try { chain.proceed() } finally {
+                            if(before!=null)runCatching { flag.setBoolean(args,before) }
+                                .onFailure { log("后台全集动画参数恢复失败 "+it.javaClass.simpleName) }
+                        }
+                    }
+                }.onFailure { log("后台全集启动方法不可用 forResult="+forResult+" "+it.javaClass.simpleName) }
+            }.onFailure { log("后台全集动画适配不可用 "+it.javaClass.simpleName) }
             val e = hook(entry,"continuity-native-series-entry") { chain ->
                 val obj = chain.thisObject
                 if (!nativeEntryReady || !enabled || !onMain() || obj == null) chain.proceed()
@@ -157,7 +200,7 @@ internal object InAppPlaybackContinuity {
                         // the current VID, including its SurfaceView transition.
                         chain.proceed()
                     } finally {
-                        log("原生全集入口结束 shared=" + scope.shared)
+                        log("原生全集入口结束 shared=" + scope.shared+" sourceBound="+(scope.engine!=null)+" sameEngine="+(scope.engine!=null && actual(obj)===scope.engine))
                         if (previous == null) nativeEntry.remove() else nativeEntry.set(previous)
                     }
                 }

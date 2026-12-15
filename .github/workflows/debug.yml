@@ -190,3 +190,5 @@ jobs:
 # Original Debug: verify shared settings row and trailing control alignment.
 
 # Verify episode catalog expansion continuity.
+
+# Verify background series transition handling.

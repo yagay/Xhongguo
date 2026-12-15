@@ -130,6 +130,10 @@ internal object BackgroundSeriesTransitionGuard {
         }
     }
 
+    fun hiddenFeed(a:Activity):Boolean = active() && a.javaClass.name==FEED &&
+        !a.isFinishing && !a.isDestroyed && !a.hasWindowFocus() && taskVisible(a)==false &&
+        LifecycleEvidence.Snapshot(false,processImportance(),false).hidden
+
     fun onLaunchRequested(activity: Activity?, intent: Intent?) {
         if (!active() || activity == null || intent == null) return
         val destination = intent.component?.className
@@ -140,6 +144,13 @@ internal object BackgroundSeriesTransitionGuard {
             inspectBackground(activity,"native-series-launch-immediate",visibility)
         }
         if (taskBackgrounded && visibility != true && !activity.hasWindowFocus()) {
+            if(sourceActivity.get()===activity && visibility==false && intent.action!=Intent.ACTION_VIEW &&
+                !intent.hasCategory(Intent.CATEGORY_BROWSABLE) &&
+                intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0 &&
+                runCatching { !intent.getBooleanExtra("xhongguo_return_to_video",false) }.getOrDefault(false)) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                LogUtil.incr("backgroundSeriesNoAnimation")
+            }
             launchTaskId = activity.taskId
             launchAt = SystemClock.uptimeMillis()
         }
@@ -227,6 +238,7 @@ internal object BackgroundSeriesTransitionGuard {
             return false
         }
         pendingRelocation = false
+        LogUtil.info("后台全集首次恢复 focused="+activity.hasWindowFocus()+" elapsedMs="+(SystemClock.uptimeMillis()-pendingSeriesAt))
         val visibility = taskVisible(activity)
         var moved = false
         // Even if TaskInfo still reports invisible before the first frame,
