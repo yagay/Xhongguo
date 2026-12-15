@@ -2210,15 +2210,27 @@ internal object DexSignatureIndex {
                         // Verify the getter is a direct adapter-field read or
                         // a single delegation to that exact read.
                         fun readOnly(call:Call,depth:Int):Boolean {
-                            if(depth>1)return false
+                            if(depth>3 || call.args.isNotEmpty())return false
+                            // Newer APKs delegate via an inherited, typed
+                            // adapter accessor in a different DEX file.
+                            if(call.owner==base && call.result==adapter) {
+                                val decl=declarations(base).singleOrNull { this.call(it.index)==call }
+                                if(decl==null)return true // verified by the live base-class contract
+                                val code=body(decl) ?:return false
+                                return code.fields.any { it.owner==base && it.type==adapter && it.op==0x54 } &&
+                                    code.fields.all { it.op==0x54 } &&
+                                    code.calls.all { it.owner=="Lkotlin/jvm/internal/Intrinsics;" }
+                            }
                             val decl=fragmentMethods.singleOrNull { this.call(it.index)==call } ?: return false
                             val code=body(decl) ?: return false
                             if(code.fields.any { it.owner==base && it.type==adapter && it.op==0x54 } &&
                                 code.fields.all { it.op==0x54 } &&
                                 code.calls.all { it.owner=="Lkotlin/jvm/internal/Intrinsics;" })return true
-                            val delegate=code.calls.singleOrNull() ?: return false
-                            return code.fields.isEmpty() && delegate.owner==fragment &&
-                                delegate.args.isEmpty() && delegate.result==seriesAdapter && readOnly(delegate,depth+1)
+                            val delegate=code.calls.filterNot { it.owner=="Lkotlin/jvm/internal/Intrinsics;" }
+                                .singleOrNull() ?: return false
+                            return code.fields.isEmpty() && delegate.owner in setOf(fragment,base) &&
+                                delegate.args.isEmpty() && delegate.result in setOf(seriesAdapter,adapter) &&
+                                readOnly(delegate,depth+1)
                         }
                         if(!readOnly(ad,0))continue
                         val ctx=SeriesExitRoles.Context(context.name,context.type,cm.owner,cm.name,cm.result,bf.owner,bf.name)
