@@ -33,8 +33,30 @@ internal object NativeSeriesDownloadQuality {
             require(resolution.isEnum)
             val model=load(VIDEO+"model.VideoModel")
             val info=load(VIDEO+"model.VideoInfo")
-            val wrapper=load("ww4.v")
-            val record=load("nt4.d")
+            // Derive the resolution record from the native task factory.
+            // The fixed factory owner is still present in both inspected APKs;
+            // its obfuscated method and input types are not fixed.
+            val taskFactory=load("com.dragon.read.component.seriessdk.download.impl.a0\$a")
+            val taskType=taskFactory.enclosingClass ?:error("download task owner")
+            val detailType=load("com.dragon.read.component.shortvideo.data.saas.video.SaasVideoDetailModel")
+            val records=taskFactory.declaredMethods.filter { m->
+                val p=m.parameterTypes
+                p.size==4 && p[0]==detailType && p[2]==String::class.java &&
+                    p[3]==java.lang.Long.TYPE && m.returnType==taskType
+            }.map { it.parameterTypes[1] }.distinct().mapNotNull { candidate->
+                runCatching {
+                    val fields=candidate.declaredFields.filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }
+                    require(fields.size==3)
+                    val wrapper=fields.single { it.type!=resolution && it.type!=Map::class.java }.type
+                    uniqueField(candidate,resolution)
+                    uniqueField(candidate,Map::class.java)
+                    uniqueField(wrapper,model)
+                    candidate.getDeclaredConstructor(wrapper,resolution)
+                    candidate.getDeclaredConstructor(wrapper,resolution,Map::class.java)
+                    candidate to wrapper
+                }.getOrNull()
+            }
+            val (record,wrapper)=records.single()
             val sourceField=uniqueField(record,wrapper)
             val resolutionField=uniqueField(record,resolution)
             uniqueField(record,Map::class.java)
@@ -51,10 +73,9 @@ internal object NativeSeriesDownloadQuality {
             val preflight=load(SERVICE+"NativeVideoDownloadServiceImpl").getDeclaredMethod("checkBeforeDownload",*preflightArgs)
             require(preflight.returnType==Void.TYPE && !Modifier.isStatic(preflight.modifiers))
             // Validate that the record feeds the native download task factory.
-            val taskFactory=load("com.dragon.read.component.seriessdk.download.impl.a0\$a")
             require(taskFactory.declaredMethods.count { m->
                 m.parameterTypes.size==4 && m.parameterTypes[1]==record &&
-                    m.returnType.name=="com.dragon.read.component.seriessdk.download.impl.a0"
+                    m.returnType==taskType
             }==1)
             val callers=ConcurrentHashMap<String,Boolean>()
             fun dialogCaller():Boolean {
@@ -63,10 +84,12 @@ internal object NativeSeriesDownloadQuality {
                 for(frame in Thread.currentThread().stackTrace.take(64)) {
                     if(frame.methodName!="invoke")continue
                     val name=frame.className
-                    if(!name.startsWith("w65.") && !name.startsWith(DIALOG))continue
+                    // Native dialog lambdas can move between obfuscated packages.
+                    // Require the actual captured dialog type and Function0 shape.
+                    if(!name.startsWith(DIALOG) && !name.matches(Regex("[a-z][a-z0-9]*\\.[A-Za-z0-9_$]+")))continue
                     val matched=callers[name] ?: runCatching {
                         val c=load(name)
-                        c.declaredFields.count { field->
+                        load("kotlin.jvm.functions.Function0").isAssignableFrom(c) && c.declaredFields.count { field->
                             !Modifier.isStatic(field.modifiers) && field.type.name.startsWith(DIALOG)
                         }==1 && c.declaredMethods.any { method->
                             method.name=="invoke" && method.parameterCount==0 &&
