@@ -193,6 +193,11 @@ internal object InAppPlaybackContinuity {
                 else {
                     val previous = nativeEntry.get()
                     val scope = NativeEntry(obj,actual(obj))
+                    val test2EntryAt = SystemClock.uptimeMillis()
+                    val test2Owner = activityOf(obj)
+                    val test2Hidden = test2Owner?.let { BackgroundSeriesTransitionGuard.hiddenFeed(it) } == true
+                    log("test2-handoff entry hidden=$test2Hidden owner="+test2Owner?.javaClass?.simpleName+
+                        " sourceEngine="+scope.engine?.let { System.identityHashCode(it) })
                     UiWorkBudget.beginSeriesHandoff(actual(obj),activityOf(obj))
                     nativeEntry.set(scope)
                     try {
@@ -200,7 +205,8 @@ internal object InAppPlaybackContinuity {
                         // the current VID, including its SurfaceView transition.
                         chain.proceed()
                     } finally {
-                        log("原生全集入口结束 shared=" + scope.shared+" sourceBound="+(scope.engine!=null)+" sameEngine="+(scope.engine!=null && actual(obj)===scope.engine))
+                        log("原生全集入口结束 shared=" + scope.shared+" sourceBound="+(scope.engine!=null)+" sameEngine="+(scope.engine!=null && actual(obj)===scope.engine)+
+                            " test2Hidden=$test2Hidden elapsedMs="+(SystemClock.uptimeMillis()-test2EntryAt))
                         if (previous == null) nativeEntry.remove() else nativeEntry.set(previous)
                     }
                 }
@@ -218,7 +224,9 @@ internal object InAppPlaybackContinuity {
                     try {
                         NativeTransitionContext.withOldEngine(old) {
                             LogUtil.incr("continuityNativeAdapterPause")
-                            log("放行原生全集入口主动暂停 shared="+scope?.shared)
+                            log("放行原生全集入口主动暂停 shared="+scope?.shared+
+                                " test2OldEngine="+old?.let { System.identityHashCode(it) }+
+                                " test2Playing="+old?.let { NativePlaybackSession.playing(it) })
                             chain.proceed()
                         }
                     } finally {
