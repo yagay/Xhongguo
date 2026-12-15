@@ -39,6 +39,8 @@ internal object EpisodeNavigator {
         val direction: Int,
         val sourceEngine:WeakReference<Any>,
         val sourceEngineId:String?,
+        val sourceGeneration:Long,
+        val sourceBusinessId:String,
         var sawNativeStart: Boolean = false,
         var observedEngine: WeakReference<Any> = WeakReference(null),
         var observedGeneration:Long=-1L,
@@ -214,12 +216,12 @@ internal object EpisodeNavigator {
     private var controlSample:ControlSample?=null
     fun invalidateControls() { controlSample=null }
     fun controls(activity:Activity?,engine:Any?):Controls {
-        if(EpisodeNavigationTransaction.busy() || AudioFocusCoordinator.blocksEpisodeNavigation())return Controls()
+        if(EpisodeNavigationTransaction.busy() || !PlaybackTransport.episodeAllowed(true))return Controls()
         if(engine==null || PlaybackTransport.current()!==engine)return Controls()
         val identity=NativePlaybackSession.identity(engine)
         if(identity==null)return Controls()
         fun stillCurrent()=PlaybackTransport.current()===engine && pending==null &&
-            !AudioFocusCoordinator.blocksEpisodeNavigation() &&
+            PlaybackTransport.episodeAllowed(true) &&
             (identity==null || PlaybackDisplaySnapshot.valid(identity))
         if(NativeSeriesMiniBridge.audioOwned(engine)) {
             val result=NativeSeriesMiniBridge.audioEpisodeControls(engine)
@@ -236,6 +238,8 @@ internal object EpisodeNavigator {
         if(cacheable)controlSample?.takeIf { it.engine.get()===engine && it.owner.get()===owner &&
             it.generation==generation && it.vid==vid && it.revision==revision && now-it.at in 0L..5000L }?.let { return it.value }
         val target=resolve(owner,engine) ?: return Controls()
+        if(identity.videoId==null &&
+            MediaMetadataRepository.businessIdentity(engine)!=target.model.currentVideoId)return Controls()
         val result=Controls(previous=target.model.previousVideoId!=null,next=target.model.nextVideoId!=null)
         if(!stillCurrent())return Controls()
         if(cacheable && vid!=null)controlSample=ControlSample(WeakReference(engine),WeakReference(owner),generation,vid,revision,now,result)
@@ -246,8 +250,8 @@ internal object EpisodeNavigator {
         PlaybackTransport.navigate(engine,activity,direction)
 
     /** Only the command gateway dispatches an episode transaction. */
-    internal fun dispatch(direction: Int, activity: Activity?, engine: Any?): Boolean {
-        if(Looper.myLooper()!=Looper.getMainLooper())return false
+    internal fun dispatch(direction: Int, activity: Activity?, engine: Any?, userInitiated:Boolean=true): Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper())return PlaybackTransport.episodeRejected("not-main-thread")
         invalidateControls()
         if (AudioFocusCoordinator.blocksEpisodeNavigation()) {
             LogUtil.info("系统媒体切集: 音频中断期间禁止切集")
@@ -258,9 +262,16 @@ internal object EpisodeNavigator {
             LogUtil.info("系统媒体切集: 已有待确认指令，忽略重复按钮")
             return false
         }
-        if(engine==null || PlaybackTransport.current()!==engine || !PlaybackCoordinator.permitsAutomaticPlayback())return false
-        if(NativeSeriesMiniBridge.audioOwned(engine))return NativeSeriesMiniBridge.navigateAudioEpisode(direction,engine)
-        val source=PlaybackTransport.ticket(engine) ?: return false
+        if(engine==null || PlaybackTransport.current()!==engine || !PlaybackTransport.episodeAllowed(userInitiated))
+            return PlaybackTransport.episodeRejected("dispatch-authorization")
+        val source=NativePlaybackSession.identity(engine) ?: return PlaybackTransport.episodeRejected("dispatch-identity")
+        if(NativeSeriesMiniBridge.audioOwned(engine)) {
+            val controls=NativeSeriesMiniBridge.audioEpisodeControls(engine)
+            if(!(if(direction>0)controls.next else controls.previous))
+                return PlaybackTransport.episodeRejected("audio-target-unavailable")
+            if(!PlaybackTransport.authorizeEpisode(source,userInitiated))return false
+            return NativeSeriesMiniBridge.navigateAudioEpisode(direction,engine)
+        }
         val owner=NativePlaybackSession.owner()?.takeIf { NativePlaybackSession.currentFor(it)===engine } ?: activity
         val target = resolve(owner, engine)
         if (target == null) {
@@ -272,18 +283,41 @@ internal object EpisodeNavigator {
             }
             return false
         }
-        val destination = (if(direction>0)target.model.nextIndex else target.model.previousIndex) ?: return false
+        val businessId=MediaMetadataRepository.businessIdentity(engine)
+        if(source.videoId==null && businessId!=target.model.currentVideoId)
+            return PlaybackTransport.episodeRejected("missing-verified-source-video")
+        val destination = (if(direction>0)target.model.nextIndex else target.model.previousIndex)
+            ?: return PlaybackTransport.episodeRejected("no-adjacent-episode")
         val destinationId = if (direction > 0) target.model.nextVideoId
             else target.model.previousVideoId
         if (destination !in 0 until target.model.listCount || destinationId == null) {
             LogUtil.info("系统媒体切集: 已到当前全集边界或目标视频未确认")
             return false
         }
-        if(!PlaybackTransport.valid(source) || target.activity.isFinishing || target.activity.isDestroyed)return false
+        val epoch=PlaybackCoordinator.gate.epoch()
+        if(!PlaybackDisplaySnapshot.valid(source) || target.activity.isFinishing || target.activity.isDestroyed)
+            return PlaybackTransport.episodeRejected("source-changed")
+        if(!PlaybackTransport.authorizeEpisode(source,userInitiated))return false
+        val authorizedEpoch=PlaybackCoordinator.gate.epoch()
+        // Authorization may synchronously invoke native focus callbacks. Resolve again
+        // before moving the pager; a reused decoder must still own the same episode.
+        val live=resolve(owner,engine) ?: return PlaybackTransport.episodeRejected("target-lost-after-authorization")
+        if(!PlaybackDisplaySnapshot.valid(source) || live.view!==target.view ||
+            live.model.currentVideoId!=target.model.currentVideoId ||
+            live.model.currentIndex!=target.model.currentIndex ||
+            live.model.seriesId!=target.model.seriesId ||
+            (if(direction>0)live.model.nextVideoId else live.model.previousVideoId)!=destinationId ||
+            (if(direction>0)live.model.nextIndex else live.model.previousIndex)!=destination ||
+            MediaMetadataRepository.businessIdentity(engine)!=businessId ||
+            PlaybackCoordinator.gate.epoch()!=authorizedEpoch ||
+            !PlaybackCoordinator.permitsAutomaticPlayback())
+            return PlaybackTransport.episodeRejected("target-changed-after-authorization")
+        LogUtil.info("系统媒体切集: authorized sdkVid="+(source.videoId!=null)+
+            " businessVid="+(businessId!=null)+" user="+userInitiated+" epochChanged="+(epoch!=authorizedEpoch))
         val p = Pending(WeakReference(target.activity),
             EpisodeNavigationTransaction.Destination(target.model.seriesId,destination,destinationId),
-            SystemClock.uptimeMillis(),direction,source.engine,source.videoId)
-        if(!transactions.begin(p))return false
+            SystemClock.uptimeMillis(),direction,WeakReference(engine),source.videoId,source.generation,target.model.currentVideoId)
+        if(!transactions.begin(p))return PlaybackTransport.episodeRejected("transaction-busy")
         val dispatched = try {
             when (target.type) {
                 "pager" -> {
@@ -321,7 +355,7 @@ internal object EpisodeNavigator {
         if (!dispatched) {
             transactions.finish(p)
             LogUtil.incr("systemMediaEpisodeDispatchFailed")
-            return false
+            return PlaybackTransport.episodeRejected("native-pager-dispatch-failed")
         }
         LogUtil.info("系统媒体切集: 已交给原生列表 " +
             "type=${target.type} direction=${if (direction > 0) "next" else "previous"}" +
@@ -418,7 +452,11 @@ internal object EpisodeNavigator {
             engineId != task.sourceEngineId
         // These IDs need not equal SaasVideoData.vid. Require a *new*
         // native play event and independently validate current list/index.
-        if (!newEngine && !changedNativeId) return false
+        val changedBusinessId = generation!=task.sourceGeneration &&
+            MediaMetadataRepository.businessIdentity(engine)?.let {
+                it!=task.sourceBusinessId && it==task.destination.videoId
+            }==true
+        if (!newEngine && !changedNativeId && !changedBusinessId) return false
         // Repeated native callbacks from one target must not keep resetting
         // the baseline; verify an actual progress delta over time.
         if(task.sawNativeStart && task.observedEngine.get()===engine &&
@@ -435,7 +473,7 @@ internal object EpisodeNavigator {
         }
         LogUtil.info("系统媒体切集: 已捕获新原生播放" +
             " newEngine=" + newEngine +
-            " changedNativeId=" + changedNativeId +
+            " changedNativeId=" + changedNativeId + " changedBusinessId="+changedBusinessId +
             " targetIndex=" + task.destination.index)
         return finishIfPlayingTarget(task)
     }
