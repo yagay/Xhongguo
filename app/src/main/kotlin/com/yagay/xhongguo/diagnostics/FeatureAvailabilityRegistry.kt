@@ -55,7 +55,7 @@ internal object FeatureAvailabilityRegistry {
         else null
     }
     private fun baseline(pkg: String, pi: PackageInfo, key: String): Evidence {
-        return Evidence(State.UNKNOWN, "启动红果后检测实际 Hook")
+        return Evidence(State.UNKNOWN, "本次运行尚无 Hook 生效证据")
     }
     fun snapshot(ctx: Context, pkg: String): Map<String, Evidence> {
         val pi = info(ctx, pkg) ?: return emptyMap()
@@ -71,7 +71,11 @@ internal object FeatureAvailabilityRegistry {
                 Evidence(state, pref.getString("$pkg:$key:reason", "").orEmpty())
             }.getOrNull() else null
             if (key == "nav_bar_off") navigation(ctx) ?: current[key] ?: stored ?: baseline(pkg, pi, key)
-            else current[key] ?: stored ?: baseline(pkg, pi, key)
+            else current[key] ?: stored?.let { evidence ->
+                if (evidence.state == State.VERIFIED || evidence.state == State.PARTIAL)
+                    Evidence(State.UNKNOWN, "历史检测：${evidence.state.title}；本次运行尚未确认")
+                else evidence
+            } ?: baseline(pkg, pi, key)
         }.toMutableMap()
         for((key,value) in runtime) if(key in base && base[key]?.state!=State.UNSUPPORTED)base[key]=value
         for((key,value) in runtime) if(value.state==State.VERIFIED) {
