@@ -181,6 +181,27 @@ internal object InAppPlaybackContinuity {
                     flag.isAccessible=true
                     hook(method,"continuity-background-animation-"+forResult) { chain ->
                         val args=chain.getArg(0)
+                        // Compare the homepage's native full-series entry with the hidden-feed
+                        // path without changing the official visible-page navigation.
+                        val routeStart=SystemClock.uptimeMillis()
+                        val routeOwner=if(args==null || !onMain())null else runCatching {
+                            var ctx=contextGetter.invoke(args) as? Context
+                            repeat(8) {
+                                val c=ctx
+                                if(c is android.content.ContextWrapper && c !is Activity)ctx=c.baseContext
+                            }
+                            ctx as? Activity
+                        }.getOrNull()
+                        val routeHidden=routeOwner?.let { BackgroundSeriesTransitionGuard.hiddenFeed(it) } == true
+                        val routeTarget=if(args==null) null else runCatching { vid.get(args) as? String }.getOrNull()
+                        val routeData=runCatching { chain.getArg(1)?.let { dataVid.get(it) as? String } }.getOrNull()
+                        log("test2-series-launch route=" + (if(routeHidden)"hidden-feed" else "visible-or-unknown") +
+                            " forResult=" + forResult +
+                            " owner=" + routeOwner?.javaClass?.simpleName +
+                            " targetPresent=" + !routeTarget.isNullOrBlank() +
+                            " dataPresent=" + !routeData.isNullOrBlank() +
+                            " vidMatch=" + (routeTarget!=null && routeTarget==routeData) +
+                            " shared=" + nativeEntry.get()?.shared)
                         val before=if(args==null || !onMain())null else runCatching {
                             var ctx=contextGetter.invoke(args) as? Context
                             repeat(8) {
@@ -199,6 +220,10 @@ internal object InAppPlaybackContinuity {
                             old
                         }.getOrNull()
                         try { chain.proceed() } finally {
+                            log("test2-series-launch return route=" + (if(routeHidden)"hidden-feed" else "visible-or-unknown") +
+                                " forResult=" + forResult +
+                                " elapsedMs=" + (SystemClock.uptimeMillis()-routeStart) +
+                                " animationAdjusted=" + (before!=null))
                             if(before!=null)runCatching { flag.setBoolean(args,before) }
                                 .onFailure { log("后台全集动画参数恢复失败 "+it.javaClass.simpleName) }
                         }
