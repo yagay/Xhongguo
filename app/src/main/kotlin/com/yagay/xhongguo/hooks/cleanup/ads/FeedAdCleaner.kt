@@ -104,7 +104,53 @@ internal object FeedAdCleaner {
         hook(module,audit,binding.transfer,"adFeedCacheTransfer",enabled,source="DEX")
         hook(module,audit,binding.offer,"adFeedOffer",enabled,source="DEX")
     }
+    /** Gclean-inspired layout fallback: exact host resource IDs, bounded descendant scan.
+     * RecyclerView dispatch must always proceed to preserve adapter bookkeeping. */
+    private fun installViewFallback(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
+                                    enabled: () -> Boolean) {
+        try {
+            val owner = Class.forName("androidx.recyclerview.widget.RecyclerView", false, loader)
+            val method = owner.getDeclaredMethod("dispatchChildAttached", android.view.View::class.java)
+            audit.attempt("adFeedViewFallback", method.toGenericString()) {
+                NativeHookRegistrar.install(module, method, "xh_ad_feed_view_fallback", Hooker { chain ->
+                    if (enabled()) try {
+                        val recycler = chain.thisObject as? android.view.View
+                        val child = chain.getArg(0) as? android.view.View
+                        if (recycler != null && child != null) {
+                            val resources = recycler.resources
+                            val pkg = recycler.context.packageName
+                            val feedId = resources.getIdentifier("hap", "id", pkg)
+                            val adId = resources.getIdentifier("fzp", "id", pkg)
+                            if (feedId != 0 && adId != 0 && recycler.id == feedId) {
+                                fun containsAd(view: android.view.View, depth: Int): Boolean {
+                                    if (view.id == adId) return true
+                                    if (depth == 0 || view !is android.view.ViewGroup) return false
+                                    for (i in 0 until view.childCount) {
+                                        if (containsAd(view.getChildAt(i), depth - 1)) return true
+                                    }
+                                    return false
+                                }
+                                if (containsAd(child, 6)) {
+                                    child.visibility = android.view.View.GONE
+                                    child.layoutParams?.let { params ->
+                                        if (params.height != 0) params.height = 0
+                                    }
+                                    AdRuntimeEvidence.record("adFeedViewFallback")
+                                }
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        LogUtil.warn("Feed广告布局兜底: " + e.javaClass.simpleName)
+                    }
+                    chain.proceed()
+                })
+            }
+        } catch (e: Throwable) {
+            LogUtil.warn("Feed广告布局兜底未绑定: " + e.javaClass.simpleName)
+        }
+    }
     fun install(module: MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
+        installViewFallback(module,loader,audit,enabled)
         fun load(name: String) = Class.forName(name, false, loader)
         fun bind(id: String, owner: String, name: String, params: List<String>, result: String,
                  static: Boolean, consumeExisting: Boolean = false) {
