@@ -45,8 +45,14 @@ internal object NativeSeriesExitContract {
         val video=Class.forName(NativeHookContract.VIDEO,false,loader)
         val context=load(loader,ctx.type);val contextOwner=load(loader,ctx.accessorOwner)
         val contextResult=load(loader,ctx.result);val bundleOwner=load(loader,ctx.bundleOwner)
-        require(contextOwner.isAssignableFrom(context) && bundleOwner.isAssignableFrom(contextResult) &&
+        require(contextOwner.isAssignableFrom(context) &&
+            (bundleOwner.isAssignableFrom(contextResult) || contextResult.isAssignableFrom(bundleOwner)) &&
             adapter.isAssignableFrom(seriesAdapter) && base.isAssignableFrom(fragment))
+        // Newer native fragment accessors delegate through the typed base
+        // adapter API. Confirm that the physical owner still exposes it.
+        require(base.declaredFields.any { it.type==adapter && !Modifier.isStatic(it.modifiers) })
+        require(base.declaredMethods.any { it.parameterCount==0 && it.returnType==adapter &&
+            !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers) })
         val bool=Boolean::class.javaPrimitiveType!!
         return Binding(field(manager,mg.singleton,manager,true),field(manager,mg.wrapper,player,true),field(manager,mg.model,video,true),
             host.engineRead(),host.hostRead(),
