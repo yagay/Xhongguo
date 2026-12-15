@@ -182,3 +182,5 @@ jobs:
 # Original Debug build: episode command fixes and 7.4.9.32 compatibility baseline.
 
 # Original Debug: official 74932 dynamic Compose, download, cache and continuity contract repairs.
+
+# Rebuild Original Debug after Kotlin syntax repair (5c06874).
