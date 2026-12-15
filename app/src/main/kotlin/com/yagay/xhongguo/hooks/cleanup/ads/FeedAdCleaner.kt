@@ -106,7 +106,7 @@ internal object FeedAdCleaner {
     }
     /** Conservative fallback for legacy Gclean resource anchors.
      * Tracks only changes made by this module and restores them on view recycling. */
-    private data class HiddenView(val visibility: Int, val height: Int)
+    private data class HiddenView(val visibility: Int, val height: Int, val params: android.view.ViewGroup.LayoutParams)
     private val hiddenViews = java.util.WeakHashMap<android.view.View, HiddenView>()
     private val resolvedIds = java.util.WeakHashMap<android.content.res.Resources, Pair<Int, Int>>()
     private fun installViewFallback(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
@@ -119,7 +119,7 @@ internal object FeedAdCleaner {
                 NativeHookRegistrar.install(module, method, "xh_ad_feed_view_fallback", Hooker { chain ->
                     stage("adFeedViewFallback", TRIGGERED, "VIEW")
                     try {
-                        val recycler = chain.thisObject as? android.view
+                        val recycler = chain.thisObject as? android.view.View
                         val child = chain.getArg(0) as? android.view.View
                         if (recycler != null && child != null) {
                             val res = recycler.resources
@@ -137,7 +137,23 @@ internal object FeedAdCleaner {
                                 }
                                 return false
                             }
-                            val shouldHide = enabled() && ids.first != 0 && ids.second != 0 &&
+                            val anchorsVerified = ids.first != 0 && ids.second != 0 &&
+                                runCatching { res.getResourceTypeName(ids.first)=="id" &&
+                                    res.getResourceTypeName(ids.second)=="id" &&
+                                    res.getResourcePackageName(ids.first)==recycler.context.packageName &&
+                                    res.getResourcePackageName(ids.second)==recycler.context.packageName }.getOrDefault(false)
+                            // A resource anchor alone is not proof of an ad: require a second,
+                            // independent semantic signal from the bound ViewHolder type.
+                            val holder = runCatching {
+                                recycler.javaClass.methods.firstOrNull {
+                                    it.name == "getChildViewHolder" && it.parameterCount == 1 &&
+                                        it.parameterTypes[0] == android.view.View::class.java
+                                }?.invoke(recycler, child)
+                            }.getOrNull()
+                            val holderName = holder?.javaClass?.name?.lowercase(java.util.Locale.ROOT).orEmpty()
+                            val adHolder = holderName.contains("adviewholder") ||
+                                holderName.contains("advert") || holderName.contains("feeddrawad")
+                            val shouldHide = enabled() && anchorsVerified && adHolder &&
                                 recycler.id == ids.first && containsAd(child, 6)
                             val prior = synchronized(hiddenViews) { hiddenViews[child] }
                             if (shouldHide) {
@@ -145,17 +161,23 @@ internal object FeedAdCleaner {
                                     val lp = child.layoutParams
                                     if (lp != null) {
                                         synchronized(hiddenViews) {
-                                            hiddenViews[child] = HiddenView(child.visibility, lp.height)
+                                            hiddenViews[child] = HiddenView(child.visibility, lp.height, lp)
                                         }
                                     }
                                 }
-                                child.visibility = android.view.View.GONE
-                                child.layoutParams?.height = 0
-                                stage("adFeedViewFallback", BLOCKED, "VIEW")
+                                if(child.visibility != android.view.View.GONE || child.layoutParams?.height != 0) {
+                                    child.visibility = android.view.View.GONE
+                                    child.layoutParams?.height = 0
+                                    child.requestLayout()
+                                }
+                                stage("adFeedViewFallback", BLOCKED_CALL, "VIEW_CONFIRMED_HOLDER")
                                 AdRuntimeEvidence.record("adFeedViewFallback")
                             } else if (prior != null) {
-                                child.visibility = prior.visibility
-                                child.layoutParams?.height = prior.height
+                                if (child.visibility == android.view.View.GONE)
+                                    child.visibility = prior.visibility
+                                if (child.layoutParams === prior.params && child.layoutParams?.height == 0)
+                                    child.layoutParams?.height = prior.height
+                                child.requestLayout()
                                 synchronized(hiddenViews) { hiddenViews.remove(child) }
                             }
                         }

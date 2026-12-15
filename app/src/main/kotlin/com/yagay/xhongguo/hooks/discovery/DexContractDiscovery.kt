@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v31"
+    private const val CACHE_SCHEMA="native-contract-roles-v32"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -148,6 +148,15 @@ internal object DexContractDiscovery {
         val identity=apkIdentity(ctx)
         val id=identity.fingerprint
         val entries=identity.entries
+        val savedAdOwners=if(cache(ctx).getString("ad-implementation-fingerprint",null)==id &&
+            cache(ctx).getInt("ad-implementation-schema",0)==2 &&
+            cache(ctx).getInt("ad-implementation-dex-count",-1)==entries.size)
+            cache(ctx).getStringSet("ad-implementation-owners",emptySet()).orEmpty() else emptySet()
+        val discoveredAdOwners=linkedSetOf<String>()
+        val needsAdScan=savedAdOwners.isEmpty()
+        var adScanFailed=false
+        var adScanned=0
+
         FeatureTrace.fingerprint(id)
         val prefs=cache(ctx)
         val menuOwner=MoreMenuContract.resolve(loader)?.model?.name
@@ -405,7 +414,7 @@ internal object DexContractDiscovery {
             for((path,group) in entries.groupBy { it.path })ZipFile(File(path)).use { zip->
                 for(record in group) {
                     val active=requested-failed
-                    if(active.isEmpty())break
+                    if(active.isEmpty() && !needsAdScan)break
                     val entry=zip.getEntry(record.name) ?: error("DEX changed")
                     require(entry.size==record.size && entry.crc==record.crc)
                     val data=zip.getInputStream(entry).use { stream->
@@ -414,6 +423,14 @@ internal object DexContractDiscovery {
                         while(n<bytes.size) { val read=stream.read(bytes,n,bytes.size-n);require(read>0);n+=read }
                         require(stream.read()==-1);bytes
                     }
+                    if(needsAdScan) {
+                        adScanned++
+                        runCatching { DexSignatureIndex.implementationsOf(
+                            data,"Lcom/dragon/read/ad/manager/NsAdConfigManagerApi;") }
+                            .onSuccess { discoveredAdOwners.addAll(it) }
+                            .onFailure { adScanFailed=true;LogUtil.warn("广告 DEX 解析失败: "+record.name+" "+it.javaClass.simpleName) }
+                    }
+                    if(active.isEmpty())continue
                     val inventory=runCatching { DexSignatureIndex.inventory(data,menuOwner,active,hostOwner) }.getOrNull()
                     if(inventory==null) { failed.addAll(active);continue }
                     inventory.roleNanos.forEach { (role,nanos)->roleNanos[role]=(roleNanos[role] ?: 0L)+nanos }
@@ -425,7 +442,17 @@ internal object DexContractDiscovery {
                     }
                 }
             }
-        }.onFailure { failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
+        }.onFailure { adScanFailed=true;failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
+        val adOwners=if(needsAdScan)discoveredAdOwners else savedAdOwners
+        if(needsAdScan && !adScanFailed && adScanned==entries.size)cache(ctx).edit()
+            .putString("ad-implementation-fingerprint",id)
+            .putInt("ad-implementation-schema",2)
+            .putInt("ad-implementation-dex-count",entries.size)
+            .putStringSet("ad-implementation-owners",adOwners.toSet()).apply()
+        NativeAdCleaner.discoveredOwners=adOwners.toSet()
+        FeatureTrace.route("ad-implementation-dex",if(adOwners.isEmpty())Stage.MISSING else Stage.MATCHED,
+            "source="+(if(needsAdScan)"SCAN" else "CACHE")+" count="+adOwners.size+
+            " scanned="+adScanned+"/"+entries.size+" parseFailed="+adScanFailed)
         val outcomes=linkedMapOf<String,DexRoleCache.Outcome>()
         for(role in reused) {
             val saved=prefs.getString("outcome:"+role,null)

@@ -10,6 +10,8 @@ import io.github.libxposed.api.XposedInterface.Hooker
 
 /** Exact APK contracts: gate ad-specific eligibility or display, never fake reward/entitlement. */
 internal object NativeAdCleaner {
+    @Volatile var discoveredOwners:Set<String> = emptySet()
+        internal set
     val requiredGates=listOf("adPauseEnabledBlocked","adCoinBoxBlocked","adMotionEnabledBlocked","adStoryInsertBlocked")
     /** Gclean-inspired passive-position gate. Deliberately allow unknown and reward positions. */
     private val passivePositions = mapOf(
@@ -82,6 +84,31 @@ internal object NativeAdCleaner {
             LogUtil.warn("广告接口实现: 签名未匹配 " + e.javaClass.simpleName)
         }
     }
+    fun installDiscoveredImplementationGates(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
+            enabled:(Category)->Boolean) {
+        val api=runCatching { Class.forName("com.dragon.read.ad.manager.NsAdConfigManagerApi",false,loader) }.getOrNull() ?: return
+        for(owner in discoveredOwners.take(32)) {
+            if(owner=="qg3.a" && audit.count("adPositionImplementation")>0)continue // skip only if verified startup hook registered
+            try {
+                val cls=Class.forName(owner,false,loader)
+                if(!api.isAssignableFrom(cls) || cls.isInterface)continue
+                val method=cls.getDeclaredMethod("checkAdAvailable",String::class.java,String::class.java)
+                if(method.returnType!=Boolean::class.javaPrimitiveType ||
+                    java.lang.reflect.Modifier.isAbstract(method.modifiers) || method.isSynthetic || method.isBridge)continue
+                val id="adPositionDynamic:"+owner
+                audit.attempt(id,method.toGenericString()) {
+                    NativeHookRegistrar.install(module,method,"xh_ad_position_dynamic_"+owner,Hooker { chain->
+                        val category=passivePositions[chain.getArg(0) as? String]
+                        if(category!=null && enabled(category)) {
+                            FeatureTrace.feature(category.key,Stage.APPLIED,owner+"#checkAdAvailable",id)
+                            AdRuntimeEvidence.record("adPositionDynamic")
+                            false
+                        } else chain.proceed()
+                    })
+                }
+            } catch(e:Throwable) { LogUtil.warn("动态广告接口: "+owner+" "+e.javaClass.simpleName) }
+        }
+    }
     /** Additional request gates from Gclean/FanqieHook; no UI or reward paths touched. */
     private fun installSupplementaryGates(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                                           enabled: (Category) -> Boolean) {
@@ -97,7 +124,6 @@ internal object NativeAdCleaner {
                 require(method.returnType == Boolean::class.javaPrimitiveType &&
                     !java.lang.reflect.Modifier.isAbstract(method.modifiers) &&
                     !method.isBridge && !method.isSynthetic)
-                runCatching { module.deoptimize(method) }
                 val id = "adSupplementaryBanner" + index
                 audit.attempt(id, method.toGenericString()) {
                     NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
@@ -127,7 +153,6 @@ internal object NativeAdCleaner {
                 (method.parameterTypes[1] != Class::class.java &&
                  method.parameterTypes[1] != java.lang.reflect.Type::class.java)) continue
             val id = "adGsonConfig" + method.parameterTypes.joinToString("") { it.simpleName }
-            runCatching { module.deoptimize(method) }
             audit.attempt(id, method.toGenericString()) {
                 NativeHookRegistrar.install(module, method, "xh_" + id, Hooker { chain ->
                     val result = chain.proceed()

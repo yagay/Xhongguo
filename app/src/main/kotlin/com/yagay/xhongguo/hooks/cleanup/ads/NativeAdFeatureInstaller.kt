@@ -58,6 +58,7 @@ internal object NativeAdFeatureInstaller {
     }
     fun discovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,live:List<LiveFeedRoutes.Match>,
         enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
+        NativeAdCleaner.installDiscoveredImplementationGates(module,loader,audit,enabled)
         listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE,Role.BOTTOM_PROMO,Role.DYNAMIC_PROMOS)
             .forEach { register(it,module,loader,audit,true,enabled,live,port) }
     }

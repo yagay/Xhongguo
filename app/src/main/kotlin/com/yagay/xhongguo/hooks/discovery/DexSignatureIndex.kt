@@ -225,6 +225,41 @@ internal object DexSignatureIndex {
             if(descriptors.size<8192)descriptors[i]=value
             return value
         }
+        /** Find direct and inherited interface implementers without loading host classes. */
+        fun implementationsOf(interfaceDescriptor:String):List<String> {
+            val api=findType(interfaceDescriptor) ?: return emptyList()
+            val edges=HashMap<Int,Int>()
+            val direct=HashSet<Int>()
+            for(i in 0 until classes) {
+                val off=classOff+32*i
+                val owner=u32(off)
+                val parent=u32(off+8)
+                edges[owner]=parent
+                val listOff=u32(off+12)
+                if(listOff==0)continue
+                range(listOff,1,4)
+                val count=u32(listOff)
+                require(count in 0..1024)
+                range(listOff+4,count,2)
+                if((0 until count).any { u16(listOff+4+it*2)==api })direct.add(owner)
+            }
+            val found=linkedSetOf<String>()
+            for(owner in edges.keys) {
+                var current=owner
+                val visited=HashSet<Int>()
+                var depth=0
+                while(depth++<24 && visited.add(current)) {
+                    if(current in direct) {
+                        val name=javaName(descriptor(owner))
+                        if(name.length in 3..256)found.add(name)
+                        break
+                    }
+                    current=edges[current] ?: break
+                }
+                if(found.size>=128)break
+            }
+            return found.toList()
+        }
         private fun javaName(desc:String)=desc.removePrefix("L").removeSuffix(";").replace('/','.')
         private fun proto(index:Int):Pair<String,List<String>> {
             require(index in 0 until protos)
@@ -3505,6 +3540,8 @@ internal object DexSignatureIndex {
             query(DynamicPromoPolicy.COUPON_ROUTE) { reader.pendantCouponTips() },
             query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() })
     }
+    fun implementationsOf(bytes:ByteArray, interfaceDescriptor:String):List<String> =
+        Reader(bytes).implementationsOf(interfaceDescriptor)
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())
     fun qualityControllers(bytes:ByteArray):List<QualityController> = runCatching { Reader(bytes).qualityControllers() }.getOrDefault(emptyList())
     fun qualitySelectors(bytes:ByteArray):List<QualitySelector> = runCatching { Reader(bytes).qualitySelectors() }.getOrDefault(emptyList())
