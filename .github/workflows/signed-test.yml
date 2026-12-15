@@ -126,3 +126,5 @@ jobs:
 # Signed test includes the dedicated coupon admission alongside the common commerce role.
 
 # Signed test covers the native pendant coupon and Mine activity carousel roles.
+
+# Signed Test baseline build for official Hongguo 7.4.9.32 compatibility testing.
