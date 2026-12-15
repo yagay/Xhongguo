@@ -476,25 +476,28 @@ internal object DexSignatureIndex {
         }
         fun nativeCatalogEpisode():List<NativeCatalogEpisode.Match> {
             val owner="L"+NativeCatalogEpisode.OWNER.replace('.','/')+";"
-            val state="Landroidx/compose/runtime/MutableState;"
             val album="Lcom/dragon/read/component/shortvideo/data/ugc/AlbumDetailModel;"
             val detail="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoDetailModel;"
             val data="Lcom/dragon/read/component/shortvideo/data/saas/video/SaasVideoData;"
-            val composer="Landroidx/compose/runtime/Composer;"
             val off=declaredAt(owner) ?:return emptyList()
             val methods=declaredMembers(off)?.declarations.orEmpty().filter { it.code>0 && it.access and (8 or 0x400 or 0x1000 or 0x40)==0 }
                 .mapNotNull { m->swipeCode(m.code)?.let { call(m.index) to it } }
-            val get=Call(state,"getValue","Ljava/lang/Object;",emptyList())
-            val set=Call(state,"setValue","V",listOf("Ljava/lang/Object;"))
+            fun getter(c:Call)=ComposeRuntimeRoles.runtimeDescriptor(c.owner) && c.name=="getValue" &&
+                c.result=="Ljava/lang/Object;" && c.args.isEmpty()
+            fun setter(c:Call)=ComposeRuntimeRoles.runtimeDescriptor(c.owner) && c.name=="setValue" &&
+                c.result=="V" && c.args==listOf("Ljava/lang/Object;")
+            val composer=methods.map { it.first }.filter { it.result=="V" && it.args.size==2 &&
+                ComposeRuntimeRoles.runtimeDescriptor(it.args[0]) && it.args[1]=="I" }.map { it.args[0] }.distinct().singleOrNull()
+                ?:return emptyList()
             val suffix=listOf("Lkotlin/jvm/functions/Function0;","Landroidx/compose/ui/Modifier;",composer,"I","I")
             val full=listOf("Z","Z","Z","Z","Z","Ljava/lang/String;","Ljava/lang/String;","I","I","Z","Z")
             val default=listOf("Z","Z","Z","Z","Ljava/lang/String;","Ljava/lang/String;","I","I","Z","Z")
             val output=linkedSetOf<NativeCatalogEpisode.Match>()
             for((bind,body) in methods) {
-                if(bind.result!="V" || bind.args.size!=1 || !bind.args[0].startsWith("L") || set !in body.calls)continue
+                if(bind.result!="V" || bind.args.size!=1 || !bind.args[0].startsWith("L") || body.calls.none(::setter))continue
                 val provider=bind.args.single()
                 val providerField=body.fields.filter { it.owner==owner && it.type==provider && it.op==0x5b }.distinct().singleOrNull() ?:continue
-                val stateField=body.fields.filter { it.owner==owner && it.type==state && it.op==0x54 }.distinct().singleOrNull() ?:continue
+                val stateField=body.fields.filter { it.owner==owner && ComposeRuntimeRoles.runtimeDescriptor(it.type) && it.op==0x54 }.distinct().singleOrNull() ?:continue
                 val albumGetter=body.calls.filter { it.owner==provider && it.result==album && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
                 val detailGetter=body.calls.filter { it.owner==provider && it.result==detail && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
                 val sourceGetter=body.calls.filter { it.owner==provider && it.name=="getDataProvider" && it.args.isEmpty() && it.result.startsWith("L") }.distinct().singleOrNull() ?:continue
@@ -505,7 +508,7 @@ internal object DexSignatureIndex {
                 // The exact same state feeds the independently verified
                 // Compose catalogue renderer; never guess by field order.
                 if(methods.none { (m,code)->m.result=="V" && m.args==listOf(composer,"I") &&
-                    stateField in code.fields && get in code.calls && code.calls.any { it.result=="V" && it.args==listOf(model)+suffix } })continue
+                    stateField in code.fields && code.calls.any(::getter) && code.calls.any { it.result=="V" && it.args==listOf(model)+suffix } })continue
                 output.add(NativeCatalogEpisode.Match(bind.name,javaName(provider),providerField.name,stateField.name,
                     javaName(model),albumGetter.name,detailGetter.name,sourceGetter.name,javaName(sourceGetter.result),videoGetter.name))
             }
@@ -517,9 +520,12 @@ internal object DexSignatureIndex {
                 val start=stringStart(i)
                 start.toLong()+marker.length<bytes.size && marker.indices.all { u8(start+it)==marker[it].code }
             }.toSet()
-            if(markers.isEmpty())return emptyList()
-            val tail=listOf("Lkotlin/jvm/functions/Function0;","Landroidx/compose/ui/Modifier;","Landroidx/compose/runtime/Composer;","I","I")
-            val ids=(0 until protos).filter { i->val (ret,args)=proto(i);ret=="V" && args.size==6 && args.drop(1)==tail }
+            val ids=(0 until protos).filter { i->
+                val (ret,args)=proto(i)
+                ret=="V" && args.size==6 && args[1]=="Lkotlin/jvm/functions/Function0;" &&
+                    args[2]=="Landroidx/compose/ui/Modifier;" && ComposeRuntimeRoles.runtimeDescriptor(args[3]) &&
+                    args.takeLast(2)==listOf("I","I")
+            }
             val result=linkedSetOf<NativeComposeCatalog.Match>()
             for(index in methodsForProtos(ids)) {
                 val m=call(index)
@@ -528,8 +534,13 @@ internal object DexSignatureIndex {
                 var trace=false;var compose=false
                 if(!walkCode(d.code,8192) { at,_,op->
                     if(stringOperand(at,op) in markers)trace=true
-                    invokeOperand(at,op)?.let { if(it.owner=="Landroidx/compose/runtime/Composer;" && it.name=="startRestartGroup")compose=true }
-                } || !trace || !compose)continue
+                    invokeOperand(at,op)?.let {
+                        if(it.owner==m.args[3] && it.args==listOf("I") &&
+                            ComposeRuntimeRoles.runtimeDescriptor(it.result))compose=true
+                    }
+                } || !compose)continue
+                // For stripped Compose tracing, the separate native catalogue
+                // bind evidence must prove this exact render model before publication.
                 val model=m.args[0]
                 val modelOff=declaredAt(model) ?:continue
                 val members=declaredMembers(modelOff) ?:continue
@@ -1402,9 +1413,9 @@ internal object DexSignatureIndex {
             val owner="L"+NativeSettingsRows.PAGE.replace('.','/')+";"
             val list="Ljava/util/List;"
             val string="Ljava/lang/String;"
-            val state="Landroidx/compose/runtime/State;"
-            val mutable="Landroidx/compose/runtime/MutableState;"
-            val composer="Landroidx/compose/runtime/Composer;"
+            fun runtime(type:String)=ComposeRuntimeRoles.runtimeDescriptor(type)
+            fun getter(c:Call)=runtime(c.owner) && c.name=="getValue" && c.result=="Ljava/lang/Object;" && c.args.isEmpty()
+            fun composition(m:Call)=m.args.any(::runtime)
             val root=findString("settings_root") ?:return emptyList()
             val off=declaredAt(owner) ?:return emptyList()
             val methods=declaredMembers(off)?.declarations.orEmpty().filter { it.code>0 && it.access and 8!=0 }
@@ -1418,22 +1429,22 @@ internal object DexSignatureIndex {
                 val pageId=body.calls.filter { it.owner==page && it.result==string && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
                 val pageItems=body.calls.filter { it.owner==page && it.result==list && it.args.isEmpty() }.distinct().singleOrNull() ?:continue
                 if(body.calls.none { it.owner=="Lkotlin/collections/CollectionsKt;" && it.name=="sortedWith" && it.result==list } ||
-                    Call(state,"getValue","Ljava/lang/Object;",emptyList()) !in body.calls)continue
+                    body.calls.none(::getter))continue
                 // Require the returned list to be used by the real Compose page.
-                if(bodies.none { (_,m,code)->m.result=="V" && composer in m.args &&
-                    ordered in code.calls && code.calls.any { it.owner=="Landroidx/compose/runtime/SnapshotStateKt;" && it.result==mutable } })continue
-                val model=body.fields.filter { it.op==0x54 && it.type==mutable }.map { it.owner }.distinct().singleOrNull() ?:continue
-                val renderers=bodies.filter { (_,m,code)->m.result=="V" && composer in m.args &&
+                if(bodies.none { (_,m,code)->m.result=="V" && composition(m) &&
+                    ordered in code.calls && code.calls.any { runtime(it.owner) && runtime(it.result) } })continue
+                val model=body.fields.filter { it.op==0x54 && runtime(it.type) }.map { it.owner }.distinct().singleOrNull() ?:continue
+                val renderers=bodies.filter { (_,m,code)->m.result=="V" && composition(m) &&
                     Call(model,"getType","I",emptyList()) in code.calls &&
-                    code.fields.any { it.op==0x54 && it.owner==model && it.type==mutable } &&
+                    code.fields.any { it.op==0x54 && it.owner==model && runtime(it.type) } &&
                     code.fields.any { it.op==0x54 && it.owner==model && it.type==string } }
                 for((_,_,render) in renderers) {
                     val key=render.fields.filter { it.op==0x54 && it.owner==model && it.type==string }.distinct().singleOrNull() ?:continue
-                    val title=render.fields.firstOrNull { it.op==0x54 && it.owner==model && it.type==mutable } ?:continue
+                    val title=render.fields.firstOrNull { it.op==0x54 && it.owner==model && runtime(it.type) } ?:continue
                     // Title state is also the first base-model state read by
                     // the ordinary action-row renderers. It is metadata only.
-                    val actionRenderers=bodies.filter { (_,m,code)->m.result=="V" && composer in m.args &&
-                        code.fields.firstOrNull { it.op==0x54 && it.owner==model && it.type==mutable }==title }
+                    val actionRenderers=bodies.filter { (_,m,code)->m.result=="V" && composition(m) &&
+                        code.fields.firstOrNull { it.op==0x54 && it.owner==model && runtime(it.type) }==title }
                     if(actionRenderers.size<2)continue
                     results.add(NativeSettingsRows.Match(ordered.name,javaName(ordered.args[0]),javaName(page),
                         pageId.name,pageItems.name,javaName(model),key.name,title.name))
