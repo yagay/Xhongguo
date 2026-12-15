@@ -70,12 +70,16 @@ internal object FeatureAvailabilityRegistry {
                 val state = State.valueOf(pref.getString("$pkg:$key:state", "")!!)
                 Evidence(state, pref.getString("$pkg:$key:reason", "").orEmpty())
             }.getOrNull() else null
-            if (key == "nav_bar_off") navigation(ctx) ?: current[key] ?: stored ?: baseline(pkg, pi, key)
-            else current[key] ?: stored?.let { evidence ->
+            // Version-matched disk evidence is historical, not proof that the
+            // current process installed and executed the hook. Treat all
+            // features (including navigation) consistently.
+            val historical = stored?.let { evidence ->
                 if (evidence.state == State.VERIFIED || evidence.state == State.PARTIAL)
                     Evidence(State.UNKNOWN, "历史检测：${evidence.state.title}；本次运行尚未确认")
                 else evidence
-            } ?: baseline(pkg, pi, key)
+            }
+            if (key == "nav_bar_off") navigation(ctx) ?: current[key] ?: historical ?: baseline(pkg, pi, key)
+            else current[key] ?: historical ?: baseline(pkg, pi, key)
         }.toMutableMap()
         for((key,value) in runtime) if(key in base && base[key]?.state!=State.UNSUPPORTED)base[key]=value
         for((key,value) in runtime) if(value.state==State.VERIFIED) {
