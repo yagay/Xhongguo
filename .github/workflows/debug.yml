@@ -178,3 +178,5 @@ jobs:
 # Debug build: native-first selector with restored bounded playback-identity fallback.
 
 # Debug build: independent essential first-draw cleanup and scoped native region regression.
+
+# Original Debug build: episode command fixes and 7.4.9.32 compatibility baseline.
