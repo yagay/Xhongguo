@@ -58,7 +58,7 @@ internal object NativeComposeCatalog {
         require(fields.take(11).map { it.type }==listOf(bool,bool,bool,bool,bool,String::class.java,String::class.java,int,int,bool,bool))
         val ctor=model.getDeclaredConstructor(*fields.map { it.type }.toTypedArray()).apply { isAccessible=true }
         val render=load(match.owner).getDeclaredMethod(match.render,model,load("kotlin.jvm.functions.Function0"),
-            load("androidx.compose.ui.Modifier"),load("androidx.compose.runtime.Composer"),int,int)
+            load("androidx.compose.ui.Modifier"),ComposeRuntimeRoles.composer(loader),int,int)
         require(Modifier.isStatic(render.modifiers) && render.returnType==Void.TYPE)
         binding=Binding(render,ctor,fields)
         Handler(Looper.getMainLooper()).post { registerRenderer() }
@@ -76,7 +76,7 @@ internal object NativeComposeCatalog {
         }.onFailure { FeatureTrace.route(ROUTE,FeatureTrace.Stage.MISSING,"native recomposition state unavailable") }
         runCatching {
             val c=Class.forName(OWNER,false,loader)
-            val composer=Class.forName("androidx.compose.runtime.Composer",false,loader)
+            val composer=ComposeRuntimeRoles.composer(loader)
             val content=c.declaredMethods.single { m->
                 !Modifier.isStatic(m.modifiers) && !Modifier.isAbstract(m.modifiers) && !m.isBridge && !m.isSynthetic &&
                     m.returnType==Void.TYPE && m.parameterTypes.toList()==listOf(composer,java.lang.Integer.TYPE)
