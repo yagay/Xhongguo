@@ -39,9 +39,8 @@ internal object NativeSettingsRows {
             fun load(name:String)=Class.forName(name,false,loader)
             val owner=load(PAGE);val controller=load(match.controller);val page=load(match.page)
             val model=load(match.model)
-            val state=load("androidx.compose.runtime.State")
-            val mutable=load("androidx.compose.runtime.MutableState")
-            require(page.isInterface && state.isAssignableFrom(mutable))
+            val mutable=model.getDeclaredField(match.titleState).type
+            require(page.isInterface && ComposeRuntimeRoles.mutableState(mutable))
             val ordered=NativeMethodRole.staticConcrete(owner,match.ordered,List::class.java,controller,page)
             require(Modifier.isStatic(ordered.modifiers))
             val pageId=NativeMethodRole.interfaceDispatch(page,match.pageId,String::class.java)
@@ -50,7 +49,7 @@ internal object NativeSettingsRows {
             fun field(name:String,type:Class<*>)=model.getDeclaredField(name).apply {
                 require(this.type==type && !Modifier.isStatic(modifiers));isAccessible=true
             }
-            val getValue=state.getMethod("getValue").apply { require(returnType==Any::class.java) }
+            val getValue=mutable.getMethod("getValue").apply { require(returnType==Any::class.java) }
             Binding(ordered,pageId,pageItems,model,field(match.businessId,String::class.java),
                 field(match.titleState,mutable),getValue)
         }.onFailure { error->
