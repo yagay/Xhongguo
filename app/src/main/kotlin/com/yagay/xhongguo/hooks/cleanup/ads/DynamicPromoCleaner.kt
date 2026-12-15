@@ -38,7 +38,7 @@ internal object DynamicPromoCleaner {
         val binding=runCatching {
             val owner=Class.forName(policy.CAROUSEL,false,loader)
             val model=Class.forName(m.model,false,loader)
-            val composer=Class.forName(policy.COMPOSER,false,loader)
+            val composer=ComposeRuntimeRoles.composer(loader)
             val entry=owner.declaredMethods.single {
                 val args=it.parameterTypes.toList()
                 val index=args.indexOf(composer)
