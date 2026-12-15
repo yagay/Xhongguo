@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsRowPolicyTest {
+    @Test fun optionalInfoKeepsBooleanControlAtTrailingEdge() {
+        // Expanded/compact rows have the same weighted labels. A stacked row
+        // uses a separate trailing control strip without labels.
+        for(base in listOf(listOf("labels","value","switch"),listOf("value","switch"))) {
+            val withInfo=base.toMutableList()
+            withInfo.add(CommonSettingsRow.infoInsertionIndex(base.indexOf("switch"),base.size),"info")
+            assertEquals("switch",withInfo.last())
+            assertEquals("info",withInfo[withInfo.lastIndex-1])
+        }
+        // Value-only rows preserve the existing info-button position.
+        assertEquals(2,CommonSettingsRow.infoInsertionIndex(null,2))
+        assertEquals(2,CommonSettingsRow.infoInsertionIndex(-1,2))
+    }
     @Test fun rolesAndDependenciesAreExplicit() {
         val items=SettingsSchema.visibleItems
         fun item(key:String)=items.single { it.key==key }

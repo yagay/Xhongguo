@@ -29,7 +29,6 @@ import com.yagay.xhongguo.hooks.RuntimeSettingsValues
 internal class SettingsRowRenderer(private val theme:UiTheme,private val state:SettingsState,
     private val saving:()->Boolean,private val updating:()->Boolean,
     private val write:(Map<String,Any>)->Unit,private val edit:(SettingsSchema.Item)->Unit) {
-    private val components=UiComponents(theme)
     data class BoundRow(val view:View,val container:LinearLayout,val divider:View,val update:()->Unit)
     fun create(parent:LinearLayout,model:SettingsModel.Row,nested:Boolean=false):BoundRow {
         val item=model.item
@@ -40,21 +39,13 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
         }
         wrapper.addView(divider,LinearLayout.LayoutParams(-1,theme.dp(1)).apply { marginStart=theme.dp(12);marginEnd=theme.dp(12) })
         if(item.kind==SettingsSchema.Kind.MODE)return modeRow(parent,wrapper,divider,item)
-        val stack=theme.metricsStacked
         val role=model.role
-        val row=components.settingRow(role,nested,stack)
-        val controls=if(stack)theme.row().apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL } else row
-        val labels=components.labels(item.title,bold=role==SettingsRowPolicy.Role.MASTER)
-        val detail=theme.label("",theme.metrics.bodyText,theme.secondary)
-        labels.addView(detail)
-        row.addView(labels,if(stack)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
-        if(stack)row.addView(controls,LinearLayout.LayoutParams(-1,-2))
-        val status=components.settingValue().apply { if(!stack)maxWidth=theme.dp(140) }
-        controls.addView(status,LinearLayout.LayoutParams(-2,-2).apply { marginStart=theme.dp(5) })
+        val commonRow=CommonSettingsRow(theme,item.title,master=role==SettingsRowPolicy.Role.MASTER,
+            compact=role!=SettingsRowPolicy.Role.MASTER && role!=SettingsRowPolicy.Role.COMPLEX,nested=nested)
+        val row=commonRow.row
+        val status=commonRow.status
         val control: CompoundButton? = if (item.kind == SettingsSchema.Kind.SWITCH) {
-            val button = if (role==SettingsRowPolicy.Role.CLEANUP || compact) theme.checkBox() else theme.toggle()
-            button.contentDescription=item.title; button.minimumHeight=theme.dp(48)
-            controls.addView(button,LinearLayout.LayoutParams(-2,-2))
+            val button=commonRow.booleanControl(role==SettingsRowPolicy.Role.CLEANUP || compact,item.title)
             button.setOnCheckedChangeListener { _, checked ->
                 if (!updating() && !saving() && (!checked || state.allowed(item.key) && state.dependencyReady(item))) {
                     write(state.switchValues(item.key,checked))
@@ -71,10 +62,7 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
                 .setMessage(state.description(item)).setPositiveButton("关闭",null).showStyled(theme)
         }
         row.setOnLongClickListener { explain();true }
-        if(SettingsRowPolicy.showInfo(role))controls.addView(
-            components.iconButton("info",item.title+"的说明") { explain() },
-            LinearLayout.LayoutParams(theme.dp(48),theme.dp(48)))
-        var previousStyle:Pair<Boolean,Boolean>?=null
+        if(SettingsRowPolicy.showInfo(role))commonRow.infoButton(item.title+"的说明") { explain() }
         var previousClickable:Boolean?=null
         val update = {
             val supported=state.allowed(item.key)
@@ -87,9 +75,6 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             }
             val shortDetail=listOf(if(SettingsRowPolicy.showSummary(role,item))item.summary else "",statusText)
                 .filter { it.isNotBlank() }.distinct().joinToString("\n")
-            if(detail.text.toString()!=shortDetail)detail.text=shortDetail
-            val detailVisibility=if(shortDetail.isBlank())View.GONE else View.VISIBLE
-            if(detail.visibility!=detailVisibility)detail.visibility=detailVisibility
             val modified=when(item.kind) {
                 SettingsSchema.Kind.VIDEO_FILL_MODE -> com.yagay.xhongguo.VideoFillPolicy.normalize(state.int(item.key))!=0
                 SettingsSchema.Kind.DOUBLE_TAP_MODE -> state.doubleTapMode(item.key)!=0
@@ -99,13 +84,6 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
                 else -> false
             }
             val label=if(control!=null)"" else if(!supported)"不支持" else if(!ready)"未启用上级" else state.displayValue(item)+"  ›"
-            if(status.text.toString()!=label)status.text=label
-            val style=modified to ready
-            if(previousStyle!=style) {
-                previousStyle=style
-                status.background=null
-                status.setTextColor(if(modified && ready)theme.accent else theme.secondary)
-            }
             val clickable=control==null && ready && !saving()
             if(previousClickable!=clickable) {
                 previousClickable=clickable
@@ -113,18 +91,10 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
                 status.isClickable=clickable
                 status.isFocusable=clickable
             }
-            val visibility=if(label.isEmpty())View.GONE else View.VISIBLE
-            if(status.visibility!=visibility)status.visibility=visibility
-            val alpha=if(ready)1f else .85f
-            if(labels.alpha!=alpha)labels.alpha=alpha
-            row.isClickable=(ready || checkedCanDisable(item)) && !saving()
-            row.stateDescription=statusInfo.message.ifBlank { if(!ready)"需满足上级条件；原设置保留" else null }
-            control?.let { 
-                val active=(ready || checkedCanDisable(item)) && !saving()
-                if(it.isEnabled!=active)it.isEnabled=active
-                val checked=state.enabled(item.key)
-                if(it.isChecked!=checked)it.isChecked=checked
-            }
+            val interactive=(ready || checkedCanDisable(item)) && !saving()
+            commonRow.bindState(shortDetail,label,ready,interactive,modified,
+                statusInfo.message.ifBlank { if(!ready)"需满足上级条件；原设置保留" else null },
+                control,control!=null && state.enabled(item.key))
             Unit
         }
         wrapper.addView(row)

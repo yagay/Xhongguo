@@ -186,3 +186,5 @@ jobs:
 # Rebuild Original Debug after Kotlin syntax repair (5c06874).
 
 # Original Debug: verify dynamic Compose long-press menu entry repair.
+
+# Original Debug: verify shared settings row and trailing control alignment.
