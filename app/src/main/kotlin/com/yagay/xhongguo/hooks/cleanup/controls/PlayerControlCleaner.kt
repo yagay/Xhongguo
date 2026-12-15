@@ -224,8 +224,9 @@ internal object PlayerControlCleaner {
         for((v,old) in previous) {
             if(revision!=scanRevision)return
             if(saved[v]!==old)continue
-            saved.remove(v)
-            runCatching { release(v,old,reason) }.onFailure { error ->
+            runCatching { release(v,old,reason) }.onSuccess {
+                if (saved[v] === old) saved.remove(v)
+            }.onFailure { error ->
                 LogUtil.warn("控件恢复失败 reason=$reason view=${v.javaClass.name} error=${error.javaClass.simpleName}: ${error.message}")
             }
         }
