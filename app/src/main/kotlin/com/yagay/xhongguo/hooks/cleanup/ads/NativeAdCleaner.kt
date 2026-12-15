@@ -53,6 +53,33 @@ internal object NativeAdCleaner {
             LogUtil.warn("广告位判断: 绑定失败 " + e.javaClass.simpleName)
         }
     }
+    /** APK 7.4.9.32 class_def confirms qg3.a implements NsAdConfigManagerApi.
+     * Exact interface and signature checks prevent stale obfuscation names from matching
+     * unrelated classes on future versions. */
+    private fun installVerifiedConfigImplementationGate(module: MainHook, loader: ClassLoader,
+            audit: HookBindingAudit, enabled: (Category) -> Boolean) {
+        try {
+            val api = Class.forName("com.dragon.read.ad.manager.NsAdConfigManagerApi", false, loader)
+            val cls = Class.forName("qg3.a", false, loader)
+            if (!api.isAssignableFrom(cls)) return
+            val method = cls.getDeclaredMethod("checkAdAvailable", String::class.java, String::class.java)
+            if (method.returnType != Boolean::class.javaPrimitiveType ||
+                java.lang.reflect.Modifier.isAbstract(method.modifiers)) return
+            audit.attempt("adPositionImplementation", method.toGenericString()) {
+                NativeHookRegistrar.install(module, method, "xh_ad_position_implementation", Hooker { chain ->
+                    val category = passivePositions[chain.getArg(0) as? String]
+                    if (category != null && enabled(category)) {
+                        FeatureTrace.feature(category.key, Stage.APPLIED,
+                            "NsAdConfigManagerApi#checkAdAvailable", "adPositionImplementation")
+                        AdRuntimeEvidence.record("adPositionImplementation")
+                        false
+                    } else chain.proceed()
+                })
+            }
+        } catch (e: Throwable) {
+            LogUtil.warn("广告接口实现: 签名未匹配 " + e.javaClass.simpleName)
+        }
+    }
     /** Additional request gates from Gclean/FanqieHook; no UI or reward paths touched. */
     private fun installSupplementaryGates(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                                           enabled: (Category) -> Boolean) {
@@ -128,6 +155,7 @@ internal object NativeAdCleaner {
         installConfigGates(module,loader,audit,enabled)
         installSupplementaryGates(module,loader,audit,enabled)
         installPositionGate(module,loader,audit,enabled)
+        installVerifiedConfigImplementationGate(module,loader,audit,enabled)
         fun bindMethod(m:java.lang.reflect.Method,id:String,block:Any?,category:Category,physicalId:String="xh_ad_"+id) {
             require(!java.lang.reflect.Modifier.isAbstract(m.modifiers) && !m.isSynthetic && !m.isBridge)
             audit.attempt(id,m.toGenericString()) {
