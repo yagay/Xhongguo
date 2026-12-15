@@ -66,7 +66,7 @@ jobs:
           test -n "$AAPT"
           mkdir -p debug-artifacts
           cp app/build/outputs/apk/original/debug/*.apk debug-artifacts/Xhongguo-test2-original-debug.apk
-          PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["original"], sys.argv[2])' debug-artifacts/Xhongguo-original-debug.apk "$AAPT"
+          PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["original"], sys.argv[2])' debug-artifacts/Xhongguo-test2-original-debug.apk "$AAPT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
