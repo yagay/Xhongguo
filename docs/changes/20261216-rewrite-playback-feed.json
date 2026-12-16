@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "优化后台从刷剧切换到全集时的窗口显示，减少切换闪屏。展开选集时保持当前剧集播放。改进信息流广告识别和列表复用时的内容恢复，减少对评论区的误判。诊断日志现可区分历史验证结果与本次运行状态。",
+  "en": "Reduce window flashes when switching from the feed to full episodes in the background. Keep the current episode playing while the episode list opens. Improve feed ad detection and restore content when list items are reused, reducing false matches in comments. Diagnostics now distinguish past checks from the current session."
+}
