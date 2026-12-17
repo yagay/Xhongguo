@@ -226,6 +226,27 @@ internal object DexSignatureIndex {
             return value
         }
         /** Find direct and inherited interface implementers without loading host classes. */
+        fun promotionStates():List<String> {
+            val status="Lcom/dragon/community/base/sdk/load/KmpCSSLoadStatus;"
+            val bar="Lcom/dragon/read/saas/ugc/model/UgcScrollBarV2;"
+            if(findType(status)==null || findType(bar)==null)return emptyList()
+            val result=linkedSetOf<String>()
+            for(i in 0 until classes) {
+                val off=classOff+32*i
+                val owner=descriptor(u32(off))
+                if(!owner.startsWith("Lcom/dragon/community/kmp_video_comment/"))continue
+                val data=u32(off+24)
+                if(data==0)continue
+                for(d in classMembers(data).declarations) {
+                    if(d.code<=0 || d.access and 0x10000==0)continue
+                    val c=call(d.index)
+                    if(c.name=="<init>" && c.args.size in setOf(12,14) &&
+                        c.args.take(3)==listOf(status,status,"Z") && c.args[4]==bar &&
+                        (c.args.size==12 || c.args[6]==bar))result.add(javaName(owner))
+                }
+            }
+            return result.toList()
+        }
         fun implementationsOf(interfaceDescriptor:String):List<String> {
             val api=findType(interfaceDescriptor) ?: return emptyList()
             val edges=HashMap<Int,Int>()
@@ -3540,6 +3561,7 @@ internal object DexSignatureIndex {
             query(DynamicPromoPolicy.COUPON_ROUTE) { reader.pendantCouponTips() },
             query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() })
     }
+    fun promotionStates(bytes:ByteArray)=Reader(bytes).promotionStates()
     fun implementationsOf(bytes:ByteArray, interfaceDescriptor:String):List<String> =
         Reader(bytes).implementationsOf(interfaceDescriptor)
     fun preparedVideoInfoOwners(bytes:ByteArray):List<String> = runCatching { Reader(bytes).preparedVideoInfoOwners() }.getOrDefault(emptyList())

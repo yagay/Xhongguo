@@ -113,7 +113,7 @@ internal object SettingsCatalog {
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
         }
-        return Definition(key, page(key), rank(key), (key in defaultOn || key in PanelPreferences.defaultOn || key in AdCleanupPolicy.keys || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
+        return Definition(key, page(key), rank(key), (key in defaultOn || key in PanelPreferences.defaultOn || key in AdCleanupPolicy.defaults || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
             (key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null || key == AdCleanupPolicy.MASTER || key in AdCleanupPolicy.keys))
     }
 

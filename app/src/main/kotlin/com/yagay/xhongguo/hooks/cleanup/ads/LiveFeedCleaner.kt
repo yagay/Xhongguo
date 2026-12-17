@@ -14,11 +14,19 @@ internal object LiveFeedCleaner {
     private const val ROOM = "com.dragon.read.rpc.model.LiveRoomData"
     val auditIds = listOf("liveRawData", "liveFirstData", "liveRefreshData", "liveMoreData")
     private fun filterRoute(chain:io.github.libxposed.api.XposedInterface.Chain,id:String,listArg:Int,
-        selectedArg:Int?,enabled:()->Boolean,isLive:(Any?)->Boolean):Any? {
-        if(!enabled())return chain.proceed()
+        selectedArg:Int?,enabled:(Category)->Boolean,isLive:(Any?)->Boolean):Any? {
+        val active=FeedRules.categories.filter(enabled).toSet()
+        if(active.isEmpty())return chain.proceed()
         val items=chain.getArg(listArg) as? List<*> ?: return chain.proceed()
         val selected=selectedArg?.let { chain.getArg(it) as? Int }
-        val result=LiveFeedPolicy.filter(items,selected,isLive)
+        val removed=linkedSetOf<Category>()
+        val result=LiveFeedPolicy.filter(items,selected) { item ->
+            val reason=runCatching {
+                if(Category.LIVE in active && isLive(item))Category.LIVE else FeedRules.reason(item,active)
+            }.getOrNull()
+            if(reason!=null)removed.add(reason)
+            reason!=null
+        }
         if(result.removed==0)return chain.proceed()
         // An exclusively live page has no verified pagination fallback.
         if(result.items.isEmpty()) {
@@ -30,13 +38,13 @@ internal object LiveFeedCleaner {
         if(selectedArg!=null && selected!=null)args[selectedArg]=result.selectedIndex
         val nativeResult=chain.proceed(args)
         AdRuntimeEvidence.record(id+"Filtered")
-        FeatureTrace.featureBatched(Category.LIVE.key,Stage.APPLIED,"filtered mixed list passed to native route",id)
-        LogUtil.info("直播清理: route=$id removed="+result.removed+" remaining="+result.items.size)
+        removed.forEach { FeatureTrace.featureBatched(it.key,Stage.APPLIED,"filtered mixed list passed to native route",id) }
+        LogUtil.info("内容过滤: route=$id categories=$removed removed="+result.removed+" remaining="+result.items.size)
         return nativeResult
     }
     // Before VideoFeedTabDataTransformer builds a playable single-column card.
     private fun installRaw(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
-                           match: LiveFeedRoutes.Match, enabled: () -> Boolean) {
+                           match: LiveFeedRoutes.Match, enabled: (Category) -> Boolean) {
         try {
             val raw = Class.forName("com.dragon.read.feed.bookmall.subtab.model.VideoLiveModel", false, loader)
             require(raw.getDeclaredField("roomData").type.name == ROOM)
@@ -66,7 +74,7 @@ internal object LiveFeedCleaner {
         }.apply { isAccessible=true }
     }.getOrNull()
     fun installResolved(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
-                        matches:List<LiveFeedRoutes.Match>,enabled:()->Boolean) {
+                        matches:List<LiveFeedRoutes.Match>,enabled:(Category)->Boolean) {
         matches.filter { it.role==LiveFeedRoutes.RAW_ROUTE }.distinct().singleOrNull()?.let {
             installRaw(module,loader,audit,it,enabled)
         }

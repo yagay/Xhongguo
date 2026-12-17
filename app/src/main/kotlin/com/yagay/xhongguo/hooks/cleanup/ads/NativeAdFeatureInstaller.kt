@@ -47,17 +47,19 @@ internal object NativeAdFeatureInstaller {
                 }
             }
             Role.LIVE->port("ad:live",{ LiveFeedCleaner.auditIds.all { audit.count(it)>0 } }) {
-                LiveFeedCleaner.installResolved(module,loader,audit,live) { enabled(Category.LIVE) }
+                LiveFeedCleaner.installResolved(module,loader,audit,live,enabled)
             }
         }
     }
     fun startup(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,cn:Boolean,
         enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
+        if(cn) PromotionRoutes.install(module,loader,audit,enabled)
         val roles=listOf(Role.RED_PACKET,Role.GATES,Role.LAYERS)+(if(cn)listOf(Role.FEED) else emptyList())
         roles.forEach { register(it,module,loader,audit,cn,enabled,emptyList(),port) }
     }
     fun discovered(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,live:List<LiveFeedRoutes.Match>,
         enabled:(Category)->Boolean,port:(String,()->Boolean,()->Unit)->Unit) {
+        PromotionRoutes.installComment(module,loader,audit,enabled)
         NativeAdCleaner.installDiscoveredImplementationGates(module,loader,audit,enabled)
         listOf(Role.LAYERS,Role.RED_PACKET,Role.FEED,Role.PAUSE_REQUEST,Role.LIVE,Role.BOTTOM_PROMO,Role.DYNAMIC_PROMOS)
             .forEach { register(it,module,loader,audit,true,enabled,live,port) }

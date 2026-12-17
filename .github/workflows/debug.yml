@@ -194,3 +194,5 @@ jobs:
 # Verify background series early relocation and starting window suppression.
 
 # Debug build: ad risk fixes 342ca4f (2026-12-15)
+
+# Validate opt-in promotion and feed filters on rewrite.

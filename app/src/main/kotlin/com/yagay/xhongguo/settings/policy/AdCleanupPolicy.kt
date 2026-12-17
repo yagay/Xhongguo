@@ -5,7 +5,17 @@ package com.yagay.xhongguo
  * Categories describe implemented routes, not a promise of complete coverage. */
 internal object AdCleanupPolicy {
     const val MASTER = "hide_all_ads"
-    enum class Category(val key: String, val label: String, val description: String) {
+    enum class Category(val key: String, val label: String, val description: String, val defaultOn:Boolean = true) {
+        MINI_GAME("ad_hide_mini_game", "小游戏推荐", "过滤刷剧列表中的小游戏卡片，保留游戏中心入口", false),
+        GAME_LIVE("ad_hide_game_live", "游戏直播广告", "关闭 Windmill 游戏直播推荐和请求", false),
+        SPLASH("ad_hide_splash", "开屏广告", "关闭已识别的开屏广告页", false),
+        LANDING("ad_hide_landing", "广告落地页", "关闭广告表单、下载引导及广告落地页", false),
+        IMMERSIVE("ad_hide_immersive", "沉浸式广告页", "关闭已识别的全屏广告页面", false),
+        REWARD_LINK("ad_hide_reward_link", "激励广告跳转", "仅阻止创意页和网页跳转，不影响奖励判定", false),
+        COMMENT_PROMO("ad_hide_comment_promo", "评论区活动推广", "仅过滤已识别的活动和奖励栏，保留普通评论和榜单", false),
+        PUGC("ad_hide_pugc", "个人上传视频", "过滤刷剧列表中的用户投稿模型", false),
+        TYPES("ad_hide_types", "指定视频类型", "长按设置类型编号，多个编号用逗号分隔", false),
+        TAGS("ad_hide_tags", "指定题材推荐", "长按设置标签，按官方分类名称完整匹配", false),
         FEED("ad_hide_feed", "刷剧信息流广告", "原生 FeedDraw 广告请求、队列及分发；其他推荐流推广暂未覆盖"),
         LIVE("ad_hide_live_feed", "刷剧直播", "转换前过滤原生直播数据，首次加载、刷新及加载更多兜底；纯直播页保守放行"),
         STORY("ad_hide_story", "剧情插入广告", "拦截已适配的剧情广告插入接口"),
@@ -21,13 +31,18 @@ internal object AdCleanupPolicy {
         MINE_CAROUSEL("ad_hide_mine_carousel", "我的顶部活动轮播", "过滤带原生活动和素材标识的轮播项；保留其他横幅及账号、历史和收藏"),
         MINE("ad_hide_mine", "我的页面广告", "已识别的广告卡片和广告容器")
     }
+    val defaults = Category.entries.filter { it.defaultOn }.map { it.key }.toSet()
+    const val TYPE_PREFIX = "ad_rule_type_"
+    const val TAG_PREFIX = "ad_rule_tag_"
+    private val rule = Regex("ad_rule_(type_[0-9]{1,8}|tag_[\\p{L}\\p{N}_· -]{1,32})")
+    fun isRule(key:String) = key.length <= 48 && rule.matches(key)
     val keys: Set<String> = Category.entries.map { it.key }.toSet()
     // Existing personal-page promo controls keep their original keys and opt-in defaults.
     val minePromotionKeys = linkedSetOf("mine_hide_banner", "mine_hide_gold")
     fun isAdSetting(key: String): Boolean = key == MASTER || key in keys || key in minePromotionKeys
     fun isChild(key: String): Boolean = key in keys || key in minePromotionKeys
     fun selected(read: (String, Boolean) -> Boolean): Set<Category> =
-        Category.entries.filter { read(it.key, true) }.toSet()
+        Category.entries.filter { read(it.key, it.defaultOn) }.toSet()
     fun enabled(masterOn: Boolean, adsOn: Boolean, selected: Set<Category>, category: Category): Boolean =
         masterOn && adsOn && category in selected
     fun parent(key: String): String? = MASTER.takeIf { isChild(key) }

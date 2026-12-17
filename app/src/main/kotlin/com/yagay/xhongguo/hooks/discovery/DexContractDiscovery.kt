@@ -149,11 +149,18 @@ internal object DexContractDiscovery {
         val id=identity.fingerprint
         val entries=identity.entries
         val savedAdOwners=if(cache(ctx).getString("ad-implementation-fingerprint",null)==id &&
-            cache(ctx).getInt("ad-implementation-schema",0)==2 &&
+            cache(ctx).getInt("ad-implementation-schema",0)==3 &&
             cache(ctx).getInt("ad-implementation-dex-count",-1)==entries.size)
             cache(ctx).getStringSet("ad-implementation-owners",emptySet()).orEmpty() else emptySet()
         val discoveredAdOwners=linkedSetOf<String>()
         val needsAdScan=savedAdOwners.isEmpty()
+        val promoOwners=linkedSetOf<String>()
+        PromotionRoutes.commentOwner=null
+        if(!needsAdScan) {
+            PromotionRoutes.commentOwner=cache(ctx).getString("ad-comment-owner",null)
+            NativeAdCleaner.discoveredOwners=savedAdOwners.toSet()
+        }
+        var promoFailed=false
         var adScanFailed=false
         var adScanned=0
 
@@ -332,7 +339,7 @@ internal object DexContractDiscovery {
         if(catalogueRoles.any { it !in completed || it in invalid })invalid.addAll(catalogueRoles)
         val reused=DexRoleCache.reusable(completed,invalid)
         val requested=DexRoleCache.requested(reused,menuOwner!=null,hostOwner!=null)
-        if(requested.isEmpty())return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),
+        if(requested.isEmpty() && !needsAdScan)return Result(verified,popup,quality,controller,prepared,live+listOfNotNull(liveRaw),
             "DEX role cache hit; revalidated="+reused.size,menuOwner==null || hostOwner==null)
         val done=reused.toMutableSet()
         val base=NativeDoubleTapContract.gestureBase(loader)?.name
@@ -425,6 +432,8 @@ internal object DexContractDiscovery {
                     }
                     if(needsAdScan) {
                         adScanned++
+                        runCatching { DexSignatureIndex.promotionStates(data) }
+                            .onSuccess { promoOwners.addAll(it) }.onFailure { promoFailed=true }
                         runCatching { DexSignatureIndex.implementationsOf(
                             data,"Lcom/dragon/read/ad/manager/NsAdConfigManagerApi;") }
                             .onSuccess { discoveredAdOwners.addAll(it) }
@@ -443,10 +452,13 @@ internal object DexContractDiscovery {
                 }
             }
         }.onFailure { adScanFailed=true;failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
+        if(needsAdScan && !promoFailed && !adScanFailed && adScanned==entries.size)
+            PromotionRoutes.commentOwner=promoOwners.singleOrNull()
         val adOwners=if(needsAdScan)discoveredAdOwners else savedAdOwners
-        if(needsAdScan && !adScanFailed && adScanned==entries.size)cache(ctx).edit()
+        if(needsAdScan && !promoFailed && !adScanFailed && adScanned==entries.size)cache(ctx).edit()
             .putString("ad-implementation-fingerprint",id)
-            .putInt("ad-implementation-schema",2)
+            .putInt("ad-implementation-schema",3)
+            .putString("ad-comment-owner",PromotionRoutes.commentOwner)
             .putInt("ad-implementation-dex-count",entries.size)
             .putStringSet("ad-implementation-owners",adOwners.toSet()).apply()
         NativeAdCleaner.discoveredOwners=adOwners.toSet()

@@ -88,6 +88,7 @@ internal object RuntimeSettingsEngine {
         // Dedicated default-on cleanup for the requested build. Keep the old
         // ad_block provider key for compatibility, but use one new UI toggle.
         RuntimeSettingsDelta.Feature.AD -> {
+            FeedRules.configure(prefs)
             AdCleanupSettings.configure(com.yagay.xhongguo.AdCleanupPolicy.selected { key,default->prefs.getBoolean(key,default) })
             NativeAdLayerViews.applySettings { category -> AdCleanupSettings.enabled(settings.master,settings.ads,category) }
         }

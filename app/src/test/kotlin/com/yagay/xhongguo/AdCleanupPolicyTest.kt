@@ -7,13 +7,24 @@ class AdCleanupPolicyTest {
     @Test fun upgradePreservesExistingDefaults() {
         val selected = AdCleanupPolicy.selected { _, default -> default }
         assertEquals(14, selected.size)
-        assertEquals(14, AdCleanupPolicy.keys.size)
+        assertEquals(24, AdCleanupPolicy.keys.size)
         for (category in AdCleanupPolicy.Category.entries) {
-            assertTrue(SettingsCatalog.definition(category.key).defaultEnabled)
+            assertEquals(category.defaultOn, SettingsCatalog.definition(category.key).defaultEnabled)
+            assertEquals(category.defaultOn,category in selected)
             assertEquals(listOf(AdCleanupPolicy.MASTER), SettingsCatalog.definition(category.key).parentKeys)
             assertEquals(SettingsCatalog.Page.ADS, SettingsCatalog.page(category.key))
             assertEquals(AdCleanupPolicy.MASTER, FeatureAvailabilityPolicy.key(category.key))
         }
+    }
+    @Test fun filterPreferencesAndPromotionBoundaries() {
+        assertTrue(SettingsTransaction.known("ad_rule_tag_都市"))
+        assertTrue(SettingsTransaction.known("ad_rule_type_1004"))
+        assertFalse(SettingsTransaction.known("ad_rule_type_invalid"))
+        assertFalse(SettingsTransaction.known("ad_rule_tag_"))
+        assertTrue(com.yagay.xhongguo.hooks.CommentPromotionContract.isPromotion("活动", null))
+        assertFalse(com.yagay.xhongguo.hooks.CommentPromotionContract.isPromotion("榜单","热门评论"))
+        assertTrue(com.yagay.xhongguo.hooks.FeedTagPolicy.isBlocked(setOf("都市"),setOf("都市")))
+        assertFalse(com.yagay.xhongguo.hooks.FeedTagPolicy.isBlocked(setOf("都市"),setOf("都市爱情")))
     }
     @Test fun masterAndIndividualSwitchesAreIndependent() {
         val selected = AdCleanupPolicy.selected { key, default ->

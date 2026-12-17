@@ -61,7 +61,35 @@ internal class SettingsRowRenderer(private val theme:UiTheme,private val state:S
             AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)
                 .setMessage(state.description(item)).setPositiveButton("关闭",null).showStyled(theme)
         }
-        row.setOnLongClickListener { explain();true }
+        row.setOnLongClickListener {
+            val prefix=when(item.key) {
+                AdCleanupPolicy.Category.TYPES.key -> AdCleanupPolicy.TYPE_PREFIX
+                AdCleanupPolicy.Category.TAGS.key -> AdCleanupPolicy.TAG_PREFIX
+                else -> null
+            }
+            if(prefix==null) explain()
+            else if(!saving() && state.allowed(item.key)) {
+                val old=state.revision.keys.filter { it.startsWith(prefix) && state.revision.getBoolean(it,false) }
+                val input=EditText(theme.dialogContext()).apply {
+                    hint=if(prefix==AdCleanupPolicy.TYPE_PREFIX)"1004,1007（漫剧类型）" else "都市,悬疑"
+                    setText(old.joinToString(",") { it.removePrefix(prefix) })
+                }
+                val dialog=AlertDialog.Builder(theme.dialogContext()).setTitle(item.title)
+                    .setMessage("最多 40 项，逗号分隔。清空后不再过滤。保存后打开该开关并刷新刷剧列表。")
+                    .setView(input).setPositiveButton("保存",null).setNegativeButton("取消",null).show()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val keys=input.text.toString().split(',', '，','、','\n').map { it.trim() }
+                        .filter { it.isNotEmpty() }.map { prefix+it }.toSet()
+                    if(keys.size>40 || keys.any { !AdCleanupPolicy.isRule(it) }) input.error="请检查数量、编号或标签格式"
+                    else {
+                        val delta=(old+keys).associateWith { it in keys }
+                        if(delta.isNotEmpty())write(delta)
+                        dialog.dismiss()
+                    }
+                }
+            }
+            true
+        }
         if(SettingsRowPolicy.showInfo(role))commonRow.infoButton(item.title+"的说明") { explain() }
         var previousClickable:Boolean?=null
         val update = {
