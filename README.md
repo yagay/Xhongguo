@@ -23,3 +23,7 @@
 - [全部文档](https://github.com/yagay/Xhongguo/blob/rewrite/docs/README.md)
 
 源码保持私人；公开仓库只发布签名 APK 和版本清单。手动 [Signed Release APK](https://github.com/yagay/Xhongguo/actions/workflows/release.yml) 选择 rewrite。QQ群 106204749。
+
+## 上游源码
+
+[KEJIYUNB/hongguo 1.1.1](https://github.com/KEJIYUNB/hongguo/tree/2b7397f4567a1711e2fd52058756619bd691a2f0) 合入 upstream/，不引入上游 CI。原 main 模块使用 `:app:assembleDebug`，上游模块使用 `:upstreamApp:assembleDebug`。两个模块包名相同，请按需选择一个安装。
