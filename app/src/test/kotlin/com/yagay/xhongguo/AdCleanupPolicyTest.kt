@@ -4,9 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdCleanupPolicyTest {
-    @Test fun upgradePreservesExistingDefaults() {
+    @Test fun adsDefaultOnAndContentFiltersRemainOptIn() {
         val selected = AdCleanupPolicy.selected { _, default -> default }
-        assertEquals(14, selected.size)
+        assertEquals(21, selected.size)
+        assertEquals(setOf(AdCleanupPolicy.Category.PUGC, AdCleanupPolicy.Category.TYPES,
+            AdCleanupPolicy.Category.TAGS), AdCleanupPolicy.Category.entries.toSet() - selected)
+        assertTrue(SettingsRegistry.defaultBoolean(AdCleanupPolicy.MASTER))
         assertEquals(24, AdCleanupPolicy.keys.size)
         for (category in AdCleanupPolicy.Category.entries) {
             assertEquals(category.defaultOn, SettingsCatalog.definition(category.key).defaultEnabled)
@@ -14,6 +17,15 @@ class AdCleanupPolicyTest {
             assertEquals(listOf(AdCleanupPolicy.MASTER), SettingsCatalog.definition(category.key).parentKeys)
             assertEquals(SettingsCatalog.Page.ADS, SettingsCatalog.page(category.key))
             assertEquals(AdCleanupPolicy.MASTER, FeatureAvailabilityPolicy.key(category.key))
+        }
+    }
+    @Test fun savedChoicesOverrideAdDefaultsInBothDirections() {
+        val saved = AdCleanupPolicy.Category.entries.associate { it.key to !it.defaultOn }
+        val prefs = com.yagay.xhongguo.hooks.RuntimeSettingsValues(saved)
+        val selected = AdCleanupPolicy.selected { key, fallback -> prefs.getBoolean(key, fallback) }
+        for (category in AdCleanupPolicy.Category.entries) {
+            assertEquals(!category.defaultOn, category in selected)
+            assertEquals(!category.defaultOn, prefs.getBoolean(category.key))
         }
     }
     @Test fun filterPreferencesAndPromotionBoundaries() {

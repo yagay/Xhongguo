@@ -6,13 +6,13 @@ package com.yagay.xhongguo
 internal object AdCleanupPolicy {
     const val MASTER = "hide_all_ads"
     enum class Category(val key: String, val label: String, val description: String, val defaultOn:Boolean = true) {
-        MINI_GAME("ad_hide_mini_game", "小游戏推荐", "过滤刷剧列表中的小游戏和“点击进入游戏”直玩卡片，保留游戏中心入口", false),
-        GAME_LIVE("ad_hide_game_live", "游戏直播广告", "关闭 Windmill 游戏直播推荐和请求", false),
-        SPLASH("ad_hide_splash", "开屏广告", "在开屏展示判断、页面启动前拦截", false),
-        LANDING("ad_hide_landing", "广告落地页", "阻止广告表单、下载引导及广告落地页启动", false),
-        IMMERSIVE("ad_hide_immersive", "沉浸式广告页", "阻止已识别的全屏广告页启动", false),
-        REWARD_LINK("ad_hide_reward_link", "激励广告跳转", "仅阻止创意页和网页跳转，不影响奖励判定", false),
-        COMMENT_PROMO("ad_hide_comment_promo", "评论区活动推广", "仅过滤已识别的活动和奖励栏，保留普通评论和榜单", false),
+        MINI_GAME("ad_hide_mini_game", "小游戏推荐", "过滤刷剧列表中的小游戏和“点击进入游戏”直玩卡片，保留游戏中心入口"),
+        GAME_LIVE("ad_hide_game_live", "游戏直播广告", "关闭 Windmill 游戏直播推荐和请求"),
+        SPLASH("ad_hide_splash", "开屏广告", "在开屏展示判断、页面启动前拦截"),
+        LANDING("ad_hide_landing", "广告落地页", "阻止广告表单、下载引导及广告落地页启动"),
+        IMMERSIVE("ad_hide_immersive", "沉浸式广告页", "阻止已识别的全屏广告页启动"),
+        REWARD_LINK("ad_hide_reward_link", "激励广告跳转", "仅阻止创意页和网页跳转，不影响奖励判定"),
+        COMMENT_PROMO("ad_hide_comment_promo", "评论区活动推广", "仅过滤已识别的活动和奖励栏，保留普通评论和榜单"),
         PUGC("ad_hide_pugc", "个人上传视频", "过滤刷剧列表中的用户投稿模型", false),
         TYPES("ad_hide_types", "指定视频类型", "长按设置类型编号，多个编号用逗号分隔", false),
         TAGS("ad_hide_tags", "指定题材推荐", "长按设置标签，按官方分类名称完整匹配", false),

@@ -207,3 +207,4 @@ jobs:
 # Validate native feed refill and pre-provider filtering.
 
 # Verify landscape initial playback ownership.
+# Verify ad defaults and saved choices.
