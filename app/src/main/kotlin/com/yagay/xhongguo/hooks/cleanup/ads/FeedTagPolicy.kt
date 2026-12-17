@@ -1,6 +1,6 @@
 package com.yagay.xhongguo.hooks
 
-// Adapted from KEJIYUNB/hongguo 2b7397f4.
+// Adapted from https://github.com/yagay/Xhongguo/tree/2b7397f4567a1711e2fd52058756619bd691a2f0.
 
 import java.util.Locale
 

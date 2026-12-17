@@ -1,6 +1,6 @@
 package com.yagay.xhongguo.hooks
 
-// Adapted from KEJIYUNB/hongguo 2b7397f4.
+// Adapted from https://github.com/yagay/Xhongguo/tree/2b7397f4567a1711e2fd52058756619bd691a2f0.
 
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
@@ -41,7 +41,7 @@ internal object CommentPromotionContract {
         val getName = descriptorType.getMethod("getElementName", Int::class.javaPrimitiveType)
         val names = (0 until count).map { getName.invoke(descriptor, it) as String }
         if (keys.any { key -> names.count { it == key } != 1 }) return null
-        val markers = keys.associateWith { "__kejiyu_comment_promo_${it}_probe__" }
+        val markers = keys.associateWith { "__xh_comment_promo_${it}_probe__" }
         val composite = Proxy.newProxyInstance(loader, arrayOf(compositeType)) { _, method, args ->
             when (method.name) {
                 "decodeSequentially" -> true

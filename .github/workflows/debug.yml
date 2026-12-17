@@ -196,3 +196,4 @@ jobs:
 # Debug build: ad risk fixes 342ca4f (2026-12-15)
 
 # Validate opt-in promotion and feed filters on rewrite.
+# Verify upstream source references and serializer probe identity.
