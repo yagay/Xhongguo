@@ -26,7 +26,7 @@ jobs:
           git fetch --no-tags https://github.com/KEJIYUNB/hongguo.git "$up"
           git merge-base HEAD "$up" || echo "Independent histories"
           git read-tree --prefix=upstream/ -u "$up"
-          git rm -r upstream/.github
+          git restore --source=HEAD --staged --worktree -- upstream/.github
           printf '\ninclude(":upstreamApp")\nproject(":upstreamApp").projectDir = file("upstream/app")\n' >> settings.gradle
           printf '\n## 上游源码\n\n[KEJIYUNB/hongguo 1.1.1](https://github.com/KEJIYUNB/hongguo/tree/%s) 合入 upstream/，不引入上游 CI。原 main 模块使用 `:app:assembleDebug`，上游模块使用 `:upstreamApp:assembleDebug`。两个模块包名相同，请按需选择一个安装。\n' "$up" >> README.md
           git add README.md settings.gradle
