@@ -203,3 +203,4 @@ jobs:
 # Test pre-render game exclusion on empty and preloaded windows.
 
 # Validate pre-dispatch promotion gates and feed filters.
+# Recheck nested packet model contract.

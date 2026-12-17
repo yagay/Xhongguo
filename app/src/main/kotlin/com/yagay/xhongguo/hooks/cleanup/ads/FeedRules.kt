@@ -48,22 +48,7 @@ internal object FeedRules {
         PACKET -> {
             val task=type.getDeclaredField("ugTaskInfo")
             if(!java.lang.reflect.Modifier.isStatic(task.modifiers) &&
-                task.type.name==PACKET.substringBefore('Any?,active:Set<Category>):Category? {
-        if(item==null)return null
-        promotion(item.javaClass)?.takeIf { it in active }?.let { return it }
-        val rules=selected
-        return when {
-            Category.MINI_GAME in active && game(item)->Category.MINI_GAME
-            Category.PUGC in active && PugcFilterPolicy.isPugcModel(item)->Category.PUGC
-            Category.TYPES in active && rules.types.isNotEmpty() &&
-                FeedVideoTypePolicy.isBlocked(FeedTagRegistry.videoType(item)?.key,rules.types)->Category.TYPES
-            Category.TAGS in active && rules.tags.isNotEmpty() &&
-                FeedTagPolicy.isBlocked(FeedTagRegistry.tagsFor(item),rules.tags)->Category.TAGS
-            else->null
-        }
-    }
-}
-)+"\$UGTaskInfo" &&
+                task.type.name==PACKET.substringBefore('$')+"\$UGTaskInfo" &&
                 type.declaredConstructors.count { it.parameterTypes.map { p->p.name }==
                     listOf("com.dragon.read.rpc.model.CellViewData",task.type.name) }==1)Category.RED_PACKET else null
         }
@@ -75,6 +60,7 @@ internal object FeedRules {
     }
     fun reason(item:Any?,active:Set<Category>):Category? {
         if(item==null)return null
+        promotion(item.javaClass)?.takeIf { it in active }?.let { return it }
         val rules=selected
         return when {
             Category.MINI_GAME in active && game(item)->Category.MINI_GAME
