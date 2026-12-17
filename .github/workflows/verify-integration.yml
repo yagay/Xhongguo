@@ -1,0 +1,54 @@
+name: Verify upstream integration
+on:
+  push:
+    branches: [integration/prepare-upstream-2b7397f4]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      candidate: ${{ steps.merge.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f05d4e822d41706776bee4649f64794adb342c19
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          up=2b7397f4567a1711e2fd52058756619bd691a2f0
+          git fetch --no-tags https://github.com/KEJIYUNB/hongguo.git "$up"
+          git merge-base HEAD "$up" || echo "Independent histories"
+          git read-tree --prefix=upstream/ -u "$up"
+          git rm -r upstream/.github
+          printf '\ninclude(":upstreamApp")\nproject(":upstreamApp").projectDir = file("upstream/app")\n' >> settings.gradle
+          printf '\n## 上游源码\n\n[KEJIYUNB/hongguo 1.1.1](https://github.com/KEJIYUNB/hongguo/tree/%s) 合入 upstream/，不引入上游 CI。原 main 模块使用 `:app:assembleDebug`，上游模块使用 `:upstreamApp:assembleDebug`。两个模块包名相同，请按需选择一个安装。\n' "$up" >> README.md
+          git add README.md settings.gradle
+          test "$(git rev-parse "$up:app")" = "$(git rev-parse "$(git write-tree):upstream/app")"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          sha=$(git commit-tree "$(git write-tree)" -p HEAD -p "$up" -m "Merge KEJIYUNB/hongguo 1.1.1 as upstreamApp alongside the customized main app")
+          gh auth setup-git
+          git push origin "$sha:refs/heads/integration/upstream-2b7397f4"
+          echo "candidate=$sha" >> "$GITHUB_OUTPUT"
+  verify:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: python3 tools/verify_universal_mapping.py
+      - run: bash gradlew :app:assembleDebug :upstreamApp:assembleDebug --continue
