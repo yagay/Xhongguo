@@ -1,7 +1,6 @@
 package xyz.kejiyu.hongguo
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,6 +14,9 @@ object UpdateChecker {
     const val REPO_URL = "https://github.com/KEJIYUNB/hongguo"
     const val RELEASES_URL = "$REPO_URL/releases/latest"
     const val TG_CHANNEL_URL = "https://t.me/Kmodify"
+    const val QQ_CHANNEL_URL = "https://pd.qq.com/s/1nhir3hbws?b=9"
+    const val QQ_GROUP_URL =
+        "https://qun.qq.com/universal-share/share?ac=1&authKey=g%2BJqD2osPqwXORaLt6fzBJOYFHLorr1sDe2hfzDiOv6rFP0t%2FMHbOP64S7%2B7TJTZ&busi_data=eyJncm91cENvZGUiOiI0Njg1NTc4NjUiLCJ0b2tlbiI6ImwrbUdGRnZqRVRHRlB0WlV2dmJOdGdMdi9mNmw0eVR1RmhZOFM1ZU9Ob3VmZW9KZDBuQ0RIWk55d0VwUDNZb1QiLCJ1aW4iOiIyNTYxNDg4MzkyIn0%3D&data=AV67GZIZNTPGjY8b3NlazX-rAkYaFI9pqaucIXOMvFOrgPbjDLOEthv74guC_kQZ4wiD5nO1cB2N6Y9GBET0Ag&svctype=4&tempid=h5_group_info"
 
     @Volatile var currentVersion: String = ""
         private set
@@ -31,13 +33,20 @@ object UpdateChecker {
 
     private val callbacks = mutableListOf<(String?) -> Unit>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val targetCallbacks = mutableMapOf<String, MutableList<(String?) -> Unit>>()
+    private val targetChecking = mutableSetOf<String>()
+    private val targetChecked = mutableSetOf<String>()
+    private val targetLatest = mutableMapOf<String, String?>()
+    private val targetHasUpdate = mutableMapOf<String, Boolean>()
+    private val targetShown = mutableSetOf<String>()
+    private val targetLock = Any()
 
     fun checkUpdate(version: String, onResult: ((String?) -> Unit)? = null) {
-        if (currentVersion.isEmpty()) currentVersion = version
+        if (currentVersion.isEmpty()) currentVersion = normalizeVersion(version)
         if (onResult != null) synchronized(callbacks) { callbacks.add(onResult) }
         if (checking) return
         checking = true
-        Thread {
+        Thread({
             var newer: String? = null
             try {
                 val tag = fetchLatestTag()
@@ -59,7 +68,71 @@ object UpdateChecker {
                 val list = synchronized(callbacks) { callbacks.toList().also { callbacks.clear() } }
                 list.forEach { it(newer) }
             }
-        }.start()
+        }, "KEJIYU-ModuleUpdate").start()
+    }
+
+    fun checkTargetUpdate(
+        context: Context,
+        packageName: String,
+        current: String,
+        onResult: ((String?) -> Unit)? = null,
+    ) {
+        val appContext = context.applicationContext
+        val key = packageName.ifBlank { appContext.packageName }
+        var cachedResult: String? = null
+        var useCachedResult = false
+        synchronized(targetLock) {
+            if (key in targetChecked) {
+                cachedResult = if (targetHasUpdate[key] == true) targetLatest[key] else null
+                useCachedResult = true
+            } else if (key !in targetChecking) {
+                targetChecking.add(key)
+                if (onResult != null) targetCallbacks.getOrPut(key) { mutableListOf() }.add(onResult)
+            } else if (onResult != null) {
+                targetCallbacks.getOrPut(key) { mutableListOf() }.add(onResult)
+            }
+        }
+        if (useCachedResult) {
+            if (onResult != null) mainHandler.post { onResult(cachedResult) }
+            return
+        }
+        val currentBase = normalizeVersion(current)
+        Thread({
+            var newer: String? = null
+            var error: String? = null
+            try {
+                val tag = fetchLatestTag()
+                val ignored = appContext.getSharedPreferences("kejiyu_target_update", Context.MODE_PRIVATE)
+                    .getString("ignored_$key", null)
+                if (tag != null && compareVersions(tag, currentBase) > 0 &&
+                    (ignored.isNullOrBlank() || compareVersions(tag, ignored) > 0)
+                ) {
+                    newer = tag
+                }
+                synchronized(targetLock) {
+                    targetLatest[key] = tag
+                    targetHasUpdate[key] = newer != null
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "网络错误"
+                synchronized(targetLock) {
+                    targetLatest[key] = null
+                    targetHasUpdate[key] = false
+                }
+            } finally {
+                synchronized(targetLock) {
+                    targetChecking.remove(key)
+                    targetChecked.add(key)
+                }
+            }
+            if (error != null) LogUtil.warn("目标应用更新检查失败 | package=$key | error=$error")
+            mainHandler.post {
+                val list = synchronized(targetLock) {
+                    targetCallbacks.remove(key)?.toList().orEmpty()
+                }
+                list.forEach { it(newer) }
+            }
+        }, "KEJIYU-TargetUpdate").start()
     }
 
     fun showUpdateDialogIfNeeded(ctx: Context) {
@@ -75,16 +148,37 @@ object UpdateChecker {
 
     fun showUpdateDialog(ctx: Context, current: String, latest: String) {
         try {
-            AlertDialog.Builder(ctx)
-                .setTitle("发现新版本")
-                .setMessage("当前版本：$current\n最新版本：$latest\n\n是否前往 GitHub 下载更新？")
-                .setPositiveButton("去更新") { _, _ -> openUrl(ctx, RELEASES_URL) }
-                .setNegativeButton("取消", null)
-                .show()
+            if (ctx !is Activity) return
+            ModernDialog.showConfirm(
+                activity = ctx,
+                title = "发现新版本",
+                message = "当前版本：$current\n最新版本：$latest\n\n是否前往 GitHub 下载更新？",
+                positiveText = "去更新",
+            ) {
+                openUrl(ctx, RELEASES_URL)
+            }
         } catch (e: Exception) {
             LogUtil.error("更新弹窗失败", e)
         }
     }
+
+    fun ignoreTargetVersion(context: Context, packageName: String, version: String) {
+        context.applicationContext.getSharedPreferences("kejiyu_target_update", Context.MODE_PRIVATE)
+            .edit()
+            .putString("ignored_$packageName", normalizeVersion(version))
+            .apply()
+        synchronized(targetLock) {
+            targetHasUpdate[packageName] = false
+        }
+        LogUtil.info("已忽略目标应用更新 | package=$packageName | version=${normalizeVersion(version)}")
+    }
+
+    private fun normalizeVersion(version: String): String = version
+        .trim()
+        .removePrefix("v")
+        .substringBefore('(')
+        .substringBefore('-')
+        .trim()
 
     private fun fetchLatestTag(): String? {
         val conn = URL(RELEASES_URL).openConnection() as HttpURLConnection
@@ -97,22 +191,21 @@ object UpdateChecker {
             val status = conn.responseCode
             val loc = conn.getHeaderField("Location")?.trim()?.trimEnd('/')
             if (status in 300..399 && !loc.isNullOrEmpty()) {
-
-                return loc.substringAfterLast('/').removePrefix("v").trim()
+                return normalizeVersion(loc.substringAfterLast('/'))
             }
-
             val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             return Regex("""/KEJIYUNB/hongguo/releases/tag/([^"'\s<>?]+)""").find(html)
-                ?.groupValues?.get(1)?.removePrefix("v")?.trim()
+                ?.groupValues?.get(1)?.let(::normalizeVersion)
         } finally {
             conn.disconnect()
         }
     }
 
     fun compareVersions(a: String, b: String): Int {
-        fun parse(s: String): List<Int> = s.trim().removePrefix("v")
-            .split('.')
-            .map { seg -> seg.filter { it.isDigit() }.toIntOrNull() ?: 0 }
+        fun parse(s: String): List<Int> = Regex("\\d+")
+            .findAll(normalizeVersion(s))
+            .map { it.value.toIntOrNull() ?: 0 }
+            .toList()
         val pa = parse(a)
         val pb = parse(b)
         for (i in 0 until maxOf(pa.size, pb.size)) {

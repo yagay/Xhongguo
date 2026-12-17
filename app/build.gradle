@@ -11,8 +11,8 @@ android {
         applicationId 'xyz.kejiyu.hongguo'
         minSdk 29
         targetSdk 34
-        versionCode 20260811
-        versionName "1.0.1"
+        versionCode 20261217
+        versionName "1.1.1"
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
 
@@ -76,9 +76,13 @@ android {
             merges += ['META-INF/xposed/*']
             excludes += ['**']
         }
+        jniLibs {
+            excludes += ['lib/armeabi-v7a/**', 'lib/x86/**', 'lib/x86_64/**']
+        }
     }
 }
 
 dependencies {
     compileOnly libs.libxposed.api
+    implementation 'org.luckypray:dexkit:2.2.0'
 }

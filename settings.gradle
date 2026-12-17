@@ -17,6 +17,3 @@ dependencyResolutionManagement {
 rootProject.name = "zonghe"
 
 include(":app")
-
-include(":upstreamApp")
-project(":upstreamApp").projectDir = file("upstream/app")

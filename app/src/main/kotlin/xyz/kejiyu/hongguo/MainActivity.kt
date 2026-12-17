@@ -1,16 +1,18 @@
 package xyz.kejiyu.hongguo
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.TextView
 import android.widget.Toast
-import java.util.concurrent.TimeUnit
 import xyz.kejiyu.hongguo.hooks.TargetNames
 
 class MainActivity : Activity() {
@@ -18,8 +20,9 @@ class MainActivity : Activity() {
     private lateinit var tvVersion: TextView
     private lateinit var tvTargetVersions: TextView
     private lateinit var tvStatus: TextView
+    private lateinit var btnLauncherIcon: TextView
     private var currentVersion: String = ""
-    private var forceStopRunning = false
+    private var launcherStateChanging = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,26 +32,11 @@ class MainActivity : Activity() {
         tvVersion = findViewById(R.id.tv_version)
         tvTargetVersions = findViewById(R.id.tv_target_versions)
         tvStatus = findViewById(R.id.tv_update_status)
+        btnLauncherIcon = findViewById(R.id.btn_launcher_icon)
 
         currentVersion = BuildConfig.VERSION_NAME.substringBefore(' ').substringBefore('(')
-        tvVersion.text = "模块 ${BuildConfig.VERSION_NAME}  ·  versionCode ${BuildConfig.VERSION_CODE}"
+        tvVersion.text = "模块 ${BuildConfig.VERSION_NAME.substringBefore(' ').substringBefore('(')}  ·  ${BuildConfig.VERSION_CODE}"
         updateTargetVersionText()
-
-        findViewById<View>(R.id.btn_open_settings).setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        }
-        findViewById<View>(R.id.btn_open_target).setOnClickListener {
-            val launch = targetPackage()?.let { packageManager.getLaunchIntentForPackage(it) }
-            if (launch != null) startActivity(launch)
-            else Toast.makeText(this, "未找到已安装的红果 App", Toast.LENGTH_SHORT).show()
-        }
-        findViewById<View>(R.id.btn_force_stop_target).setOnClickListener {
-            confirmForceStop()
-        }
-
-        findViewById<View>(R.id.btn_export_diagnostics).setOnClickListener {
-            ModuleDiagnostics.chooseDestination(this)
-        }
 
         findViewById<View>(R.id.btn_check_update).setOnClickListener { manualCheck() }
         findViewById<View>(R.id.btn_github).setOnClickListener {
@@ -57,110 +45,108 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.btn_telegram).setOnClickListener {
             UpdateChecker.openUrl(this, UpdateChecker.TG_CHANNEL_URL)
         }
+        findViewById<View>(R.id.btn_qq).setOnClickListener {
+            UpdateChecker.openUrl(this, UpdateChecker.QQ_GROUP_URL)
+        }
+        findViewById<View>(R.id.btn_qq_channel).setOnClickListener {
+            UpdateChecker.openUrl(this, UpdateChecker.QQ_CHANNEL_URL)
+        }
+        findViewById<View>(R.id.btn_tribute).setOnClickListener {
+            startActivity(Intent(this, TributeActivity::class.java))
+        }
+        btnLauncherIcon.setOnClickListener { onLauncherIconClick() }
+        updateLauncherIconButton()
 
-        UpdateChecker.resetShown()
-        silentCheck()
-        openSettingsFromMenuIntent(intent)
-    }
+        startStatusDotPulse()
 
-    private fun openSettingsFromMenuIntent(source: Intent?) {
-        if (source?.getBooleanExtra("xhongguo_open_settings", false) != true) return
-        source.removeExtra("xhongguo_open_settings")
-        startActivity(Intent(this, SettingsActivity::class.java))
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        openSettingsFromMenuIntent(intent)
-    }
-
-    @Deprecated("Android document picker result")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (ModuleDiagnostics.onActivityResult(this, requestCode, resultCode, data)) return
-        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onResume() {
         super.onResume()
         updateTargetVersionText()
-        UpdateChecker.showUpdateDialogIfNeeded(this)
+        if (::btnLauncherIcon.isInitialized) updateLauncherIconButton()
     }
 
-    private fun targetPackage(): String? = when {
-        packageInfo(TargetNames.CN_PACKAGE) != null -> TargetNames.CN_PACKAGE
-        packageInfo(TargetNames.OVERSEA_PACKAGE) != null -> TargetNames.OVERSEA_PACKAGE
-        else -> null
+    private fun launcherAlias(): ComponentName =
+        ComponentName(this, "$packageName.LauncherAlias")
+
+    private fun isLauncherIconEnabled(): Boolean {
+        return packageManager.getComponentEnabledSetting(launcherAlias()) !=
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
     }
 
-    /**
-     * Force-stop only the explicitly allowlisted Hongguo package selected by
-     * the adjacent "Launch Hongguo" button. Never kill all user processes.
-     */
-    private fun confirmForceStop() {
-        if (forceStopRunning) return
-        val target = targetPackage()
-        if (target == null) {
-            Toast.makeText(this, "未找到已安装的红果 App", Toast.LENGTH_SHORT).show()
+    @Suppress("DEPRECATION")
+    private fun isLauncherEntryVisible(): Boolean = try {
+        val query = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            setPackage(packageName)
+        }
+        packageManager.queryIntentActivities(query, 0).any { info ->
+            ComponentName(info.activityInfo.packageName, info.activityInfo.name) == launcherAlias()
+        }
+    } catch (_: Throwable) {
+        isLauncherIconEnabled()
+    }
+
+    private fun updateLauncherIconButton() {
+        val enabled = isLauncherIconEnabled()
+        btnLauncherIcon.text = if (enabled) "隐藏桌面图标   ›" else "恢复桌面图标   ›"
+        btnLauncherIcon.isEnabled = !launcherStateChanging
+        btnLauncherIcon.alpha = if (launcherStateChanging) 0.62f else 1f
+    }
+
+    private fun onLauncherIconClick() {
+        if (!isLauncherIconEnabled()) {
+            setLauncherIconEnabled(true)
             return
         }
-        val label = if (target == TargetNames.CN_PACKAGE) "红果短剧（国版）"
-            else "红果短剧（国际版）"
-        AlertDialog.Builder(this)
-            .setTitle("强制停止红果")
-            .setMessage("将停止 $label 的全部进程和正在播放的视频，以便下次启动加载新模块 Hook。不会清除账号或缓存。\n\n需要先在 KernelSU Next 中授予 Xhongguo Root 权限。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("强制停止") { _, _ -> forceStopWithRoot(target) }
-            .show()
-    }
 
-    private fun forceStopWithRoot(target: String) {
-        if (forceStopRunning) return
-        // Hardcode allowed package identities, regardless of the supplied value.
-        if (target != TargetNames.CN_PACKAGE && target != TargetNames.OVERSEA_PACKAGE) return
-        forceStopRunning = true
-        val button = findViewById<View>(R.id.btn_force_stop_target)
-        val status = findViewById<TextView>(R.id.tv_force_stop_status)
-        button.isEnabled = false
-        status.visibility = View.VISIBLE
-        status.text = "正在请求 Root 并停止红果…"
-        Thread({
-            val result = try {
-                val check = runRootCommand("id -u")
-                if (check.first != 0 || check.second.trim() != "0") {
-                    "强制停止失败：未获得 Root 授权，请在 KernelSU Next 中允许 Xhongguo"
-                } else {
-                    val stop = runRootCommand("am force-stop $target")
-                    if (stop.first == 0) "已强制停止红果。点击「启动红果」即可重新加载模块。"
-                    else "停止失败：Root 执行 am force-stop 未成功（退出码 ${stop.first}）"
-                }
-            } catch (e: Throwable) {
-                "强制停止失败：${e.javaClass.simpleName} ${e.message ?: ""}"
-            }
-            runOnUiThread {
-                forceStopRunning = false
-                button.isEnabled = true
-                status.text = result
-                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
-            }
-        }, "Xhongguo-ForceStop").start()
-    }
-
-    private fun runRootCommand(command: String): Pair<Int, String> {
-        val process = ProcessBuilder("su", "-c", command)
-            .redirectErrorStream(true).start()
-        try {
-            // Launching su for the first time may show a KernelSU permission
-            // prompt. Never block UI or wait indefinitely.
-            if (!process.waitFor(20L, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                return -1 to "timeout"
-            }
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            return process.exitValue() to output.take(400)
-        } finally {
-            process.destroy()
+        ModernDialog.showConfirm(
+            activity = this,
+            title = "隐藏桌面图标",
+            message = "只关闭桌面上的模块入口，不会停用应用本体。隐藏后仍可从 LSPosed 的模块详情直接打开。",
+            positiveText = "确认隐藏",
+        ) {
+            setLauncherIconEnabled(false)
         }
+    }
+
+    private fun setLauncherIconEnabled(enabled: Boolean) {
+        if (launcherStateChanging) return
+        launcherStateChanging = true
+        updateLauncherIconButton()
+
+        try {
+            val flags = PackageManager.DONT_KILL_APP or
+                if (Build.VERSION.SDK_INT >= 33) PackageManager.SYNCHRONOUS else 0
+            packageManager.setComponentEnabledSetting(
+                launcherAlias(),
+                if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                flags,
+            )
+        } catch (_: Throwable) {
+            launcherStateChanging = false
+            updateLauncherIconButton()
+            Toast.makeText(this, "桌面入口切换失败，请重新安装模块后再试", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        btnLauncherIcon.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            val applied = isLauncherIconEnabled() == enabled && isLauncherEntryVisible() == enabled
+            launcherStateChanging = false
+            updateLauncherIconButton()
+            Toast.makeText(
+                this,
+                when {
+                    !applied -> "桌面入口状态未生效，请重启桌面或重新安装模块"
+                    enabled -> "桌面图标已恢复"
+                    else -> "桌面图标已隐藏，可从 LSPosed 继续打开"
+                },
+                if (applied && enabled) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+            ).show()
+        }, 220L)
     }
 
     @Suppress("DEPRECATION")
@@ -178,7 +164,7 @@ class MainActivity : Activity() {
         val pi = packageInfo(pkg) ?: return "$label  未安装\n$pkg"
         val versionName = pi.versionName ?: "未知"
         val code = versionCodeOf(pi)
-        val status = if (versionName in supported) "✓ 已适配" else "! 待验证（已保护原生布局）"
+        val status = if (versionName in supported) "✓ 已适配" else "! 待适配"
         return "$label  $versionName  ·  $status\nversionCode $code  ·  $pkg"
     }
 
@@ -192,16 +178,6 @@ class MainActivity : Activity() {
             append(installedLine("国版", TargetNames.CN_PACKAGE, TargetNames.SUPPORTED_CN_VERSIONS))
             append("\n\n")
             append(installedLine("国际版", TargetNames.OVERSEA_PACKAGE, TargetNames.SUPPORTED_OVERSEA_VERSIONS))
-        }
-    }
-
-    private fun silentCheck() {
-        if (!UpdateChecker.checking && UpdateChecker.latestVersion != null) {
-            UpdateChecker.showUpdateDialogIfNeeded(this)
-            return
-        }
-        UpdateChecker.checkUpdate(currentVersion) { latest ->
-            if (latest != null) UpdateChecker.showUpdateDialogIfNeeded(this)
         }
     }
 
@@ -221,25 +197,49 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startStatusDotPulse() {
+        val dot = findViewById<View>(R.id.status_dot) ?: return
+        android.animation.ValueAnimator.ofFloat(1f, 0.3f).apply {
+            duration = 1300L
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            addUpdateListener { anim -> dot.alpha = anim.animatedValue as Float }
+            start()
+        }
+    }
+
     private fun applySystemBars() {
+        val root = findViewById<View>(R.id.root)
         val bg = getColor(R.color.app_bg)
-        window.statusBarColor = bg
+        val night = (resources.configuration.uiMode and 0x30) == 0x20
+        window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = bg
         if (Build.VERSION.SDK_INT >= 30) {
-            val night = (resources.configuration.uiMode and 0x30) == 0x20
+            window.setDecorFitsSystemWindows(false)
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                view.setPadding(0, bars.top, 0, bars.bottom)
+                insets
+            }
             val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(
                 if (night) 0 else lightBars,
-                lightBars
+                lightBars,
             )
         } else {
             @Suppress("DEPRECATION")
             run {
-                val night = (resources.configuration.uiMode and 0x30) == 0x20
-                window.decorView.systemUiVisibility =
-                    if (night) 0 else (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    if (night) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                root.setOnApplyWindowInsetsListener { view, insets ->
+                    view.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                    insets
+                }
             }
         }
+        root.requestApplyInsets()
     }
 }
