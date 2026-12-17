@@ -6,7 +6,7 @@ package com.yagay.xhongguo
 internal object AdCleanupPolicy {
     const val MASTER = "hide_all_ads"
     enum class Category(val key: String, val label: String, val description: String, val defaultOn:Boolean = true) {
-        MINI_GAME("ad_hide_mini_game", "小游戏推荐", "过滤刷剧列表中的小游戏卡片，保留游戏中心入口", false),
+        MINI_GAME("ad_hide_mini_game", "小游戏推荐", "过滤刷剧列表中的小游戏和“点击进入游戏”直玩卡片，保留游戏中心入口", false),
         GAME_LIVE("ad_hide_game_live", "游戏直播广告", "关闭 Windmill 游戏直播推荐和请求", false),
         SPLASH("ad_hide_splash", "开屏广告", "关闭已识别的开屏广告页", false),
         LANDING("ad_hide_landing", "广告落地页", "关闭广告表单、下载引导及广告落地页", false),

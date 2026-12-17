@@ -15,10 +15,27 @@ internal object FeedRules {
     }
     private val models=setOf("VideoMiniGameModel","VideoTabSingleMiniGameModel")
         .map { "com.dragon.read.feed.bookmall.subtab.model."+it }.toSet()
+    private const val CELL="com.dragon.read.component.biz.impl.bookmall.model.DirectGameSingleColumnCellModel"
+    private const val CARD="com.dragon.read.component.shortvideo.api.directgame.singlecolumn.DirectGameSingleColumnModel"
+    private fun direct(type:Class<*>):Boolean {
+        if(type.name!=CELL && type.name!=CARD)return false
+        fun field(name:String)=type.getDeclaredField(name).also {
+            require(!java.lang.reflect.Modifier.isStatic(it.modifiers))
+        }.type
+        if(field("sourceCellId")!=java.lang.Long.TYPE)return false
+        val ctor=type.declaredConstructors.singleOrNull {
+            !it.isSynthetic && it.parameterCount==2 && it.parameterTypes.first()==java.lang.Long.TYPE &&
+                !it.parameterTypes.last().isPrimitive
+        } ?: return false
+        return if(type.name==CELL)field("parseSuccess")==ctor.parameterTypes.last()
+        else !field("directGameCommonModelState").isPrimitive &&
+            type.getMethod("getVideoData").returnType.name==NativeHookContract.VIDEO &&
+            type.getMethod("getExtraData").returnType==Map::class.java
+    }
     private val games=java.util.concurrent.ConcurrentHashMap<Class<*>,Boolean>()
     private fun game(item:Any)=games.getOrPut(item.javaClass) {
         generateSequence<Class<*>>(item.javaClass) { it.superclass }.any { type ->
-            type.name in models && listOf("lynxData","lynxUrl").all {
+            direct(type) || type.name in models && listOf("lynxData","lynxUrl").all {
                 val field=type.getDeclaredField(it)
                 field.type==String::class.java && !java.lang.reflect.Modifier.isStatic(field.modifiers)
             }

@@ -197,3 +197,5 @@ jobs:
 
 # Validate opt-in promotion and feed filters on rewrite.
 # Verify upstream source references and serializer probe identity.
+
+# Exercise direct game feed contracts.
