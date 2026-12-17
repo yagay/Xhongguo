@@ -1,0 +1,1 @@
+{"category":"fix","zh":"修复进入横屏后播放会话仍属于上一页时，首次双击无法播放或暂停的问题。","en":"Restore first-tap playback control when the landscape video session still belongs to the previous page."}

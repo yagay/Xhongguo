@@ -117,6 +117,7 @@ internal object NativeHostContractResolver {
         if(changed) {
             observed[engine]=Observed(WeakReference(wrapper),RenderBaselineIdentity(wrapper,engine,video,generation),
                 WeakReference(host),WeakReference(renderer),revision)
+            FeatureFaultGuard.run("landscape-renderer-ready") { Hooks.scheduleLandscapeTapCheck("renderer") }
             LogUtil.incr("dynamicNativeHostObserved")
             LogUtil.info("原生宿主动态验证: wrapper="+c.wrapper.name+" host="+host.javaClass.name+" renderer="+renderer.javaClass.name)
         }
@@ -202,11 +203,15 @@ internal object NativeHostContractResolver {
         if(!LandscapePlaybackControls.isLandscape(activity))return null
         // A preloaded decoder is not authorized: require a visible native host
         // in this exact window, valid playback state, and a unique renderer.
+        return uniqueVisibleEngine(activity,root)?.let { confirmed(it) }
+    }
+    fun uniqueVisibleEngine(activity:android.app.Activity,root:View):Any? {
         return observed.snapshot().asSequence().filter { (engine,record)->
             record.host.get()?.rootView===root &&
                 NativePlaybackSession.state(engine) in setOf(1,2) &&
                 !NativePlaybackSession.videoId(engine).isNullOrBlank()
-        }.mapNotNull { (engine,_)->confirmed(engine) }.distinct().take(2).toList().singleOrNull()
+        }.mapNotNull { (engine,_)->engine.takeIf { verifiedRenderer(activity,it)!=null } }
+            .take(2).toList().singleOrNull()
     }
     fun existingHost(value:Any?,engine:Any):FrameLayout? {
         if(value==null || Looper.myLooper()!=Looper.getMainLooper())return null

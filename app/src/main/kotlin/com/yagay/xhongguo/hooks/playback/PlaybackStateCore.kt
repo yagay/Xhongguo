@@ -51,6 +51,13 @@ internal class PlaybackStateCore<O:Any,K:Any>(private val pageKind:K) {
         current=after
         return Change(before,after)
     }
+    /** A visible renderer may only move the exact committed session.
+     * A pending request or a newer event invalidates the observation. */
+    fun reownVisible(before:Record<O,K>,engine:Any,owner:O,video:String?,state:Int?):Change<O,K>? {
+        if(current!==before || pending!=null || video.isNullOrBlank() || before.videoId!=video ||
+            before.engine.get()!==engine || before.owner.get()===owner || (state!=1 && state!=2))return null
+        return reown(engine,owner,state==1,before.ownership)
+    }
     fun reown(engine:Any,owner:O,playing:Boolean,kind:K):Change<O,K>? {
         val before=current ?: return null
         if(before.engine.get()!==engine)return null

@@ -34,6 +34,22 @@ internal object NativePlaybackSession {
             playing(candidate) && ConfirmedVideoIdentity.matches(snapshot.videoId,videoId(candidate)) && current===snapshot
     }
 
+    fun reconcileLandscape(activity:Activity,source:String,emit:(Any,String,Activity?)->Unit) {
+        if(Looper.myLooper()!=Looper.getMainLooper() || !LandscapePlaybackControls.isLandscape(activity) ||
+            !activity.hasWindowFocus() || activity.isDestroyed || activity.isFinishing ||
+            activity.isInPictureInPictureMode || pending!=null)return
+        val before=current ?:return
+        if(before.owner.get()===activity || before.ownership==Ownership.AUDIO_MANAGER)return
+        val candidate=before.engine.get() ?:return
+        val root=activity.window.peekDecorView() ?:return
+        if(NativeHostContractResolver.uniqueVisibleEngine(activity,root)!==candidate)return
+        val actual=state(candidate)
+        val change=core.reownVisible(before,candidate,activity,videoId(candidate),actual) ?:return
+        LogUtil.info("横屏双击 会话归属已校正 source=$source generation=${before.generation} state=$actual")
+        if(change.after?.playing==true)emit(candidate,"play",activity)
+        else if(before.playing)emit(candidate,"pause",activity)
+    }
+
     /** Native Y4 already transferred ownership. Do not adopt preloads. */
     fun confirmSharedOwner(candidate: Any, activity: Activity,
                            emit: (Any,String,Activity?) -> Unit): Boolean {

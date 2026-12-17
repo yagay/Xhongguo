@@ -100,15 +100,23 @@ internal object VideoDoubleTapDispatch {
         }
     }
     private fun togglePlayback(owner:android.app.Activity,key:String) {
+        val landscape=key==VideoGesturePolicy.LANDSCAPE
+        if(landscape)Hooks.reconcileLandscapeTap(owner,"double-tap")
         val engine=NativePlaybackSession.currentFor(owner)
         val state=NativePlaybackSession.state(engine)
+        if(landscape && (engine==null || state !in setOf(1,2)))
+            LogUtil.info("横屏双击 未执行 ownerMatched=${engine!=null} state=$state ownership=${NativePlaybackSession.ownership()}")
         if(engine==null || state !in setOf(1,2)) {
             FeatureTrace.featureBatched(key,FeatureTrace.Stage.MISSING,"confirmed foreground playing/paused session unavailable")
             return
         }
         val play=state==2
-        val before=NativePlaybackSession.identity(engine) ?: return
+        val before=NativePlaybackSession.identity(engine) ?: run {
+            if(landscape)LogUtil.info("横屏双击 视频身份已变化")
+            return
+        }
         if(!PlaybackTransport.user(engine,play,PlaybackTransport.Reason.GESTURE)) {
+            if(landscape)LogUtil.info("横屏双击 播放器拒绝操作 play=$play")
             FeatureTrace.featureBatched(key,FeatureTrace.Stage.BLOCKED,"native playback command declined")
             return
         }
@@ -126,6 +134,7 @@ internal object VideoDoubleTapDispatch {
                 NativePlaybackSession.matches(target,target,before.videoId,before.generation)) {
                 if(NativePlaybackSession.state(target)==expected) {
                     confirmed=true
+                    if(landscape)LogUtil.info("横屏双击 状态已确认 play=$play")
                     FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"native play/pause confirmed")
                 } else if(delay==1000L)FeatureTrace.featureBatched(key,FeatureTrace.Stage.OBSERVED,"play/pause requested; confirmation pending")
             }

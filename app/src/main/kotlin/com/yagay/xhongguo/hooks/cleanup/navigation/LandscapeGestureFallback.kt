@@ -21,6 +21,7 @@ internal object LandscapeGestureFallback {
         var epoch=0L
         var videoId:String?=null
         var consume=false
+        var lastMiss:String?=null
     }
     private val states=WeakIdentityStore<Activity,State>()
 
@@ -47,17 +48,25 @@ internal object LandscapeGestureFallback {
                 val next=state ?:states.getOrPut(activity) { State() }
                 next.consume=false
                 val owner=activity.window.peekDecorView()
+                if(mode==VideoGesturePolicy.PLAY_PAUSE && NativePlaybackSession.currentFor(activity)==null)
+                    Hooks.reconcileLandscapeTap(activity,"touch")
                 val renderer=NativeHostContractResolver.activeRenderer(activity)
                 val token=owner?.windowToken
                 val videoId=NativePlaybackSession.currentFor(activity)?.let(NativePlaybackSession::videoId)
                 if(owner==null || token==null || renderer==null || renderer.windowToken!==token ||
                     !isVideoPoint(owner,renderer,event.rawX,event.rawY)) {
                     next.policy.reset()
+                    if(mode==VideoGesturePolicy.PLAY_PAUSE) {
+                        val reason=if(renderer==null)"未找到有效画面" else "非视频安全区域或控件遮挡"
+                        if(next.lastMiss!=reason)com.yagay.xhongguo.LogUtil.info("横屏双击 触摸未进入识别 $reason")
+                        next.lastMiss=reason
+                    }
                     FeatureTrace.featureBatched(VideoGesturePolicy.LANDSCAPE,FeatureTrace.Stage.OBSERVED,
                         if(renderer==null)"no verified landscape renderer" else "point outside safe video area or over a native control",
                         "landscape-window-double-tap")
                     return Decision.PASS
                 }
+                next.lastMiss=null
                 if(next.renderer?.get()!==renderer || next.token?.get()!==token || next.videoId!=videoId) {
                     next.epoch++
                     next.renderer=WeakReference(renderer)

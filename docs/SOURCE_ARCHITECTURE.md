@@ -124,3 +124,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 
 
 刷剧列表会在游戏卡片和推广组件选择渲染器之前再次过滤。已识别的整批过滤会在页面可见时延迟 350 毫秒请求原生补载，每轮最多三次，收到可用内容后重置。保留纯直播页，正常空响应不主动补载。刷新完成、首屏恢复和补载依赖当前 APK 的 DEX 调用关系及签名匹配，实际效果需真机验证。
+
+Hooks 在横屏进入、原生画面绑定与手势触发时调用 NativePlaybackSession.reconcileLandscape。PlaybackStateCore.reownVisible 保留播放代次与所有权类型，并拒绝旧快照和待确认请求。

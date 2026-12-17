@@ -442,7 +442,20 @@ object Hooks {
         if(gMasterOn && gStatusOn)applyCleanTop(a) else showStatusBar(a)
         if(gMasterOn && gNavBarOff)applyNavBar(a) else showNavBar(a)
     }
+    internal fun reconcileLandscapeTap(a:Activity,source:String) {
+        if(gCurrentActivity!==a || !runtimeSettings.master ||
+            runtimeSettings.landscapeDoubleTapMode!=com.yagay.xhongguo.VideoGesturePolicy.PLAY_PAUSE)return
+        NativePlaybackSession.reconcileLandscape(a,source,::publishNativeEngine)
+    }
+    internal fun scheduleLandscapeTapCheck(source:String,activity:Activity?=gCurrentActivity) {
+        val a=activity ?:return
+        if(!runtimeSettings.master || runtimeSettings.landscapeDoubleTapMode!=com.yagay.xhongguo.VideoGesturePolicy.PLAY_PAUSE ||
+            !LandscapePlaybackControls.isLandscape(a) || NativePlaybackSession.currentFor(a)!=null)return
+        val ref=java.lang.ref.WeakReference(a)
+        mainHandler.post { ref.get()?.let { reconcileLandscapeTap(it,source) } }
+    }
     private fun afterHostEnter(a:Activity,created:Boolean) {
+        scheduleLandscapeTapCheck("enter",a)
         VideoFillController.refreshLater()
         LandscapePlaybackControls.reconcile(a,runtimeSettings.master && runtimeSettings.landscapeReverse)
         NativeHomeNavigation.refreshBadge(a,runtimeSettings.master && runtimeSettings.hideMineBadge)

@@ -2,6 +2,37 @@ package com.yagay.xhongguo.hooks
 import org.junit.Assert.*
 import org.junit.Test
 class PlaybackStateCoreTest {
+    @Test fun firstLandscapeTouchPreservesVideoAndPausedOrPlayingState() {
+        for(state in listOf(1,2)) {
+            val core=PlaybackStateCore<Any,String>("page")
+            val engine=Any();val portrait=Any();val landscape=Any()
+            core.transfer(engine,portrait,"one","shared")
+            if(state==2)core.end(engine,false)
+            val first=core.current!!
+            val after=core.reownVisible(first,engine,landscape,"one",state)!!.after!!
+            assertSame(landscape,after.owner.get())
+            assertEquals(first.generation,after.generation)
+            assertEquals("shared",after.ownership)
+            assertEquals(state==1,after.playing)
+            assertNull(core.reownVisible(after,engine,landscape,"one",state))
+        }
+    }
+    @Test fun landscapeCannotStealPendingOrStalePlayback() {
+        val core=PlaybackStateCore<Any,String>("page")
+        val engine=Any();val portrait=Any();val landscape=Any()
+        core.transfer(engine,portrait,"one","page")
+        val first=core.current!!
+        assertNull(core.reownVisible(first,Any(),landscape,"one",1))
+        assertNull(core.reownVisible(first,engine,landscape,"two",1))
+        assertNull(core.reownVisible(first,engine,landscape,null,1))
+        assertNull(core.reownVisible(first,engine,landscape,"one",0))
+        val request=core.request(engine,portrait,"two")
+        assertNull(core.reownVisible(first,engine,landscape,"one",1))
+        assertTrue(core.matches(request))
+        core.confirm(request,"two")
+        assertNull(core.reownVisible(first,engine,landscape,"one",1))
+        assertSame(portrait,core.current!!.owner.get())
+    }
     @Test fun onlyLatestRequestMayCommit() {
         val c=PlaybackStateCore<Any,String>("page")
         val owner=Any();val a=Any();val b=Any()
