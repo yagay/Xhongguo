@@ -130,3 +130,5 @@ jobs:
 # Signed Test baseline build for official Hongguo 7.4.9.32 compatibility testing.
 
 # Signed Test build: episode command authorization and verified business video identity (ba1c45f).
+
+# Signed Test for landscape playback and ad defaults (3297705).
