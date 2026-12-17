@@ -1,9 +1,7 @@
 package com.yagay.xhongguo.hooks
 
-import android.app.Activity
 import com.yagay.xhongguo.AdCleanupPolicy.Category
 import com.yagay.xhongguo.FeatureTrace
-import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import java.lang.reflect.Modifier
 
@@ -18,12 +16,11 @@ internal object PromotionRoutes {
     }
     fun install(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:(Category)->Boolean) {
         val registrar=NativeHookRegistrar(module,audit)
-        fun bind(owner:String,name:String,params:List<String>,result:String,category:Category,page:Boolean=false) {
+        fun bind(owner:String,name:String,params:List<String>,result:String,category:Category,blockedValue:Boolean=false) {
             val id="promotion"+owner.substringAfterLast('.')+name
             if(audit.count(id)>0)return
             runCatching {
                 val type=Class.forName("com.dragon.read."+owner,false,loader)
-                if(page)require(Activity::class.java.isAssignableFrom(type))
                 val method=type.declaredMethods.single { m ->
                     m.name==name && !m.isBridge && !m.isSynthetic && !Modifier.isStatic(m.modifiers) &&
                         !Modifier.isAbstract(m.modifiers) && m.returnType.name==result && m.parameterTypes.map { it.name }==params
@@ -32,29 +29,19 @@ internal object PromotionRoutes {
                 registrar.exact(method,id,"xh_"+id) { chain ->
                     when {
                         !enabled(category)->chain.proceed()
-                        page->{
-                            val value=chain.proceed()
-                            val activity=chain.thisObject as? Activity
-                            if(activity!=null && !activity.isFinishing && !activity.isDestroyed) {
-                                runCatching { activity.finish() }.onSuccess { evidence(category,id) }
-                                    .onFailure { LogUtil.warn("广告页面关闭失败 "+id) }
-                            }
-                            value
-                        }
-                        else->{ evidence(category,id); if(result=="boolean")false else null }
+                        else->{ evidence(category,id); if(result=="boolean")blockedValue else null }
                     }
                 }
             }.onFailure { missing(id) }
         }
-        fun page(owner:String,category:Category)=bind(owner,"onCreate",listOf("android.os.Bundle"),"void",category,true)
-        page("ad.openingscreenad.OpeningScreenADActivity",Category.SPLASH)
-        for(type in listOf("AdLandingActivity","NewAdLandingActivity","AdSubmitDialogActivity","NewAdSubmitDialogActivity"))
-            page("ad.dark.ui."+type,Category.LANDING)
-        page("ad.dark.download.webmanager.AdDownloadManagerActivity",Category.LANDING)
-        page("pages.splash.ad.NormalAdLandingActivity",Category.LANDING)
-        page("ad.exciting.video.AdBrowserActivity",Category.REWARD_LINK)
-        for(type in listOf("ImmersiveActivity","ImmersiveNaActivity","ImmersiveWebActivity"))
-            page("ad.immersive."+type,Category.IMMERSIVE)
+        PromotionLaunchGate.install(registrar,audit,loader,enabled)
+        val ads="component.biz.impl.NsAdImpl"
+        bind(ads,"openOpeningScreenAdActivity",listOf("android.content.Context","com.dragon.read.report.PageRecorder"),"void",Category.SPLASH)
+        bind(ads,"checkCanShowTopViewInMainPage",listOf("com.dragon.read.base.AbsActivity"),"boolean",Category.SPLASH)
+        val box="component.biz.impl.BsGoldBoxServiceImpl"
+        bind(box,"enableMainPendant",emptyList(),"boolean",Category.COIN)
+        bind(box,"enableVideoPendant",emptyList(),"boolean",Category.COIN)
+        bind("ad.feeddraw.FeedDrawAdManager","isEmpty",emptyList(),"boolean",Category.FEED,true)
         val wind="ad.gamelive.WindmillServiceImpl"
         bind(wind,"isWindMillEnable",listOf("long"),"boolean",Category.GAME_LIVE)
         bind(wind,"useNewWindMill",emptyList(),"boolean",Category.GAME_LIVE)

@@ -29,7 +29,7 @@ internal object LiveFeedCleaner {
         }
         if(result.removed==0)return chain.proceed()
         // Keep the previous all-live behavior. A blocked game may never go back to the renderer.
-        if(result.items.isEmpty() && Category.MINI_GAME !in removed) {
+        if(result.items.isEmpty() && removed.none { it in FeedRules.promotions }) {
             AdRuntimeEvidence.record(id+"AllLivePreserved")
             return chain.proceed()
         }
@@ -89,13 +89,16 @@ internal object LiveFeedCleaner {
                     !it.isSynthetic && !it.isBridge && !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers)
             }
             NativeHookRegistrar(module,audit).exact(method,id,"xh_"+id) { chain ->
-                if(!enabled(Category.MINI_GAME))return@exact chain.proceed()
+                val active=FeedRules.promotions.filter(enabled).toSet()
+                if(active.isEmpty())return@exact chain.proceed()
                 val head=chain.getArg(2) as? List<*> ?: return@exact chain.proceed()
                 val tail=chain.getArg(3) as? List<*> ?: return@exact chain.proceed()
                 val index=chain.getArg(0) as? Int ?: return@exact chain.proceed()
-                val active=setOf(Category.MINI_GAME)
+                val removed=linkedSetOf<Category>()
                 val batch=LiveFeedPolicy.withoutGames(head,tail,index) {
-                    runCatching { FeedRules.reason(it,active)==Category.MINI_GAME }.getOrDefault(false)
+                    val reason=runCatching { FeedRules.reason(it,active) }.getOrNull()
+                    if(reason!=null)removed.add(reason)
+                    reason!=null
                 }
                 if(batch.removed==0)return@exact chain.proceed()
                 val args=chain.args.toTypedArray()
@@ -103,8 +106,8 @@ internal object LiveFeedCleaner {
                 args[2]=batch.head
                 args[3]=batch.tail
                 val result=chain.proceed(args)
-                AdRuntimeEvidence.record(id+"Filtered")
-                FeatureTrace.featureBatched(Category.MINI_GAME.key,Stage.APPLIED,"blocked before feed window dispatch",id)
+                removed.forEach { AdRuntimeEvidence.record(id+it.name+"Filtered") }
+                removed.forEach { FeatureTrace.featureBatched(it.key,Stage.APPLIED,"blocked before feed window dispatch",id) }
                 result
             }
         }.onFailure { LogUtil.warn("直玩游戏列表未绑定: "+it.javaClass.simpleName) }

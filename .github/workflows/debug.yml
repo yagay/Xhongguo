@@ -201,3 +201,5 @@ jobs:
 # Exercise direct game feed contracts.
 # Verify feed, promotion and video group coverage.
 # Test pre-render game exclusion on empty and preloaded windows.
+
+# Validate pre-dispatch promotion gates and feed filters.

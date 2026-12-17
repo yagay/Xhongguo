@@ -24,7 +24,7 @@ internal object HostActivityHooks {
                 entering:(Activity,Boolean)->Unit,entered:(Activity,Boolean)->Unit,
                 pollUpdate:(Activity)->Unit,startPeriodicScan:()->Unit,stopPeriodicScan:()->Unit,
                 refreshPause:(String)->Unit,refreshUi:(Activity)->Unit,
-                blockLaunch:(Intent?)->Boolean):Boolean {
+                blockPromotion:(Intent?)->Boolean,blockLaunch:(Intent?)->Boolean):Boolean {
         var resumeInstalled=false
         val runtime=runtimes.getOrPut(module) { Runtime(mainHandler) }
         val resumeTasks=runtime.resumeTasks
@@ -256,6 +256,8 @@ internal object HostActivityHooks {
                     "startActivityForResult" to "shoppingStartForResult"))registrar.methods(c,name,id) { chain->
                 val intent=chain.getArg(0) as? Intent
                 val source=chain.thisObject as? Activity
+                if((name=="startActivity" || (chain.getArg(1) as? Int ?: 0)<0) && blockPromotion(intent))
+                    return@methods null
                 MessageHookAudit.launch(source,intent)
                 if(blockLaunch(intent)) {
                     LogUtil.incr("shoppingActivityIntentBlocked")

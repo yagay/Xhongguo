@@ -47,6 +47,7 @@ internal object NativeAdLayerViews {
             FeatureTrace.route(layer.route, Stage.MATCHED, "dedicated layer view and create-view signature")
             val registered = registrar.exact(create, layer.route, "xh_${layer.route}_create_view") { chain ->
                 val result = chain.proceed()
+                var omit=false
                 if (onMain()) FeatureFaultGuard.run(layer.route) {
                     val view = field.get(chain.thisObject) as? View
                     val entry = (result as? List<*>)?.singleOrNull() as? Pair<*, *>
@@ -54,10 +55,16 @@ internal object NativeAdLayerViews {
                         FeatureTrace.route(layer.route, Stage.BLOCKED, "native list does not contain the dedicated view")
                     } else {
                         layer.views[view] = Unit
-                        reconcile(layer, view, enabled(layer.category))
+                        val blocked=enabled(layer.category)
+                        omit=blocked && view.parent==null
+                        if(!omit)reconcile(layer, view, blocked)
                     }
                 }
-                result
+                if(omit) {
+                    AdRuntimeEvidence.record(layer.route+"BeforeAttach")
+                    FeatureTrace.featureBatched(layer.category.key,Stage.APPLIED,"dedicated layer excluded before attach",layer.route)
+                    arrayListOf<Any>()
+                } else result
             }
             if (!registered) return@runCatching
             // Only hook the layer's own concrete event callback. Always return the original result.
@@ -98,9 +105,17 @@ internal object NativeAdLayerViews {
                 audit.observers.observeAfter(module,ctor,"rp","xh_ad_red_packet_ctor_$index") { chain,_->observe(chain.thisObject) }
             }
             // Rebinding the same physical holder must not lose the claim.
-            holder.declaredMethods.filter { concrete(it) && it.returnType==Void.TYPE &&
+            holder.declaredMethods.singleOrNull { concrete(it) && it.returnType==Void.TYPE &&
                 it.parameterTypes.map { type->type.name }==listOf(redPacket.name+"\$VideoRedPacketModel","int") }
-                .forEach { method -> audit.observers.observeAfter(module,method,"rp-bind","xh_ad_red_packet_bind") { chain,_->observe(chain.thisObject) } }
+                ?.let { method ->
+                    NativeHookRegistrar(module,audit).exact(method,"rp-bind","xh_ad_red_packet_bind") { chain ->
+                        if(enabled(Category.RED_PACKET) && onMain()) {
+                            observe(chain.thisObject)
+                            AdRuntimeEvidence.record("adRedPacketBeforeBind")
+                            null
+                        } else chain.proceed()
+                    }
+                }
         } catch(error:Exception) {
             FeatureTrace.route(redPacket.route,Stage.MISSING,error.javaClass.simpleName)
         } catch(error:LinkageError) {

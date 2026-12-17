@@ -763,6 +763,7 @@ object Hooks {
             { a->pollUpdatePrompt(a,0) },legacyUi::startPeriodicScan,legacyUi::stopPeriodicScan,
             { reason->legacyUi.refreshVideoPauseState(reason) },
             { a->legacyUi.requestFullScan();applyHostBars(a) },
+            { intent->gPkg==TargetNames.CN_PACKAGE && PromotionLaunchGate.block(intent,::adEnabled) },
             { intent->legacyUi.isShoppingMallDisabled() && legacyUi.isShoppingActivityIntent(intent) })
         }
 

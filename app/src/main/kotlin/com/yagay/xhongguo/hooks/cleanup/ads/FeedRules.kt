@@ -4,7 +4,8 @@ import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.AdCleanupPolicy.Category
 
 internal object FeedRules {
-    val categories=listOf(Category.LIVE,Category.MINI_GAME,Category.PUGC,Category.TYPES,Category.TAGS)
+    val promotions=setOf(Category.MINI_GAME,Category.FEED,Category.RED_PACKET)
+    val categories=promotions+listOf(Category.LIVE,Category.PUGC,Category.TYPES,Category.TAGS)
     private data class Selection(val types:Set<String>,val tags:Set<String>)
     @Volatile private var selected=Selection(emptySet(),emptySet())
     fun configure(prefs:RuntimeSettingsValues) {
@@ -40,6 +41,37 @@ internal object FeedRules {
                 field.type==String::class.java && !java.lang.reflect.Modifier.isStatic(field.modifiers)
             }
         }
+    }
+    private const val PACKET="com.dragon.read.component.biz.impl.bookmall.holder.video.VideoRedPacketHolder\$VideoRedPacketModel"
+    private const val AD="com.dragon.read.component.biz.impl.bookmall.holder.staggeredinfinite.model.AdModel"
+    private fun promotion(type:Class<*>):Category? = when(type.name) {
+        PACKET -> {
+            val task=type.getDeclaredField("ugTaskInfo")
+            if(!java.lang.reflect.Modifier.isStatic(task.modifiers) &&
+                task.type.name==PACKET.substringBefore('Any?,active:Set<Category>):Category? {
+        if(item==null)return null
+        promotion(item.javaClass)?.takeIf { it in active }?.let { return it }
+        val rules=selected
+        return when {
+            Category.MINI_GAME in active && game(item)->Category.MINI_GAME
+            Category.PUGC in active && PugcFilterPolicy.isPugcModel(item)->Category.PUGC
+            Category.TYPES in active && rules.types.isNotEmpty() &&
+                FeedVideoTypePolicy.isBlocked(FeedTagRegistry.videoType(item)?.key,rules.types)->Category.TYPES
+            Category.TAGS in active && rules.tags.isNotEmpty() &&
+                FeedTagPolicy.isBlocked(FeedTagRegistry.tagsFor(item),rules.tags)->Category.TAGS
+            else->null
+        }
+    }
+}
+)+"\$UGTaskInfo" &&
+                type.declaredConstructors.count { it.parameterTypes.map { p->p.name }==
+                    listOf("com.dragon.read.rpc.model.CellViewData",task.type.name) }==1)Category.RED_PACKET else null
+        }
+        AD -> if(listOf("activityId","materialId","bannerName","url").all {
+            val field=type.getDeclaredField(it)
+            !java.lang.reflect.Modifier.isStatic(field.modifiers) && field.type==String::class.java
+        })Category.FEED else null
+        else -> null
     }
     fun reason(item:Any?,active:Set<Category>):Category? {
         if(item==null)return null

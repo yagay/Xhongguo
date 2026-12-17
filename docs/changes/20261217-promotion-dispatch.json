@@ -1,0 +1,1 @@
+{"category":"fix","zh":"提前拦截已识别的广告页启动，过滤刷剧推广和红包数据，在挂载前排除专用广告图层。","en":"Block recognized ad launches before dispatch, filter feed promotions and red packets, and exclude dedicated ad layers before attachment."}
