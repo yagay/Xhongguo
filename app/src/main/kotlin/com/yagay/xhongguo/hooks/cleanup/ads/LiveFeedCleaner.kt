@@ -28,17 +28,21 @@ internal object LiveFeedCleaner {
             reason!=null
         }
         if(result.removed==0)return chain.proceed()
-        // An exclusively live page has no verified pagination fallback.
-        if(result.items.isEmpty()) {
+        // Keep the previous all-live behavior. A blocked game may never go back to the renderer.
+        if(result.items.isEmpty() && Category.MINI_GAME !in removed) {
             AdRuntimeEvidence.record(id+"AllLivePreserved")
             return chain.proceed()
         }
         val args=chain.args.toTypedArray()
         args[listArg]=result.items
-        if(selectedArg!=null && selected!=null)args[selectedArg]=result.selectedIndex
+        if(selectedArg!=null && selected!=null)args[selectedArg]=when {
+            selected<0 -> selected
+            result.items.isEmpty() -> 0
+            else -> result.selectedIndex
+        }
         val nativeResult=chain.proceed(args)
         AdRuntimeEvidence.record(id+"Filtered")
-        removed.forEach { FeatureTrace.featureBatched(it.key,Stage.APPLIED,"filtered mixed list passed to native route",id) }
+        removed.forEach { FeatureTrace.featureBatched(it.key,Stage.APPLIED,"filtered list passed to native route",id) }
         LogUtil.info("内容过滤: route=$id categories=$removed removed="+result.removed+" remaining="+result.items.size)
         return nativeResult
     }
@@ -73,8 +77,42 @@ internal object LiveFeedCleaner {
                 m.parameterTypes.map(LiveFeedRoutes::descriptor)==role.descriptors
         }.apply { isAccessible=true }
     }.getOrNull()
+    // The native fragment also accepts an initial window and a preloaded tail in one call.
+    private fun installGameWindow(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:(Category)->Boolean) {
+        val id="directGameWindow"
+        if(audit.count(id)>0)return
+        runCatching {
+            val fragment=Class.forName(FRAGMENT,false,loader)
+            val signature=listOf(Integer.TYPE,java.lang.Boolean.TYPE,List::class.java,List::class.java)
+            val method=fragment.declaredMethods.single {
+                it.returnType==Void.TYPE && it.parameterTypes.toList()==signature &&
+                    !it.isSynthetic && !it.isBridge && !Modifier.isStatic(it.modifiers) && !Modifier.isAbstract(it.modifiers)
+            }
+            NativeHookRegistrar(module,audit).exact(method,id,"xh_"+id) { chain ->
+                if(!enabled(Category.MINI_GAME))return@exact chain.proceed()
+                val head=chain.getArg(2) as? List<*> ?: return@exact chain.proceed()
+                val tail=chain.getArg(3) as? List<*> ?: return@exact chain.proceed()
+                val index=chain.getArg(0) as? Int ?: return@exact chain.proceed()
+                val active=setOf(Category.MINI_GAME)
+                val batch=LiveFeedPolicy.withoutGames(head,tail,index) {
+                    runCatching { FeedRules.reason(it,active)==Category.MINI_GAME }.getOrDefault(false)
+                }
+                if(batch.removed==0)return@exact chain.proceed()
+                val args=chain.args.toTypedArray()
+                args[0]=batch.position
+                args[2]=batch.head
+                args[3]=batch.tail
+                val result=chain.proceed(args)
+                AdRuntimeEvidence.record(id+"Filtered")
+                FeatureTrace.featureBatched(Category.MINI_GAME.key,Stage.APPLIED,"blocked before feed window dispatch",id)
+                result
+            }
+        }.onFailure { LogUtil.warn("直玩游戏列表未绑定: "+it.javaClass.simpleName) }
+    }
+
     fun installResolved(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
                         matches:List<LiveFeedRoutes.Match>,enabled:(Category)->Boolean) {
+        installGameWindow(module,loader,audit,enabled)
         matches.filter { it.role==LiveFeedRoutes.RAW_ROUTE }.distinct().singleOrNull()?.let {
             installRaw(module,loader,audit,it,enabled)
         }
