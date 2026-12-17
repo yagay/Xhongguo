@@ -199,3 +199,4 @@ jobs:
 # Verify upstream source references and serializer probe identity.
 
 # Exercise direct game feed contracts.
+# Verify feed, promotion and video group coverage.

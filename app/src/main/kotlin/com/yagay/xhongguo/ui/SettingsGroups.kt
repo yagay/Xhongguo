@@ -17,7 +17,7 @@ internal object SettingsGroups {
         BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
         NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"), OFFICIAL_SETTINGS("设置页面清理","tune"),
         LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
-        ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
+        FEED_FILTERS("刷剧内容过滤","play"), ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
         HOST_FEATURES("红果功能","grid"), APPEARANCE("模块外观","display"), ENTRY("模块入口","grid"),
         DIAGNOSTIC("诊断","file"), COMMON("常用功能","home"), CLEANUP_MASTER("控件隐藏","panel-right"), ADS_MASTER("广告与推广","scan"), OTHER("未分类","status")
     }
@@ -54,6 +54,12 @@ internal object SettingsGroups {
             key==VideoMenuPolicy.MASTER || key in VideoMenuPolicy.keys -> Category.LONG_PRESS
             key in com.yagay.xhongguo.DanmakuMenuPolicy.keys -> Category.DANMAKU
             key==AdCleanupPolicy.Category.LIVE.key -> Category.LIVE
+            key in setOf(AdCleanupPolicy.Category.MINI_GAME.key,AdCleanupPolicy.Category.PUGC.key,
+                AdCleanupPolicy.Category.TYPES.key,AdCleanupPolicy.Category.TAGS.key) -> Category.FEED_FILTERS
+            key in setOf(AdCleanupPolicy.Category.SPLASH.key,AdCleanupPolicy.Category.LANDING.key,
+                AdCleanupPolicy.Category.IMMERSIVE.key,AdCleanupPolicy.Category.GAME_LIVE.key,
+                AdCleanupPolicy.Category.REWARD_LINK.key) -> Category.ADS_VIDEO
+            key==AdCleanupPolicy.Category.COMMENT_PROMO.key -> Category.ADS_PROMO
             key in setOf(AdCleanupPolicy.Category.FEED.key,AdCleanupPolicy.Category.STORY.key,
                 AdCleanupPolicy.Category.PAUSE.key,AdCleanupPolicy.Category.END.key,AdCleanupPolicy.Category.MOTION.key) -> Category.ADS_VIDEO
             key in setOf(AdCleanupPolicy.Category.ICON.key,AdCleanupPolicy.Category.COIN.key,

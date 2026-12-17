@@ -115,7 +115,10 @@ class SettingsSchemaTest {
             assertEquals(expected,actual.toSet())
             assertEquals(actual.size,actual.distinct().size)
         }
-        assertEquals(3,SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items).size)
+        val ads=SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items)
+        assertEquals(4,ads.size)
+        assertEquals(setOf("ad_hide_mini_game","ad_hide_pugc","ad_hide_types","ad_hide_tags"),
+            ads.single { it.title=="刷剧内容过滤" }.items.map { it.key }.toSet())
     }
     @Test fun accordionOpensOnlyOneSiblingAndBackCollapses() {
         val state=AccordionState()
