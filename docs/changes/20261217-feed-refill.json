@@ -1,0 +1,1 @@
+{"category":"fix","zh":"刷剧列表在渲染前过滤游戏和推广，整批过滤后尝试自动补载并恢复首屏。","en":"Filter games and promotions before rendering, and request more items when a feed batch is fully filtered."}

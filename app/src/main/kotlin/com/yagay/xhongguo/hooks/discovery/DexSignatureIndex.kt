@@ -226,6 +226,69 @@ internal object DexSignatureIndex {
             return value
         }
         /** Find direct and inherited interface implementers without loading host classes. */
+        // Match native request preparation and ordered cursor readers by call flow, not symbol names.
+        fun feedPorts():List<String> {
+            val agency="Lcom/dragon/read/component/shortvideo/impl/feedtab/FeedTabDataStrategyAgency;"
+            val list="Ljava/util/List;"
+            val str="Ljava/lang/String;"
+            val out=mutableListOf<String>()
+            fun calls(d:Declaration):List<Call> {
+                val found=mutableListOf<Call>()
+                if(!walkCode(d.code) { at,_,op -> invokeOperand(at,op)?.let { found.add(it) } })return emptyList()
+                return found
+            }
+            val off=findType(agency)?.let { classesFor(listOf(it)).singleOrNull() }
+            if(off!=null) {
+                val seq=linkedSetOf<String>()
+                val sizes=linkedSetOf<String>()
+                val finish=linkedSetOf<String>()
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.code<=0 || d.access and 8!=0)continue
+                    val method=call(d.index)
+                    if(method.result=="I" && method.args.isEmpty() && calls(d).any {
+                        it.name=="getDataListSize" && it.args.isEmpty() && it.result=="I"
+                    })sizes.add(method.name)
+                    if(method.result!="V")continue
+                    if(method.args==LiveFeedRoutes.roles.single { it.id=="liveRefreshData" }.descriptors) {
+                        calls(d).filter { it.owner==agency && it.args==listOf("Z") && it.result=="V" }
+                            .mapTo(finish) { it.name }
+                    }
+                    if(method.args!=listOf("I"))continue
+                    for(w in calls(d).windowed(5)) {
+                        if(w[0].owner!=agency || w[0].result!="V" || w[0].args.isNotEmpty())continue
+                        if(!w.subList(1,4).all { it.owner==agency && it.args.isEmpty() && it.result==str })continue
+                        if(w.last().result!="V" || w.last().args!=listOf(str,str,str))continue
+                        if(w.subList(1,4).map { it.name }.distinct().size==3)seq.add(w.joinToString("|") { it.name })
+                    }
+                }
+                if(seq.size==1 && sizes.size==1 && finish.size==1)
+                    out.add("refill|"+seq.single()+"|"+sizes.single()+"|"+finish.single())
+            }
+            if(findString("dispatchDataUpdate")!=null && findString("supportData")!=null) {
+                for(i in 0 until classes) {
+                    val at=classOff+32*i
+                    val owner=descriptor(u32(at))
+                    if(!owner.startsWith("Lcom/dragon/read/component/shortvideo/impl/v2/view/adapter/"))continue
+                    for(d in declaredMembers(at)?.declarations.orEmpty()) {
+                        if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)continue
+                        val m=call(d.index)
+                        if(m.result!="V")continue
+                        val kind=when(m.args) {
+                            listOf(list)->"append"
+                            listOf("I",list,"Z")->"indexed"
+                            listOf("I",list)->"replace"
+                            else->continue
+                        }
+                        val uses=calls(d)
+                        val dispatch=uses.any { it.name=="dispatchDataUpdate" && it.result=="V" && it.args==listOf(list,"Z","Z","Z") }
+                        val support=uses.any { it.name=="supportData" && it.result=="Z" && it.args==listOf("Ljava/lang/Class;") }
+                        if(dispatch || (kind=="indexed" && support))
+                            out.add("adapter|"+javaName(owner)+"|"+(if(!dispatch)"support" else kind)+"|"+m.name)
+                    }
+                }
+            }
+            return out
+        }
         fun promotionStates():List<String> {
             val status="Lcom/dragon/community/base/sdk/load/KmpCSSLoadStatus;"
             val bar="Lcom/dragon/read/saas/ugc/model/UgcScrollBarV2;"
@@ -3561,6 +3624,7 @@ internal object DexSignatureIndex {
             query(DynamicPromoPolicy.COUPON_ROUTE) { reader.pendantCouponTips() },
             query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() })
     }
+    fun feedPorts(bytes:ByteArray)=Reader(bytes).feedPorts()
     fun promotionStates(bytes:ByteArray)=Reader(bytes).promotionStates()
     fun implementationsOf(bytes:ByteArray, interfaceDescriptor:String):List<String> =
         Reader(bytes).implementationsOf(interfaceDescriptor)

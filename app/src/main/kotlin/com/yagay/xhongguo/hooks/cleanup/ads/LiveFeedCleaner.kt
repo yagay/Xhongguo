@@ -27,9 +27,15 @@ internal object LiveFeedCleaner {
             if(reason!=null)removed.add(reason)
             reason!=null
         }
-        if(result.removed==0)return chain.proceed()
+        val host=chain.thisObject
+        val raw=id==LiveFeedRoutes.RAW_ROUTE
+        if(!raw && items.isEmpty())removed.addAll(FeedDelivery.consume(items))
+        if(result.removed==0 && removed.isEmpty()) {
+            if(!raw && FeedDelivery.delivered(host,id,items))return null
+            return chain.proceed()
+        }
         // Keep the previous all-live behavior. A blocked game may never go back to the renderer.
-        if(result.items.isEmpty() && removed.none { it in FeedRules.promotions }) {
+        if(result.items.isEmpty() && removed==setOf(Category.LIVE)) {
             AdRuntimeEvidence.record(id+"AllLivePreserved")
             return chain.proceed()
         }
@@ -40,7 +46,14 @@ internal object LiveFeedCleaner {
             result.items.isEmpty() -> 0
             else -> result.selectedIndex
         }
-        val nativeResult=chain.proceed(args)
+        if(!raw && FeedDelivery.delivered(host,id,result.items))return null
+        val handled=id=="liveRefreshData" && result.items.isEmpty() &&
+            FeedDelivery.finishRefresh(host,chain.getArg(3))
+        val nativeResult=if(handled)null else chain.proceed(args)
+        if(result.items.isEmpty()) {
+            if(raw)return FeedDelivery.rememberEmpty(nativeResult,removed)
+            FeedDelivery.empty(host,removed,enabled)
+        }
         AdRuntimeEvidence.record(id+"Filtered")
         removed.forEach { FeatureTrace.featureBatched(it.key,Stage.APPLIED,"filtered list passed to native route",id) }
         LogUtil.info("内容过滤: route=$id categories=$removed removed="+result.removed+" remaining="+result.items.size)
@@ -100,12 +113,17 @@ internal object LiveFeedCleaner {
                     if(reason!=null)removed.add(reason)
                     reason!=null
                 }
-                if(batch.removed==0)return@exact chain.proceed()
+                if(head.isEmpty())removed.addAll(FeedDelivery.consume(head))
+                if(tail.isEmpty())removed.addAll(FeedDelivery.consume(tail))
+                if(batch.head.isNotEmpty() || batch.tail.isNotEmpty())
+                    FeedDelivery.delivered(chain.thisObject,id,batch.head.ifEmpty { batch.tail })
+                if(batch.removed==0 && removed.isEmpty())return@exact chain.proceed()
                 val args=chain.args.toTypedArray()
                 args[0]=batch.position
                 args[2]=batch.head
                 args[3]=batch.tail
                 val result=chain.proceed(args)
+                if(batch.head.isEmpty() && batch.tail.isEmpty())FeedDelivery.empty(chain.thisObject,removed,enabled)
                 removed.forEach { AdRuntimeEvidence.record(id+it.name+"Filtered") }
                 removed.forEach { FeatureTrace.featureBatched(it.key,Stage.APPLIED,"blocked before feed window dispatch",id) }
                 result
@@ -115,6 +133,7 @@ internal object LiveFeedCleaner {
 
     fun installResolved(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,
                         matches:List<LiveFeedRoutes.Match>,enabled:(Category)->Boolean) {
+        FeedDelivery.install(module,loader,audit,matches,enabled)
         installGameWindow(module,loader,audit,enabled)
         matches.filter { it.role==LiveFeedRoutes.RAW_ROUTE }.distinct().singleOrNull()?.let {
             installRaw(module,loader,audit,it,enabled)

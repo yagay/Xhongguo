@@ -149,12 +149,15 @@ internal object DexContractDiscovery {
         val id=identity.fingerprint
         val entries=identity.entries
         val savedAdOwners=if(cache(ctx).getString("ad-implementation-fingerprint",null)==id &&
-            cache(ctx).getInt("ad-implementation-schema",0)==3 &&
+            cache(ctx).getInt("ad-implementation-schema",0)==4 &&
             cache(ctx).getInt("ad-implementation-dex-count",-1)==entries.size)
             cache(ctx).getStringSet("ad-implementation-owners",emptySet()).orEmpty() else emptySet()
         val discoveredAdOwners=linkedSetOf<String>()
         val needsAdScan=savedAdOwners.isEmpty()
         val promoOwners=linkedSetOf<String>()
+        val feedPorts=linkedSetOf<String>()
+        var feedFailed=false
+        FeedDelivery.ports=if(needsAdScan) emptySet() else cache(ctx).getStringSet("feed-delivery",emptySet()).orEmpty().toSet()
         PromotionRoutes.commentOwner=null
         if(!needsAdScan) {
             PromotionRoutes.commentOwner=cache(ctx).getString("ad-comment-owner",null)
@@ -432,6 +435,8 @@ internal object DexContractDiscovery {
                     }
                     if(needsAdScan) {
                         adScanned++
+                        runCatching { DexSignatureIndex.feedPorts(data) }.onSuccess { feedPorts.addAll(it) }
+                            .onFailure { feedFailed=true;LogUtil.warn("信息流补载合同扫描失败 "+it.javaClass.simpleName) }
                         runCatching { DexSignatureIndex.promotionStates(data) }
                             .onSuccess { promoOwners.addAll(it) }.onFailure { promoFailed=true }
                         runCatching { DexSignatureIndex.implementationsOf(
@@ -454,10 +459,13 @@ internal object DexContractDiscovery {
         }.onFailure { adScanFailed=true;failed.addAll(requested);LogUtil.warn("DEX inventory failed "+it.javaClass.simpleName) }
         if(needsAdScan && !promoFailed && !adScanFailed && adScanned==entries.size)
             PromotionRoutes.commentOwner=promoOwners.singleOrNull()
+        if(needsAdScan && !feedFailed && !adScanFailed && adScanned==entries.size)
+            FeedDelivery.ports=feedPorts.toSet()
         val adOwners=if(needsAdScan)discoveredAdOwners else savedAdOwners
-        if(needsAdScan && !promoFailed && !adScanFailed && adScanned==entries.size)cache(ctx).edit()
+        if(needsAdScan && !feedFailed && !promoFailed && !adScanFailed && adScanned==entries.size)cache(ctx).edit()
             .putString("ad-implementation-fingerprint",id)
-            .putInt("ad-implementation-schema",3)
+            .putInt("ad-implementation-schema",4)
+            .putStringSet("feed-delivery",FeedDelivery.ports)
             .putString("ad-comment-owner",PromotionRoutes.commentOwner)
             .putInt("ad-implementation-dex-count",entries.size)
             .putStringSet("ad-implementation-owners",adOwners.toSet()).apply()
