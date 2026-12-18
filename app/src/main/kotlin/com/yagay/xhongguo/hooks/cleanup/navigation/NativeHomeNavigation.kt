@@ -7,6 +7,13 @@ import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.LogUtil
 import java.lang.reflect.Modifier
 
+/** Used before asynchronous DEX discovery. The inner root must belong
+ * to the current MyProfile control and contain the plain, inert dot. */
+internal object MineDotShape {
+    fun accepts(sameRoot:Boolean,nestedRoot:Boolean,ownsLeaf:Boolean,plain:Boolean,interactive:Boolean)=
+        (sameRoot || nestedRoot) && ownsLeaf && plain && !interactive
+}
+
 /** Independent native home pager and bottom-tab badge ports. */
 internal object NativeHomeNavigation {
     private const val BADGE="native-mine-badge"
@@ -14,6 +21,11 @@ internal object NativeHomeNavigation {
     private const val BAR="com.dragon.read.widget.BottomTabBarLayout"
     private const val TAB="com.dragon.read.rpc.model.BottomTabBarItemType"
     private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
+    private val badgeBars=WeakIdentityStore<View,Unit>()
+    fun refreshBoundBadges(enabled:Boolean) {
+        if(Looper.myLooper()!=Looper.getMainLooper())return
+        for(bar in badgeBars.keys())if(bar.isAttachedToWindow)applyBadge(bar,enabled)
+    }
     private var lastEvidence=""
     private var lastStructure=""
     private fun badgeViews(bar:View):List<View> = runCatching {
@@ -25,6 +37,12 @@ internal object NativeHomeNavigation {
             if((getter.invoke(button) as? Enum<*>)?.name!="MyProfile")return@mapNotNull null
             val root=cls.getMethod("getView").invoke(button) as? View ?: return@mapNotNull null
             if(root===bar || !UiTraversalEngine.contains(bar,root))return@mapNotNull null
+            // The button may return an outer profile wrapper while its base
+            // class still owns the actual badge. Use the verified setter field.
+            val exact=NativeMineBadgePorts.confirmedDot(button)
+            if(exact!=null && exact!==root && exact.javaClass==View::class.java &&
+                !exact.isClickable && !exact.isFocusable && UiTraversalEngine.contains(root,exact))
+                return@mapNotNull listOf(exact)
             // Prefer explicit semantic badge resources/types bound to this native tab.
             val fields=generateSequence<Class<*>>(cls) { it.superclass }.flatMap { it.declaredFields.asSequence() }
                 .filter { !Modifier.isStatic(it.modifiers) && View::class.java.isAssignableFrom(it.type) }
@@ -47,10 +65,10 @@ internal object NativeHomeNavigation {
                     fs.none { it.type==android.widget.FrameLayout::class.java } ||
                     fs.none { android.widget.TextView::class.java.isAssignableFrom(it.type) })return@mapNotNull null
                 val values=views.map { it.isAccessible=true;it.get(button) as? View }
-                if(values.count { it===root }!=1)return@mapNotNull null
-                val dot=values.singleOrNull { it!=null && it!==root } ?: return@mapNotNull null
-                dot.takeIf { it.javaClass==View::class.java && UiTraversalEngine.contains(root,it) &&
-                    !it.isClickable && !it.isFocusable }
+                val base=values.filterIsInstance<android.view.ViewGroup>().singleOrNull() ?:return@mapNotNull null
+                val dot=values.singleOrNull { it!=null && it!==base } ?:return@mapNotNull null
+                dot.takeIf { MineDotShape.accepts(base===root,UiTraversalEngine.contains(root,base),
+                    UiTraversalEngine.contains(base,it),it.javaClass==View::class.java,it.isClickable || it.isFocusable) }
             }.distinct().toList()
             // A generic background-bearing leaf is not sufficient badge evidence.
             val confirmed=candidates.singleOrNull()
@@ -67,6 +85,8 @@ internal object NativeHomeNavigation {
             ViewMutationRegistry.snapshot(BADGE).forEach { v->ViewMutationRegistry.release(v,BADGE) { v.visibility=it } }
             return
         }
+        badgeBars[bar]=Unit
+        badgeBars.trimOldest(8)
         val matches=badgeViews(bar)
         ViewMutationRegistry.snapshot(BADGE).filter { owners[it]?.get()===bar && it !in matches }.forEach { v->
             ViewMutationRegistry.release(v,BADGE) { v.visibility=it };owners.remove(v)

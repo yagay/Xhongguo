@@ -1,0 +1,1 @@
+{"category":"fix","zh":"修复底部「我的」按钮使用嵌套布局或延迟绑定时消息红点可能残留的问题。","en":"Fix lingering red dots on the profile tab with nested layouts or late badge binding."}

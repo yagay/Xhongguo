@@ -183,7 +183,7 @@ internal object DexContractDiscovery {
             DynamicPromoPolicy.MINE_ROUTE to 2,
             "series-exit" to 2,"surface-flag" to 2,"feed-continuity" to 2,
             "native-entry" to 2,NativeCommentAction.ROUTE to 2,
-            NativeMineBadgePorts.Kind.DOT.route to 2,NativeMineBadgePorts.Kind.SIDEBAR.route to 2,
+            NativeMineBadgePorts.Kind.DOT.route to 3,NativeMineBadgePorts.Kind.SIDEBAR.route to 2,
             DynamicPromoPolicy.COUPON_ROUTE to 2,NativeOledActions.ROUTE to 2
         )
         for((role,revision) in roleRevisions) {

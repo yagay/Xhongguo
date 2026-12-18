@@ -13,20 +13,27 @@ internal object NativeMineBadgePorts {
         DOT("native-mine-badge-dot",false), TEXT("native-mine-badge-text",false),
         GATE("native-mine-badge-gate",true), SIDEBAR("native-mine-badge-sidebar",true)
     }
-    data class Match(val kind:Kind,val owner:String,val method:String) {
-        fun encode()=listOf(kind.name,owner,method).joinToString("|")
+    data class Match(val kind:Kind,val owner:String,val method:String,val dotField:String?=null) {
+        fun encode()=listOfNotNull(kind.name,owner,method,dotField).joinToString("|")
         companion object {
             fun decode(value:String):Match? {
                 val p=value.split('|')
-                if(p.size!=3 || p.any { it.isBlank() || it.length>512 })return null
+                if(p.size !in 3..4 || p.any { it.isBlank() || it.length>512 })return null
                 val kind=runCatching { Kind.valueOf(p[0]) }.getOrNull() ?:return null
-                return Match(kind,p[1],p[2])
+                if((kind==Kind.DOT)!=(p.size==4))return null
+                return Match(kind,p[1],p[2],p.getOrNull(3))
             }
         }
     }
     private const val KEY="player_control_home_red_dot"
     private const val TAB="com.dragon.read.rpc.model.BottomTabBarItemType"
     private val methods=java.util.concurrent.ConcurrentHashMap<Kind,Method>()
+    @Volatile private var dotView:java.lang.reflect.Field?=null
+    fun confirmedDot(button:Any):android.view.View? {
+        val field=dotView ?:return null
+        if(!field.declaringClass.isInstance(button))return null
+        return runCatching { field.get(button) as? android.view.View }.getOrNull()
+    }
     private val installed=mutableSetOf<Kind>()
     private val attempts=mutableMapOf<Kind,Int>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -49,9 +56,17 @@ internal object NativeMineBadgePorts {
         // A generic bottom badge setter may serve multiple tabs. Require a typed
         // receiver accessor, never guess which integer corresponds to MyProfile.
         if(!kind.static)require(owner.methods.any { it.parameterCount==0 && it.returnType.name==TAB && !Modifier.isStatic(it.modifiers) })
+        val field=if(kind==Kind.DOT)owner.getDeclaredField(requireNotNull(match.dotField)).apply {
+            require(type==android.view.View::class.java && !Modifier.isStatic(modifiers))
+            isAccessible=true
+        } else null
         val previous=methods.putIfAbsent(kind,m)
         require(previous==null || previous==m)
-        main.post { bind(kind) }
+        if(field!=null)dotView=field
+        main.post {
+            bind(kind)
+            if(field!=null)FeatureFaultGuard.run(kind.route) { NativeHomeNavigation.refreshBoundBadges(enabled()) }
+        }
         true
     }.getOrDefault(false)
     fun install(registrar:NativeHookRegistrar,enabled:()->Boolean) {

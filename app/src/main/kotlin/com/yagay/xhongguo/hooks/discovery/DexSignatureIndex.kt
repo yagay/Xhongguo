@@ -776,28 +776,63 @@ internal object DexSignatureIndex {
                 if(u32(d.code+12) !in 1..12000)continue
                 val seen=linkedSetOf<Int>()
                 val fieldsRead=linkedSetOf<String>()
+                val dotFields=linkedSetOf<String>()
+                val delegates=linkedSetOf<Call>()
+                var reportDot=false
                 var fieldWrite=false;var visibility=false;var text=false
                 if(!walkCode(d.code,12000) { at,_,op->
                     stringOperand(at,op)?.let { if(it in wanted)seen.add(it) }
                     invokeOperand(at,op)?.let { c->
+                        if(kind==NativeMineBadgePorts.Kind.DOT) {
+                            if(c.owner=="Lcom/dragon/read/report/ReportUtils;" && c.name=="reportMainTabRedPointShow")reportDot=true
+                            if(c.owner==m.owner && c.args==args && c.result=="V" && c!=m)delegates.add(c)
+                        }
                         if(c.owner=="Lcom/dragon/read/util/UiUtils;" && c.name=="setVisibility" && c.args==listOf("Landroid/view/View;","I"))visibility=true
                         if(c.owner=="Landroid/widget/TextView;" && c.name=="setText" && c.args==listOf("Ljava/lang/CharSequence;"))text=true
                     }
                     if(op in 0x52..0x5f) {
                         val field=fieldUse(u16(at+2),op)
+                        if(op==0x54 && field.owner==m.owner && field.type=="Landroid/view/View;")dotFields.add(field.name)
                         if(field.owner=="Lcom/dragon/read/rpc/model/MsgGroup;") {
                             if(op in 0x59..0x5f)fieldWrite=true
                             else if((field.name=="unreadCount" && field.type=="I") || (field.name=="showUnreadCount" && field.type=="Z"))fieldsRead.add(field.name)
                         }
                     }
                 })continue
+                // Newer builds move visibility and the Compose state update
+                // into a boolean helper. Follow only one edge to the same view.
+                val dot=dotFields.singleOrNull()
+                var display=m
+                if(kind==NativeMineBadgePorts.Kind.DOT && !visibility && seen==wanted && reportDot && dot!=null) {
+                    val verified=delegates.filter { target->
+                        val body=declaredMembers(off)?.declarations?.singleOrNull {
+                            it.code>0 && it.access and 8==0 && call(it.index)==target
+                        } ?:return@filter false
+                        if(u32(body.code+12) !in 1..2048)return@filter false
+                        val reads=linkedSetOf<String>()
+                        var writesVisibility=false
+                        val walked=walkCode(body.code,2048) { at,_,op->
+                            if(op==0x54) {
+                                val f=fieldUse(u16(at+2),op)
+                                if(f.owner==m.owner && f.type=="Landroid/view/View;")reads.add(f.name)
+                            }
+                            invokeOperand(at,op)?.let { c->
+                                if(c.owner=="Lcom/dragon/read/util/UiUtils;" && c.name=="setVisibility" &&
+                                    c.args==listOf("Landroid/view/View;","I") && c.result=="V")writesVisibility=true
+                            }
+                        }
+                        walked && writesVisibility && reads.singleOrNull()==dot
+                    }.singleOrNull()
+                    if(verified!=null) { visibility=true;display=verified }
+                }
                 val valid=when(kind) {
-                    NativeMineBadgePorts.Kind.DOT->visibility && seen==wanted
+                    NativeMineBadgePorts.Kind.DOT->visibility && seen==wanted && dot!=null
                     NativeMineBadgePorts.Kind.TEXT->visibility && text && seen==wanted
                     NativeMineBadgePorts.Kind.GATE->seen==wanted
                     NativeMineBadgePorts.Kind.SIDEBAR->!fieldWrite && fieldsRead==setOf("unreadCount","showUnreadCount")
                 }
-                if(valid)out.add(NativeMineBadgePorts.Match(kind,javaName(m.owner),m.name))
+                if(valid)out.add(NativeMineBadgePorts.Match(kind,javaName(m.owner),display.name,
+                    if(kind==NativeMineBadgePorts.Kind.DOT)dot else null))
                 require(out.size<=8)
             }
             return out.toList()
