@@ -74,7 +74,7 @@ internal object SettingsSchema {
         Item("mine_hide_creator", "隐藏创作者中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_wallet", "隐藏我的钱包", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
         Item("mine_hide_membership", "隐藏会员中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
-        Item("mine_hide_game_center", "隐藏游戏中心", "隐藏对应右侧菜单项", "我的 · 右侧菜单"),
+        Item("mine_hide_game_center", "隐藏游戏中心", "同时过滤首页三横线菜单的游戏分区和我的右侧菜单游戏中心，重新打开菜单生效", "我的 · 右侧菜单"),
         *com.yagay.xhongguo.DanmakuMenuPolicy.options.map { (key,title) -> Item(key,title,"仅控制点击弹幕后出现的操作菜单，不隐藏弹幕","播放器 · 弹幕菜单",note="7.4.2.32 原生合同，效果待验证") }.toTypedArray(),
         Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
         Item("vip_unlock", "VIP 历史兼容设置", "历史配置；当前版本效果尚未确认", "账号与会员", note = "历史兼容功能"),

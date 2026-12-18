@@ -134,3 +134,4 @@ jobs:
 # Signed Test for landscape playback and ad defaults (3297705).
 # Verify landscape double taps before video metadata arrives.
 # Verify selected native player after landscape episode changes.
+# Verify home drawer section filtering.

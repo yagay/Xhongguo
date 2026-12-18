@@ -663,6 +663,9 @@ object Hooks {
                 }
                 sharedNative.register("timeline",publication::port)
                 sharedNative.register("mine",publication::port)
+                if(HomeDrawerGame.discovered(classLoader))port("dex-publish:home-drawer-sections",{ bindingAudit.count(HomeDrawerGame.ROUTE)>0 }) {
+                    HomeDrawerGame.install(classLoader,registrar)
+                }
                 port("dex-publish:mine-shortcuts",{ NativeMineMenu.shortcutsBound }) {
                     NativeMineMenu.installShortcuts(module,classLoader,bindingAudit)
                 }

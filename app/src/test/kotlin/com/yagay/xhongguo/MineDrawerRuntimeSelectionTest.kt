@@ -2,8 +2,24 @@ package com.yagay.xhongguo
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.yagay.xhongguo.hooks.HomeDrawerGame
 
 class MineDrawerRuntimeSelectionTest {
+    private enum class Home { RECENT_WATCH, GAME, MSG, FUNCTION_LIST, FUTURE }
+    private enum class Other { GAME }
+    @Test fun homeGameIsRemovedOnlyFromTypedPresentation() {
+        val original=listOf(Home.MSG,Home.GAME,Home.RECENT_WATCH,Home.FUTURE,Home.FUNCTION_LIST)
+        val enabled=MineMenuPolicy.drawerSelection(emptySet()) { it=="mine_hide_game_center" }.selected
+        assertEquals(listOf(Home.MSG,Home.RECENT_WATCH,Home.FUTURE,Home.FUNCTION_LIST),
+            HomeDrawerGame.filtered(original,Home.GAME,enabled))
+        assertEquals(Home.GAME,original[1])
+        assertSame(original,HomeDrawerGame.filtered(original,Home.GAME,emptySet()))
+        val mixed=listOf(Home.GAME,Other.GAME)
+        assertSame(mixed,HomeDrawerGame.filtered(mixed,Home.GAME,enabled))
+        val clean=listOf(Home.MSG)
+        assertSame(clean,HomeDrawerGame.filtered(clean,Home.GAME,enabled))
+        assertTrue(HomeDrawerGame.filtered(listOf(Home.GAME),Home.GAME,enabled).isEmpty())
+    }
     private val youth="mine_drawer_item:@id:144|未成年保护"
     private val share="mine_drawer_item:@id:146|分享主页"
     @Test fun savedNativeIdsWorkBeforeCatalogIsPopulated() {

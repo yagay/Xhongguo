@@ -26,6 +26,7 @@ internal object DexRoleCache {
         "menu-entry" to Descriptor("menu_entry",emptySet(),Owner.MENU,mapOf("menuEntries" to 8,"menuImages" to 16)),
         "live-feed" to Descriptor("live_routes",emptySet(),Owner.NONE,mapOf("liveRoutes" to 24)),
         "live-raw" to Descriptor("live_raw",emptySet(),Owner.NONE,mapOf("rawConverters" to 8)),
+        HomeDrawerGame.ROUTE to Descriptor("home_drawer_sections",emptySet(),Owner.NONE,mapOf("homeDrawerSections" to 8)),
         "sidebar" to Descriptor("sidebar_model",emptySet(),Owner.NONE,mapOf("sidebarModels" to 8)),
         "model-binding" to Descriptor("model_binding",emptySet(),Owner.HOST,mapOf("modelBindings" to 8)),
         "swipe-release" to Descriptor("swipe_release",emptySet(),Owner.NONE,mapOf("swipeResets" to 8,"swipeSwitches" to 8)),

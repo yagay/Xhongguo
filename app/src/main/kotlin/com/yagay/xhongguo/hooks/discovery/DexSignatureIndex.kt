@@ -3019,6 +3019,29 @@ internal object DexSignatureIndex {
             return found.distinct()
         }
 
+        /** The home drawer iterates SidebarSectionType in the Compose body.
+         * Require the actual enum cast and ordinal dispatch, not just a List. */
+        fun homeDrawerSections():List<String> {
+            val page="L"+HomeDrawerGame.PAGE.replace('.','/')+";"
+            val section="L"+HomeDrawerGame.SECTION.replace('.','/')+";"
+            val off=declaredAt(page) ?:return emptyList()
+            val type=findType(section) ?:return emptyList()
+            return declaredMembers(off)?.declarations.orEmpty().mapNotNull { d->
+                val m=call(d.index)
+                if(d.code<=0 || m.result!="V" || m.args.size!=5 ||
+                    m.args.take(3)!=listOf("Z","Ljava/util/List;","Lkotlin/jvm/functions/Function2;") ||
+                    !m.args[3].startsWith("Landroidx/compose/runtime/") || m.args[4]!="I")return@mapNotNull null
+                var cast=false
+                var ordinal=false
+                val ok=walkCode(d.code) { at,_,op->
+                    if(op==0x1f && u16(at+2)==type)cast=true
+                    invokeOperand(at,op)?.let { c->
+                        if(c.owner=="Ljava/lang/Enum;" && c.name=="ordinal" && c.result=="I" && c.args.isEmpty())ordinal=true
+                    }
+                }
+                m.name.takeIf { ok && cast && ordinal }
+            }
+        }
         fun sidebarModels():List<SidebarModelContract.Match> {
             val expected=listOf(SidebarModelContract.SERIAL_NAME)+SidebarModelContract.elements
             val markerIds=expected.map { findString(it) ?: return emptyList() }
@@ -3532,6 +3555,7 @@ internal object DexSignatureIndex {
     data class Inventory(val gestures:List<Shape>,val popups:List<Popup>,val selectors:List<QualitySelector>,
         val controllers:List<QualityController>,val prepared:List<String>,val failed:Set<String>,
         val menuFields:List<String> = emptyList(),val liveRoutes:List<LiveFeedRoutes.Match> = emptyList(),
+        val homeDrawerSections:List<String> = emptyList(),
         val sidebarModels:List<SidebarModelContract.Match> = emptyList(),
         val modelBindings:List<NativeModelBinding.Match> = emptyList(),
         val swipeReleases:List<SwipeReleaseRoles.Match> = emptyList(),
@@ -3586,7 +3610,7 @@ internal object DexSignatureIndex {
             query("popup") { reader.popup() },query("selector") { reader.qualitySelectors() },
             query("controller") { reader.qualityControllers() },query("prepared") { reader.preparedVideoInfoOwners() },failed,
             if(menuOwner==null)emptyList() else query("menu-layout") { reader.menuConstructorFields(menuOwner) },
-            query("live-feed") { reader.liveFeedRoutes() },query("sidebar") { reader.sidebarModels() },
+            query("live-feed") { reader.liveFeedRoutes() },query(HomeDrawerGame.ROUTE) { reader.homeDrawerSections() },query("sidebar") { reader.sidebarModels() },
             if(hostOwner==null)emptyList() else query("model-binding") { reader.nativeModelBindings(hostOwner) },
             SwipeReleaseRoles.join(swipeEvidence.resets,swipeEvidence.switches),
             query("swipe-geometry") { reader.swipeGeometry() },swipeEvidence,
