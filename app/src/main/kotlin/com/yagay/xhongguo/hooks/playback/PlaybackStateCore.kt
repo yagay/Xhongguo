@@ -58,6 +58,16 @@ internal class PlaybackStateCore<O:Any,K:Any>(private val pageKind:K) {
             before.engine.get()!==engine || before.owner.get()===owner || (state!=1 && state!=2))return null
         return reown(engine,owner,state==1,before.ownership)
     }
+    /** Only for an explicit gesture on the unique, physically verified renderer.
+     * Missing SDK IDs never identify another decoder or authorize a queued request. */
+    fun bindUnidentifiedGesture(before:Record<O,K>,visible:Any,owner:O,video:String?,state:Int?):Change<O,K>? {
+        if(current!==before || pending!=null || before.videoId!=null || before.engine.get()!==visible ||
+            (before.owner.get()===owner && video==null) || (state!=1 && state!=2) || (video!=null && video.isBlank()))return null
+        val after=before.copy(owner=WeakReference(owner),playing=state==1,videoId=video,
+            generation=if(video==null)before.generation else ++serial)
+        current=after
+        return Change(before,after)
+    }
     fun reown(engine:Any,owner:O,playing:Boolean,kind:K):Change<O,K>? {
         val before=current ?: return null
         if(before.engine.get()!==engine)return null

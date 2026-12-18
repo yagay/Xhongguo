@@ -33,6 +33,28 @@ class PlaybackStateCoreTest {
         assertNull(core.reownVisible(first,engine,landscape,"one",1))
         assertSame(portrait,core.current!!.owner.get())
     }
+    @Test fun explicitLandscapeGestureHandlesMissingThenLateVideo() {
+        val c=PlaybackStateCore<Any,String>("page")
+        val engine=Any();val portrait=Any();val land=Any()
+        c.transfer(engine,portrait,null,"page")
+        val before=c.current!!
+        assertNull(c.reownVisible(before,engine,land,null,1))
+        assertNull(c.bindUnidentifiedGesture(before,Any(),land,null,1))
+        assertNull(c.bindUnidentifiedGesture(before,engine,land,null,0))
+        val next=c.request(Any(),portrait,"next")
+        assertNull(c.bindUnidentifiedGesture(before,engine,land,null,1))
+        assertTrue(c.matches(next))
+        c.cancel(next)
+        val bound=c.bindUnidentifiedGesture(before,engine,land,null,1)!!.after!!
+        assertSame(land,bound.owner.get())
+        assertTrue(bound.playing)
+        assertNull(c.bindUnidentifiedGesture(before,engine,land,"late",1))
+        val late=c.bindUnidentifiedGesture(bound,engine,land,"late",2)!!.after!!
+        assertFalse(late.playing)
+        assertEquals("late",late.videoId)
+        assertTrue(late.generation>bound.generation)
+        assertNull(c.bindUnidentifiedGesture(late,engine,portrait,"other",1))
+    }
     @Test fun onlyLatestRequestMayCommit() {
         val c=PlaybackStateCore<Any,String>("page")
         val owner=Any();val a=Any();val b=Any()

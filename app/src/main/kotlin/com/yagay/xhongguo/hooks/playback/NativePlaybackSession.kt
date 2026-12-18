@@ -39,13 +39,29 @@ internal object NativePlaybackSession {
             !activity.hasWindowFocus() || activity.isDestroyed || activity.isFinishing ||
             activity.isInPictureInPictureMode || pending!=null)return
         val before=current ?:return
-        if(before.owner.get()===activity || before.ownership==Ownership.AUDIO_MANAGER)return
+        if(before.ownership==Ownership.AUDIO_MANAGER)return
         val candidate=before.engine.get() ?:return
         val root=activity.window.peekDecorView() ?:return
-        if(NativeHostContractResolver.uniqueVisibleEngine(activity,root)!==candidate)return
+        val explicit=source=="double-tap"
+        if(before.videoId==null && !explicit)return
+        val video=videoId(candidate)
+        if(before.owner.get()===activity && (before.videoId!=null || video==null))return
+        if(before.videoId==null && video!=null)
+            NativeHostContractResolver.refreshLateVideo(activity,candidate,before.generation)
+        val visible=NativeHostContractResolver.uniqueVisibleEngine(activity,root)
         val actual=state(candidate)
-        val change=core.reownVisible(before,candidate,activity,videoId(candidate),actual) ?:return
-        LogUtil.info("横屏双击 会话归属已校正 source=$source generation=${before.generation} state=$actual")
+        if(visible!==candidate || videoId(candidate)!=video || !activity.hasWindowFocus()) {
+            if(explicit)LogUtil.info("横屏双击 画面校验失败 visible=${visible!=null} same=${visible===candidate} committedVid=${before.videoId!=null} liveVid=${video!=null} state=$actual")
+            return
+        }
+        val change=if(before.videoId==null && explicit)
+            core.bindUnidentifiedGesture(before,candidate,activity,video,actual)
+        else core.reownVisible(before,candidate,activity,video,actual)
+        if(change==null) {
+            if(explicit)LogUtil.info("横屏双击 会话校验失败 sameVid=${before.videoId==video} state=$actual")
+            return
+        }
+        LogUtil.info("横屏双击 会话归属已校正 source=$source generation=${change.after?.generation} state=$actual committedVid=${before.videoId!=null} liveVid=${video!=null}")
         if(change.after?.playing==true)emit(candidate,"play",activity)
         else if(before.playing)emit(candidate,"pause",activity)
     }

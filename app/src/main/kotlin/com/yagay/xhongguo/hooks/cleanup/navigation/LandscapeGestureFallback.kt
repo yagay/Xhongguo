@@ -50,7 +50,7 @@ internal object LandscapeGestureFallback {
                 val owner=activity.window.peekDecorView()
                 if(mode==VideoGesturePolicy.PLAY_PAUSE && NativePlaybackSession.currentFor(activity)==null)
                     Hooks.reconcileLandscapeTap(activity,"touch")
-                val renderer=NativeHostContractResolver.activeRenderer(activity)
+                val renderer=NativeHostContractResolver.activeRenderer(activity,mode==VideoGesturePolicy.PLAY_PAUSE)
                 val token=owner?.windowToken
                 val videoId=NativePlaybackSession.currentFor(activity)?.let(NativePlaybackSession::videoId)
                 if(owner==null || token==null || renderer==null || renderer.windowToken!==token ||

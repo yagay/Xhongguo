@@ -132,3 +132,4 @@ jobs:
 # Signed Test build: episode command authorization and verified business video identity (ba1c45f).
 
 # Signed Test for landscape playback and ad defaults (3297705).
+# Verify landscape double taps before video metadata arrives.

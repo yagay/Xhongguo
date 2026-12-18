@@ -195,7 +195,7 @@ internal object NativeHostContractResolver {
     }
     /** Landscape can render before the shared owner callback commits; allow
      * only a unique verified visible renderer in the dedicated window. */
-    fun activeRenderer(activity:android.app.Activity):View? {
+    fun activeRenderer(activity:android.app.Activity,playPause:Boolean=false):View? {
         if(Looper.myLooper()!=Looper.getMainLooper())return null
         val root=activity.window.peekDecorView() ?: return null
         fun confirmed(engine:Any)=verifiedRenderer(activity,engine)
@@ -203,13 +203,29 @@ internal object NativeHostContractResolver {
         if(!LandscapePlaybackControls.isLandscape(activity))return null
         // A preloaded decoder is not authorized: require a visible native host
         // in this exact window, valid playback state, and a unique renderer.
-        return uniqueVisibleEngine(activity,root)?.let { confirmed(it) }
+        val visible=uniqueVisibleEngine(activity,root) ?:return null
+        if(NativePlaybackSession.videoId(visible)==null &&
+            (!playPause || NativePlaybackSession.engine()!==visible))return null
+        return confirmed(visible)
+    }
+    /** A VID can arrive after the original render callback. Refresh only
+     * the same settled physical binding, never a different renderer. */
+    fun refreshLateVideo(activity:android.app.Activity,engine:Any,generation:Long) {
+        val record=observed[engine] ?:return
+        val wrapper=record.wrapper.get() ?:return
+        val host=record.host.get() ?:return
+        val renderer=record.renderer.get() ?:return
+        if(!record.identity.matches(wrapper,engine,null,generation) ||
+            !revisions.settled(wrapper,record.revision) || renderer.rootView!==activity.window.peekDecorView() ||
+            !renderer.isAttachedToWindow || !renderer.isShown || InAppMiniPlayer.isMiniHost(host) ||
+            InAppMiniPlayer.hasLease(engine))return
+        val c=resolve(wrapper.javaClass.classLoader ?:return) ?:return
+        if(rendererWithin(c,wrapper,host)===renderer)remember(c,wrapper,engine,host,record.revision)
     }
     fun uniqueVisibleEngine(activity:android.app.Activity,root:View):Any? {
         return observed.snapshot().asSequence().filter { (engine,record)->
             record.host.get()?.rootView===root &&
-                NativePlaybackSession.state(engine) in setOf(1,2) &&
-                !NativePlaybackSession.videoId(engine).isNullOrBlank()
+                NativePlaybackSession.state(engine) in setOf(1,2)
         }.mapNotNull { (engine,_)->engine.takeIf { verifiedRenderer(activity,it)!=null } }
             .take(2).toList().singleOrNull()
     }
