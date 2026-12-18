@@ -1,4 +1,3 @@
-Explicit signed release and LSPosed synchronization request
-2026-12-16
-Verified source: 1ffc26c108268ca57f1038e8d45eb221940d8ee6
-Bilingual release notes: d8a6d224e581c802089a9dcdf4674fe923ac36ce
+Signed release and LSPosed synchronization request
+2026-12-18
+Test.20 source: 66365877879b7de65e7ecb54c77af79a6ac2a551
