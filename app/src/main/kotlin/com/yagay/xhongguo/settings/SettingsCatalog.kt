@@ -55,6 +55,7 @@ internal object SettingsCatalog {
         "system_media_playback" -> Page.BACKGROUND
         "ui_theme", "ui_density", "ui_color", "ui_custom_rgb", "notification_menu", "video_longpress_settings",
         "auto_hide_unsupported", "show_unsupported", "show_experimental", in PanelPreferences.keys -> Page.MODULE
+        SettingsKeys.BLOCK_HOST_HOTFIX -> Page.MODULE
         "official_playback_probe" -> Page.TOOLS
         "download_limit_unlimit", "download_limit_values", "download_limit_one_day_episode", "download_limit_one_day_series", "download_limit_total_series" -> Page.MODULE
         "in_app_continuous_playback", "in_app_mini_player", "in_app_audio_bar", "app_playback_mode", "mini_window_ratio", "mini_audio_bar_theme",
@@ -114,7 +115,7 @@ internal object SettingsCatalog {
             else -> emptyList()
         }
         return Definition(key, page(key), rank(key), (key in defaultOn || key in PanelPreferences.defaultOn || key in AdCleanupPolicy.defaults || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
-            (key in setOf("audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null || key == AdCleanupPolicy.MASTER || key in AdCleanupPolicy.keys))
+            (key in setOf(SettingsKeys.BLOCK_HOST_HOTFIX, "audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null || key == AdCleanupPolicy.MASTER || key in AdCleanupPolicy.keys))
     }
 
     fun otherMode(key: String): String? = when (key) {

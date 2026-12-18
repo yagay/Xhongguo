@@ -7,6 +7,19 @@ import com.yagay.xhongguo.ui.SettingsGroups
 import com.yagay.xhongguo.ui.AccordionState
 
 class SettingsSchemaTest {
+    @Test fun hostHotfixIsAnOptInRestartSettingWithBackupAndDiagnostics() {
+        val key=SettingsKeys.BLOCK_HOST_HOTFIX
+        val row=SettingsSchema.visibleItems.single { it.key==key }
+        assertEquals(false,SettingsSchema.defaults(row)[key])
+        assertTrue(SettingsCatalog.definition(key).restartRequired)
+        assertEquals(SettingsCatalog.Page.MODULE,SettingsCatalog.page(key))
+        assertEquals(true,SettingsTransaction.backupValue(key,true))
+        val remote=RemoteConfigPolicy.decode(mapOf(RemoteConfigPolicy.SCHEMA to 1,
+            RemoteConfigPolicy.REVISION to 1L,"master_on" to true,key to true))
+        assertEquals(true,remote?.values?.get(key))
+        for(route in listOf("host-reparo-init","host-reparo-local","host-reparo-remote"))
+            assertEquals(setOf(key),FeatureTraceCatalog.routeFeatures(route))
+    }
     @Test fun allOriginalVisibleSettingsHaveAUniqueDefinition() {
         val items = SettingsSchema.items
         assertEquals(items.size, items.map { it.key }.distinct().size)

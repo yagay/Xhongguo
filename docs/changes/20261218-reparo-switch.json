@@ -1,0 +1,1 @@
+{"category":"feature","zh":"新增「禁止官方热更新」开关，默认关闭。开启后重启红果以拦截 Reparo 初始化与远程补丁拉取，可能错过紧急修复。","en":"Add an opt-in switch to block Reparo initialization and remote patch requests after restarting Hongguo. This may prevent urgent fixes."}

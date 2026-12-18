@@ -22,7 +22,7 @@ internal object SettingsFeaturePolicy {
         PlayerControlPolicy.MASTER to "自定义控件隐藏",
         AdCleanupPolicy.MASTER to "广告与推广总开关")
     fun previousTitle(key:String)=previous[key].orEmpty()
-    private val explanations=setOf("series_current_episode_label","restore_controls_pause","audio_external_auto_resume",
+    private val explanations=setOf(SettingsKeys.BLOCK_HOST_HOTFIX,"series_current_episode_label","restore_controls_pause","audio_external_auto_resume",
         "audio_external_resume_delay_ms","audio_focus_pause_duck","top_zone","notification_menu","mini_window_ratio",
         "mini_audio_bar_theme",SettingsKeys.DOWNLOAD_MAX_QUALITY,"download_limit_unlimit","video_longpress_settings",SettingsKeys.HIDE_SYSTEM_NAVIGATION,
         "mine_hide_gold",AdCleanupPolicy.Category.FEED.key,AdCleanupPolicy.Category.LIVE.key,DanmakuMenuPolicy.DISABLE)

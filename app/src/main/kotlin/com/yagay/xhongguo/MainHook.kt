@@ -63,8 +63,17 @@ class MainHook : XposedModule() {
             catch (e: Exception) { LogUtil.error("演示 Hook 失败", e) }
         }
         if (pkg in TARGET_PACKAGES) {
+            if(!webViewSandbox())runCatching {
+                val raw=getRemotePreferences(RemoteConfigPolicy.GROUP).all
+                val values=RemoteConfigPolicy.decode(raw)?.values ?:return@runCatching
+                com.yagay.xhongguo.hooks.HostHotfixPolicy.early(this,cl,pkg,values)
+            }.onFailure { LogUtil.warn("热更新早期配置不可用，等待包就绪 "+it.javaClass.simpleName) }
             LogUtil.info("  → 目标包，等待 onPackageReady")
         }
+    }
+
+    private fun webViewSandbox()=currentProcessName.let { proc->
+        proc.contains(":sandboxed_process") || proc.contains(":privileged_process") || proc.contains(":renderer")
     }
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
@@ -78,10 +87,7 @@ class MainHook : XposedModule() {
         if (pkg in TARGET_PACKAGES) {
 
             val proc = currentProcessName
-            val isWebViewSandbox = proc.contains(":sandboxed_process") ||
-                proc.contains(":privileged_process") ||
-                proc.contains(":renderer")
-            if (isWebViewSandbox) {
+            if (webViewSandbox()) {
                 LogUtil.info("  → WebView 沙箱/渲染进程，跳过 UI 业务 Hook | process=$proc")
                 return
             }

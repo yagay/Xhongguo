@@ -136,3 +136,4 @@ jobs:
 # Verify selected native player after landscape episode changes.
 # Verify home drawer section filtering.
 # Verify first-layout bottom navigation preferences.
+# Verify opt-in host Reparo startup filtering.

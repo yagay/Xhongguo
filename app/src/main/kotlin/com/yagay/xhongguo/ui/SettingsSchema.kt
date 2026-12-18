@@ -84,6 +84,7 @@ internal object SettingsSchema {
         Item("ui_density", "界面密度", "标准或紧凑", "外观", Kind.DENSITY),
         Item("ui_color", "主题颜色", "预设配色、系统取色或自定义颜色", "外观", Kind.COLOR),
         Item("ui_custom_rgb", "自定义主题颜色", "输入 HEX 色值，保存后自动应用自定义主题", "外观", Kind.CUSTOM_COLOR),
+        Item(SettingsKeys.BLOCK_HOST_HOTFIX, "禁止官方热更新", "阻止红果 Reparo 补丁初始化和远程拉取，可能错过紧急修复。保留资源更新和手动升级。", "红果功能", note = "修改后请彻底重启红果", aliases = "热修复 热补丁 Reparo 禁止热更新"),
         Item("notification_menu", "通知栏快捷菜单", "提供启停模块、打开设置及重启红果操作；需要红果通知权限", "模块入口",aliases="快捷入口"),
         Item("video_longpress_settings", "视频长按菜单入口", "在原生视频长按菜单末尾添加模块设置入口", "模块入口",aliases="快捷入口"),
         Item(com.yagay.xhongguo.PanelPreferences.MODE,"面板显示方式","底部、居中或全屏","模块入口",Kind.PANEL_MODE),

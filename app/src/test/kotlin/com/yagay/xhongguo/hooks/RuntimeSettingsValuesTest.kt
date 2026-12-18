@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RuntimeSettingsValuesTest {
+    @Test fun reparoRequiresBothSavedSwitchesAndValidTypes() {
+        val key=com.yagay.xhongguo.SettingsKeys.BLOCK_HOST_HOTFIX
+        assertFalse(HostHotfixPolicy.enabled(emptyMap<String,Any>()))
+        assertFalse(HostHotfixPolicy.enabled(mapOf("master_on" to true)))
+        assertFalse(HostHotfixPolicy.enabled(mapOf("master_on" to false,key to true)))
+        assertFalse(HostHotfixPolicy.enabled(mapOf("master_on" to true,key to "true")))
+        assertTrue(HostHotfixPolicy.enabled(mapOf("master_on" to true,key to true)))
+    }
     @Test fun firstFrameNavigationUsesSavedSwitchesAndIndependentMallSetting() {
         val key="player_control_home_mine_nav"
         val saved=mapOf("master_on" to true,"page_navigation_custom" to true,key to true,

@@ -5,6 +5,7 @@ import com.yagay.xhongguo.ui.SettingsSchema
 internal object FeatureTraceCatalog {
     data class Feature(val id:String,val title:String,val category:String,val parents:List<String>,val defaults:Map<String,Any>,val contract:String)
     fun contract(key:String):String=when {
+        key==SettingsKeys.BLOCK_HOST_HOTFIX->"host.reparo.v1"
         key==OfficialSettingsCleanupPolicy.MASTER || OfficialSettingsCleanupPolicy.isDynamic(key)->"mine.native.settings.v1"
         key in com.yagay.xhongguo.hooks.NativeBottomTabCleaner.keys->"home.native.bottom.v1"
         key in com.yagay.xhongguo.hooks.NativeHomeHeaderCleaner.keys->"home.native.header.v1"
@@ -45,6 +46,7 @@ internal object FeatureTraceCatalog {
         }
     }
     fun routeFeatures(route:String):Set<String> = when {
+        route in setOf("host-reparo-init","host-reparo-local","host-reparo-remote")->setOf(SettingsKeys.BLOCK_HOST_HOTFIX)
         route.startsWith("player-guide-")->PlayerControlPolicy.options.filter { it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }.map { it.key }.toSet()
         route.startsWith("startup:")->when(route.substringAfter(':')) {
             "quality"->setOf(SettingsKeys.MAX_QUALITY)

@@ -4,6 +4,7 @@ package com.yagay.xhongguo
  * intentionally separate, and existing stored keys remain compatible. */
 internal object SettingsRegistry {
     private val baseBooleans = setOf(
+        SettingsKeys.BLOCK_HOST_HOTFIX,
         "master_on", "status_bar", SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR, "ad_block",
         "pull_refresh", "top_zone", SettingsKeys.HIDE_SYSTEM_NAVIGATION, SettingsKeys.LEGACY_HIDE_PROGRESS,
         "restore_controls_pause", "vip_unlock", "vip_icon", SettingsKeys.MAX_QUALITY,

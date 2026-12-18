@@ -559,6 +559,11 @@ object Hooks {
         } catch (e: Exception) { LogUtil.warn("作用域更新检测启动失败: $e") }
 
         val bindingAudit = HookBindingAudit()
+        runCatching {
+            val values=gPrefs?.all ?: settingsMirror.frameworkSnapshot()?.values ?:return@runCatching
+            if(HostHotfixPolicy.enabled(values))
+                HostHotfixPolicy.install(classLoader,NativeHookRegistrar(module,bindingAudit))
+        }.onFailure { LogUtil.warn("热更新入口未注册 "+it.javaClass.simpleName) }
         val startup=StartupHookPorts(mainHandler,bindingAudit)
         var nativeMenuBindings=0
         var popupBindings=0
