@@ -1,0 +1,1 @@
+{"category":"fix","zh":"提前应用商城和底部导航隐藏设置，减少启动时短暂显示已隐藏入口的情况。","en":"Apply bottom tab and mall preferences before initial layout to reduce startup flashes."}

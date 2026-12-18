@@ -32,7 +32,7 @@ internal class NativeNavigationController(
         "com.dragon.read.pages.main.MainFragmentActivity"
     private val tabBar="com.dragon.read.widget.BottomTabBarLayout"
     private val tabFrame="com.dragon.read.widget.BottomTabFrameLayout"
-    private val shoppingTabClaims=UiVisibilityOwner("shopping-tab")
+    private val shoppingTabClaims get()=NativeBottomTabCleaner.mallOwner
     private val tabSignals=NativeTabSignals<Activity>()
     private var gNextShoppingTabScanAt = 0L
 

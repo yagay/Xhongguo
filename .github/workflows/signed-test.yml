@@ -135,3 +135,4 @@ jobs:
 # Verify landscape double taps before video metadata arrives.
 # Verify selected native player after landscape episode changes.
 # Verify home drawer section filtering.
+# Verify first-layout bottom navigation preferences.

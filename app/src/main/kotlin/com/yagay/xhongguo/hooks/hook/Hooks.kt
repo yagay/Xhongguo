@@ -151,6 +151,7 @@ object Hooks {
         com.yagay.xhongguo.MineMenuPolicy.remember(snapshot.values.keys)
         val values=RuntimeSettingsValues(snapshot.values)
         runtimeSettings=RuntimeFeatureSettings.read(values)
+        NativeBottomTabCleaner.seed(values,runtimeSettings)
         NativeHomeHeaderCleaner.restoreOnPause(runtimeSettings.restorePause)
         configureVideoFill()
         mainHandler.post { gCurrentActivity?.let { LandscapePlaybackControls.reconcile(it,runtimeSettings.master && runtimeSettings.landscapeReverse) }; NativeHomeNavigation.refreshBadge(gCurrentActivity,runtimeSettings.master && runtimeSettings.hideMineBadge) }
@@ -494,7 +495,9 @@ object Hooks {
             .onFailure { LogUtil.warn("框架配置不可用: "+it.javaClass.simpleName) }.getOrNull()
         settingsMirror.bindFramework(framework)
         settingsMirror.frameworkSnapshot()?.let {
-            runtimeSettings=RuntimeFeatureSettings.read(it.values)
+            val startupValues=RuntimeSettingsValues(it.values)
+            runtimeSettings=RuntimeFeatureSettings.read(startupValues)
+            NativeBottomTabCleaner.seed(startupValues,runtimeSettings)
             configureVideoFill()
             ControlRevealController.configure(runtimeSettings.master,runtimeSettings.menuReveal,{gCurrentActivity}) { legacyUi.toggleControlReveal() }
             LogUtil.info("运行配置: 冷启动框架快照 revision="+it.revision)

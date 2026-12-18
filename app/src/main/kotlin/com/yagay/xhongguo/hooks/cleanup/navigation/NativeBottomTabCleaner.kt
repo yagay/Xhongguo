@@ -19,6 +19,19 @@ internal object NativeBottomTabCleaner {
     private const val ROUTE="native-bottom-tab-cleanup"
     private val enumKeys=mapOf("VideoSeriesFeedTab" to "player_control_home_home_nav","BookStore" to "player_control_home_theater_nav","MyProfile" to "player_control_home_mine_nav")
     val keys=enumKeys.values.toSet()
+    val mallOwner=UiVisibilityOwner("shopping-tab")
+    @Volatile private var hideMall=false
+    /** Seed from the same preference revision before the first Activity can
+     * create its bar. Do not traverse or mutate any view on the loader thread. */
+    fun seed(values:RuntimeSettingsValues,settings:RuntimeFeatureSettings) {
+        hideMall=settings.master && settings.shoppingMall
+        restorePause=settings.restorePause
+        selection=initialSelection(values,settings.master)
+    }
+    fun initialSelection(values:RuntimeSettingsValues,master:Boolean):Set<String> {
+        return if(master && values.navigationEnabled())
+            keys.filterTo(linkedSetOf()) { values.getBoolean(it,false) } else emptySet()
+    }
     private val bars=WeakIdentityStore<View,Unit>()
     private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
     private val semantics=WeakIdentityStore<View,Map<String,String>>()
@@ -77,9 +90,20 @@ internal object NativeBottomTabCleaner {
         if(!main())return
         val items=buttons(bar)
         val active=if(allowed(bar))selection else emptySet()
+        // Mall has an independent switch and the same owner as the later
+        // navigation scan, so restoring it cannot leave a second GONE claim.
+        val mall=items.singleOrNull { it.type=="ShopMall" }?.root
+        if(mall!=null) {
+            if(hideMall && items.any { it.root!==mall && (it.root.visibility==View.VISIBLE || ViewMutationRegistry.owns(it.root)) }) {
+                val before=mall.visibility
+                if(before!=View.GONE || !mallOwner.owns(mall))mallOwner.hide(mall)
+                if(before==View.VISIBLE && mall.visibility==View.GONE)
+                    FeatureTrace.featureBatched("disable_shopping_mall",Stage.APPLIED,"native ShopMall hidden before layout",ROUTE)
+            } else if(mallOwner.owns(mall))mallOwner.restore(mall)
+        }
         val targets=items.mapNotNull { button->enumKeys[button.type]?.takeIf { it in active }?.let { button.root to it } }.toMap()
         // Never remove the last accessible navigation destination.
-        val allHidden=items.isNotEmpty() && items.all { it.root in targets || (it.root.visibility!=View.VISIBLE && !ViewMutationRegistry.owns(it.root)) }
+        val allHidden=items.isNotEmpty() && items.all { it.root in targets || it.root.visibility!=View.VISIBLE }
         val retained=if(allHidden)(items.firstOrNull { it.type=="VideoSeriesFeedTab" } ?: items.firstOrNull { it.root in targets })?.root else null
         val effective=if(retained!=null)targets.filterKeys { it!==retained } else targets
         for(key in keys) {
@@ -122,7 +146,8 @@ internal object NativeBottomTabCleaner {
         if((access.role.invoke(item) as? Enum<*>)?.name!=type.name)return
         val view=access.view.invoke(item) as? View ?:return
         if(view===parent || (view.parent!=null && !UiTraversalEngine.contains(parent,view)))return
-        if(buttons(parent).none { it.root!==view && it.root.visibility==View.VISIBLE && enumKeys[it.type] !in selection })return
+        if(buttons(parent).none { it.root!==view && it.root.visibility==View.VISIBLE &&
+            !(hideMall && it.type=="ShopMall") && enumKeys[it.type] !in selection })return
         bars[parent]=Unit;owners[view]=java.lang.ref.WeakReference(parent)
         val before=view.visibility
         ViewMutationRegistry.hide(view,token(key)) { view.visibility=it }
@@ -139,9 +164,27 @@ internal object NativeBottomTabCleaner {
                 if(main())FeatureFaultGuard.run(ROUTE) {
                     val bar=chain.thisObject as? View ?: return@run
                     bars[bar]=Unit
-                    if(selection.isNotEmpty() || keys.any { ViewMutationRegistry.active(token(it)) })apply(bar)
+                    if(hideMall || mallOwner.active() || selection.isNotEmpty() || keys.any { ViewMutationRegistry.active(token(it)) })apply(bar)
                 }
                 chain.proceed()
+            }
+            // Both audited APKs append to getTabButtonList and add the view
+            // synchronously. Reconcile the full set after every append, before
+            // the next traversal, even on the very first uncached launch.
+            val append=ClassMemberIndex.declaredMethods(c).singleOrNull { method->
+                !Modifier.isStatic(method.modifiers) && !Modifier.isAbstract(method.modifiers) &&
+                    !method.isSynthetic && !method.isBridge && method.returnType==Void.TYPE &&
+                    method.parameterCount==1 && method.parameterTypes[0].isInterface &&
+                    resolve(method.parameterTypes[0])!=null
+            }
+            if(append!=null)registrar.exact(append,"native-bottom-tab-append","xh_tabs_before_first_frame") { chain->
+                val result=chain.proceed()
+                if(main() && (hideMall || selection.isNotEmpty()))FeatureFaultGuard.run(ROUTE) {
+                    val bar=chain.thisObject as? View ?:return@run
+                    bars[bar]=Unit
+                    apply(bar)
+                }
+                result
             }
         }.onFailure { LogUtil.warn("原生底部导航合同未匹配 "+it.javaClass.simpleName) }
     }
