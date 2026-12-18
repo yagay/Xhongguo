@@ -195,6 +195,33 @@ internal object PlaybackTransport {
         val play=!NativePlaybackSession.playing(engine)
         return commandCurrent(before) && user(engine,play,reason)
     }
+    /** Explicit foreground command. A stale global session must never select
+     * the target. Re-read the active wrapper after audio focus callbacks. */
+    fun landscapeUser(owner:android.app.Activity,target:LandscapePlaybackTarget.Target):Boolean {
+        val play=target.state==2
+        if(inProgress() || !NativePlaybackSession.permitsLandscapeGesture(target.engine))return false
+        if(play) {
+            if(!AudioFocusCoordinator.userPlayAllowed() || !PlaybackCoordinator.permitsAutomaticPlayback())return false
+        } else AudioFocusCoordinator.userPaused()
+        val live=LandscapePlaybackTarget.read(owner) ?:return false
+        if(!target.same(live) || live.state!=target.state ||
+            !NativePlaybackSession.permitsLandscapeGesture(live.engine))return false
+        val prior=executing.get()
+        executing.set(true)
+        return try {
+            PlaybackTimelineProvider.invalidate()
+            EpisodeNavigator.invalidateControls()
+            live.action.invoke(live.wrapper)
+            LogUtil.info("横屏双击 原生控制 play=$play sessionMatch=${NativePlaybackSession.currentFor(owner)===live.engine}")
+            true
+        } catch(e:Throwable) {
+            LogUtil.warn("横屏双击 原生控制失败 "+e.javaClass.simpleName)
+            false
+        } finally {
+            PlaybackTimelineProvider.invalidate()
+            if(prior==null)executing.remove() else executing.set(prior)
+        }
+    }
     fun user(engine:Any,play:Boolean,reason:Reason):Boolean {
         val before=commandIdentity(engine) ?: return false
         if (play) { if (!AudioFocusCoordinator.userPlayAllowed()) return false }

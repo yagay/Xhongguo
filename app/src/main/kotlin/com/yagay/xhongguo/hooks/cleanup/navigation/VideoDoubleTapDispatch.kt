@@ -101,7 +101,37 @@ internal object VideoDoubleTapDispatch {
     }
     private fun togglePlayback(owner:android.app.Activity,key:String) {
         val landscape=key==VideoGesturePolicy.LANDSCAPE
-        if(landscape)Hooks.reconcileLandscapeTap(owner,"double-tap")
+        if(landscape && LandscapePlaybackControls.isLandscape(owner)) {
+            val target=LandscapePlaybackTarget.read(owner,true)
+            if(target!=null) {
+                val play=target.state==2
+                if(!PlaybackTransport.landscapeUser(owner,target)) {
+                    FeatureTrace.featureBatched(key,FeatureTrace.Stage.BLOCKED,"landscape native command declined")
+                    return
+                }
+                // Never replay a command on timeout or after another swipe.
+                val ref=java.lang.ref.WeakReference(owner)
+                val handler=android.os.Handler(Looper.getMainLooper())
+                var finished=false
+                for(delay in listOf(0L,150L,450L,1000L))handler.postDelayed({
+                    if(finished)return@postDelayed
+                    val activity=ref.get() ?:return@postDelayed
+                    val live=LandscapePlaybackTarget.read(activity)
+                    if(live!=null && target.same(live) && live.state!=target.state) {
+                        finished=true
+                        LogUtil.info("横屏双击 原生状态已确认 play=$play")
+                        FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"landscape wrapper state confirmed")
+                    } else if(delay==1000L)LogUtil.info("横屏双击 原生状态未确认或已切集")
+                },delay)
+                return
+            }
+            Hooks.reconcileLandscapeTap(owner,"double-tap")
+            val current=NativePlaybackSession.currentFor(owner) ?:return
+            val root=owner.window.peekDecorView() ?:return
+            if(NativeCommentSelection.current(owner)!=null ||
+                NativeHostContractResolver.uniqueVisibleEngine(owner,root)!==current ||
+                !NativePlaybackSession.permitsLandscapeGesture(current))return
+        }
         val engine=NativePlaybackSession.currentFor(owner)
         val state=NativePlaybackSession.state(engine)
         if(landscape && (engine==null || state !in setOf(1,2)))
@@ -156,6 +186,7 @@ internal object VideoDoubleTapDispatch {
     private var pending:CommentRequest?=null
     private val commentHandler=android.os.Handler(Looper.getMainLooper())
     fun commentSelectionChanged(owner:android.app.Activity,videoId:String?) {
+        LandscapeGestureFallback.selectionChanged(owner,videoId)
         val request=pending ?:return
         if(request.owner.get()===owner && !CommentConfirmationPolicy.sameVideo(request.videoId,videoId)) {
             pending=null

@@ -20,11 +20,19 @@ internal object LandscapeGestureFallback {
         var token:WeakReference<android.os.IBinder>?=null
         var epoch=0L
         var videoId:String?=null
+        var decoder:WeakReference<Any>?=null
         var consume=false
         var lastMiss:String?=null
     }
     private val states=WeakIdentityStore<Activity,State>()
 
+    fun selectionChanged(activity:Activity,videoId:String?) {
+        val state=states[activity] ?:return
+        if(videoId==null || state.videoId!=videoId) {
+            state.policy.reset()
+            state.epoch++
+        }
+    }
     fun clear(activity:Activity) { states.remove(activity) }
 
     fun decide(activity:Activity,event:MotionEvent,mode:Int):Decision {
@@ -50,9 +58,11 @@ internal object LandscapeGestureFallback {
                 val owner=activity.window.peekDecorView()
                 if(mode==VideoGesturePolicy.PLAY_PAUSE && NativePlaybackSession.currentFor(activity)==null)
                     Hooks.reconcileLandscapeTap(activity,"touch")
-                val renderer=NativeHostContractResolver.activeRenderer(activity,mode==VideoGesturePolicy.PLAY_PAUSE)
+                val live=if(mode==VideoGesturePolicy.PLAY_PAUSE)LandscapePlaybackTarget.read(activity) else null
+                val renderer=live?.view ?: NativeHostContractResolver.activeRenderer(activity,mode==VideoGesturePolicy.PLAY_PAUSE)
                 val token=owner?.windowToken
-                val videoId=NativePlaybackSession.currentFor(activity)?.let(NativePlaybackSession::videoId)
+                val decoder=live?.engine ?:NativePlaybackSession.currentFor(activity)
+                val videoId=live?.business ?:decoder?.let(NativePlaybackSession::videoId)
                 if(owner==null || token==null || renderer==null || renderer.windowToken!==token ||
                     !isVideoPoint(owner,renderer,event.rawX,event.rawY)) {
                     next.policy.reset()
@@ -67,7 +77,8 @@ internal object LandscapeGestureFallback {
                     return Decision.PASS
                 }
                 next.lastMiss=null
-                if(next.renderer?.get()!==renderer || next.token?.get()!==token || next.videoId!=videoId) {
+                if(next.renderer?.get()!==renderer || next.token?.get()!==token || next.videoId!=videoId || next.decoder?.get()!==decoder) {
+                    next.decoder=decoder?.let { WeakReference(it) }
                     next.epoch++
                     next.renderer=WeakReference(renderer)
                     next.token=WeakReference(token)

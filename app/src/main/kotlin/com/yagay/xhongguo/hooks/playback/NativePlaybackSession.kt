@@ -19,6 +19,11 @@ internal object NativePlaybackSession {
     private val current get()=core.current
     private val pending get()=core.pending
     private val verification=EpochTaskGroup(main)
+    fun permitsLandscapeGesture(engine:Any):Boolean {
+        if(ownership()==Ownership.AUDIO_MANAGER || NativeSeriesMiniBridge.audioOwned(engine))return false
+        val request=pending ?:return true
+        return request.engine.get()===engine && request.videoId==videoId(engine)
+    }
     fun ownership(): Ownership? = current?.ownership
     /** UI readers use the already committed event, not independent SDK polling.
      * This deliberately does not authorize native transport. */

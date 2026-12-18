@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LandscapeTapPolicyTest {
+    @Test fun landscapeSwipeUsesSelectedWrapperEvenWhenOldSessionSurvives() {
+        assertTrue(LandscapeTargetPolicy.accepts(1,true,"next","next"))
+        assertTrue(LandscapeTargetPolicy.accepts(2,true,"next","next"))
+        assertFalse(LandscapeTargetPolicy.accepts(1,true,"next","previous"))
+        assertFalse(LandscapeTargetPolicy.accepts(1,true,"next",null))
+        assertFalse(LandscapeTargetPolicy.accepts(1,false,"next","next"))
+        assertFalse(LandscapeTargetPolicy.accepts(0,true,"next","next"))
+    }
+
     @Test fun secondTapIsConsumedOnlyForSameVerifiedTarget() {
         val gate=LandscapeTapPolicy()
         assertFalse(gate.down(0,500f,500f,1,30f,40,300))

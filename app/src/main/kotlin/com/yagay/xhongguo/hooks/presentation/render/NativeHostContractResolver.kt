@@ -229,6 +229,30 @@ internal object NativeHostContractResolver {
         }.mapNotNull { (engine,_)->engine.takeIf { verifiedRenderer(activity,it)!=null } }
             .take(2).toList().singleOrNull()
     }
+    /** Immediate foreground gesture only. Validate the physical binding again
+     * even if the previous session snapshot belongs to a different episode. */
+    fun gestureRenderer(activity:android.app.Activity,wrapper:Any,engine:Any):View? {
+        val c=resolve(wrapper.javaClass.classLoader ?:return null) ?:return null
+        val revision=revisions.stamp(wrapper)
+        if(!revisions.settled(wrapper,revision))return null
+        val host=existingHost(wrapper,engine) ?:return null
+        if(InAppMiniPlayer.isMiniHost(host) || InAppMiniPlayer.hasLease(engine))return null
+        val decor=activity.window.peekDecorView() ?:return null
+        val view=rendererWithin(c,wrapper,host) ?:return null
+        val rect=android.graphics.Rect()
+        if(view.rootView!==decor || !view.isAttachedToWindow || !view.isShown || view.alpha<=0f ||
+            view.windowToken==null || view.windowToken!==decor.windowToken ||
+            !view.getGlobalVisibleRect(rect) || rect.width()<decor.width*0.55f ||
+            rect.height()<decor.height*0.55f)return null
+        return view.takeIf { revisions.settled(wrapper,revision) && existingHost(wrapper,engine)===host &&
+            rendererWithin(c,wrapper,host)===view }
+    }
+    fun gestureWrappers(root:View):List<Any> = observed.snapshot().mapNotNull { (engine,record)->
+        val wrapper=record.wrapper.get() ?:return@mapNotNull null
+        wrapper.takeIf { record.host.get()?.rootView===root &&
+            revisions.settled(wrapper,record.revision) && existingEngine(wrapper)===engine &&
+            existingHost(wrapper,engine)===record.host.get() }
+    }
     fun existingHost(value:Any?,engine:Any):FrameLayout? {
         if(value==null || Looper.myLooper()!=Looper.getMainLooper())return null
         val c=resolve(value.javaClass.classLoader ?: return null) ?: return null
