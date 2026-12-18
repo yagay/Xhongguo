@@ -8,7 +8,8 @@ class NativePresentationPortsTest {
         val kinds=NativeMineBadgePorts.Kind.entries
         assertEquals(4,kinds.map { it.route }.toSet().size)
         for(kind in kinds) {
-            val match=NativeMineBadgePorts.Match(kind,"host.Owner","render")
+            val match=NativeMineBadgePorts.Match(kind,"host.Owner","render",
+                if(kind==NativeMineBadgePorts.Kind.DOT)"indicator" else null)
             assertEquals(match,NativeMineBadgePorts.Match.decode(match.encode()))
             assertTrue(kind.route in DexRoleCache.roles)
         }

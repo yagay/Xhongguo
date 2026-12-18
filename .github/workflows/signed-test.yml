@@ -138,3 +138,4 @@ jobs:
 # Verify first-layout bottom navigation preferences.
 # Verify opt-in host Reparo startup filtering.
 # Verify nested profile badge filtering and refreshed field evidence.
+# Exercise all badge cache roles with the new DOT field requirement.
