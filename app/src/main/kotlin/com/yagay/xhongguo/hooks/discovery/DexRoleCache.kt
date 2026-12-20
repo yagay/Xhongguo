@@ -61,6 +61,8 @@ internal object DexRoleCache {
         NativePauseIcon.ROUTE to Descriptor("native_pause_icon",emptySet(),Owner.NONE,mapOf("pauseIcons" to 8)),
         BottomCommercePromoContract.ROUTE to Descriptor("bottom_commerce_promo",emptySet(),Owner.NONE,mapOf("bottomCommercePromos" to 8)),
         BottomCommercePromoContract.COUPON_ROUTE to Descriptor("bottom_commerce_coupon",emptySet(),Owner.NONE,mapOf("bottomCommerceCoupons" to 8)),
+        BottomCommercePromoContract.NATIVE_RENDER_ROUTE to Descriptor("bottom_commerce_native_render",emptySet(),Owner.NONE,mapOf("bottomCommerceNativeRender" to 8)),
+        BottomCommercePromoContract.KMP_RENDER_ROUTE to Descriptor("bottom_commerce_kmp_render",emptySet(),Owner.NONE,mapOf("bottomCommerceKmpRender" to 8)),
         DynamicPromoPolicy.COUPON_ROUTE to Descriptor("pendant_coupon_tip",emptySet(),Owner.NONE,mapOf("pendantCoupons" to 8)),
         DynamicPromoPolicy.MINE_ROUTE to Descriptor("mine_activity_carousel",emptySet(),Owner.NONE,mapOf("mineCarousels" to 8)),
         "pause-ad-request" to Descriptor("pause_ad_request",emptySet(),Owner.NONE,mapOf("pauseAds" to 8)),
@@ -97,3 +99,4 @@ internal object DexRoleCache {
             when(descriptor(role).owner) { Owner.NONE->true;Owner.MENU->hasMenuOwner;Owner.HOST->hasHostOwner }
         }
 }
+

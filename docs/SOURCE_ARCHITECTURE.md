@@ -138,3 +138,5 @@ Hooks 在横屏进入、原生画面绑定与手势触发时调用 NativePlaybac
 HostHotfixPolicy 在包加载时读取框架快照，在包就绪时复核。通过 HotFixInitServiceApi、Reparo 配置返回类型和三个 void 方法的完整签名识别目标。只在同一加载器的三个入口全部注册后启用，保留原始补丁文件。修改开关后须重启宿主。
 
 NativeMineBadgePorts 在 DOT 记录中保存显示方法读取的唯一 View 字段。对委托显示路径，验证同类布尔方法操作同一字段并调用可见性接口。NativeHomeNavigation 在主线程复查已绑定导航栏。
+
+底栏电商：`BottomCommercePromoCleaner` 复用共享 DEX 合同、注册和日志，独立发现原生展示及 KMP 状态发布入口，按 APK 指纹缓存并校验完整签名。

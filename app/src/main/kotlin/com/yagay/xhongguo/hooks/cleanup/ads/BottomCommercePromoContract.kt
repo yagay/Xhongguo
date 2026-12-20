@@ -4,6 +4,18 @@ package com.yagay.xhongguo.hooks
 internal object BottomCommercePromoContract {
     const val ROUTE = "bottom-commerce-promo"
     const val COUPON_ROUTE = "bottom-commerce-coupon"
+    const val NATIVE_RENDER_ROUTE = "bottom-commerce-native-render"
+    const val KMP_RENDER_ROUTE = "bottom-commerce-kmp-render"
+    const val KMP_VIEW_MODEL = "com.dragon.read.ug.kmp.tabbadge.viewmodel.TabBadgeViewModel"
+    const val NATIVE_RENDER_MARKER = "show polaris bubble, type: %s, taskKey: %s, bubbleText: %s"
+    const val KMP_RENDER_MARKER = "[TabBadgeViewModel.showBubbleText] 更新气泡，taskKey="
+    const val FEATURE_KEY = "ad_hide_bottom_commerce_promo"
+
+    // Task identity, never the localized display text. Empty text without a
+    // model is a clear/reset operation and must always be permitted.
+    fun blocksPresentation(enabled:Boolean, taskKey:String?, modelKey:String?, hasPresentation:Boolean) =
+        enabled && hasPresentation && (taskKey == COUPON_TASK || modelKey == COUPON_TASK)
+
     const val COUPON_TASK = "e_commerce_coupon_v1_tab"
     const val COUPON_AUDIT_ID = "adBottomCommercePromoCoupon"
     fun blocksAdmission(enabled: Boolean, couponOnly: Boolean, taskKey: String?) =
@@ -38,3 +50,4 @@ internal object BottomCommercePromoContract {
         }
     }
 }
+

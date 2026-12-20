@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  * marker. Invalid/late-loaded bindings do not discard successful roles.
  * No class loading hook, native dependency or arbitrary method invocation. */
 internal object DexContractDiscovery {
-    private const val CACHE_SCHEMA="native-contract-roles-v32"
+    private const val CACHE_SCHEMA="native-contract-roles-v33"
     private const val MAX_TOTAL=768L*1024*1024
     private val dexName=Regex("classes[0-9]*\\.dex")
     private data class Entry(val path:String,val name:String,val size:Long,val crc:Long)
@@ -259,6 +259,14 @@ internal object DexContractDiscovery {
         var bottomCoupon=cached(encoded(couponRoute),couponRoute,BottomCommercePromoContract.Match::decode) {
             BottomCommercePromoCleaner.accept(loader,it,couponOnly=true)
         }
+        val nativeBubbleRoute=BottomCommercePromoContract.NATIVE_RENDER_ROUTE
+        val kmpBubbleRoute=BottomCommercePromoContract.KMP_RENDER_ROUTE
+        var nativeBubble=cached(encoded(nativeBubbleRoute),nativeBubbleRoute,BottomCommercePromoContract.Match::decode) {
+            BottomCommercePromoCleaner.acceptPresentation(loader,it,false)
+        }
+        var kmpBubble=cached(encoded(kmpBubbleRoute),kmpBubbleRoute,BottomCommercePromoContract.Match::decode) {
+            BottomCommercePromoCleaner.acceptPresentation(loader,it,true)
+        }
         val pendantRoute=DynamicPromoPolicy.COUPON_ROUTE
         val carouselRoute=DynamicPromoPolicy.MINE_ROUTE
         var pendantCoupon=cached(encoded(pendantRoute),pendantRoute,DynamicPromoPolicy.Coupon::decode) { DynamicPromoCleaner.acceptCoupon(loader,it) }
@@ -372,6 +380,8 @@ internal object DexContractDiscovery {
         val feedAds=rolePool("feed-ad","feedAds") { it.feedAdQueues }
         val bottomPromos=rolePool(promoRoute,"bottomCommercePromos") { it.bottomCommercePromos }
         val bottomCoupons=rolePool(couponRoute,"bottomCommerceCoupons") { it.bottomCommerceCoupons }
+        val nativeBubbles=rolePool(nativeBubbleRoute,"bottomCommerceNativeRender") { it.bottomCommerceNativeRender }
+        val kmpBubbles=rolePool(kmpBubbleRoute,"bottomCommerceKmpRender") { it.bottomCommerceKmpRender }
         val pendantCoupons=rolePool(pendantRoute,"pendantCoupons") { it.pendantCouponTips }
         val mineCarousels=rolePool(carouselRoute,"mineCarousels") { it.mineActivityCarousels }
         val pauseAds=rolePool("pause-ad-request","pauseAds") { it.pauseAdRequests }
@@ -417,7 +427,7 @@ internal object DexContractDiscovery {
         val pools:List<DexCandidatePool<*>> = listOf(owners,popups,qualities,controllers,preparedOwners,
             menuLayouts,liveRoutes,homeSectionPool,sidebarModels,modelBindings,swipeResets,swipeSwitches,swipeGeometry,pageActivities,pagePresenters,entryRoles,entryAdapters,
             exitTransfers,exitManagers,exitExtras,renderAttaches,renderModes,renderGeometryPool,surfaceFlags,radioModes,mineShortcuts,mainDrawers,
-            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,pendantCoupons,mineCarousels,
+            feedContinuityRoutes,rawConverters,menuEntries,menuImages,hotspotRoutes,extraOutputs,extraSdk,feedAds,pauseAds,bottomPromos,bottomCoupons,nativeBubbles,kmpBubbles,pendantCoupons,mineCarousels,
             settingsRowsPool,feedRefreshGates,videoShopReads,downloads,nativeTabSwitches,nativeTimelines,nativeOled,episodeQueues,pauseIcons,composeCatalogs,catalogEpisodes,textCatalogFrames,textCatalogHandlers,commentActions,mineBadgeDotPool,mineBadgeTextPool,mineBadgeGatePool,mineBadgeSidebarPool,mineBadgeActions,tabFactories,landscapeCapabilities,landscapeComments)
         val failed=linkedSetOf<String>()
         val roleNanos=linkedMapOf<String,Long>()
@@ -627,6 +637,8 @@ internal object DexContractDiscovery {
         if(couponRoute in requested) {
             bottomCoupon=resolveUnique(couponRoute,bottomCoupons) { BottomCommercePromoCleaner.accept(loader,it,couponOnly=true) }
         }
+        if(nativeBubbleRoute in requested)nativeBubble=resolveUnique(nativeBubbleRoute,nativeBubbles) { BottomCommercePromoCleaner.acceptPresentation(loader,it,false) }
+        if(kmpBubbleRoute in requested)kmpBubble=resolveUnique(kmpBubbleRoute,kmpBubbles) { BottomCommercePromoCleaner.acceptPresentation(loader,it,true) }
         if(pendantRoute in requested)pendantCoupon=resolveUnique(pendantRoute,pendantCoupons) { DynamicPromoCleaner.acceptCoupon(loader,it) }
         if(carouselRoute in requested)mineCarousel=resolveUnique(carouselRoute,mineCarousels) { DynamicPromoCleaner.acceptMine(loader,it) }
         if("pause-ad-request" in requested) {
@@ -707,6 +719,8 @@ internal object DexContractDiscovery {
             .putString(DexRoleCache.storageKey("feed-ad"),feedAd?.encode())
             .putString(DexRoleCache.storageKey(promoRoute),bottomPromo?.encode())
             .putString(DexRoleCache.storageKey(couponRoute),bottomCoupon?.encode())
+            .putString(DexRoleCache.storageKey(nativeBubbleRoute),nativeBubble?.encode())
+            .putString(DexRoleCache.storageKey(kmpBubbleRoute),kmpBubble?.encode())
             .putString(DexRoleCache.storageKey(pendantRoute),pendantCoupon?.encode())
             .putString(DexRoleCache.storageKey(carouselRoute),mineCarousel?.encode())
             .putString(DexRoleCache.storageKey("pause-ad-request"),pauseAd?.encode())
@@ -764,3 +778,4 @@ internal object DexContractDiscovery {
             unresolved.isNotEmpty() || menuOwner==null || hostOwner==null)
     }
 }
+

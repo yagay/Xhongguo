@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "补充底栏消费券推广的原生及 KMP 展示前动态拦截，并完善独立运行证据。",
+  "en": "Add dynamic native and KMP pre-presentation guards for bottom-tab coupon promotions and dedicated runtime evidence."
+}

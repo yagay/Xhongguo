@@ -38,6 +38,17 @@ class BottomCommercePromoContractTest {
         assertFalse(BottomCommercePromoContract.blocksAdmission(false, false, key))
     }
 
+    @Test fun presentationGuardPreservesOtherBadgesAndClears() {
+        val task=BottomCommercePromoContract.COUPON_TASK
+        assertTrue(BottomCommercePromoContract.blocksPresentation(true,task,null,true))
+        assertTrue(BottomCommercePromoContract.blocksPresentation(true,null,task,true))
+        assertFalse(BottomCommercePromoContract.blocksPresentation(false,task,task,true))
+        assertFalse(BottomCommercePromoContract.blocksPresentation(true,task,null,false))
+        assertFalse(BottomCommercePromoContract.blocksPresentation(true,"sign_in",null,true))
+        assertFalse(BottomCommercePromoContract.blocksPresentation(true,"message_red_dot",null,true))
+        assertFalse(BottomCommercePromoContract.blocksPresentation(true,task+"_other",null,true))
+    }
+
     @Test fun promoSwitchDoesNotDependOnMallSettings() {
         val promo = AdCleanupPolicy.Category.BOTTOM_PROMO
         val default = AdCleanupPolicy.selected { _, fallback -> fallback }

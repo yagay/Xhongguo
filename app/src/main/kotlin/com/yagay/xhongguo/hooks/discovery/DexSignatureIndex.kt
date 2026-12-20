@@ -1811,6 +1811,47 @@ internal object DexSignatureIndex {
             }
             return out.toList()
         }
+        /** Final presentation ports, after admission and before native/KMP state publication. */
+        fun bottomCommerceRender(kmp:Boolean):List<BottomCommercePromoContract.Match> {
+            val contract=BottomCommercePromoContract
+            val string="Ljava/lang/String;"
+            val bubble="L"+contract.BUBBLE.replace('.','/')+";"
+            val vm="L"+contract.KMP_VIEW_MODEL.replace('.','/')+";"
+            val marker=findString(if(kmp)contract.KMP_RENDER_MARKER else contract.NATIVE_RENDER_MARKER) ?: return emptyList()
+            val indexes=methodsForProtos((0 until protos).filter {
+                val (ret,args)=proto(it)
+                ret=="V" && args.size==(if(kmp)4 else 5) &&
+                    args.take(3)==listOf(string,"I",string) &&
+                    args.last().startsWith("L") && (kmp || args[3]==bubble)
+            }).filter { !kmp || descriptor(u16(methodOff+8*it))==vm }.toSet()
+            val out=linkedSetOf<BottomCommercePromoContract.Match>()
+            for(off in classesFor(indexes.map { u16(methodOff+8*it) }.toSet())) {
+                for(d in declaredMembers(off)?.declarations.orEmpty()) {
+                    if(d.index !in indexes || d.code<=0 || d.code.toLong()+16>bytes.size ||
+                        u32(d.code+12) !in 1..2048 || d.access and (8 or 0x40 or 0x100 or 0x400 or 0x1000)!=0)continue
+                    var marked=false
+                    if(!walkCode(d.code,2048) { at,_,op-> if(stringOperand(at,op)==marker)marked=true } || !marked)continue
+                    val body=swipeCode(d.code) ?: continue
+                    val method=call(d.index)
+                    val evidence=if(kmp)body.calls.any {
+                        it.owner=="Lkotlinx/coroutines/flow/MutableStateFlow;" && it.name=="setValue" &&
+                            it.result=="V" && it.args==listOf("Ljava/lang/Object;")
+                    } && body.calls.any {
+                        it.name=="<init>" && it.result=="V" && it.args==method.args+"Z"
+                    } else body.calls.any {
+                        it.owner==vm && it.result=="V" && it.args.size==4 &&
+                            it.args.take(3)==method.args.take(3)
+                    } && body.calls.any {
+                        it.args==listOf(bubble) && it.result.startsWith("L") && it.result!=bubble
+                    }
+                    if(!evidence)continue
+                    val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(method.args.last()))
+                    if(BottomCommercePromoContract.Match.decode(match.encode())==match)out.add(match)
+                    require(out.size<=8)
+                }
+            }
+            return out.toList()
+        }
         /** Find the typed pendant admission and prove its successor hands off
          * to the dedicated floating-tip service. The business key is not UI text. */
         fun pendantCouponTips():List<DynamicPromoPolicy.Coupon> {
@@ -3625,6 +3666,8 @@ internal object DexSignatureIndex {
         val rendererGeometry:List<NativeRendererGeometry.Match> = emptyList(),val roleNanos:Map<String,Long> = emptyMap(),
         val bottomCommercePromos:List<BottomCommercePromoContract.Match> = emptyList(),
         val bottomCommerceCoupons:List<BottomCommercePromoContract.Match> = emptyList(),
+        val bottomCommerceNativeRender:List<BottomCommercePromoContract.Match> = emptyList(),
+        val bottomCommerceKmpRender:List<BottomCommercePromoContract.Match> = emptyList(),
         val pendantCouponTips:List<DynamicPromoPolicy.Coupon> = emptyList(),
         val mineActivityCarousels:List<DynamicPromoPolicy.Carousel> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
@@ -3680,6 +3723,8 @@ internal object DexSignatureIndex {
             query(NativeRendererGeometry.ROUTE) { reader.rendererGeometry() },roleNanos.toMap(),
             query(BottomCommercePromoContract.ROUTE) { reader.bottomCommercePromos() },
             query(BottomCommercePromoContract.COUPON_ROUTE) { reader.bottomCommerceCoupons() },
+            query(BottomCommercePromoContract.NATIVE_RENDER_ROUTE) { reader.bottomCommerceRender(false) },
+            query(BottomCommercePromoContract.KMP_RENDER_ROUTE) { reader.bottomCommerceRender(true) },
             query(DynamicPromoPolicy.COUPON_ROUTE) { reader.pendantCouponTips() },
             query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() })
     }
