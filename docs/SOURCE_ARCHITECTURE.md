@@ -140,3 +140,7 @@ HostHotfixPolicy 在包加载时读取框架快照，在包就绪时复核。通
 NativeMineBadgePorts 在 DOT 记录中保存显示方法读取的唯一 View 字段。对委托显示路径，验证同类布尔方法操作同一字段并调用可见性接口。NativeHomeNavigation 在主线程复查已绑定导航栏。
 
 底栏电商：`BottomCommercePromoCleaner` 复用共享 DEX 合同、注册和日志，独立发现原生展示及 KMP 状态发布入口，按 APK 指纹缓存并校验完整签名。
+
+## YSuite 插件入口
+
+两种发行变体共享 MainActivity 的 YPlugin v1 intent-filter 和 Activity 元数据。运行时仍由原有入口及宿主 ClassLoader 管理；没有 YSuite 运行依赖。

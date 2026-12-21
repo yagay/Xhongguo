@@ -13,6 +13,8 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 - **Module management:** theme, density and colors, notification shortcuts, long-press settings entry (verified native popup reuse when available); framework-first settings with local cache fallback, no need to open the standalone app for daily use, double-tap modes and temporary control visibility via the native menu, settings backup/restore with preview, compatibility status, diagnostics, log export, official Hongguo download and module updates. Optional Reparo blocking takes effect after restarting Hongguo and may prevent urgent fixes.
 - **Compatibility strategy:** universal-first hooks, semantic and structural discovery, fail-open for uncertain capabilities. A setting does not establish verified functionality on every device.
 
+- **YSuite plugin entry:** declares independent settings navigation for compatible YSuite managers without changing the Hook lifecycle; device discovery remains to be verified.
+
 <!-- section:requirements -->
 ## Requirements
 Android 10 (API 29) or newer and a framework supporting modern libxposed API 102. Target app: `com.phoenix.read`. Actual compatibility requires device testing.

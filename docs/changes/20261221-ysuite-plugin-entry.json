@@ -1,0 +1,5 @@
+{
+  "category": "compatibility",
+  "zh": "声明 YSuite 独立插件设置入口，保留原有 Hook 运行方式。",
+  "en": "Declare an independent YSuite plugin settings entry without changing the Hook runtime."
+}

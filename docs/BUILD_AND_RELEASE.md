@@ -70,3 +70,7 @@ Debug/Release 新增 libxposed service 102.0.0 依赖；两发行身份使用各
 Debug 工作流也运行 `python3 tools/test_native_runtime_boundaries.py`，保护独立测量合同、评论身份校验及首帧清理边界。此检查不替代宿主真机验证。
 
 横屏恢复迭代新增视口拉伸与横屏点击识别回归测试。Original Debug 产物不等同于签名 LSPosed Test。
+
+## YSuite 插件入口
+
+现有双发行变体继承同一 YSuite 插件声明；包名、签名、版本和同步策略不变。验证合并清单包含插件入口，真机发现另行检查。
