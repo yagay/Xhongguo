@@ -1,0 +1,5 @@
+{
+  "category": "compatibility",
+  "zh": "接入 YCommon 公共运行时，提供独立的 SDK 状态和可选语言同步。",
+  "en": "Integrate the YCommon runtime for separate SDK status and optional language synchronization."
+}

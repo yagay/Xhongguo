@@ -26,6 +26,10 @@ import com.google.android.material.navigation.NavigationBarView
 
 /** Standalone shell. All feature settings share the renderer used by the injected panel. */
 open class MainActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(com.yagay.common.sdk.plugin.YPluginRuntime.wrap(base))
+    }
+
     private val prefs by lazy { ModuleSettingsStore.prefs(this) }
     private lateinit var shell: LinearLayout
     private lateinit var body: FrameLayout

@@ -92,3 +92,5 @@ API 102 的 `getRemotePreferences` 在目标进程内只读；模块 App 通过 
 ## YSuite 插件入口
 
 YSuite 插件发现兼容性须在两个发行变体安装后分别确认；不能据此推断 Hook 已注册或实际生效。可从原启动入口回退。
+
+YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.

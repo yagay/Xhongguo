@@ -142,3 +142,5 @@
 ## YSuite 插件入口
 
 YSuite 插件入口仅提供独立设置导航（发现协议 v1），不代表已提供跨应用 Hook 状态或远程设置写入。
+
+YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.

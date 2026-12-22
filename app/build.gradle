@@ -31,7 +31,6 @@ android {
 
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
 
-        resConfigs("zh", "en")
     }
 
     flavorDimensions += "distribution"
@@ -115,3 +114,6 @@ dependencies {
     implementation "com.google.android.material:material:1.12.0"
     testImplementation "junit:junit:4.13.2"
 }
+
+// Shared independent-app runtime (locked YCommon source, existing app identity retained).
+apply from: rootProject.file('gradle/ycommon-runtime.gradle')

@@ -144,3 +144,5 @@ NativeMineBadgePorts 在 DOT 记录中保存显示方法读取的唯一 View 字
 ## YSuite 插件入口
 
 两种发行变体共享 MainActivity 的 YPlugin v1 intent-filter 和 Activity 元数据。运行时仍由原有入口及宿主 ClassLoader 管理；没有 YSuite 运行依赖。
+
+YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.

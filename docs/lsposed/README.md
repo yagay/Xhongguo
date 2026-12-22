@@ -32,3 +32,5 @@ Android 10（API 29）及以上，支持现代 libxposed API 102 的框架。目
 [公开发行仓库](https://github.com/yagay/Xhongguo-release/releases) · QQ群：106204749
 
 [English](README.en.md)
+
+接入 YCommon 0.8：独立模块支持同签名 YSuite 查询 SDK 状态及自愿同步语言。Hook 状态独立报告；原有功能和设置不变，真机验证待完成。

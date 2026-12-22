@@ -32,3 +32,5 @@ Bilingual release notes are synchronized from the public release, with changes, 
 [Public releases](https://github.com/yagay/Xhongguo-release/releases) · QQ group: 106204749
 
 [中文](README.md)
+
+YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.

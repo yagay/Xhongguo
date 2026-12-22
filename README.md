@@ -112,3 +112,5 @@ rewrite 从同一套源码构建 original（com.yagay.xhongguo）及 lsposed（i
 ## YSuite 插件入口
 
 新版 APK 声明 YSuite 独立插件设置入口（协议 v1）。两个发行变体保留独立配置和 LSPosed 作用域；YSuite 无需运行，实际设备发现及打开行为待验证。
+
+YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.

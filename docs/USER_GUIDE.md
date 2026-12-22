@@ -137,3 +137,5 @@
 ## YSuite 插件入口
 
 升级后可从 YSuite 插件中心打开模块设置。无需将模块嵌入 YSuite；原有启动入口、备份方法及独立 Hook 运行方式不变。
+
+YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.
