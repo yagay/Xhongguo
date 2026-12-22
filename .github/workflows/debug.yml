@@ -6,6 +6,10 @@ on:
     branches: [rewrite]
     paths:
       - '.github/workflows/debug.yml'
+      - 'ycommon-runtime.lock.json'
+      - 'gradle/ycommon-runtime.gradle'
+      - 'app/src/main/AndroidManifest.xml'
+      - 'app/build.gradle'
 
 permissions:
   contents: read
