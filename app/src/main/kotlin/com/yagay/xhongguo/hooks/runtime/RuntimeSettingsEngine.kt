@@ -69,7 +69,8 @@ internal object RuntimeSettingsEngine {
                 .filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV,com.yagay.xhongguo.PlayerControlPolicy.Item.RED_DOT) || it.key in HomeTopTabPolicy.keys }.toSet() else emptySet()
             NativeHomePagerFilter.settingsChanged()
             NativeHomeHeaderCleaner.configure(selection.any { it.key==NativeHomeHeaderCleaner.MENU_KEY },selection.any { it.key==NativeHomeHeaderCleaner.SEARCH_KEY })
-            NativeBottomTabCleaner.configure(selection.map { it.key }.toSet(),settings.restorePause)
+            NativeBottomTabCleaner.configure(selection.map { it.key }.toSet(),settings.restorePause,
+                settings.master && prefs.getBoolean("bottom_navigation_allowlist_mode",false))
             NativeComposeCatalog.configure(settings.restorePause)
             SameProductHotspots.configure(settings.master,selection)
             PlayerGuideCleaner.configure(settings.master,selection)
