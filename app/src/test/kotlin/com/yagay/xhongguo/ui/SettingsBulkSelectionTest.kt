@@ -25,6 +25,24 @@ class SettingsBulkSelectionTest {
             assertTrue(candidates.all { SettingsGroups.scope(it)==scope && it.key !in SettingsCatalog.progressKeys })
         }
     }
+    @Test fun allowlistIsGroupedWithoutJoiningLegacyBulkSelection() {
+        val items=SettingsSchema.visibleItems
+        val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,items)
+        assertEquals(2,menu.size)
+        assertTrue(items.none { it.page==SettingsCatalog.Page.UNCLASSIFIED || SettingsGroups.groupName(it)=="未分类" })
+        val longPress=menu.first()
+        val allowed=SurfaceAllowlist.key(VideoMenuPolicy.key("SPEED"))
+        val row=longPress.items.single { it.key==allowed }
+        assertEquals("独立白名单",SettingsGroups.subsection(longPress,row))
+        assertTrue(allowed !in SettingsBulkSelection.candidates(SettingsCatalog.Page.MENUS,longPress.items).map { it.key })
+        for(scope in PlayerControlPolicy.Scope.entries) {
+            val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,items)
+            val right=groups.single { it.title=="右侧区域" }
+            assertTrue(right.items.any { it.key==SurfaceAllowlist.Region.RIGHT.mode })
+            val options=right.items.filter { it.key.startsWith(SurfaceAllowlist.PREFIX) }
+            assertTrue(options.isNotEmpty() && options.all { SettingsGroups.scope(it)==scope })
+        }
+    }
     @Test fun triStateAndNoOpHandling() {
         val entries=listOf(SettingsBulkSelection.Selection("off",0),SettingsBulkSelection.Selection("count",1),SettingsBulkSelection.Selection("all",2))
         val all=SettingsBulkSelection.Action.ALL

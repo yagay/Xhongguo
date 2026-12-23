@@ -9,7 +9,6 @@ import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.VideoMenuPolicy
 import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.PlayerControlPolicy
-import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.TimelinePreferences
 
 /** UI-only schema. Existing configuration keys remain authoritative. */

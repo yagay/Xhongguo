@@ -12,6 +12,8 @@ on:
       - 'app/build.gradle'
       - 'app/src/main/kotlin/**/SurfaceAllowlist.kt'
       - 'app/src/test/kotlin/**/SurfaceAllowlistPolicyTest.kt'
+      - 'app/src/main/kotlin/**/SettingsGroups.kt'
+      - 'app/src/main/kotlin/**/SettingsSchema.kt'
 
 permissions:
   contents: read

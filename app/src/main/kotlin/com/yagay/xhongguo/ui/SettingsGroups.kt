@@ -5,6 +5,7 @@ import com.yagay.xhongguo.PlayerControlPolicy
 import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.MineMenuPolicy
 import com.yagay.xhongguo.VideoMenuPolicy
+import com.yagay.xhongguo.SurfaceAllowlist
 
 /** Presentation only: keys, defaults and host behaviors remain in SettingsSchema/Catalog. */
 internal object SettingsGroups {
@@ -25,8 +26,13 @@ internal object SettingsGroups {
     val scopes=PlayerControlPolicy.Scope.entries
     private val controls=PlayerControlPolicy.options.associateBy { it.key }
     private val extraControls=setOf(PlayerControlPolicy.Item.PAUSE_ICON,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,PlayerControlPolicy.Item.GUIDE_BUBBLES)
-    fun scope(item:SettingsSchema.Item):PlayerControlPolicy.Scope? =
-        (if(com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key))PlayerControlPolicy.Scope.HOME else controls[item.key]?.scope)?.takeIf { item.page==SettingsCatalog.Page.CONTROLS }
+    fun scope(item:SettingsSchema.Item):PlayerControlPolicy.Scope? {
+        if(item.page!=SettingsCatalog.Page.CONTROLS)return null
+        val key=SurfaceAllowlist.legacy(item.key)
+        return if(com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(key) ||
+            SurfaceAllowlist.region(item.key)==SurfaceAllowlist.Region.TOP) PlayerControlPolicy.Scope.HOME
+        else controls[key]?.scope
+    }
     fun direct(item:SettingsSchema.Item):Boolean =
         item.page==SettingsCatalog.Page.TOOLS ||
         item.key in setOf(PlayerControlPolicy.MASTER,AdCleanupPolicy.MASTER,AdCleanupPolicy.Category.LIVE.key,"restore_controls_pause")
@@ -45,6 +51,17 @@ internal object SettingsGroups {
     }
     private fun category(item:SettingsSchema.Item):Category {
         val key=item.key
+        SurfaceAllowlist.region(key)?.let { region ->
+            return when(region) {
+                SurfaceAllowlist.Region.VIDEO -> Category.LONG_PRESS
+                SurfaceAllowlist.Region.BOTTOM -> Category.NAVIGATION
+                SurfaceAllowlist.Region.SHORTCUTS -> Category.SHORTCUTS
+                SurfaceAllowlist.Region.DRAWER -> Category.DRAWER
+                SurfaceAllowlist.Region.TOP -> Category.TOP
+                SurfaceAllowlist.Region.RIGHT -> Category.RIGHT
+                SurfaceAllowlist.Region.EXTRAS -> Category.EXTRA
+            }
+        }
         if(com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(key))return Category.TOP
         controls[key]?.let { return controlCategory(it.item) }
         return when {
@@ -104,7 +121,8 @@ internal object SettingsGroups {
         com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS -> -10
         "timeline_enabled" -> 0
         "timeline_home","timeline_series" -> 1
-        else -> 10
+        in SurfaceAllowlist.modes -> 40
+        else -> if(item.key.startsWith(SurfaceAllowlist.PREFIX))41 else 10
     }
     fun groups(page:SettingsCatalog.Page,scope:PlayerControlPolicy.Scope,items:List<SettingsSchema.Item>):List<Group> =
         items.filter { it.page==page && !direct(it) && (scope(it)==null || scope(it)==scope) }
@@ -150,7 +168,8 @@ internal object SettingsGroups {
         "entry" -> "通知栏与长按菜单入口"
         else -> ""
     }
-    fun subsection(group:Group,item:SettingsSchema.Item):String=when(group.id.substringAfterLast(':')) {
+    fun subsection(group:Group,item:SettingsSchema.Item):String=if(SurfaceAllowlist.region(item.key)!=null)
+        "独立白名单" else when(group.id.substringAfterLast(':')) {
         "audio" -> when { item.key.startsWith("audio_external_")->"其他应用音频";item.key.startsWith("audio_call_")->"通话";else->"音频焦点" }
         "progress" -> if(item.key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)"旧版兼容" else "页面进度条"
         "continuity" -> if(item.key=="app_playback_mode")"播放模式" else "播放保护"
@@ -171,7 +190,7 @@ internal object SettingsGroups {
     fun isGroupMaster(item:SettingsSchema.Item,items:List<SettingsSchema.Item>)=items.any { item.key in it.parents } ||
         item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE
     fun favorite(item:SettingsSchema.Item):Boolean =
-        item.key!="master_on" && !AdCleanupPolicy.isAdSetting(item.key) && !PlayerControlPolicy.isSetting(item.key) &&
+        item.key!="master_on" && SurfaceAllowlist.region(item.key)==null && !AdCleanupPolicy.isAdSetting(item.key) && !PlayerControlPolicy.isSetting(item.key) &&
         item.kind in setOf(SettingsSchema.Kind.SWITCH,SettingsSchema.Kind.SPEED_MODE,SettingsSchema.Kind.DOWNLOAD_MODE,
             SettingsSchema.Kind.QUALITY_MODE,SettingsSchema.Kind.MODE)
     fun modeRelevant(key:String,mode:Int,fallback:Boolean):Boolean=when(key) {
