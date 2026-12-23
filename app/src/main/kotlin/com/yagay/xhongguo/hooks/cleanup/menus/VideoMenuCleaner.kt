@@ -61,7 +61,9 @@ internal object VideoMenuCleaner {
                 return entry.takeIf { registered }
             }
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
-                val selection = if(ControlRevealController.revealed())emptySet() else selected
+                val revealed=ControlRevealController.revealed()
+                val selection = if(revealed)emptySet() else selected
+                val allowlistActive=allowlist && !revealed
                 FeatureTrace.route("video-menu-cleaner",Stage.TRIGGERED,route)
                 val requested = settingsEnabled()
                 val revealRequested=ControlRevealController.menuEnabled()
@@ -74,7 +76,7 @@ internal object VideoMenuCleaner {
                 val addReveal = reveal != null && revealRequested
                 if (firstHit.compareAndSet(false, true))
                     LogUtil.info("播放器原生菜单命中: route=$route settingsEnabled=$requested entryBound=" + (settings != null))
-                if ((!allowlist && selection.isEmpty() && !addSettings && !addReveal) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
+                if ((!allowlistActive && selection.isEmpty() && !addSettings && !addReveal) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
                 var entryPrepared = false
                 var revealPrepared=false
                 var preparedRemoved=emptyList<String>()
@@ -86,7 +88,7 @@ internal object VideoMenuCleaner {
                         val observed = mutableSetOf<String>()
                         val lists = fields.map { field ->
                             val source = field.get(original) as? List<*> ?: error("not a list: " + field.name)
-                            val filtered=if(allowlist) NativeMenuFilter.filterByMode(source,
+                            val filtered=if(allowlistActive) NativeMenuFilter.filterByMode(source,
                                 { entry->entry?.let(contract::id) },selection,NativeMenuFilter.Mode.SHOW_SELECTED)
                             else NativeMenuFilter.filter(source,
                                 { entry->entry?.let(contract::id) },{ id->VideoMenuPolicy.hide(id,selection) }) { entry,id->
@@ -139,7 +141,7 @@ internal object VideoMenuCleaner {
                     FeatureTrace.feature(com.yagay.xhongguo.VideoGesturePolicy.MENU,Stage.APPLIED,"native menu model dispatched","video-menu-settings")
                     LogUtil.incr("nativeVideoMenuRevealDispatched")
                 }
-                if (selection.isNotEmpty() || allowlist) LogUtil.incr("videoMenuPresentationFiltered")
+                if (selection.isNotEmpty() || allowlistActive) LogUtil.incr("videoMenuPresentationFiltered")
                 return result
             }
 
