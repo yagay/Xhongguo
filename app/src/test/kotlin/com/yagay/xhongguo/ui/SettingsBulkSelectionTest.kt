@@ -62,6 +62,20 @@ class SettingsBulkSelectionTest {
         assertTrue(items.any { it.key==PlayerControlPolicy.MASTER })
         assertTrue(items.none { it.key in VideoMenuPolicy.keys })
     }
+    @Test fun discoveredCategoryAppearsOnceAndDefaultsToNotAllowed() {
+        val key=HomeCategoryPolicy.candidate("future_carousel","新分类")!!
+        val previous=HomeCategoryPolicy.discovered.keys.toList()
+        try {
+            HomeCategoryPolicy.remember(previous+key)
+            val allow=SurfaceAllowlist.key(key)
+            val visible=SettingsSchema.visibleItems { it==SurfaceAllowlist.Region.TOP.mode }
+            assertEquals(listOf(allow),SettingsSchema.search("新分类",visible).map { it.key })
+            assertFalse(SettingsRegistry.defaultBoolean(allow))
+            assertEquals(listOf(key),SettingsSchema.search("新分类").map { it.key })
+        } finally {
+            HomeCategoryPolicy.remember(previous)
+        }
+    }
     @Test fun unscopedModeRowsDoNotRepeatAndLegacyShortcutsStayFlat() {
         val items=SettingsSchema.items
         for(page in SettingsCatalog.allPages) {

@@ -210,7 +210,7 @@ class SettingsSchemaTest {
         assertTrue(SettingsSchema.visibleItems.filter { it.key in SettingsCatalog.progressKeys }.all { it.title.contains("进度条") && SettingsGroups.scope(it)==null })
         assertTrue(SettingsGroups.copyScope(PlayerControlPolicy.Scope.HOME) { true }.keys.intersect(SettingsCatalog.progressKeys).isEmpty())
         val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
-        assertEquals(VideoMenuPolicy.MASTER,menu.first().items.first().key)
+        assertEquals(VideoMenuPolicy.ALLOWLIST,menu.first().items.first().key)
         assertEquals(DanmakuMenuPolicy.DISABLE,menu.last().items.first().key)
     }
     @Test fun playbackModeAndFavoritesFollowActualSettingTypes() {
