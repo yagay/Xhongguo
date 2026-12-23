@@ -25,24 +25,42 @@ class SettingsBulkSelectionTest {
             assertTrue(candidates.all { SettingsGroups.scope(it)==scope && it.key !in SettingsCatalog.progressKeys })
         }
     }
-    @Test fun allowlistIsGroupedWithoutJoiningLegacyBulkSelection() {
-        val items=SettingsSchema.visibleItems
-        val menu=SettingsGroups.groups(SettingsCatalog.Page.MENUS,PlayerControlPolicy.Scope.HOME,items)
-        assertEquals(2,menu.size)
-        assertTrue(items.none { it.page==SettingsCatalog.Page.UNCLASSIFIED || SettingsGroups.groupName(it)=="未分类" })
-        val longPress=menu.first()
-        val allowed=SurfaceAllowlist.key(VideoMenuPolicy.key("SPEED"))
-        val row=longPress.items.single { it.key==allowed }
-        assertEquals("独立白名单",SettingsGroups.subsection(longPress,row))
-        assertTrue(allowed !in SettingsBulkSelection.candidates(SettingsCatalog.Page.MENUS,longPress.items).map { it.key })
-        for(scope in PlayerControlPolicy.Scope.entries) {
-            val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,items)
-            val right=groups.single { it.title=="右侧区域" }
-            assertTrue(SettingsGroups.direct(items.single { it.key==SurfaceAllowlist.Region.RIGHT.mode }))
-            assertFalse(right.items.any { it.key==SurfaceAllowlist.Region.RIGHT.mode })
-            val options=right.items.filter { it.key.startsWith(SurfaceAllowlist.PREFIX) }
-            assertTrue(options.isNotEmpty() && options.all { SettingsGroups.scope(it)==scope })
+    @Test fun eachSurfaceShowsOnlyItsActiveListAndWritesOnlyItsActiveKeys() {
+        val both=SettingsSchema.items
+        for(region in SurfaceAllowlist.Region.entries) {
+            val black=SettingsSchema.visibleItems { false }
+            val white=SettingsSchema.visibleItems { it==region.mode }
+            val choices=both.filter { it.key.startsWith(SurfaceAllowlist.PREFIX) && SurfaceAllowlist.region(it.key)==region }
+            assertTrue(region.name,choices.isNotEmpty())
+            assertEquals(1,white.count { it.key==region.mode })
+            assertEquals(1,black.count { it.key==region.mode })
+            for(choice in choices) {
+                val base=SurfaceAllowlist.legacy(choice.key)
+                if(black.none { it.key==base })continue
+                assertFalse(black.any { it.key==choice.key })
+                assertTrue(white.any { it.key==choice.key })
+                assertFalse(white.any { it.key==base })
+                assertEquals(SettingsGroups.groupName(black.single { it.key==base }),SettingsGroups.groupName(choice))
+                assertEquals(choice.key,SettingsSchema.modeKey(base) { it==region.mode })
+                assertEquals(base,SettingsSchema.modeKey(choice.key) { false })
+            }
+            assertTrue(white.filter { it.key.startsWith(SurfaceAllowlist.PREFIX) }.all { SurfaceAllowlist.region(it.key)==region })
+            val page=white.single { it.key==region.mode }.page
+            val results=SettingsSchema.search("",white)
+            assertEquals(white.map { it.key },results.map { it.key })
+            for(scope in PlayerControlPolicy.Scope.entries) {
+                val active=SettingsGroups.groups(page,scope,white).flatMap { SettingsBulkSelection.candidates(page,it.items) }
+                assertTrue(active.none { candidate -> choices.any { SurfaceAllowlist.legacy(it.key)==candidate.key } })
+            }
         }
+    }
+    @Test fun whitelistDoesNotShowInactiveMastersOrProtectedVideoItems() {
+        val items=SettingsSchema.visibleItems { it in SurfaceAllowlist.modes }
+        assertFalse(items.any { it.key in setOf(VideoMenuPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,"hide_mine_shortcuts","hide_mine_drawer") })
+        assertTrue(items.any { it.key=="disable_shopping_mall" })
+        assertTrue(items.any { it.key=="video_longpress_settings" })
+        assertTrue(items.any { it.key==PlayerControlPolicy.MASTER })
+        assertTrue(items.none { it.key in VideoMenuPolicy.keys })
     }
     @Test fun unscopedModeRowsDoNotRepeatAndLegacyShortcutsStayFlat() {
         val items=SettingsSchema.items
@@ -57,7 +75,8 @@ class SettingsBulkSelectionTest {
         val mine=SettingsGroups.groups(SettingsCatalog.Page.CONTENT,PlayerControlPolicy.Scope.HOME,items)
         val shortcuts=mine.single { it.id.endsWith(":shortcuts") }
         assertTrue(shortcuts.items.all { SettingsGroups.subsection(shortcuts,it).isBlank() })
-        assertTrue(mine.single { it.id.endsWith(":shortcut_allow") }.items.any { it.key==SurfaceAllowlist.Region.SHORTCUTS.mode })
+        assertTrue(shortcuts.items.any { it.key==SurfaceAllowlist.Region.SHORTCUTS.mode })
+        assertTrue(mine.none { it.id.endsWith(":shortcut_allow") || it.id.endsWith(":drawer_allow") })
     }
     @Test fun triStateAndNoOpHandling() {
         val entries=listOf(SettingsBulkSelection.Selection("off",0),SettingsBulkSelection.Selection("count",1),SettingsBulkSelection.Selection("all",2))

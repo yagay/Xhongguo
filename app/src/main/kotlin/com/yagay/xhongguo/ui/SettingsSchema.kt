@@ -116,7 +116,36 @@ internal object SettingsSchema {
         return Snapshot(shortcuts,drawer,home,official,all,buildVisible(all)).also { snapshot=it }
     }
     val items:List<Item> get()=snapshot().items
-    val visibleItems:List<Item> get()=snapshot().visible
+    val visibleItems:List<Item> get()=visibleItems { false }
+    private val blacklistMasters=mapOf(
+        VideoMenuPolicy.MASTER to SurfaceAllowlist.Region.VIDEO,
+        PlayerControlPolicy.NAVIGATION_MASTER to SurfaceAllowlist.Region.BOTTOM,
+        "hide_mine_shortcuts" to SurfaceAllowlist.Region.SHORTCUTS,
+        "hide_mine_drawer" to SurfaceAllowlist.Region.DRAWER
+    )
+    private fun blacklistRegion(key:String)=blacklistMasters[key] ?:
+        SurfaceAllowlist.region(SurfaceAllowlist.key(key)) ?:
+        SurfaceAllowlist.Region.VIDEO.takeIf { key in VideoMenuPolicy.keys }
+    /** Project only the active list. Keep old snapshots, dynamic IDs and user selections intact. */
+    fun visibleItems(isWhitelist:(String)->Boolean):List<Item> {
+        val active=SurfaceAllowlist.modes.filterTo(hashSetOf(),isWhitelist)
+        return snapshot().visible.filter { item->
+            val key=item.key
+            when {
+                key in SurfaceAllowlist.modes -> true
+                key.startsWith(SurfaceAllowlist.PREFIX) -> SurfaceAllowlist.region(key)?.mode in active
+                else -> blacklistRegion(key)?.mode !in active
+            }
+        }
+    }
+    fun modeKey(key:String,isWhitelist:(String)->Boolean):String {
+        val canonical=presentationKey(SurfaceAllowlist.legacy(key))
+        val allow=SurfaceAllowlist.key(canonical)
+        val region=SurfaceAllowlist.region(allow) ?:return canonical
+        return if(isWhitelist(region.mode))allow else canonical
+    }
+    fun blacklistEditActive(key:String,isWhitelist:(String)->Boolean)=
+        blacklistRegion(key)?.mode?.let { !isWhitelist(it) } ?: true
     /** Keep the former title searchable without changing persisted keys. */
     private val displayNames=mapOf(
         "system_media_playback" to "后台播放与系统媒体控制",
@@ -152,7 +181,7 @@ internal object SettingsSchema {
             Item("mine_hide_banner", "隐藏我的页面推广横幅", "过滤已适配的快捷入口推广横幅；独立于普通快捷入口清理", "广告清理"),
             Item("mine_hide_gold", "隐藏我的页面金币入口", "仅隐藏我的页面金币入口，不控制悬浮金宝箱", "广告清理")
         ) else if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
-            Item(VideoMenuPolicy.key(id), label, "普通模式勾选隐藏；白名单在独立区域管理", "播放器 · 长按菜单")
+            Item(VideoMenuPolicy.key(id), label, "黑名单模式：勾选后隐藏此项", "播放器 · 长按菜单")
         } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
             .filterKeys { it !in MineMenuPolicy.legacyShortcuts && it !in AdCleanupPolicy.minePromotionKeys }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
@@ -168,25 +197,22 @@ internal object SettingsSchema {
     private fun buildItems():List<Item> {
         val ordinary=ordinaryItems()
         val modes=SurfaceAllowlist.Region.entries.map { region ->
-            val group=region.title+" · 白名单"
-            Item(region.mode,region.title+"：仅显示允许项",
-                when(region) {
-                    SurfaceAllowlist.Region.BOTTOM -> "默认关闭。仅管理已确认的导航入口；至少保留一个，商城仍由独立开关控制"
-                    SurfaceAllowlist.Region.DRAWER -> "默认关闭。设置、账号与隐私等必要项保留；重新打开菜单生效"
-                    SurfaceAllowlist.Region.SHORTCUTS -> "默认关闭。选择允许显示的快捷入口；重新进入页面，必要时重启红果"
-                    SurfaceAllowlist.Region.TOP -> "默认关闭。仅显示已允许的分类，至少保留当前分类；原生分页重新加载时生效"
-                    SurfaceAllowlist.Region.RIGHT -> "默认关闭。分别选择刷剧与全集的已识别右侧控件；不会隐藏未验证的视图"
-                    SurfaceAllowlist.Region.EXTRAS -> "默认关闭。仅管理已识别的标签、首发标识、搜同款热点和功能引导，不过滤整条视频"
-                    else -> "默认关闭。仅显示允许的长按菜单项；普通隐藏配置独立保存"
-                },group)
+            val semantics="关闭：黑名单，勾选后隐藏。开启：白名单，只显示勾选项。"
+            val note=when(region) {
+                SurfaceAllowlist.Region.BOTTOM -> "至少保留一个导航入口；商城独立设置。"
+                SurfaceAllowlist.Region.DRAWER -> "保留设置、账号与隐私等必要项。"
+                SurfaceAllowlist.Region.TOP -> "至少保留一个首页分类。"
+                SurfaceAllowlist.Region.RIGHT,SurfaceAllowlist.Region.EXTRAS -> "仅管理已识别的控件。"
+                else -> ""
+            }
+            Item(region.mode,region.title+" · 白名单模式",semantics+note,region.title,aliases="黑名单 筛选模式 仅显示允许项")
         }
         val choices=ordinary.mapNotNull { item->
             val key=SurfaceAllowlist.key(item.key)
             val region=SurfaceAllowlist.region(key) ?:return@mapNotNull null
             val label=MineMenuPolicy.drawer[item.key] ?: item.title.removePrefix("隐藏")
             if(region==SurfaceAllowlist.Region.DRAWER && label in MineMenuPolicy.protectedDrawer)return@mapNotNull null
-            item.copy(key=key,title="允许显示："+label,summary="仅在此区域的白名单模式下生效，不修改原有隐藏设置",
-                group=region.title+" · 白名单",note="")
+            item.copy(key=key,title="允许显示："+label,summary="白名单模式：只有勾选才显示",group=region.title,note="")
         }
         return (ordinary.filterNot { it.key in SurfaceAllowlist.modes }+modes+choices).distinctBy { it.key }
     }
@@ -234,13 +260,13 @@ internal object SettingsSchema {
     fun presentationKey(key:String)=if(key==SettingsKeys.DOWNLOAD_MAX_QUALITY)SettingsKeys.MAX_QUALITY else com.yagay.xhongguo.SettingsConsolidation.primary(key)
     /** Reset composite rows once, never let obsolete aliases override their canonical defaults. */
     fun resetValues(items:List<Item>):Map<String,Any> {
-        val byKey=visibleItems.associateBy { it.key }
+        val byKey=snapshot().visible.associateBy { it.key }
         return items.mapNotNull { byKey[presentationKey(it.key)] }
             .distinctBy { it.key }.flatMap { defaults(it).entries }.associate { it.key to it.value }
     }
-    fun search(query: String): List<Item> {
+    fun search(query: String,items:List<Item> = visibleItems): List<Item> {
         val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        return visibleItems.filter { item ->
+        return items.filter { item ->
             val all = "${item.title} ${item.summary} ${SettingsGroups.path(item)} ${SettingsCatalog.parent(item.page).title} ${item.group} ${item.aliases} ${SettingsFeaturePolicy.previousTitle(item.key)} ${item.key}"
             tokens.all { all.contains(it, ignoreCase = true) }
         }

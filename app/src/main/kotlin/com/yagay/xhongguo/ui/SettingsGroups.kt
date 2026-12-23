@@ -17,7 +17,7 @@ internal object SettingsGroups {
         TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
         BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
         NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
-        SHORTCUT_ALLOW("快捷入口白名单","grid"), DRAWER_ALLOW("侧边菜单白名单","panel-right"), OFFICIAL_SETTINGS("设置页面清理","tune"),
+        OFFICIAL_SETTINGS("设置页面清理","tune"),
         LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
         FEED_FILTERS("刷剧内容过滤","play"), ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
         HOST_FEATURES("红果功能","grid"), APPEARANCE("模块外观","display"), ENTRY("模块入口","grid"),
@@ -53,12 +53,12 @@ internal object SettingsGroups {
     }
     private fun category(item:SettingsSchema.Item):Category {
         val key=item.key
-        SurfaceAllowlist.region(key)?.let { region ->
+        (SurfaceAllowlist.region(key) ?: SurfaceAllowlist.region(SurfaceAllowlist.key(key)))?.let { region ->
             return when(region) {
                 SurfaceAllowlist.Region.VIDEO -> Category.LONG_PRESS
                 SurfaceAllowlist.Region.BOTTOM -> Category.NAVIGATION
-                SurfaceAllowlist.Region.SHORTCUTS -> Category.SHORTCUT_ALLOW
-                SurfaceAllowlist.Region.DRAWER -> Category.DRAWER_ALLOW
+                SurfaceAllowlist.Region.SHORTCUTS -> Category.SHORTCUTS
+                SurfaceAllowlist.Region.DRAWER -> Category.DRAWER
                 SurfaceAllowlist.Region.TOP -> Category.TOP
                 SurfaceAllowlist.Region.RIGHT -> Category.RIGHT
                 SurfaceAllowlist.Region.EXTRAS -> Category.EXTRA
@@ -123,8 +123,8 @@ internal object SettingsGroups {
         com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS -> -10
         "timeline_enabled" -> 0
         "timeline_home","timeline_series" -> 1
-        in SurfaceAllowlist.modes -> 40
-        else -> if(item.key.startsWith(SurfaceAllowlist.PREFIX))41 else 10
+        in SurfaceAllowlist.modes -> -40
+        else -> 10
     }
     fun groups(page:SettingsCatalog.Page,scope:PlayerControlPolicy.Scope,items:List<SettingsSchema.Item>):List<Group> =
         items.filter { it.page==page && !direct(it) && (scope(it)==null || scope(it)==scope) }
@@ -142,8 +142,7 @@ internal object SettingsGroups {
         else -> true
     }
     fun sectionLabel(page:SettingsCatalog.Page,g:Group):String=when(page) {
-        SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer") || g.id.endsWith(":shortcut_allow") ||
-            g.id.endsWith(":drawer_allow") || g.id.endsWith(":official_settings"))"我的页面" else "首页与导航"
+        SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer") || g.id.endsWith(":official_settings"))"我的页面" else "首页与导航"
         SettingsCatalog.Page.MODULE -> if(g.id.endsWith(":host_features"))"" else "模块设置"
         SettingsCatalog.Page.ADS -> "广告与推广"
         else -> ""
@@ -163,7 +162,6 @@ internal object SettingsGroups {
         "extra" -> "暂停图标、搜同款浮层"
         "shortcuts" -> "我的页面快捷功能"
         "drawer" -> "我的页面侧边菜单"
-        "shortcut_allow","drawer_allow" -> "只影响独立白名单，不改普通隐藏设置"
         "official_settings" -> "官方设置列表 · 进入官方设置后动态发现"
         "long_press" -> "原生长按菜单项目"
         "danmaku" -> "弹幕点击操作"
@@ -172,12 +170,12 @@ internal object SettingsGroups {
         "entry" -> "通知栏与长按菜单入口"
         else -> ""
     }
-    fun subsection(group:Group,item:SettingsSchema.Item):String=if(SurfaceAllowlist.region(item.key)!=null)
-        "独立白名单" else when(group.id.substringAfterLast(':')) {
+    fun subsection(group:Group,item:SettingsSchema.Item):String=if(item.key in SurfaceAllowlist.modes)
+        "" else when(group.id.substringAfterLast(':')) {
         "audio" -> when { item.key.startsWith("audio_external_")->"其他应用音频";item.key.startsWith("audio_call_")->"通话";else->"音频焦点" }
         "progress" -> if(item.key==com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)"旧版兼容" else "页面进度条"
         "continuity" -> if(item.key=="app_playback_mode")"播放模式" else "播放保护"
-        "long_press" -> if(item.key==VideoMenuPolicy.MASTER) "" else menuSection(item.key)
+        "long_press" -> if(item.key==VideoMenuPolicy.MASTER) "" else menuSection(SurfaceAllowlist.legacy(item.key))
         else -> ""
     }
     fun counted(items:List<SettingsSchema.Item>):List<SettingsSchema.Item> = items.filter { item ->
@@ -194,7 +192,7 @@ internal object SettingsGroups {
     fun isGroupMaster(item:SettingsSchema.Item,items:List<SettingsSchema.Item>)=items.any { item.key in it.parents } ||
         item.key==com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE
     fun favorite(item:SettingsSchema.Item):Boolean =
-        item.key!="master_on" && SurfaceAllowlist.region(item.key)==null && !AdCleanupPolicy.isAdSetting(item.key) && !PlayerControlPolicy.isSetting(item.key) &&
+        item.key!="master_on" && SurfaceAllowlist.region(item.key)==null && SurfaceAllowlist.region(SurfaceAllowlist.key(item.key))==null && !AdCleanupPolicy.isAdSetting(item.key) && !PlayerControlPolicy.isSetting(item.key) &&
         item.kind in setOf(SettingsSchema.Kind.SWITCH,SettingsSchema.Kind.SPEED_MODE,SettingsSchema.Kind.DOWNLOAD_MODE,
             SettingsSchema.Kind.QUALITY_MODE,SettingsSchema.Kind.MODE)
     fun modeRelevant(key:String,mode:Int,fallback:Boolean):Boolean=when(key) {
@@ -212,10 +210,10 @@ internal object SettingsGroups {
         else -> "内容操作"
     }
     fun compact(item: SettingsSchema.Item): Boolean =
-        item.kind == SettingsSchema.Kind.SWITCH && item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key) || item.key in AdCleanupPolicy.keys ||
+        item.kind == SettingsSchema.Kind.SWITCH && (item.key.startsWith(SurfaceAllowlist.PREFIX) || item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key) || item.key in AdCleanupPolicy.keys ||
         item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
         item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer || com.yagay.xhongguo.OfficialSettingsCleanupPolicy.isDynamic(item.key) ||
-        item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE)
+        item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE))
     fun copyScope(source:PlayerControlPolicy.Scope,selected:(String)->Boolean):Map<String,Boolean> =
         com.yagay.xhongguo.SettingsConsolidation.copyScope(source,selected)
 }

@@ -117,4 +117,4 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 
 ### 分区域白名单
 
-分区域白名单默认关闭，原有隐藏选项与白名单选择独立保留。适配边界和重新加载条件见 [用户指南](docs/USER_GUIDE.md)。
+每个区域用一个开关切换同一张列表：默认黑名单（勾选隐藏），开启后为白名单（勾选才显示）。只显示当前模式的选项，未使用的旧配置不会被覆盖。适配边界和重新加载条件见 [用户指南](docs/USER_GUIDE.md)。

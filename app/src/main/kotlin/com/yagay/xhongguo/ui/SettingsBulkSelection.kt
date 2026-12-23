@@ -7,6 +7,7 @@ import com.yagay.xhongguo.AdCleanupPolicy
 import com.yagay.xhongguo.VideoMenuPolicy
 import com.yagay.xhongguo.DanmakuMenuPolicy
 import com.yagay.xhongguo.MineMenuPolicy
+import com.yagay.xhongguo.SurfaceAllowlist
 
 /** Selection rules independent of rendering and configured-count badges. */
 internal object SettingsBulkSelection {
@@ -21,13 +22,13 @@ internal object SettingsBulkSelection {
                 key !in SettingsCatalog.progressKeys && key !in SettingsConsolidation.aliases &&
                 key!=DanmakuMenuPolicy.DISABLE && key!=AdCleanupPolicy.Category.LIVE.key && !SettingsGroups.independentTail(item) &&
                 item.kind==SettingsSchema.Kind.SWITCH &&
-                when(page) {
+                (key.startsWith(SurfaceAllowlist.PREFIX) || when(page) {
                     SettingsCatalog.Page.CONTENT -> key in PlayerControlPolicy.navigationKeys || key in MineMenuPolicy.shortcuts || key in MineMenuPolicy.drawer
                     SettingsCatalog.Page.CONTROLS -> key in PlayerControlPolicy.keys
                     SettingsCatalog.Page.MENUS -> key in VideoMenuPolicy.keys || key in DanmakuMenuPolicy.keys
                     SettingsCatalog.Page.ADS -> key in AdCleanupPolicy.keys || key in AdCleanupPolicy.minePromotionKeys
                     else -> false
-                }
+                })
         }
     }
     fun target(action:Action,mode:Int)=when(action) {

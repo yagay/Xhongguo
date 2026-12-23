@@ -14,7 +14,7 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 - **Compatibility strategy:** universal-first hooks, semantic and structural discovery, fail-open for uncertain capabilities. A setting does not establish verified functionality on every device.
 
 - **YSuite plugin entry:** declares independent settings navigation for compatible YSuite managers without changing the Hook lifecycle; device discovery remains to be verified.
-- Add optional per-surface allowlists for long-press menus, bottom navigation, player actions, Mine menus, home categories and selected video labels and prompts, while retaining the existing hide settings.
+- Use one switch per area to choose between hiding checked items and showing only checked items. Only the active list is shown and existing choices are retained.
 
 <!-- section:requirements -->
 ## Requirements

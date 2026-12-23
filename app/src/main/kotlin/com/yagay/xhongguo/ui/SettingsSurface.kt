@@ -86,7 +86,7 @@ internal class SettingsSurface(
             addAll(favorites.getStringSet("keys", emptySet()).orEmpty().map(SettingsSchema::presentationKey))
         }
     }
-    private fun visibleItems()=SettingsSchema.visibleItems.filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }
+    private fun visibleItems()=SettingsSchema.visibleItems(::rawEnabled).filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }
     private fun availablePage(target: SettingsCatalog.Page) = visibleItems().any { SettingsCatalog.contains(target,it.page) }
     private var forcedVisibleKey:String?=null
     private fun relevant(item:SettingsSchema.Item)=stateModel.relevant(item,forcedVisibleKey)
@@ -135,7 +135,7 @@ internal class SettingsSurface(
     }
     fun open(target: SettingsCatalog.Page, key: String? = null) {
         val previousPage=page
-        val primary=key?.let(SettingsSchema::presentationKey)
+        val primary=key?.let { SettingsSchema.modeKey(it,::rawEnabled) }
         val item = visibleItems().firstOrNull { it.key == primary }
         rememberPosition()
         item?.let { SettingsGroups.scope(it)?.let(accordion::selectScope) }
@@ -374,13 +374,13 @@ internal class SettingsSurface(
             val sections=SettingsSectionRenderer(theme)
             val copyBlock=sections.create(presetBody,"配置复制","copy").body
             copyBlock.addView(components.actionRow("复制当前配置到" + destination.title,"","copy") {
-                val values = SettingsGroups.copyScope(accordion.scope,::rawEnabled).filter { (key,value)->!value || allowed(key) }
+                val values = SettingsGroups.copyScope(accordion.scope,::rawEnabled).filter { (key,value)->SettingsSchema.blacklistEditActive(key,::rawEnabled) && (!value || allowed(key)) }
                 AlertDialog.Builder(theme.dialogContext()).setTitle("复制控件配置")
-                    .setMessage("覆盖" + destination.title + "中共有控件的选择；导航、进度条和总开关不变。")
+                    .setMessage("覆盖" + destination.title + "中共有控件的选择；白名单区域、导航、进度条和总开关不变。")
                     .setNegativeButton("取消",null).setPositiveButton("复制") { _,_ -> set(values) }.showStyled(theme)
             })
             val presets=sections.create(presetBody,"快捷预设","tune").body
-            presets.addView(theme.label("预设不修改底部导航、进度条或旧版清屏；隐藏本页控件不等于完全清屏",11,theme.secondary).apply { setPadding(theme.dp(10),theme.dp(6),theme.dp(10),theme.dp(5)) })
+            presets.addView(theme.label("预设不修改白名单区域、底部导航、进度条或旧版清屏",11,theme.secondary).apply { setPadding(theme.dp(10),theme.dp(6),theme.dp(10),theme.dp(5)) })
             val presetRows=listOf(listOf("隐藏本页控件" to "clear","仅保留常用播放入口" to "playback"),listOf("恢复独立控件显示" to "reset"))
             for (presetRow in presetRows) {
                 val actions=theme.row()
@@ -390,7 +390,7 @@ internal class SettingsSurface(
                         .setMessage(if(id=="reset")"取消首页与全集的独立控件隐藏；旧版清屏、进度条与导航不变" else "仅调整当前播放页面的独立控件；旧版清屏、进度条与导航不变")
                         .setNegativeButton("取消",null).setPositiveButton("应用") { _,_ ->
                             val changes=com.yagay.xhongguo.SettingsConsolidation.preset(id,accordion.scope,rawEnabled(SettingsKeys.LEGACY_HIDE_PROGRESS))
-                                .filter { (key,value) -> value!=true || allowed(key) }
+                                .filter { (key,value) -> SettingsSchema.blacklistEditActive(key,::rawEnabled) && (value!=true || allowed(key)) }
                             set(changes)
                         }.showStyled(theme)
                     Unit
@@ -635,7 +635,7 @@ internal class SettingsSurface(
                     recent.forEach { s -> entry(recentGroup, s, "", "›") { input.setText(s); input.setSelection(s.length) } }
                 }
             }
-            val items = SettingsSchema.search(q).filter { PanelPreferences.visible(it.key,standalone,rawEnabled(PanelPreferences.ENTRY)) }
+            val items = SettingsSchema.search(q,visibleItems())
             title(content, if (items.isEmpty()) "没有匹配的设置" else "搜索结果 · ${items.size}")
             if(items.isEmpty()) { content.addView(theme.pageSummary("试试功能名称或关键词"));return }
             items.groupBy { it.page }.forEach { (destination,results)->

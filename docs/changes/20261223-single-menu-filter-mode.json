@@ -1,0 +1,5 @@
+{
+  "category": "ui",
+  "zh": "七处菜单与控件改用同一个开关切换黑白名单，只显示当前模式的列表并保留历史选择。",
+  "en": "Switch between blocklist and allowlist modes with one switch per area. Only the active list appears, and existing selections are retained."
+}
