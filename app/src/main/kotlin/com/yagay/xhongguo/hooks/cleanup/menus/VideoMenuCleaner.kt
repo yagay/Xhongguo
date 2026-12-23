@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Verified native menu capture and optional external settings action. */
 internal object VideoMenuCleaner {
     @Volatile private var selected = emptySet<String>()
+    @Volatile private var allowlist = false
     @Volatile private var lastNativeEntryAt = 0L
     @Volatile private var lastNativeRevealAt=0L
     @Volatile private var nativeCaptureBound=false
@@ -19,7 +20,7 @@ internal object VideoMenuCleaner {
     fun hasNativeEntrySince(gestureStart: Long): Boolean =
         gestureStart > 0L && lastNativeEntryAt >= gestureStart
     fun hasNativeRevealSince(gestureStart:Long)=gestureStart>0L && lastNativeRevealAt>=gestureStart
-    fun configure(ids: Set<String>) { selected = ids.toSet() }
+    fun configure(ids: Set<String>, allowlistMode:Boolean=false) { selected = ids.toSet(); allowlist = allowlistMode }
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
                 settingsEnabled: () -> Boolean, openSettings: () -> Unit): Boolean {
         if(pkg!=TargetNames.CN_PACKAGE)return false
@@ -73,7 +74,7 @@ internal object VideoMenuCleaner {
                 val addReveal = reveal != null && revealRequested
                 if (firstHit.compareAndSet(false, true))
                     LogUtil.info("播放器原生菜单命中: route=$route settingsEnabled=$requested entryBound=" + (settings != null))
-                if ((selection.isEmpty() && !addSettings && !addReveal) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
+                if ((!allowlist && selection.isEmpty() && !addSettings && !addReveal) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
                 var entryPrepared = false
                 var revealPrepared=false
                 var preparedRemoved=emptyList<String>()
@@ -85,8 +86,9 @@ internal object VideoMenuCleaner {
                         val observed = mutableSetOf<String>()
                         val lists = fields.map { field ->
                             val source = field.get(original) as? List<*> ?: error("not a list: " + field.name)
-                            val filtered=NativeMenuFilter.filter(source,
-                                { entry->entry?.let(contract::id) },{ id->VideoMenuPolicy.hide(id,selection) }) { entry,id->
+                            val filtered=NativeMenuFilter.filterByMode(source,
+                                { entry->entry?.let(contract::id) },selection,
+                                if(allowlist) NativeMenuFilter.Mode.SHOW_SELECTED else NativeMenuFilter.Mode.HIDE_SELECTED) { entry,id->
                                 observed.add(id)
                                 if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry?.javaClass?.name.orEmpty(),"video-menu-cleaner")
                             }
@@ -136,7 +138,7 @@ internal object VideoMenuCleaner {
                     FeatureTrace.feature(com.yagay.xhongguo.VideoGesturePolicy.MENU,Stage.APPLIED,"native menu model dispatched","video-menu-settings")
                     LogUtil.incr("nativeVideoMenuRevealDispatched")
                 }
-                if (selection.isNotEmpty()) LogUtil.incr("videoMenuPresentationFiltered")
+                if (selection.isNotEmpty() || allowlist) LogUtil.incr("videoMenuPresentationFiltered")
                 return result
             }
 
