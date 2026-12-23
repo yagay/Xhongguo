@@ -57,8 +57,7 @@ internal object SettingsModel {
         "timeline_timing" -> "显示时机"
         else -> "文字外观"
     }
-    fun hideInGroup(item:SettingsSchema.Item)=!SettingsGroups.independentTail(item) &&
-        item.key !in SettingsCatalog.progressKeys &&
+    fun hideInGroup(item:SettingsSchema.Item)=item.key !in SettingsCatalog.progressKeys &&
         SettingsGroups.compact(item)
     fun expansionChanges(current:Set<String>,next:String?):Set<String> =
         current.filter { it!=next }.toSet() + listOfNotNull(next).filter { it !in current }

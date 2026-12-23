@@ -20,11 +20,11 @@ internal object SettingsBulkSelection {
             val key=item.key
             item.page==page && !SettingsGroups.isGroupMaster(item,items) &&
                 key !in SettingsCatalog.progressKeys && key !in SettingsConsolidation.aliases &&
-                key!=DanmakuMenuPolicy.DISABLE && key!=AdCleanupPolicy.Category.LIVE.key && !SettingsGroups.independentTail(item) &&
+                key!=DanmakuMenuPolicy.DISABLE && key!=AdCleanupPolicy.Category.LIVE.key && !SettingsGroups.independentNavigation(item) &&
                 item.kind==SettingsSchema.Kind.SWITCH &&
                 (key.startsWith(SurfaceAllowlist.PREFIX) || when(page) {
                     SettingsCatalog.Page.CONTENT -> key in PlayerControlPolicy.navigationKeys || key in MineMenuPolicy.shortcuts || key in MineMenuPolicy.drawer
-                    SettingsCatalog.Page.CONTROLS -> key in PlayerControlPolicy.keys
+                    SettingsCatalog.Page.CONTROLS -> key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(key)
                     SettingsCatalog.Page.MENUS -> key in VideoMenuPolicy.keys || key in DanmakuMenuPolicy.keys
                     SettingsCatalog.Page.ADS -> key in AdCleanupPolicy.keys || key in AdCleanupPolicy.minePromotionKeys
                     else -> false

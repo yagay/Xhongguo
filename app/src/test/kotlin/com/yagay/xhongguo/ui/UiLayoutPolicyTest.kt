@@ -27,11 +27,15 @@ class UiLayoutPolicyTest {
         val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTENT,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
         val nav=groups.single { it.title=="底部导航" }
         assertTrue(nav.items.any { it.key==PlayerControlPolicy.NAVIGATION_MASTER })
-        assertTrue(nav.items.any { it.key=="disable_shopping_mall" && it.parents.isEmpty() })
+        val tools=groups.single { it.title=="导航附加功能" }
+        val independent=setOf("disable_shopping_mall","player_control_home_red_dot")
+        assertEquals(independent,tools.items.map { it.key }.toSet())
+        assertTrue(tools.items.all { it.parents.isEmpty() })
+        assertTrue(nav.items.none { it.key in independent })
         assertFalse(nav.items.any { it.key=="pull_refresh" })
         assertTrue(SettingsGroups.collapsible(SettingsCatalog.Page.CONTENT,nav))
         assertFalse(groups.any { it.title=="首页功能" })
-        assertTrue(SettingsGroups.counted(nav.items).any { it.key=="disable_shopping_mall" })
+        assertTrue(SettingsGroups.counted(nav.items).none { it.key in independent })
         assertFalse(SettingsGroups.counted(nav.items).any { it.key==PlayerControlPolicy.NAVIGATION_MASTER })
         assertTrue(groups.filter { it.title in setOf("快捷入口","侧边菜单") }.all { SettingsGroups.sectionLabel(SettingsCatalog.Page.CONTENT,it)=="我的页面" })
     }

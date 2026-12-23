@@ -402,7 +402,7 @@ internal class SettingsSurface(
             }
             }
         }
-        if(category==SettingsCatalog.Page.CONTROLS)parent.addView(theme.sectionHint("按显示位置清理控件"))
+        if(category==SettingsCatalog.Page.CONTROLS)parent.addView(theme.sectionHint("黑白名单只管理所属列表；其他区域独立隐藏"))
         val groupList=model.groups
         var accordionCard:LinearLayout?=null
         var previousSection=""
@@ -444,9 +444,9 @@ internal class SettingsSurface(
                 val hasSubsections=g.items.any { SettingsGroups.subsection(g,it).isNotBlank() }
                 val masters=g.items.filter { SettingsGroups.isGroupMaster(it,g.items) && (!hasSubsections || SettingsGroups.subsection(g,it).isBlank()) }
                 masters.forEach { master -> addItem(listBody,master,nested=master.parents.any { key->masters.any { it.key==key } }) }
-                val childrenItems=g.items.filterNot { it in masters || SettingsGroups.independentTail(it) }
+                val childrenItems=g.items.filterNot { it in masters }
                 val selectable=SettingsBulkSelection.candidates(category,g.items)
-                val dependentItems=g.items.filter { it.parents.isNotEmpty() && !SettingsGroups.independentTail(it) }
+                val dependentItems=g.items.filter { it.parents.isNotEmpty() }
                 if(dependentItems.isNotEmpty()) {
                     val dependencyHint=theme.label("上级功能未启用 · 保留原选择",theme.metrics.bodyText,theme.secondary).apply {
                         setPadding(theme.dp(12),theme.dp(6),theme.dp(12),theme.dp(6))
@@ -475,11 +475,6 @@ internal class SettingsSurface(
                     }
                 }
                 renderSubsections(listBody,g,childrenItems,true)
-                val independent=g.items.filter(SettingsGroups::independentTail)
-                if(independent.isNotEmpty()) {
-                    val independentBlock=sections.create(body,"商城功能","grid").body
-                    independent.forEach { addItem(independentBlock,it) }
-                }
                 if(g.id.endsWith(":time")) {
                     val styles=list.filter { it.key in TimelinePreferences.keys }
                     if(styles.isNotEmpty()) {

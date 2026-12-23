@@ -150,3 +150,5 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 ### 分区域白名单
 
 SurfaceAllowlist 管理分区和配置键；SettingsSchema 按唯一活动模式投影同一个设置列表，搜索、分组和批量操作使用相同投影，不改存储键。RuntimeSettingsDelta 按区域同步，保持原有原生合同、模型拷贝、去抖、恢复和 View 可见所有权。按已验证的模型过滤未知项，不新增通用全局 View 拦截。
+
+SettingsGroups 将同区项目独立分组；分组计数和批量候选来自当前模式投影，共用模式键在当前播放器范围只显示一次。

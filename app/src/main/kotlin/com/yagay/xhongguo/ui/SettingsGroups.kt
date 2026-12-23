@@ -14,9 +14,9 @@ internal object SettingsGroups {
         PLAY("基本播放","play"), AUDIO("音频中断与恢复","audio"), GESTURE("手势操作","tune"),
         SYSTEM_MEDIA("系统后台播放","audio"), CONTINUITY("应用内持续播放","layers"), MINI("小窗与播放条","display"),
         PROGRESS("进度条隐藏","play"), TIME("播放时间","play"), TIME_STYLE("时间样式","tune"), EPISODE("集数显示","info"), IMMERSIVE("显示与亮度","display"),
-        TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
-        BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
-        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
+        TOP_TABS("首页顶部分类","panel-top"), TOP("顶部工具","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
+        BOTTOM("底部区域","panel-bottom"), EXTRA("视频标签与推广控件","display"), PAUSE("暂停图标","display"), LEGACY("清屏兼容设置","layers"),
+        NAVIGATION("底部导航","panel-bottom"), NAVIGATION_TOOLS("导航附加功能","grid"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
         OFFICIAL_SETTINGS("设置页面清理","tune"),
         LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
         FEED_FILTERS("刷剧内容过滤","play"), ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
@@ -26,7 +26,8 @@ internal object SettingsGroups {
     val sections=SettingsCatalog.sections
     val scopes=PlayerControlPolicy.Scope.entries
     private val controls=PlayerControlPolicy.options.associateBy { it.key }
-    private val extraControls=setOf(PlayerControlPolicy.Item.PAUSE_ICON,PlayerControlPolicy.Item.SAME_PRODUCT_HOTSPOTS,PlayerControlPolicy.Item.GUIDE_BUBBLES)
+    // These two lists share one stored mode per region, but only the current playback scope is rendered.
+    val sharedScopeModes=setOf(SurfaceAllowlist.Region.RIGHT.mode,SurfaceAllowlist.Region.EXTRAS.mode)
     fun scope(item:SettingsSchema.Item):PlayerControlPolicy.Scope? {
         if(item.page!=SettingsCatalog.Page.CONTROLS)return null
         val key=SurfaceAllowlist.legacy(item.key)
@@ -36,10 +37,9 @@ internal object SettingsGroups {
     }
     fun direct(item:SettingsSchema.Item):Boolean =
         item.page==SettingsCatalog.Page.TOOLS ||
-        item.key in setOf(SurfaceAllowlist.Region.RIGHT.mode,SurfaceAllowlist.Region.EXTRAS.mode) ||
         item.key in setOf(PlayerControlPolicy.MASTER,AdCleanupPolicy.MASTER,AdCleanupPolicy.Category.LIVE.key,"restore_controls_pause")
     private fun controlCategory(item:PlayerControlPolicy.Item):Category = when {
-        item in extraControls -> Category.EXTRA
+        item==PlayerControlPolicy.Item.PAUSE_ICON -> Category.PAUSE
         item==PlayerControlPolicy.Item.TOP_MASK -> Category.TOP
         item==PlayerControlPolicy.Item.BOTTOM_MASK -> Category.BOTTOM
         item==PlayerControlPolicy.Item.PROGRESS -> Category.PROGRESS
@@ -59,12 +59,12 @@ internal object SettingsGroups {
                 SurfaceAllowlist.Region.BOTTOM -> Category.NAVIGATION
                 SurfaceAllowlist.Region.SHORTCUTS -> Category.SHORTCUTS
                 SurfaceAllowlist.Region.DRAWER -> Category.DRAWER
-                SurfaceAllowlist.Region.TOP -> Category.TOP
+                SurfaceAllowlist.Region.TOP -> Category.TOP_TABS
                 SurfaceAllowlist.Region.RIGHT -> Category.RIGHT
                 SurfaceAllowlist.Region.EXTRAS -> Category.EXTRA
             }
         }
-        if(com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(key))return Category.TOP
+        if(independentNavigation(item))return Category.NAVIGATION_TOOLS
         controls[key]?.let { return controlCategory(it.item) }
         return when {
             key=="master_on" -> Category.COMMON
@@ -85,7 +85,7 @@ internal object SettingsGroups {
                 AdCleanupPolicy.Category.PENDANT.key,AdCleanupPolicy.Category.RED_PACKET.key,
                 AdCleanupPolicy.Category.BOTTOM_PROMO.key,AdCleanupPolicy.Category.PENDANT_COUPON.key) -> Category.ADS_PROMO
             key in setOf(AdCleanupPolicy.Category.MINE.key,AdCleanupPolicy.Category.MINE_CAROUSEL.key) || key in AdCleanupPolicy.minePromotionKeys -> Category.ADS_MINE
-            key==PlayerControlPolicy.NAVIGATION_MASTER || key in PlayerControlPolicy.navigationKeys || key==com.yagay.xhongguo.SettingsConsolidation.MALL -> Category.NAVIGATION
+            key==PlayerControlPolicy.NAVIGATION_MASTER || key in PlayerControlPolicy.navigationKeys -> Category.NAVIGATION
             key=="hide_mine_shortcuts" || key in MineMenuPolicy.shortcuts -> Category.SHORTCUTS
             key=="hide_mine_drawer" || key in MineMenuPolicy.drawer -> Category.DRAWER
             key==com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER || com.yagay.xhongguo.OfficialSettingsCleanupPolicy.isDynamic(key) -> Category.OFFICIAL_SETTINGS
@@ -158,8 +158,12 @@ internal object SettingsGroups {
         "time_style" -> "位置、字体、颜色与显示时机"
         "episode" -> "选集入口显示当前集数"
         "immersive" -> "状态栏、系统导航条、亮度保护"
-        "navigation" -> "底部标签、商城与消息提示"
-        "extra" -> "暂停图标、搜同款浮层"
+        "navigation" -> "首页、剧场、我的入口"
+        "navigation_tools" -> "商城与消息红点 · 独立于黑白名单"
+        "top_tabs" -> "合集、推荐及动态发现的首页分类"
+        "top" -> "菜单、搜索、倍速及遮罩 · 独立隐藏"
+        "extra" -> "分类标签、首发标识、搜同款与功能引导"
+        "pause" -> "暂停图标 · 独立隐藏"
         "shortcuts" -> "我的页面快捷功能"
         "drawer" -> "我的页面侧边菜单"
         "official_settings" -> "官方设置列表 · 进入官方设置后动态发现"
@@ -182,9 +186,10 @@ internal object SettingsGroups {
         (countable(item) || item.key==com.yagay.xhongguo.SettingsConsolidation.MALL) && !isGroupMaster(item,items) &&
             item.key !in setOf(PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER,VideoMenuPolicy.MASTER,"hide_mine_shortcuts","hide_mine_drawer",com.yagay.xhongguo.OfficialSettingsCleanupPolicy.MASTER,com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE,com.yagay.xhongguo.SettingsKeys.LEGACY_HIDE_PROGRESS)
     }
-    /** Independent actions share a visual category but are not part of its batch or master. */
     fun timelineStyle(group:Group)=group.id.endsWith(":time_style")
-    fun independentTail(item:SettingsSchema.Item)=item.key==com.yagay.xhongguo.SettingsConsolidation.MALL
+    fun independentNavigation(item:SettingsSchema.Item)=item.key in setOf(
+        com.yagay.xhongguo.SettingsConsolidation.MALL,
+        PlayerControlPolicy.Option(PlayerControlPolicy.Scope.HOME,PlayerControlPolicy.Item.RED_DOT).key)
     fun trailingDirect(item:SettingsSchema.Item)=item.key==AdCleanupPolicy.Category.LIVE.key
     fun path(item:SettingsSchema.Item):String=listOf(item.page.title,groupName(item)).distinct().joinToString(" · ")
     fun countable(item:SettingsSchema.Item)=compact(item) ||

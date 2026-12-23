@@ -76,6 +76,57 @@ class SettingsBulkSelectionTest {
             HomeCategoryPolicy.remember(previous)
         }
     }
+    @Test fun allSevenFilterGroupsContainOnlyTheirOwnRowsAndBulkTargets() {
+        val masters=mapOf(
+            SurfaceAllowlist.Region.VIDEO to VideoMenuPolicy.MASTER,
+            SurfaceAllowlist.Region.BOTTOM to PlayerControlPolicy.NAVIGATION_MASTER,
+            SurfaceAllowlist.Region.SHORTCUTS to "hide_mine_shortcuts",
+            SurfaceAllowlist.Region.DRAWER to "hide_mine_drawer"
+        )
+        for(white in listOf(false,true)) {
+            val items=SettingsSchema.visibleItems { white }
+            for(region in SurfaceAllowlist.Region.entries) {
+                val page=items.single { it.key==region.mode }.page
+                for(scope in PlayerControlPolicy.Scope.entries) {
+                    if(scope==PlayerControlPolicy.Scope.SERIES && region==SurfaceAllowlist.Region.TOP)continue
+                    val group=SettingsGroups.groups(page,scope,items).single { g->g.items.any { it.key==region.mode } }
+                    val choices=group.items.filter { it.key!=region.mode && it.key!=masters[region] }
+                    assertTrue(region.name,choices.isNotEmpty())
+                    val expected=items.filter { item->
+                        val key=item.key
+                        key!=region.mode && (SurfaceAllowlist.region(key)==region ||
+                            SurfaceAllowlist.region(SurfaceAllowlist.key(key))==region ||
+                            region==SurfaceAllowlist.Region.VIDEO && key in VideoMenuPolicy.keys) &&
+                            SettingsGroups.scope(item).let { it==null || it==scope }
+                    }
+                    assertEquals(region.name,expected.map { it.key }.toSet(),choices.map { it.key }.toSet())
+                    assertTrue(choices.all { it.key.startsWith(SurfaceAllowlist.PREFIX)==white })
+                    val counted=SettingsGroups.counted(group.items).map { it.key }.toSet()
+                    val bulk=SettingsBulkSelection.candidates(page,group.items).map { it.key }.toSet()
+                    assertEquals(region.name,choices.map { it.key }.toSet(),counted)
+                    assertEquals(region.name,counted,bulk)
+                }
+            }
+        }
+    }
+    @Test fun discoveredHomeTabIsIncludedInBlackAndWhiteBulkTargets() {
+        val key=HomeCategoryPolicy.candidate("future_carousel_bulk","新发现的分类")!!
+        val previous=HomeCategoryPolicy.discovered.keys.toList()
+        try {
+            HomeCategoryPolicy.remember(previous+key)
+            for(white in listOf(false,true)) {
+                val items=SettingsSchema.visibleItems { white }
+                val page=SettingsCatalog.Page.CONTROLS
+                val group=SettingsGroups.groups(page,PlayerControlPolicy.Scope.HOME,items)
+                    .single { g->g.items.any { it.key==SurfaceAllowlist.Region.TOP.mode } }
+                val row=if(white)SurfaceAllowlist.key(key) else key
+                assertTrue(SettingsGroups.counted(group.items).any { it.key==row })
+                assertTrue(SettingsBulkSelection.candidates(page,group.items).any { it.key==row })
+            }
+        } finally {
+            HomeCategoryPolicy.remember(previous)
+        }
+    }
     @Test fun unscopedModeRowsDoNotRepeatAndLegacyShortcutsStayFlat() {
         val items=SettingsSchema.items
         for(page in SettingsCatalog.allPages) {
@@ -83,7 +134,13 @@ class SettingsBulkSelectionTest {
             val scopes=if(page==SettingsCatalog.Page.CONTROLS) PlayerControlPolicy.Scope.entries else listOf(PlayerControlPolicy.Scope.HOME)
             val groups=scopes.flatMap { SettingsGroups.groups(page,it,items) }.distinctBy { it.id }
             val rows=direct+groups.flatMap { it.items }.map { it.key }
-            assertEquals(rows.size,rows.toSet().size)
+            assertTrue(rows.groupingBy { it }.eachCount().all { (key,count)->
+                count==1 || page==SettingsCatalog.Page.CONTROLS && key in SettingsGroups.sharedScopeModes && count==scopes.size
+            })
+            for(scope in scopes) {
+                val local=direct+SettingsGroups.groups(page,scope,items).flatMap { it.items }.map { it.key }
+                assertEquals(local.size,local.toSet().size)
+            }
             assertEquals(items.filter { it.page==page }.map { it.key }.toSet(),rows.toSet())
         }
         val mine=SettingsGroups.groups(SettingsCatalog.Page.CONTENT,PlayerControlPolicy.Scope.HOME,items)

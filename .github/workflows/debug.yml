@@ -3,7 +3,7 @@ name: Debug APK (Original only)
 on:
   workflow_dispatch:
   push:
-    branches: [rewrite, hardening/finish-surface-allowlists, hardening/single-menu-filter-mode]
+    branches: [rewrite, hardening/finish-surface-allowlists, hardening/single-menu-filter-mode, hardening/isolate-filter-groups]
     paths:
       - '.github/workflows/debug.yml'
       - 'ycommon-runtime.lock.json'

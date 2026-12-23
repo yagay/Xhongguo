@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "将黑白名单和独立隐藏项分开，名单计数及批量选择不再包含其他控件，并覆盖动态发现的首页分类。",
+  "en": "Separate filter lists from independent controls and scope counts and bulk selection to each list, including discovered home categories."
+}

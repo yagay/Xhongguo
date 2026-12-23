@@ -202,7 +202,7 @@ internal object SettingsSchema {
                 SurfaceAllowlist.Region.BOTTOM -> "至少保留一个导航入口；商城独立设置。"
                 SurfaceAllowlist.Region.DRAWER -> "保留设置、账号与隐私等必要项。"
                 SurfaceAllowlist.Region.TOP -> "至少保留一个首页分类。"
-                SurfaceAllowlist.Region.RIGHT,SurfaceAllowlist.Region.EXTRAS -> "仅管理已识别的控件。"
+                SurfaceAllowlist.Region.RIGHT,SurfaceAllowlist.Region.EXTRAS -> "刷剧和全集共用模式，各页选择独立。"
                 else -> ""
             }
             Item(region.mode,region.title+" · 白名单模式",semantics+note,region.title,aliases="黑名单 筛选模式 仅显示允许项")

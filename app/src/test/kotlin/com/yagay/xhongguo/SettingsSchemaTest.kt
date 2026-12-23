@@ -126,7 +126,9 @@ class SettingsSchemaTest {
             else SettingsGroups.groups(page,PlayerControlPolicy.Scope.HOME,items)
             val actual=direct+groups.flatMap { it.items }.map { it.key }
             assertEquals(expected,actual.toSet())
-            assertEquals(actual.size,actual.distinct().size)
+            assertTrue(actual.groupingBy { it }.eachCount().all { (key,count)->
+                count==1 || page==SettingsCatalog.Page.CONTROLS && key in SettingsGroups.sharedScopeModes && count==SettingsGroups.scopes.size
+            })
         }
         val ads=SettingsGroups.groups(SettingsCatalog.Page.ADS,PlayerControlPolicy.Scope.HOME,items)
         assertEquals(4,ads.size)
@@ -195,8 +197,8 @@ class SettingsSchemaTest {
         assertTrue(SettingsSchema.visibleItems.none { it.page==SettingsCatalog.Page.UNCLASSIFIED || SettingsGroups.groupName(it)=="未分类" })
         for(scope in SettingsGroups.scopes) {
             val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,SettingsSchema.visibleItems)
-            assertEquals(listOf("顶部区域","右侧区域","作品信息区域","底部区域"),
-                groups.filter { it.title in setOf("顶部区域","右侧区域","作品信息区域","底部区域") }.map { it.title })
+            assertEquals(listOf("顶部工具","右侧区域","作品信息区域","底部区域"),
+                groups.filter { it.title in setOf("顶部工具","右侧区域","作品信息区域","底部区域") }.map { it.title })
         }
         val display=SettingsGroups.groups(SettingsCatalog.Page.DISPLAY,PlayerControlPolicy.Scope.HOME,SettingsSchema.visibleItems)
         val progress=display.single { it.title=="进度条隐藏" }
