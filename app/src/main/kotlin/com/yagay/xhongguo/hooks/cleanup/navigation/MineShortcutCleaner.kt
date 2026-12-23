@@ -5,6 +5,7 @@ import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.MineMenuPolicy
+import com.yagay.xhongguo.SurfaceAllowlist
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
@@ -59,7 +60,7 @@ internal object MineShortcutCleaner {
         }.getOrDefault(false)
 
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
-                selection: () -> Set<String>, discover: (Set<String>) -> Unit): Boolean {
+                selection: () -> MineUiCleaner.Selection, discover: (Set<String>) -> Unit): Boolean {
         val binding = NativeContractRegistry.get(loader,key) ?: return false
         val (ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy) = binding
         val presentation = ctor.parameterTypes.first()
@@ -78,7 +79,9 @@ internal object MineShortcutCleaner {
             val applied = FeatureTrace.counter(ROUTE, Stage.APPLIED, "filtered model passed to native constructor")
             val bound = audit.attempt(ROUTE, ctor.toGenericString()) {
                 NativeHookRegistrar.install(module,ctor,"xh_mine_shortcut_ui_constructor",Hooker { chain ->
-                        val selected = selection()
+                        val snapshot=selection()
+                        val selected=snapshot.shortcuts
+                        val allowed=snapshot.shortcutAllow
                         if (disabled.get()) return@Hooker chain.proceed()
                         triggered.incrementAndGet()
                         val replacement = try {
@@ -98,11 +101,18 @@ internal object MineShortcutCleaner {
                                     }
                                     val enumName=(id.get(item) as? Enum<*>)?.name
                                     val titleText=title.get(item) as? String
-                                    val record=MineMenuPolicy.shortcutLabel(enumName,titleText) ?: MineMenuPolicy.nativeShortcutRecord(enumName,titleText) ?:return true
-                                    val label=MineMenuPolicy.recordToken(record)
-                                    observed.add(record)
-                                    if (label !in selected) return true
-                                    removed.add(label)
+                                    val record=MineMenuPolicy.shortcutLabel(enumName,titleText) ?: MineMenuPolicy.nativeShortcutRecord(enumName,titleText)
+                                    val label=record?.let(MineMenuPolicy::recordToken)
+                                    if(record!=null)observed.add(record)
+                                    val protected=allowed!=null && MineMenuPolicy.drawerLabel(titleText) in MineMenuPolicy.protectedDrawer
+                                    val hide=when {
+                                        protected -> false
+                                        allowed==null || label in com.yagay.xhongguo.AdCleanupPolicy.minePromotionKeys.mapNotNull(MineMenuPolicy::token) ->
+                                            SurfaceAllowlist.hide(label,selected,false)
+                                        else -> SurfaceAllowlist.hide(label,allowed,true)
+                                    }
+                                    if(!hide)return true
+                                    removed.add(label ?: "<unknown>")
                                     return false
                                 }
                                 val filtered = ArrayList<Any?>()
@@ -127,7 +137,7 @@ internal object MineShortcutCleaner {
                                         single -> if (keep(singleItem.get(entry))) filtered.add(entry)
                                         more -> {
                                             observed.add("更多功能")
-                                            if ("更多功能" in selected) removed.add("更多功能")
+                                            if (SurfaceAllowlist.hide("更多功能",allowed ?: selected,allowed!=null)) removed.add("更多功能")
                                             else filtered.add(entry)
                                         }
                                         else -> { unknown("entry", entry); filtered.add(entry) }

@@ -59,7 +59,8 @@ internal object SettingsRegistry {
         val home=HomeCategoryPolicy.discovered
         val official=OfficialSettingsCleanupPolicy.discovered
         snapshot?.takeIf { it.drawer===drawer && it.shortcuts===shortcuts && it.home===home && it.official===official }?.let { return it }
-        val booleans=fixedBooleans+drawer.keys+shortcuts.keys+home.keys+official.keys
+        val base=fixedBooleans+drawer.keys+shortcuts.keys+home.keys+official.keys
+        val booleans=base+SurfaceAllowlist.modes+SurfaceAllowlist.choices(base)
         return Keys(drawer,shortcuts,home,official,booleans,booleans+intKeys+floatKeys).also { snapshot=it }
     }
     val booleanKeys:Set<String> get()=keys().booleans
@@ -67,7 +68,7 @@ internal object SettingsRegistry {
     fun defaultBoolean(key:String)=SettingsCatalog.definition(key).defaultEnabled
     enum class ValueType { BOOLEAN, INTEGER, FLOAT }
     fun typeOf(key:String,allowDynamic:Boolean=false):ValueType?=when {
-        key in booleanKeys || (allowDynamic && (AdCleanupPolicy.isRule(key) || MineMenuPolicy.isDynamicKey(key) || MineMenuPolicy.isShortcutKey(key) || HomeCategoryPolicy.isDynamic(key) || HomeCategoryPolicy.legacyCanonical(key)!=null || OfficialSettingsCleanupPolicy.isDynamic(key)))->ValueType.BOOLEAN
+        key in booleanKeys || (allowDynamic && (key.startsWith(SurfaceAllowlist.PREFIX) && SurfaceAllowlist.region(key)!=null || AdCleanupPolicy.isRule(key) || MineMenuPolicy.isDynamicKey(key) || MineMenuPolicy.isShortcutKey(key) || HomeCategoryPolicy.isDynamic(key) || HomeCategoryPolicy.legacyCanonical(key)!=null || OfficialSettingsCleanupPolicy.isDynamic(key)))->ValueType.BOOLEAN
         key in intKeys->ValueType.INTEGER
         key in floatKeys->ValueType.FLOAT
         else->null

@@ -3,6 +3,7 @@ package com.yagay.xhongguo
 /** Verified MoreItemKey names from CN 7.4.2.32; all options are opt-in. */
 internal object VideoMenuPolicy {
     const val MASTER = "hide_video_menu_items"
+    val protectedAllowlist=setOf("REPORT","SUPPORT_LISTEN_EXIT")
     const val ALLOWLIST = "video_menu_allowlist_mode"
     val items = linkedMapOf(
         "DANMAKU" to "弹幕",

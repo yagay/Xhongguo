@@ -3,13 +3,15 @@ name: Debug APK (Original only)
 on:
   workflow_dispatch:
   push:
-    branches: [rewrite]
+    branches: [rewrite, hardening/finish-surface-allowlists]
     paths:
       - '.github/workflows/debug.yml'
       - 'ycommon-runtime.lock.json'
       - 'gradle/ycommon-runtime.gradle'
       - 'app/src/main/AndroidManifest.xml'
       - 'app/build.gradle'
+      - 'app/src/main/kotlin/**/SurfaceAllowlist.kt'
+      - 'app/src/test/kotlin/**/SurfaceAllowlistPolicyTest.kt'
 
 permissions:
   contents: read
@@ -52,13 +54,19 @@ jobs:
       - name: Verify module identity
         run: python3 tools/verify_module_identity.py
       - name: Build Debug and run regression tests
-        run: bash ./gradlew :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
+        run: bash ./gradlew -PxhongguoArm64Debug=true :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
       - name: Validate Original APK package and module resources
         run: |
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
           test -n "$AAPT"
           mkdir -p debug-artifacts
           cp app/build/outputs/apk/original/debug/*.apk debug-artifacts/Xhongguo-original-debug.apk
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile("debug-artifacts/Xhongguo-original-debug.apk") as apk:
+              abis={p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")}
+              assert abis <= {"arm64-v8a"}, abis
+          PY
           PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["original"], sys.argv[2])' debug-artifacts/Xhongguo-original-debug.apk "$AAPT"
       - uses: actions/upload-artifact@v4
         if: always()

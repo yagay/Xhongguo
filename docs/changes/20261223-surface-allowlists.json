@@ -1,0 +1,5 @@
+{
+  "category": "feature",
+  "zh": "新增默认关闭的分区域白名单模式，允许选择显示长按菜单、底部导航、右侧控件、我的快捷入口与右侧菜单、首页分类及部分视频标签和推广控件；保留原有隐藏设置。",
+  "en": "Add optional per-surface allowlists for long-press menus, bottom navigation, player actions, Mine menus, home categories and selected video labels and prompts, while retaining the existing hide settings."
+}

@@ -1,5 +1,6 @@
 package com.yagay.xhongguo.ui
 
+import com.yagay.xhongguo.SurfaceAllowlist
 import com.yagay.xhongguo.SettingsKeys
 import com.yagay.xhongguo.SettingsFeaturePolicy
 
@@ -141,7 +142,7 @@ internal object SettingsSchema {
     private fun renamed(item:Item):Item = displayNames[item.key]?.let { title->
         item.copy(title=title,aliases=listOf(item.aliases,item.title,SettingsFeaturePolicy.previousTitle(item.key)).filter { it.isNotBlank() }.joinToString(" "))
     } ?: item
-    private fun buildItems():List<Item> = baseItems.flatMap { item ->
+    private fun ordinaryItems():List<Item> = baseItems.flatMap { item ->
         if (item.key == PlayerControlPolicy.MASTER) listOf(item) + PlayerControlPolicy.options.map { option ->
             Item(option.key, if(option.key in SettingsCatalog.progressKeys) "隐藏"+option.scope.title+"进度条" else "隐藏" + option.item.label, PlayerControlPolicy.description(option.item), option.scope.title + " · " + option.item.group)
         } + com.yagay.xhongguo.HomeCategoryPolicy.discovered.map { (key,label)->
@@ -152,7 +153,7 @@ internal object SettingsSchema {
             Item("mine_hide_banner", "隐藏我的页面推广横幅", "过滤已适配的快捷入口推广横幅；独立于普通快捷入口清理", "广告清理"),
             Item("mine_hide_gold", "隐藏我的页面金币入口", "仅隐藏我的页面金币入口，不控制悬浮金宝箱", "广告清理")
         ) else if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
-            Item(VideoMenuPolicy.key(id), label, "普通模式：勾选隐藏；白名单模式：勾选显示", "播放器 · 长按菜单")
+            Item(VideoMenuPolicy.key(id), label, "普通模式勾选隐藏；白名单在独立区域管理", "播放器 · 长按菜单")
         } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
             .filterKeys { it !in MineMenuPolicy.legacyShortcuts && it !in AdCleanupPolicy.minePromotionKeys }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
@@ -165,6 +166,31 @@ internal object SettingsSchema {
                 Item(key, "隐藏$label", "隐藏对应右侧菜单项", "我的 · 右侧菜单")
             } else listOf(item)
     }.distinctBy { it.key }.map(::renamed)
+    private fun buildItems():List<Item> {
+        val ordinary=ordinaryItems()
+        val modes=SurfaceAllowlist.Region.entries.map { region ->
+            val group=region.title+" · 白名单"
+            Item(region.mode,region.title+"：仅显示允许项",
+                when(region) {
+                    SurfaceAllowlist.Region.BOTTOM -> "默认关闭。仅管理已确认的导航入口；至少保留一个，商城仍由独立开关控制"
+                    SurfaceAllowlist.Region.DRAWER -> "默认关闭。设置、账号与隐私等必要项保留；重新打开菜单生效"
+                    SurfaceAllowlist.Region.SHORTCUTS -> "默认关闭。选择允许显示的快捷入口；重新进入页面，必要时重启红果"
+                    SurfaceAllowlist.Region.TOP -> "默认关闭。仅显示已允许的分类，至少保留当前分类；原生分页重新加载时生效"
+                    SurfaceAllowlist.Region.RIGHT -> "默认关闭。分别选择刷剧与全集的已识别右侧控件；不会隐藏未验证的视图"
+                    SurfaceAllowlist.Region.EXTRAS -> "默认关闭。仅管理已识别的标签、首发标识、搜同款热点和功能引导，不过滤整条视频"
+                    else -> "默认关闭。仅显示允许的长按菜单项；普通隐藏配置独立保存"
+                },group)
+        }
+        val choices=ordinary.mapNotNull { item->
+            val key=SurfaceAllowlist.key(item.key)
+            val region=SurfaceAllowlist.region(key) ?:return@mapNotNull null
+            val label=MineMenuPolicy.drawer[item.key] ?: item.title.removePrefix("隐藏")
+            if(region==SurfaceAllowlist.Region.DRAWER && label in MineMenuPolicy.protectedDrawer)return@mapNotNull null
+            item.copy(key=key,title="允许显示："+label,summary="仅在此区域的白名单模式下生效，不修改原有隐藏设置",
+                group=region.title+" · 白名单",note="")
+        }
+        return (ordinary.filterNot { it.key in SurfaceAllowlist.modes }+modes+choices).distinctBy { it.key }
+    }
     private fun buildVisible(items:List<Item>):List<Item> = items.filter {
         it.key !in com.yagay.xhongguo.SettingsConsolidation.aliases && it.key!="vip_icon" && it.key!=SettingsKeys.DOWNLOAD_MAX_QUALITY &&
             (it.key !in MineMenuPolicy.drawer || MineMenuPolicy.token(it.key)!=null)

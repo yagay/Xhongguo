@@ -139,3 +139,7 @@
 升级后可从 YSuite 插件中心打开模块设置。无需将模块嵌入 YSuite；原有启动入口、备份方法及独立 Hook 运行方式不变。
 
 YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.
+
+### 分区域白名单
+
+在「内容／界面」或「播放菜单」找到对应区域的「仅显示允许项」开关。打开后在该区域的白名单勾选允许项；关闭立即沿用原隐藏选择。我的快捷入口重新进入页面，必要时重启；右侧菜单重新打开；首页分类随原生列表下次加载更新。底栏至少保留一个已确认入口，商城和必要设置独立；未验证视图保留。

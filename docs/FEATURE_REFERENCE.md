@@ -144,3 +144,7 @@
 YSuite 插件入口仅提供独立设置导航（发现协议 v1），不代表已提供跨应用 Hook 状态或远程设置写入。
 
 YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.
+
+### 分区域白名单
+
+独立白名单：长按菜单、底栏、右侧控件、我的快捷入口和右侧菜单、首页顶部、视频标签及推广控件。默认均关。视频标签是当前界面上已确认的不同显示控件，不是按内容标签过滤整条视频。模糊身份、设置与账号隐私入口及核心播放控件不受新模式影响。

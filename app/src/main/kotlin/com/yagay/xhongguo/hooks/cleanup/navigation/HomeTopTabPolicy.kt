@@ -8,10 +8,12 @@ internal object HomeTopTabPolicy {
                     val removedIds:Set<Int>,val retainedLast:Boolean,val remainingIds:List<Int>)
     val keys=com.yagay.xhongguo.HomeCategoryPolicy.keys
     fun key(tab:Tab):String?=com.yagay.xhongguo.HomeCategoryPolicy.key(tab.enumName)
-    fun plan(tabs:List<Tab>,selected:Int,hidden:Set<String>):Plan? {
+    fun hides(tab:Tab,selected:Set<String>,allowlist:Boolean):Boolean =
+        com.yagay.xhongguo.SurfaceAllowlist.hide(com.yagay.xhongguo.HomeCategoryPolicy.key(tab.enumName,selected),selected,allowlist)
+    fun plan(tabs:List<Tab>,selected:Int,hidden:Set<String>,allowlist:Boolean=false):Plan? {
         if(tabs.size !in 1..100 || tabs.map { it.id }.distinct().size!=tabs.size)return null
         fun matched(tab:Tab)=com.yagay.xhongguo.HomeCategoryPolicy.key(tab.enumName,hidden)
-        val requested=tabs.indices.filter { matched(tabs[it]) in hidden }
+        val requested=tabs.indices.filter { hides(tabs[it],hidden,allowlist) }
         if(requested.isEmpty())return null
         val original=selected.coerceIn(0,tabs.lastIndex)
         val remaining=tabs.indices.filterNot { it in requested }

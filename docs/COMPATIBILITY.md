@@ -94,3 +94,7 @@ API 102 的 `getRemotePreferences` 在目标进程内只读；模块 App 通过 
 YSuite 插件发现兼容性须在两个发行变体安装后分别确认；不能据此推断 Hook 已注册或实际生效。可从原启动入口回退。
 
 YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.
+
+### 分区域白名单
+
+分区白名单的源码、构建检查和正式版真机是不同层级。未知项目只有在确认属于可选原生菜单模型时才默认隐藏；底栏仅管理已识别入口，播放器仅管理已确认控件。复制和重新绑定失败时保留原生。

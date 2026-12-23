@@ -1,6 +1,7 @@
 package com.yagay.xhongguo.hooks
 
 import com.yagay.xhongguo.SettingsKeys
+import com.yagay.xhongguo.SurfaceAllowlist
 
 /** Post-configuration reconciliation groups. Unknown keys request a full
  * reconciliation rather than silently missing a compatibility feature. */
@@ -20,8 +21,14 @@ internal object RuntimeSettingsDelta {
         MINE(listOf("mine_*","hide_mine_shortcuts","hide_mine_drawer","hide_all_ads","ad_*"),Group.CLEANUP),
         QUALITY(listOf(SettingsKeys.MAX_QUALITY,"quality_*"),Group.QUALITY),
         SWIPE(listOf("native_swipe_delayed_release"),Group.QUALITY);
-        fun affected(key:String)=patterns.any { pattern->
-            if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern
+        fun affected(key:String):Boolean {
+            val surface=SurfaceAllowlist.region(key)
+            if(surface!=null)return this==when(surface) {
+                SurfaceAllowlist.Region.VIDEO -> VIDEO_MENU
+                SurfaceAllowlist.Region.SHORTCUTS,SurfaceAllowlist.Region.DRAWER -> MINE
+                else -> CONTROLS
+            }
+            return patterns.any { pattern->if(pattern.endsWith("*"))key.startsWith(pattern.dropLast(1)) else key==pattern }
         }
         fun affected(keys:Set<String>)=keys.any { affected(it) }
     }

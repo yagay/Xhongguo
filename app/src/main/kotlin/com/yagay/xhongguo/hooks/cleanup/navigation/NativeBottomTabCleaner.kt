@@ -8,6 +8,7 @@ import android.widget.TextView
 import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
+import com.yagay.xhongguo.SurfaceAllowlist
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -28,11 +29,16 @@ internal object NativeBottomTabCleaner {
         hideMall=settings.master && settings.shoppingMall
         restorePause=settings.restorePause
         selection=initialSelection(values,settings.master)
-        allowlist=settings.master && values.getBoolean("bottom_navigation_allowlist_mode",false)
+        allowlist=settings.master && values.getBoolean(SurfaceAllowlist.Region.BOTTOM.mode,false)
     }
     fun initialSelection(values:RuntimeSettingsValues,master:Boolean):Set<String> {
-        return if(master && values.navigationEnabled())
-            keys.filterTo(linkedSetOf()) { values.getBoolean(it,false) } else emptySet()
+        if(!master)return emptySet()
+        return when {
+            values.getBoolean(SurfaceAllowlist.Region.BOTTOM.mode,false) ->
+                keys.filterTo(linkedSetOf()) { !values.getBoolean(SurfaceAllowlist.key(it),false) }
+            values.navigationEnabled() -> keys.filterTo(linkedSetOf()) { values.getBoolean(it,false) }
+            else -> emptySet()
+        }
     }
     private val bars=WeakIdentityStore<View,Unit>()
     private val owners=WeakIdentityStore<View,java.lang.ref.WeakReference<View>>()
@@ -103,15 +109,16 @@ internal object NativeBottomTabCleaner {
                     FeatureTrace.featureBatched("disable_shopping_mall",Stage.APPLIED,"native ShopMall hidden before layout",ROUTE)
             } else if(mallOwner.owns(mall))mallOwner.restore(mall)
         }
-        val targets=items.mapNotNull { button->
-            val key=enumKeys[button.type]
-            if(allowlist && allowed(bar)) {
-                if(key!=null && key !in active) button.root to key else null
-            } else key?.takeIf { it in active }?.let { button.root to it }
-        }.toMap()
-        // Never remove the last accessible navigation destination.
-        val allHidden=items.isNotEmpty() && items.all { it.root in targets || it.root.visibility!=View.VISIBLE }
-        val retained=if(allHidden)(items.firstOrNull { it.type=="VideoSeriesFeedTab" } ?: items.firstOrNull { it.root in targets })?.root else null
+        val targets=items.mapNotNull { button->enumKeys[button.type]?.takeIf { it in active }?.let { button.root to it } }.toMap()
+        // Do not count a previously module-hidden core tab as natively absent.
+        val core=items.filter { enumKeys[it.type]!=null && (it.root in targets || it.root.visibility==View.VISIBLE ||
+            enumKeys[it.type]?.let { key->ViewMutationRegistry.owns(it.root,token(key)) }==true) }
+        val retainCore=allowlist && core.isNotEmpty() && core.all { it.root in targets }
+        val allHidden=retainCore || items.isNotEmpty() && items.all { it.root in targets || it.root.visibility!=View.VISIBLE }
+        val retained=if(allHidden) {
+            targets.keys.firstOrNull { target->core.any { it.root===target && it.type=="VideoSeriesFeedTab" } }
+                ?: items.firstOrNull { it.root in targets }?.root
+        } else null
         val effective=if(retained!=null)targets.filterKeys { it!==retained } else targets
         for(key in keys) {
             val owned=ViewMutationRegistry.snapshot(token(key)).filter { owners[it]?.get()===bar || UiTraversalEngine.contains(bar,it) }
@@ -134,7 +141,7 @@ internal object NativeBottomTabCleaner {
     }
     fun refresh() {
         if(!main())return
-        for(key in keys)if((!allowlist && key !in selection) || ControlRevealController.revealed())
+        for(key in keys)if(key !in selection || ControlRevealController.revealed())
             ViewMutationRegistry.snapshot(token(key)).forEach { release(key,it) }
         for(bar in bars.keys())FeatureFaultGuard.run(ROUTE) { apply(bar) }
     }
@@ -155,7 +162,8 @@ internal object NativeBottomTabCleaner {
         val view=access.view.invoke(item) as? View ?:return
         if(view===parent || (view.parent!=null && !UiTraversalEngine.contains(parent,view)))return
         if(buttons(parent).none { it.root!==view && it.root.visibility==View.VISIBLE &&
-            !(hideMall && it.type=="ShopMall") && enumKeys[it.type] !in selection })return
+            !(hideMall && it.type=="ShopMall") && (!allowlist || enumKeys[it.type]!=null) &&
+            enumKeys[it.type] !in selection })return
         bars[parent]=Unit;owners[view]=java.lang.ref.WeakReference(parent)
         val before=view.visibility
         ViewMutationRegistry.hide(view,token(key)) { view.visibility=it }

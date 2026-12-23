@@ -13,13 +13,13 @@ internal object NativeMenuFilter {
     }
 
     fun <T> filterByMode(source:List<T>, identify:(T)->String?, selected:Set<String>, mode:Mode,
-                         observed:(T,String)->Unit={_,_->}):Result<T> {
+                         observed:(T,String)->Unit={_,_->}, protected:(T,String?)->Boolean={_,_->false}):Result<T> {
         val removed=ArrayList<String>()
         val kept=ArrayList<T>(source.size)
         for(item in source) {
             val id=identify(item)
             if(id!=null) observed(item,id)
-            if(shouldHide(id,selected,mode)) removed.add(id ?: "<unknown>") else kept.add(item)
+            if(!protected(item,id) && shouldHide(id,selected,mode)) removed.add(id ?: "<unknown>") else kept.add(item)
         }
         return Result(if(removed.isEmpty()) source else kept,removed)
     }

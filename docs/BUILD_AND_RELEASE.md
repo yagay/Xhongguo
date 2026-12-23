@@ -76,3 +76,7 @@ Debug 工作流也运行 `python3 tools/test_native_runtime_boundaries.py`，保
 现有双发行变体继承同一 YSuite 插件声明；包名、签名、版本和同步策略不变。验证合并清单包含插件入口，真机发现另行检查。
 
 YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.
+
+### 分区域白名单
+
+白名单开发验证用 Original Debug 与 JVM 回归，`-PxhongguoArm64Debug=true` 仅限制此 Debug 构建的 native ABI，不改变两套正式版签名或发布流程。

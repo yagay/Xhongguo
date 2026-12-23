@@ -3,6 +3,9 @@ package com.yagay.xhongguo.hooks
 import android.content.Context
 import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.FeatureTrace
+import com.yagay.xhongguo.SurfaceAllowlist
+import com.yagay.xhongguo.PlayerControlPolicy
+import com.yagay.xhongguo.VideoMenuPolicy
 
 /** One subscription dispatcher for settings-driven native effects. */
 internal object RuntimeSettingsEngine {
@@ -65,12 +68,18 @@ internal object RuntimeSettingsEngine {
                                  feature:RuntimeSettingsDelta.Feature) {
         when(feature) {
             RuntimeSettingsDelta.Feature.CONTROLS -> {
-            val selection=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected(prefs.navigationEnabled()) { prefs.getBoolean(it,false) }
+            val ordinary=if(settings.master)com.yagay.xhongguo.PlayerControlPolicy.selected(prefs.navigationEnabled()) { prefs.getBoolean(it,false) }
                 .filterNot { it.item in setOf(com.yagay.xhongguo.PlayerControlPolicy.Item.MALL_NAV,com.yagay.xhongguo.PlayerControlPolicy.Item.RED_DOT) || it.key in HomeTopTabPolicy.keys }.toSet() else emptySet()
+            val optIn=if(!settings.master)emptySet() else SurfaceAllowlist.Region.entries.filter { prefs.getBoolean(it.mode,false) }.toSet()
+            val supported=PlayerControlPolicy.options.filter { option->
+                SurfaceAllowlist.region(SurfaceAllowlist.key(option.key)) in setOf(SurfaceAllowlist.Region.RIGHT,SurfaceAllowlist.Region.EXTRAS)
+            }
+            val override=supported.filter { SurfaceAllowlist.region(SurfaceAllowlist.key(it.key)) in optIn }
+            val selection=(ordinary-override.toSet())+override.filterNot { prefs.getBoolean(SurfaceAllowlist.key(it.key),false) }
             NativeHomePagerFilter.settingsChanged()
             NativeHomeHeaderCleaner.configure(selection.any { it.key==NativeHomeHeaderCleaner.MENU_KEY },selection.any { it.key==NativeHomeHeaderCleaner.SEARCH_KEY })
-            NativeBottomTabCleaner.configure(selection.map { it.key }.toSet(),settings.restorePause,
-                settings.master && prefs.getBoolean("bottom_navigation_allowlist_mode",false))
+            NativeBottomTabCleaner.configure(NativeBottomTabCleaner.initialSelection(prefs,settings.master),settings.restorePause,
+                SurfaceAllowlist.Region.BOTTOM in optIn)
             NativeComposeCatalog.configure(settings.restorePause)
             SameProductHotspots.configure(settings.master,selection)
             PlayerGuideCleaner.configure(settings.master,selection)
@@ -79,9 +88,15 @@ internal object RuntimeSettingsEngine {
                 com.yagay.xhongguo.PlayerControlPolicy.Item.SEARCH) || it.key in NativeBottomTabCleaner.keys }.toSet())
         }
         RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
-        RuntimeSettingsDelta.Feature.VIDEO_MENU ->
-            VideoMenuCleaner.configure(if(settings.master)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet(),
-                settings.master && prefs.getBoolean(com.yagay.xhongguo.VideoMenuPolicy.ALLOWLIST,false))
+        RuntimeSettingsDelta.Feature.VIDEO_MENU -> {
+            val allow=settings.master && prefs.getBoolean(VideoMenuPolicy.ALLOWLIST,false)
+            val selected=when {
+                !settings.master -> emptySet()
+                allow -> VideoMenuPolicy.items.keys.filterTo(linkedSetOf()) { prefs.getBoolean(SurfaceAllowlist.key(VideoMenuPolicy.key(it)),false) }
+                else -> VideoMenuPolicy.selected { prefs.getBoolean(it,false) }
+            }
+            VideoMenuCleaner.configure(selected,allow)
+        }
         RuntimeSettingsDelta.Feature.PRESENTATION -> Unit // expanded into playback ports
         RuntimeSettingsDelta.Feature.TIMELINE ->
             PlayerTimelineOverlay.configure(prefs)
@@ -102,10 +117,16 @@ internal object RuntimeSettingsEngine {
             } else emptySet()
             val drawerSelection=policy.drawerSelection(prefs.keys) { key->prefs.getBoolean(key,ModuleSettingsStore.defaultBoolean(key)) }
             val drawerEnabled=settings.master && prefs.getBoolean("hide_mine_drawer")
+            val shortcutAllow=settings.master && prefs.getBoolean(SurfaceAllowlist.Region.SHORTCUTS.mode,false)
+            val drawerAllow=settings.master && prefs.getBoolean(SurfaceAllowlist.Region.DRAWER.mode,false)
+            val savedAllowKeys=prefs.keys.filter { it.startsWith(SurfaceAllowlist.PREFIX) }.map(SurfaceAllowlist::legacy).toSet()
+            val visibleShortcuts=if(shortcutAllow)policy.shortcutSelection(savedAllowKeys) { key->prefs.getBoolean(SurfaceAllowlist.key(key),false) } else emptySet()
+            val visibleDrawer=if(drawerAllow)policy.drawerSelection(savedAllowKeys) { key->prefs.getBoolean(SurfaceAllowlist.key(key),false) } else null
             NativeMineMenu.bindContext(ctx.applicationContext)
             MineUiCleaner.configure(shortcutSelection,if(drawerEnabled)drawerSelection.selected else emptySet(),
                 AdCleanupSettings.enabled(settings.master,settings.ads,com.yagay.xhongguo.AdCleanupPolicy.Category.MINE),
-                drawerSelection.configuredIds)
+                visibleDrawer?.configuredIds ?: drawerSelection.configuredIds,
+                if(shortcutAllow)visibleShortcuts else null,visibleDrawer?.selected)
         }
         RuntimeSettingsDelta.Feature.QUALITY ->
             NativePlaybackQuality.configure(settings.master,settings.maxQuality,prefs.getBoolean("quality_smooth"),prefs.getBoolean("quality_balanced"))

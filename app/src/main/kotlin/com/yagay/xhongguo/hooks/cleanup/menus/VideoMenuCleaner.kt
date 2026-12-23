@@ -88,13 +88,14 @@ internal object VideoMenuCleaner {
                         val observed = mutableSetOf<String>()
                         val lists = fields.map { field ->
                             val source = field.get(original) as? List<*> ?: error("not a list: " + field.name)
-                            val filtered=if(allowlistActive) NativeMenuFilter.filterByMode(source,
-                                { entry->entry?.let(contract::id) },selection,NativeMenuFilter.Mode.SHOW_SELECTED)
-                            else NativeMenuFilter.filter(source,
-                                { entry->entry?.let(contract::id) },{ id->VideoMenuPolicy.hide(id,selection) }) { entry,id->
+                            val identify:(Any?)->String?={ entry->entry?.let(contract::id) }
+                            val onItem:(Any?,String)->Unit={ entry,id->
                                 observed.add(id)
                                 if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry?.javaClass?.name.orEmpty(),"video-menu-cleaner")
                             }
+                            val filtered=if(allowlistActive) NativeMenuFilter.filterByMode(source,identify,selection,
+                                NativeMenuFilter.Mode.SHOW_SELECTED,onItem) { _,id->id in VideoMenuPolicy.protectedAllowlist }
+                            else NativeMenuFilter.filter(source,identify,{ id->VideoMenuPolicy.hide(id,selection) },onItem)
                             removed.addAll(filtered.removed)
                             filtered.items
                         }
@@ -130,7 +131,10 @@ internal object VideoMenuCleaner {
                 }
                 if (replacement == null) return chain.proceed()
                 val result = chain.proceed(replacement)
-                for(id in preparedRemoved)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.APPLIED,"native menu model dispatched","video-menu-cleaner")
+                for(id in preparedRemoved) {
+                    if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.APPLIED,"native menu model dispatched","video-menu-cleaner")
+                    else if(allowlistActive)FeatureTrace.featureBatched(VideoMenuPolicy.ALLOWLIST,Stage.APPLIED,"unknown menu item removed in verified model","video-menu-cleaner")
+                }
                 if (entryPrepared) {
                     FeatureTrace.feature("video_longpress_settings",Stage.APPLIED,"native menu model dispatched","video-menu-settings")
                     lastNativeEntryAt = android.os.SystemClock.uptimeMillis()

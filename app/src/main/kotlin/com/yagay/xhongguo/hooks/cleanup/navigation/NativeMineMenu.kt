@@ -5,6 +5,7 @@ import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.MainHook
 import com.yagay.xhongguo.MineMenuPolicy
+import com.yagay.xhongguo.SurfaceAllowlist
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Modifier
@@ -160,7 +161,8 @@ internal object NativeMineMenu {
                             if(list.any { it==null || it.javaClass!=binding.model })return@prepare null
                             val title=binding.title;val typeId=binding.id
                             val snapshot=MineUiCleaner.selection
-                            val selected=snapshot.drawer
+                            val allowed=snapshot.drawerAllow
+                            val selected=allowed ?: snapshot.drawer
                             val discovered=linkedSetOf<String>()
                             val duplicateIds=list.mapNotNull { typeId.get(it) as? Int }.groupingBy { it }.eachCount().filterValues { it>1 }.keys
                             val evidence=ArrayList<String>()
@@ -176,9 +178,11 @@ internal object NativeMineMenu {
                                 val record=MineMenuPolicy.nativeDrawerRecord(nativeId,text)
                                 if(known==null && record!=null)discovered.add(record)
                                 val token=MineMenuPolicy.drawerToken(nativeId,known,snapshot.drawerConfiguredIds)
+                                if(allowed!=null && (known in MineMenuPolicy.protectedDrawer || text in MineMenuPolicy.protectedDrawer))
+                                    return@filter null
                                 evidence.add("id=$nativeId recognized=${known!=null || record!=null || token in snapshot.drawerConfiguredIds} selected=${token!=null && token in selected} source=${if(token in snapshot.drawerConfiguredIds) "native-id" else if(known!=null) "native-enum" else "discovered-id"}")
                                 token
-                            },{ it in selected }) { _,label->if(!label.startsWith("@"))discovered.add(label) }
+                            },{ SurfaceAllowlist.hide(it,selected,allowed!=null) }) { _,label->if(!label.startsWith("@"))discovered.add(label) }
                             val signature=evidence.joinToString(";")
                             synchronized(this) {
                                 if(lastDrawerEvidence!=signature) {
@@ -198,7 +202,7 @@ internal object NativeMineMenu {
 
     @Synchronized fun installShortcuts(module: MainHook, loader: ClassLoader, audit: HookBindingAudit): Boolean {
         if (!shortcutsBound) {
-            shortcutsBound = MineShortcutCleaner.install(module, loader, audit, { shortcuts }, ::discoverShortcuts)
+            shortcutsBound = MineShortcutCleaner.install(module, loader, audit, { MineUiCleaner.selection }, ::discoverShortcuts)
             if (!shortcutsBound)LogUtil.info("我的快捷入口: 未匹配当前 Compose 展示合同，保留官方入口")
         }
         return shortcutsBound

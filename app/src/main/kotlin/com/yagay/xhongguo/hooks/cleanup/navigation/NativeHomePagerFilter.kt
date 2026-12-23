@@ -5,6 +5,7 @@ import android.os.Looper
 import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.LogUtil
 import com.yagay.xhongguo.PlayerControlPolicy
+import com.yagay.xhongguo.SurfaceAllowlist
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -59,25 +60,28 @@ internal object NativeHomePagerFilter {
     private val adapterOwners=WeakIdentityStore<Any,WeakReference<Any>>()
     private val sourceDiagnostics=linkedMapOf<String,String>()
     private fun sourcePlan(source:String,tabs:List<HomeTopTabPolicy.Tab>,index:Int):HomeTopTabPolicy.Plan? {
-        val enabled=selected()
-        val plan=HomeTopTabPolicy.plan(tabs,index,enabled)
+        val (allow,enabled)=selected()
+        val plan=HomeTopTabPolicy.plan(tabs,index,enabled,allow)
         val detail="ids="+tabs.map { it.id }+" enums="+tabs.map { it.enumName }+" titles="+tabs.map { it.label }+
-            " enabled="+enabled+" removed="+plan?.removedIds.orEmpty()
+            " allowlist="+allow+" enabled="+enabled+" removed="+plan?.removedIds.orEmpty()
         if(sourceDiagnostics.put(source,detail)!=detail)LogUtil.info("首页分页数据 "+source+": "+detail)
         return plan
     }
     private var installedRead:Read?=null
     private var installedRegistrar:NativeHookRegistrar?=null
-    private var enabledRevision:Set<String>?=null
+    private var enabledRevision:Pair<Boolean,Set<String>>?=null
     private fun field(c:Class<*>,name:String,type:Class<*>)=c.getDeclaredField(name).apply {
         require(this.type==type && !Modifier.isStatic(modifiers));isAccessible=true
     }
     private fun concrete(m:Method)=!Modifier.isAbstract(m.modifiers) && !Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic
-    private fun selected():Set<String> {
+    private fun selected():Pair<Boolean,Set<String>> {
         val p=RuntimeSettingsValues(settings())
-        if(!p.getBoolean("master_on") || !p.getBoolean(PlayerControlPolicy.MASTER))return emptySet()
-        return (HomeTopTabPolicy.keys+p.keys.filter(com.yagay.xhongguo.HomeCategoryPolicy::isDynamic))
-            .filterTo(linkedSetOf()) { p.getBoolean(it) }
+        if(!p.getBoolean("master_on"))return false to emptySet()
+        val allow=p.getBoolean(SurfaceAllowlist.Region.TOP.mode,false)
+        if(!allow && !p.getBoolean(PlayerControlPolicy.MASTER))return false to emptySet()
+        val discovered=p.keys.map(SurfaceAllowlist::legacy).filter(com.yagay.xhongguo.HomeCategoryPolicy::isDynamic)
+        return allow to (HomeTopTabPolicy.keys+discovered)
+            .filterTo(linkedSetOf()) { p.getBoolean(if(allow)SurfaceAllowlist.key(it) else it,false) }
     }
     private fun tab(r:Read,id:Int,title:String?)=HomeTopTabPolicy.Tab(id,title ?: labelsById[id],r.enumNames[id])
     private fun readItems(r:Read,list:List<*>):List<HomeTopTabPolicy.Tab>? {
@@ -342,10 +346,10 @@ internal object NativeHomePagerFilter {
             FeatureFaultGuard.run(ROUTE) {
                 val owner=weak.get() ?:return@run
                 if(pendingVerify.remove(owner)!=true || !home(owner))return@run
-                val enabled=selected()
+                val (allow,enabled)=selected()
                 val live=livePager(owner,r)
                 if(live==null) {
-                    if(enabled.isNotEmpty()) {
+                    if(allow || enabled.isNotEmpty()) {
                         diagnostic(owner,"no unique live native pager; retry on native lifecycle/publication")
                         enabled.forEach { FeatureTrace.featureBatched(it,FeatureTrace.Stage.MISSING,"actual native pager not verified",ROUTE) }
                     }
@@ -361,13 +365,13 @@ internal object NativeHomePagerFilter {
                     if(plans[owner]==null)plans[owner]=pending.second
                     cachePlan=null
                 }
-                val stillPresent=tabs.mapNotNull { com.yagay.xhongguo.HomeCategoryPolicy.key(it.enumName,enabled) }.filter { it in enabled }.toSet()
+                val stillPresent=tabs.filter { HomeTopTabPolicy.hides(it,enabled,allow) }.mapNotNull(HomeTopTabPolicy::key).toSet()
                 val plan=plans[owner]
-                val allowedLast=count==1 && tabs.all { com.yagay.xhongguo.HomeCategoryPolicy.key(it.enumName,enabled) in enabled }
+                val allowedLast=count==1 && tabs.all { HomeTopTabPolicy.hides(it,enabled,allow) }
                 if(!allowedLast)for(key in stillPresent)
                     FeatureTrace.featureBatched(key,FeatureTrace.Stage.MISSING,"native pager still contains selected category; awaiting native publication",ROUTE)
                 if(plan!=null && plan.removedIds.none { it in ids } && plan.remainingIds.all { it in ids }) {
-                    for(key in plan.removedKeys.filter { it in enabled && it !in stillPresent })
+                    for(key in plan.removedKeys.filter { (if(allow)it !in enabled else it in enabled) && it !in stillPresent })
                         FeatureTrace.featureBatched(key,FeatureTrace.Stage.APPLIED,"actual native adapter excludes category; count=$count",ROUTE)
                 }
                 diagnostic(owner,"count=$count ids=$ids enums="+tabs.map { it.enumName }+
