@@ -1,0 +1,5 @@
+{
+  "category": "feature",
+  "zh": "覆盖更新后首次打开模块时提示重启红果；只有确认使用 Root 重启才会执行。",
+  "en": "Offer to restart Hongguo on the first open after an in-place module update; Root restart requires confirmation."
+}

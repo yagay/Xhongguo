@@ -45,6 +45,7 @@ open class MainActivity : Activity() {
     private var rootStatus = "未检测"
     private var checkingRoot = false
     private var busy = false
+    private var upgradeRestartDialog:AlertDialog?=null
     private var stopResult = ""
     private val statusExpansion=SingleExpandedGroup()
     private val changedPreferences=linkedSetOf<String>()
@@ -136,10 +137,37 @@ open class MainActivity : Activity() {
         UpdateChecker.checkUpdate(BuildConfig.VERSION_NAME) {
             if(!isFinishing && !isDestroyed && tab==HOME) {
                 showTab(HOME)
-                if(hasWindowFocus())UpdateChecker.showUpdateDialogIfNeeded(this)
+                if(hasWindowFocus() && !offerUpgradeRestart())UpdateChecker.showUpdateDialogIfNeeded(this)
             }
         }
     }
+    override fun onWindowFocusChanged(hasFocus:Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if(hasFocus)offerUpgradeRestart()
+    }
+
+    private fun offerUpgradeRestart():Boolean {
+        if(upgradeRestartDialog?.isShowing==true)return true
+        if(!::settings.isInitialized || !hasWindowFocus() || isFinishing || isDestroyed || busy)return false
+        val app=packageInfo(packageName) ?: return false
+        val pkg=TargetNames.CN_PACKAGE
+        val seen=getSharedPreferences("xh_upgrade_restart",MODE_PRIVATE)
+        val key="prompted_build"
+        val pending=UpgradeRestartPrompt.pending(app.firstInstallTime,app.lastUpdateTime,app.longVersionCode,
+            BuildConfig.BUILD_REVISION,seen.getString(key,null),packageInfo(pkg)!=null) ?:return false
+        val t=theme()
+        val dialog=AlertDialog.Builder(t.dialogContext())
+            .setTitle("X红果已更新")
+            .setMessage("重启红果后，新版模块才能重新加载。重启会中断当前播放，不清除账号或缓存。")
+            .setNegativeButton("稍后",null)
+            .setPositiveButton("用 Root 重启红果") { _,_->runTargetStop(pkg,relaunch=true,showTools=false) }
+            .showStyled(t)
+        upgradeRestartDialog=dialog
+        dialog.setOnDismissListener { if(upgradeRestartDialog===dialog)upgradeRestartDialog=null }
+        seen.edit().putString(key,pending).apply()
+        return true
+    }
+
     private fun routeIntent(source: Intent?) {
         if (source?.getBooleanExtra("xhongguo_open_settings", false) == true) {
             source.removeExtra("xhongguo_open_settings")
@@ -172,6 +200,11 @@ open class MainActivity : Activity() {
         if (::shell.isInitialized) { shell.removeCallbacks(refreshTask); shell.removeCallbacks(runtimeRefresh) }
         changedPreferences.clear();availabilityChanged=false
         super.onPause()
+    }
+    override fun onDestroy() {
+        upgradeRestartDialog?.dismiss()
+        upgradeRestartDialog=null
+        super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         currentScroll?.let { scrollOffsets[tab] = it.scrollY }
@@ -467,19 +500,35 @@ open class MainActivity : Activity() {
             AlertDialog.Builder(theme().dialogContext()).setTitle(if (relaunch) "重新启动红果" else "强制停止红果")
                 .setMessage("会中断当前播放，需要 Root，不清除账号或缓存。")
                 .setNegativeButton("取消", null).setPositiveButton("确认") { _, _ ->
-                    busy = true; stopResult = "正在执行…"; showTab(TOOLS)
-                    Thread {
-                        val success = runCatching { root("id -u").let { it.first == 0 && it.second.trim() == "0" } &&
-                            root("am force-stop $pkg").first == 0 }.getOrDefault(false)
-                        runOnUiThread {
-                            busy = false; stopResult = if (success) "已停止" else "操作失败，请检查 Root 授权"
-                            if (isDestroyed || isFinishing) return@runOnUiThread
-                            if (tab == TOOLS) showTab(TOOLS)
-                            if (success && relaunch) launch(pkg)
-                        }
-                    }.start()
+                    runTargetStop(pkg,relaunch,showTools=true)
                 }.showStyled(theme())
         }
+    }
+    private fun runTargetStop(pkg:String,relaunch:Boolean,showTools:Boolean) {
+        if(busy || pkg!=TargetNames.CN_PACKAGE || isFinishing || isDestroyed)return
+        val intent=if(relaunch)packageManager.getLaunchIntentForPackage(pkg) else null
+        if(relaunch && intent==null) {
+            Toast.makeText(this,"无法打开红果国版，未执行停止",Toast.LENGTH_LONG).show()
+            return
+        }
+        busy=true;stopResult="正在执行…"
+        if(showTools)showTab(TOOLS)
+        Thread {
+            val success=runCatching { root("id -u").let { it.first==0 && it.second.trim()=="0" } &&
+                root("am force-stop $pkg").first==0 }.getOrDefault(false)
+            runOnUiThread {
+                busy=false
+                stopResult=if(success)"已停止" else "操作失败，请检查 Root 授权"
+                if(isDestroyed || isFinishing)return@runOnUiThread
+                if(!success)Toast.makeText(this,stopResult,Toast.LENGTH_LONG).show()
+                if(tab==TOOLS)showTab(TOOLS)
+                if(success && intent!=null) {
+                    runCatching { startActivity(intent) }.onFailure {
+                        Toast.makeText(this,"红果已停止，请手动打开红果",Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }.start()
     }
     private fun root(command: String): Pair<Int, String> {
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()

@@ -20,6 +20,8 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 
 - Recommend the official stable Hongguo build without pinning a version; show the installed version and runtime evidence.
 
+- After an in-place update, offer to restart Hongguo once; Root restart requires confirmation.
+
 <!-- section:requirements -->
 ## Requirements
 Android 10 (API 29) or newer and a framework supporting modern libxposed API 102. Target app: `com.phoenix.read`. Actual compatibility requires device testing.
