@@ -77,6 +77,7 @@ internal object SettingsSchema {
         Item("mine_hide_game_center", "隐藏游戏中心", "同时过滤首页三横线菜单的游戏分区和我的右侧菜单游戏中心，重新打开菜单生效", "我的 · 右侧菜单"),
         *com.yagay.xhongguo.DanmakuMenuPolicy.options.map { (key,title) -> Item(key,title,"仅控制点击弹幕后出现的操作菜单，不隐藏弹幕","播放器 · 弹幕菜单",note="7.4.2.32 原生合同，效果待验证") }.toTypedArray(),
         Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
+        Item(VideoMenuPolicy.ALLOWLIST, "仅显示选中的长按菜单", "关闭时保留原有隐藏模式；开启时仅显示选中的菜单，未知菜单默认隐藏；沿用下方原有勾选记录", "播放器 · 长按菜单"),
         Item("vip_unlock", "VIP 历史兼容设置", "历史配置；当前版本效果尚未确认", "账号与会员", note = "历史兼容功能"),
         Item("vip_icon", "显示 VIP 图标", "保留 main 原有配置；原版未实现独立图标 Hook", "账号与会员", note = "仅保存设置，暂无独立显示效果"),
         Item(AdCleanupPolicy.MASTER, "广告清理总开关", "统一管理已适配广告；关闭后保留各分类选择，建议重启红果", "广告清理"),
