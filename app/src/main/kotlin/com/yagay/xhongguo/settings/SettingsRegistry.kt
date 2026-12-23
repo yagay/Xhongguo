@@ -13,7 +13,7 @@ internal object SettingsRegistry {
         "double_tap_open_comment_portrait", "double_tap_open_comment_landscape", "landscape_reverse_rotation",
         "disable_shopping_mall", "in_app_mini_player", "system_media_playback",
         "in_app_continuous_playback", "in_app_audio_bar", "continuity_protect_unknown_pause", "continuity_protect_unknown_stop", "mini_fallback_bar", "audio_focus_pause", "audio_call_pause", "audio_focus_auto_resume", "audio_call_auto_resume", "audio_focus_pause_duck", "audio_external_pause", "audio_external_auto_resume",
-        VideoMenuPolicy.ALLOWLIST, "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "official_playback_probe",
+        VideoMenuPolicy.ALLOWLIST, "bottom_navigation_allowlist_mode", "hide_mine_shortcuts", "hide_mine_drawer", "hide_all_ads", "official_playback_probe",
         "mine_hide_benefits", "mine_hide_orders", "mine_hide_messages", "mine_hide_games", "mine_hide_following", "mine_hide_creator", "mine_hide_wallet", "mine_hide_membership", "mine_hide_game_center",
         "auto_hide_unsupported", "show_unsupported", "show_experimental",
         "timeline_enabled", "timeline_home", "timeline_series", "series_current_episode_label"
