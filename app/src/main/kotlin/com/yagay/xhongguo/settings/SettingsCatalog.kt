@@ -44,7 +44,7 @@ internal object SettingsCatalog {
     fun isNavigationKey(key:String)=key in navigationKeys
 
     fun page(key: String): Page = if(key==OfficialSettingsCleanupPolicy.MASTER || OfficialSettingsCleanupPolicy.isDynamic(key))Page.CONTENT else if(HomeCategoryPolicy.isDynamic(key))Page.CONTROLS else when (key) {
-        PlayerControlPolicy.NAVIGATION_MASTER, in navigationKeys -> Page.CONTENT
+        PlayerControlPolicy.NAVIGATION_MASTER, "bottom_navigation_allowlist_mode", in navigationKeys -> Page.CONTENT
         SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> Page.CONTROLS
         SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.DISPLAY
         PlayerControlPolicy.MASTER, in PlayerControlPolicy.keys, "restore_controls_pause" -> Page.CONTROLS
