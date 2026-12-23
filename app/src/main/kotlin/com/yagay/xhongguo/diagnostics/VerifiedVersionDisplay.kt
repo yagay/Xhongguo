@@ -6,9 +6,13 @@ import com.yagay.xhongguo.hooks.TargetNames
 internal object VerifiedVersionDisplay {
     val clients = listOf("红果短剧" to TargetNames.CN_PACKAGE)
     val versions = listOf("7.3.7.32","7.4.7.32")
-    const val title = "推荐正式版"
-    val summary get() = OfficialHongguoDownloadPolicy.VERSION
-    val note get() = "正式版对照基准 "+versions.joinToString("、")+"；功能匹配和真机生效证据分别显示，不由版本推定"
+    const val title = "使用建议"
+    const val summary = "建议使用红果官方正式版，不建议使用测试版。功能是否可用，请查看当前版本的检测结果。"
+    const val note = "识别到版本、匹配原生功能和观察到生效是不同阶段。暂无证据不代表不支持。"
+    fun installedVersion(version:String?,code:Long?):String {
+        val name=version?.trim()?.takeIf { it.isNotBlank() } ?: "未识别版本"
+        return code?.takeIf { it>0 }?.let { name+" · "+it } ?: name
+    }
     fun state(version:String?):String = when {
         version.isNullOrBlank()->"未识别版本"
         version.trim().substringBefore(' ') in versions->"已识别 · 正式版对照基准"

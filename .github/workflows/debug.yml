@@ -3,7 +3,7 @@ name: Debug APK (Original only)
 on:
   workflow_dispatch:
   push:
-    branches: [rewrite, hardening/finish-surface-allowlists, hardening/single-menu-filter-mode, hardening/isolate-filter-groups, hardening/discover-menu-options]
+    branches: [rewrite, hardening/finish-surface-allowlists, hardening/single-menu-filter-mode, hardening/isolate-filter-groups, hardening/discover-menu-options, hardening/stable-version-hint]
     paths:
       - '.github/workflows/debug.yml'
       - 'ycommon-runtime.lock.json'
@@ -18,6 +18,7 @@ on:
       - 'app/src/main/kotlin/**/SettingsGroups.kt'
       - 'app/src/main/kotlin/**/SettingsSchema.kt'
       - 'app/src/main/kotlin/**/SettingsSurface.kt'
+      - 'app/src/main/kotlin/**/VerifiedVersionDisplay.kt'
       - 'app/src/test/kotlin/**/SettingsBulkSelectionTest.kt'
 
 permissions:

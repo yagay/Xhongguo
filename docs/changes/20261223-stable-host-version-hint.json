@@ -1,0 +1,5 @@
+{
+  "category": "ui",
+  "zh": "兼容状态改为建议使用红果官方正式版，不再固定推荐版本号，继续显示实际安装版本与功能检测结果。",
+  "en": "Recommend the official stable Hongguo build without pinning a version, while retaining the installed version and feature evidence."
+}

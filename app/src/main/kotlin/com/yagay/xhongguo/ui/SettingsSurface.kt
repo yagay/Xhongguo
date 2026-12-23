@@ -314,7 +314,7 @@ internal class SettingsSurface(
             title(content,"工具")
             val toolsGroup=group(content)
             entry(toolsGroup,"模块工具与运行状态","打开 Xhongguo 独立 App","›",tools)
-            if(note.isNotBlank() && rawEnabled(PanelPreferences.STATUS)) entry(toolsGroup,"版本兼容状态","查看当前及推荐版本","›") {
+            if(note.isNotBlank() && rawEnabled(PanelPreferences.STATUS)) entry(toolsGroup,"版本兼容状态","查看当前版本和功能检测结果","›") {
                 AlertDialog.Builder(theme.dialogContext()).setTitle("版本兼容状态").setMessage(note).setPositiveButton("关闭",null).showStyled(theme)
             }
         }

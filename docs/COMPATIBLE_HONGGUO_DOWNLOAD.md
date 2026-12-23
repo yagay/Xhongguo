@@ -1,6 +1,6 @@
 # 红果正式版下载
 
-推荐国版 7.4.7.32 / 74732（com.phoenix.read）。应用宝官方列表 V7.4.7 于 2026-11-26 更新；第三方版本记录区分 7.4.7.32 正式版和 7.4.7.67 测试版。正式版 APK 尚未取得用于完整适配验证。
+建议从官方渠道安装红果国版（com.phoenix.read）的正式版，不建议使用测试版。页面显示设备实际安装版本，不指定推荐版本号。
 
 - 红果官网：https://hongguoduanju.com/download
 - 应用宝官方版：https://sj.qq.com/appdetail/com.phoenix.read

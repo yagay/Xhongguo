@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VerifiedVersionDisplayTest {
+    @Test fun publicHintIsVersionNeutralAndDisplaysTheRealInstalledBuild() {
+        assertTrue(VerifiedVersionDisplay.summary.contains("建议使用红果官方正式版"))
+        assertFalse(VerifiedVersionDisplay.summary.any(Char::isDigit))
+        assertEquals("7.4.9.32 · 74932", VerifiedVersionDisplay.installedVersion("7.4.9.32",74932))
+        assertEquals("未识别版本", VerifiedVersionDisplay.installedVersion(null,0))
+    }
     @Test fun stableReferencesDoNotClaimDeviceSupport() {
         assertEquals(listOf(TargetNames.CN_PACKAGE), VerifiedVersionDisplay.clients.map { it.second })
         assertEquals(listOf("7.3.7.32", "7.4.7.32"), VerifiedVersionDisplay.versions)

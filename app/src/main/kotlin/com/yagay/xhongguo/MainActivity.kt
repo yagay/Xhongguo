@@ -328,10 +328,9 @@ open class MainActivity : Activity() {
             when { pi == null -> t.secondary; observed -> t.success; else -> t.warning }))
         block.addView(row)
         if (pi == null) return
-        block.addView(t.label("当前版本 ${pi.versionName} · ${pi.longVersionCode}", 13, t.text).apply {
+        block.addView(t.label("当前版本 "+VerifiedVersionDisplay.installedVersion(pi.versionName,pi.longVersionCode), 13, t.text).apply {
             setPadding(0, t.dp(7), 0, 0)
         })
-        block.addView(t.label(VerifiedVersionDisplay.state(pi.versionName), 12, t.secondary))
         block.addView(t.label(pkg, 12, t.secondary).apply { setPadding(0, t.dp(3), 0, 0) })
     }
     private fun renderStatus(c: DashboardCards) {
@@ -420,9 +419,10 @@ open class MainActivity : Activity() {
 
         c.heading("红果版本")
         val compatible=c.card()
-        val installed=packageInfo(TargetNames.CN_PACKAGE)?.versionName
-        c.line(compatible,"当前安装版本",installed?.let { it+" · "+VerifiedVersionDisplay.state(it) } ?: "尚未安装红果国版","file")
-        c.line(compatible,"下载正式版",OfficialHongguoDownloadPolicy.VERSION+" · 官方发布渠道","file") {
+        val installed=packageInfo(TargetNames.CN_PACKAGE)
+        c.line(compatible,"当前安装版本",installed?.let { VerifiedVersionDisplay.installedVersion(it.versionName,it.longVersionCode) }
+            ?: "尚未安装红果国版","file")
+        c.line(compatible,"下载正式版","官网或应用宝 · 以渠道页面为准","file") {
             OfficialHongguoDownload.show(this)
         }
 

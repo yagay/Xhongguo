@@ -332,8 +332,8 @@ object Hooks {
         }.getOrDefault(gTargetVersionName)
         val (matched, observed)=com.yagay.xhongguo.VerifiedVersionDisplay.evidenceLines(
             com.yagay.xhongguo.FeatureAvailabilityRegistry.snapshot(ctx,gPkg))
-        return display.title+"："+display.summary+"\n版本识别："+version+" · "+display.state(version)+
-            "\n功能匹配："+matched+"\n真机观察："+observed
+        return "当前安装版本："+display.installedVersion(version,gTargetVersionCode)+
+            "\n功能匹配："+matched+"\n真机观察："+observed+"\n\n"+display.summary
     }
 
     private fun showPanel(ctx:Context?) {
