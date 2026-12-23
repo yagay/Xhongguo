@@ -62,6 +62,7 @@ internal object SettingsSchema {
         Item("restore_controls_pause", "暂停时临时恢复控件", "暂停时恢复适用控件；搜同款热点等独立过滤不恢复", "原有清屏模式"),
         Item(PlayerControlPolicy.MASTER, "独立控件清理", "按播放页面单独选择；不改变底部导航，旧版清屏规则单独管理", "独立清理"),
         Item(PlayerControlPolicy.NAVIGATION_MASTER,"自定义底部导航隐藏","独立控制首页、剧场、我的入口与消息红点；商城开关单独生效","底部导航"),
+        Item("bottom_navigation_allowlist_mode","底部导航白名单模式","默认关闭。开启后仅保留勾选的首页、剧场、我的入口；至少保留一个入口，商城仍由独立开关控制","底部导航"),
         Item("disable_shopping_mall", "禁用商城", "隐藏商城入口，保留剧场", "底部导航"),
         Item("hide_mine_shortcuts", "隐藏我的快捷入口", "逐项选择隐藏内容；修改后重启红果", "我的 · 快捷入口"),
         Item("mine_hide_benefits", "隐藏福利", "隐藏对应快捷入口", "我的 · 快捷入口"),
