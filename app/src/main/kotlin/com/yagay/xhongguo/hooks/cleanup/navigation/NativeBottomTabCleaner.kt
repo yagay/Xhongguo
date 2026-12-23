@@ -21,12 +21,14 @@ internal object NativeBottomTabCleaner {
     val keys=enumKeys.values.toSet()
     val mallOwner=UiVisibilityOwner("shopping-tab")
     @Volatile private var hideMall=false
+    @Volatile private var allowlist=false
     /** Seed from the same preference revision before the first Activity can
      * create its bar. Do not traverse or mutate any view on the loader thread. */
     fun seed(values:RuntimeSettingsValues,settings:RuntimeFeatureSettings) {
         hideMall=settings.master && settings.shoppingMall
         restorePause=settings.restorePause
         selection=initialSelection(values,settings.master)
+        allowlist=settings.master && values.getBoolean("bottom_navigation_allowlist_mode",false)
     }
     fun initialSelection(values:RuntimeSettingsValues,master:Boolean):Set<String> {
         return if(master && values.navigationEnabled())
@@ -101,7 +103,12 @@ internal object NativeBottomTabCleaner {
                     FeatureTrace.featureBatched("disable_shopping_mall",Stage.APPLIED,"native ShopMall hidden before layout",ROUTE)
             } else if(mallOwner.owns(mall))mallOwner.restore(mall)
         }
-        val targets=items.mapNotNull { button->enumKeys[button.type]?.takeIf { it in active }?.let { button.root to it } }.toMap()
+        val targets=items.mapNotNull { button->
+            val key=enumKeys[button.type]
+            if(allowlist && allowed(bar)) {
+                if(key!=null && key !in active) button.root to key else null
+            } else key?.takeIf { it in active }?.let { button.root to it }
+        }.toMap()
         // Never remove the last accessible navigation destination.
         val allHidden=items.isNotEmpty() && items.all { it.root in targets || it.root.visibility!=View.VISIBLE }
         val retained=if(allHidden)(items.firstOrNull { it.type=="VideoSeriesFeedTab" } ?: items.firstOrNull { it.root in targets })?.root else null
@@ -120,13 +127,14 @@ internal object NativeBottomTabCleaner {
                 FeatureTrace.featureBatched(key,Stage.APPLIED,"native enum tab hidden before layout",ROUTE)
         }
     }
-    fun configure(selected:Set<String>,pause:Boolean) {
+    fun configure(selected:Set<String>,pause:Boolean,allowlistMode:Boolean=false) {
+        allowlist=allowlistMode
         selection=selected.intersect(keys);restorePause=pause
         if(main())refresh() else Handler(Looper.getMainLooper()).post { refresh() }
     }
     fun refresh() {
         if(!main())return
-        for(key in keys)if(key !in selection || ControlRevealController.revealed())
+        for(key in keys)if((!allowlist && key !in selection) || ControlRevealController.revealed())
             ViewMutationRegistry.snapshot(token(key)).forEach { release(key,it) }
         for(bar in bars.keys())FeatureFaultGuard.run(ROUTE) { apply(bar) }
     }
