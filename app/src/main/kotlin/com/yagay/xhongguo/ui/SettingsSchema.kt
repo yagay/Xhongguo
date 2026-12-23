@@ -77,7 +77,7 @@ internal object SettingsSchema {
         Item("mine_hide_game_center", "隐藏游戏中心", "同时过滤首页三横线菜单的游戏分区和我的右侧菜单游戏中心，重新打开菜单生效", "我的 · 右侧菜单"),
         *com.yagay.xhongguo.DanmakuMenuPolicy.options.map { (key,title) -> Item(key,title,"仅控制点击弹幕后出现的操作菜单，不隐藏弹幕","播放器 · 弹幕菜单",note="7.4.2.32 原生合同，效果待验证") }.toTypedArray(),
         Item(VideoMenuPolicy.MASTER, "清理播放器长按菜单", "独立隐藏原生菜单项；不改变播放设置", "播放器 · 长按菜单"),
-        Item(VideoMenuPolicy.ALLOWLIST, "仅显示选中的长按菜单", "关闭时保留原有隐藏模式；开启时仅显示选中的菜单，未知菜单默认隐藏；沿用下方原有勾选记录", "播放器 · 长按菜单"),
+        Item(VideoMenuPolicy.ALLOWLIST, "长按菜单白名单模式", "关闭：原有勾选隐藏；开启：勾选项改为允许显示，未选中和新增项隐藏。保持原有动态扫描与设置记录", "播放器 · 长按菜单"),
         Item("vip_unlock", "VIP 历史兼容设置", "历史配置；当前版本效果尚未确认", "账号与会员", note = "历史兼容功能"),
         Item("vip_icon", "显示 VIP 图标", "保留 main 原有配置；原版未实现独立图标 Hook", "账号与会员", note = "仅保存设置，暂无独立显示效果"),
         Item(AdCleanupPolicy.MASTER, "广告清理总开关", "统一管理已适配广告；关闭后保留各分类选择，建议重启红果", "广告清理"),
@@ -151,7 +151,7 @@ internal object SettingsSchema {
             Item("mine_hide_banner", "隐藏我的页面推广横幅", "过滤已适配的快捷入口推广横幅；独立于普通快捷入口清理", "广告清理"),
             Item("mine_hide_gold", "隐藏我的页面金币入口", "仅隐藏我的页面金币入口，不控制悬浮金宝箱", "广告清理")
         ) else if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
-            Item(VideoMenuPolicy.key(id), "隐藏$label", "仅隐藏播放器菜单入口", "播放器 · 长按菜单")
+            Item(VideoMenuPolicy.key(id), label, "普通模式：勾选隐藏；白名单模式：勾选显示", "播放器 · 长按菜单")
         } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
             .filterKeys { it !in MineMenuPolicy.legacyShortcuts && it !in AdCleanupPolicy.minePromotionKeys }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
