@@ -16,7 +16,8 @@ internal object SettingsGroups {
         PROGRESS("进度条隐藏","play"), TIME("播放时间","play"), TIME_STYLE("时间样式","tune"), EPISODE("集数显示","info"), IMMERSIVE("显示与亮度","display"),
         TOP("顶部区域","panel-top"), RIGHT("右侧区域","panel-right"), INFO("作品信息区域","info"),
         BOTTOM("底部区域","panel-bottom"), EXTRA("暂停与浮层控件","display"), LEGACY("清屏兼容设置","layers"),
-        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"), OFFICIAL_SETTINGS("设置页面清理","tune"),
+        NAVIGATION("底部导航","panel-bottom"), SHORTCUTS("快捷入口","grid"), DRAWER("侧边菜单","panel-right"),
+        SHORTCUT_ALLOW("快捷入口白名单","grid"), DRAWER_ALLOW("侧边菜单白名单","panel-right"), OFFICIAL_SETTINGS("设置页面清理","tune"),
         LONG_PRESS("播放器长按菜单","grid"), DANMAKU("弹幕点击菜单","grid"),
         FEED_FILTERS("刷剧内容过滤","play"), ADS_VIDEO("视频广告","scan"), ADS_PROMO("推广组件","scan"), LIVE("直播内容","play"), ADS_MINE("我的页面推广","scan"),
         HOST_FEATURES("红果功能","grid"), APPEARANCE("模块外观","display"), ENTRY("模块入口","grid"),
@@ -35,6 +36,7 @@ internal object SettingsGroups {
     }
     fun direct(item:SettingsSchema.Item):Boolean =
         item.page==SettingsCatalog.Page.TOOLS ||
+        item.key in setOf(SurfaceAllowlist.Region.RIGHT.mode,SurfaceAllowlist.Region.EXTRAS.mode) ||
         item.key in setOf(PlayerControlPolicy.MASTER,AdCleanupPolicy.MASTER,AdCleanupPolicy.Category.LIVE.key,"restore_controls_pause")
     private fun controlCategory(item:PlayerControlPolicy.Item):Category = when {
         item in extraControls -> Category.EXTRA
@@ -55,8 +57,8 @@ internal object SettingsGroups {
             return when(region) {
                 SurfaceAllowlist.Region.VIDEO -> Category.LONG_PRESS
                 SurfaceAllowlist.Region.BOTTOM -> Category.NAVIGATION
-                SurfaceAllowlist.Region.SHORTCUTS -> Category.SHORTCUTS
-                SurfaceAllowlist.Region.DRAWER -> Category.DRAWER
+                SurfaceAllowlist.Region.SHORTCUTS -> Category.SHORTCUT_ALLOW
+                SurfaceAllowlist.Region.DRAWER -> Category.DRAWER_ALLOW
                 SurfaceAllowlist.Region.TOP -> Category.TOP
                 SurfaceAllowlist.Region.RIGHT -> Category.RIGHT
                 SurfaceAllowlist.Region.EXTRAS -> Category.EXTRA
@@ -140,7 +142,8 @@ internal object SettingsGroups {
         else -> true
     }
     fun sectionLabel(page:SettingsCatalog.Page,g:Group):String=when(page) {
-        SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer") || g.id.endsWith(":official_settings"))"我的页面" else "首页与导航"
+        SettingsCatalog.Page.CONTENT -> if(g.id.endsWith(":shortcuts") || g.id.endsWith(":drawer") || g.id.endsWith(":shortcut_allow") ||
+            g.id.endsWith(":drawer_allow") || g.id.endsWith(":official_settings"))"我的页面" else "首页与导航"
         SettingsCatalog.Page.MODULE -> if(g.id.endsWith(":host_features"))"" else "模块设置"
         SettingsCatalog.Page.ADS -> "广告与推广"
         else -> ""
@@ -160,6 +163,7 @@ internal object SettingsGroups {
         "extra" -> "暂停图标、搜同款浮层"
         "shortcuts" -> "我的页面快捷功能"
         "drawer" -> "我的页面侧边菜单"
+        "shortcut_allow","drawer_allow" -> "只影响独立白名单，不改普通隐藏设置"
         "official_settings" -> "官方设置列表 · 进入官方设置后动态发现"
         "long_press" -> "原生长按菜单项目"
         "danmaku" -> "弹幕点击操作"

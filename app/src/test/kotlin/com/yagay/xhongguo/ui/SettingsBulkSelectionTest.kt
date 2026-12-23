@@ -38,10 +38,26 @@ class SettingsBulkSelectionTest {
         for(scope in PlayerControlPolicy.Scope.entries) {
             val groups=SettingsGroups.groups(SettingsCatalog.Page.CONTROLS,scope,items)
             val right=groups.single { it.title=="右侧区域" }
-            assertTrue(right.items.any { it.key==SurfaceAllowlist.Region.RIGHT.mode })
+            assertTrue(SettingsGroups.direct(items.single { it.key==SurfaceAllowlist.Region.RIGHT.mode }))
+            assertFalse(right.items.any { it.key==SurfaceAllowlist.Region.RIGHT.mode })
             val options=right.items.filter { it.key.startsWith(SurfaceAllowlist.PREFIX) }
             assertTrue(options.isNotEmpty() && options.all { SettingsGroups.scope(it)==scope })
         }
+    }
+    @Test fun unscopedModeRowsDoNotRepeatAndLegacyShortcutsStayFlat() {
+        val items=SettingsSchema.items
+        for(page in SettingsCatalog.allPages) {
+            val direct=items.filter { it.page==page && SettingsGroups.direct(it) }.map { it.key }
+            val scopes=if(page==SettingsCatalog.Page.CONTROLS) PlayerControlPolicy.Scope.entries else listOf(PlayerControlPolicy.Scope.HOME)
+            val groups=scopes.flatMap { SettingsGroups.groups(page,it,items) }.distinctBy { it.id }
+            val rows=direct+groups.flatMap { it.items }.map { it.key }
+            assertEquals(rows.size,rows.toSet().size)
+            assertEquals(items.filter { it.page==page }.map { it.key }.toSet(),rows.toSet())
+        }
+        val mine=SettingsGroups.groups(SettingsCatalog.Page.CONTENT,PlayerControlPolicy.Scope.HOME,items)
+        val shortcuts=mine.single { it.id.endsWith(":shortcuts") }
+        assertTrue(shortcuts.items.all { SettingsGroups.subsection(shortcuts,it).isBlank() })
+        assertTrue(mine.single { it.id.endsWith(":shortcut_allow") }.items.any { it.key==SurfaceAllowlist.Region.SHORTCUTS.mode })
     }
     @Test fun triStateAndNoOpHandling() {
         val entries=listOf(SettingsBulkSelection.Selection("off",0),SettingsBulkSelection.Selection("count",1),SettingsBulkSelection.Selection("all",2))
