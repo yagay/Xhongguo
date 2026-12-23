@@ -79,7 +79,8 @@ internal object RuntimeSettingsEngine {
         }
         RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
         RuntimeSettingsDelta.Feature.VIDEO_MENU ->
-            VideoMenuCleaner.configure(if(settings.master)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet())
+            VideoMenuCleaner.configure(if(settings.master)com.yagay.xhongguo.VideoMenuPolicy.selected { prefs.getBoolean(it,false) } else emptySet(),
+                settings.master && prefs.getBoolean(com.yagay.xhongguo.VideoMenuPolicy.ALLOWLIST,false))
         RuntimeSettingsDelta.Feature.PRESENTATION -> Unit // expanded into playback ports
         RuntimeSettingsDelta.Feature.TIMELINE ->
             PlayerTimelineOverlay.configure(prefs)
