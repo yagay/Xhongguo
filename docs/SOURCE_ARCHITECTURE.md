@@ -152,3 +152,5 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 SurfaceAllowlist 管理分区和配置键；SettingsSchema 按唯一活动模式投影同一个设置列表，搜索、分组和批量操作使用相同投影，不改存储键。RuntimeSettingsDelta 按区域同步，保持原有原生合同、模型拷贝、去抖、恢复和 View 可见所有权。按已验证的模型过滤未知项，不新增通用全局 View 拦截。
 
 SettingsGroups 将同区项目独立分组；分组计数和批量候选来自当前模式投影，共用模式键在当前播放器范围只显示一次。
+
+长按菜单复用经验证的 MoreMenu 合同采集稳定枚举名，使用现有设置事务异步保存，两个模式共享发现记录但各自保存选择。重复或缺失 ID 保留，最多记住 64 个新 ID。

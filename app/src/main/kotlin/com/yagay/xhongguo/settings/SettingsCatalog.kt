@@ -49,7 +49,7 @@ internal object SettingsCatalog {
             SurfaceAllowlist.Region.BOTTOM,SurfaceAllowlist.Region.SHORTCUTS,SurfaceAllowlist.Region.DRAWER -> Page.CONTENT
             else -> Page.CONTROLS
         }
-    } ?: if(key==OfficialSettingsCleanupPolicy.MASTER || OfficialSettingsCleanupPolicy.isDynamic(key))Page.CONTENT else if(HomeCategoryPolicy.isDynamic(key))Page.CONTROLS else when (key) {
+    } ?: if(key==OfficialSettingsCleanupPolicy.MASTER || OfficialSettingsCleanupPolicy.isDynamic(key))Page.CONTENT else if(HomeCategoryPolicy.isDynamic(key))Page.CONTROLS else if(VideoMenuPolicy.isDynamic(key))Page.MENUS else when (key) {
         PlayerControlPolicy.NAVIGATION_MASTER, "bottom_navigation_allowlist_mode", in navigationKeys -> Page.CONTENT
         SettingsKeys.LEGACY_CLEAR_SCREEN, SettingsKeys.LEGACY_HIDE_SERIES_TOOLBAR -> Page.CONTROLS
         SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.DISPLAY
@@ -102,7 +102,7 @@ internal object SettingsCatalog {
     }
     private fun buildDefinition(key: String): Definition {
         val parents = if(key.startsWith(SurfaceAllowlist.PREFIX))SurfaceAllowlist.region(key)?.let { listOf(it.mode) }.orEmpty()
-            else if(OfficialSettingsCleanupPolicy.isDynamic(key))listOf(OfficialSettingsCleanupPolicy.MASTER) else if(HomeCategoryPolicy.isDynamic(key))listOf(PlayerControlPolicy.MASTER) else when (key) {
+            else if(OfficialSettingsCleanupPolicy.isDynamic(key))listOf(OfficialSettingsCleanupPolicy.MASTER) else if(HomeCategoryPolicy.isDynamic(key))listOf(PlayerControlPolicy.MASTER) else if(VideoMenuPolicy.isDynamic(key))listOf(VideoMenuPolicy.MASTER) else when (key) {
             in PanelPreferences.keys -> listOf(PanelPreferences.ENTRY)
             "player_control_home_red_dot" -> emptyList()
             in navigationKeys -> listOf(PlayerControlPolicy.NAVIGATION_MASTER)
@@ -121,7 +121,7 @@ internal object SettingsCatalog {
             "download_limit_values" -> listOf("download_limit_unlimit")
             else -> emptyList()
         }
-        return Definition(key, page(key), rank(key), (key in defaultOn || key in PanelPreferences.defaultOn || key in AdCleanupPolicy.defaults || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
+        return Definition(key, page(key), rank(key), (key.startsWith(SurfaceAllowlist.PREFIX) && VideoMenuPolicy.isDynamic(SurfaceAllowlist.legacy(key)) || key in defaultOn || key in PanelPreferences.defaultOn || key in AdCleanupPolicy.defaults || key == "hide_mine_drawer" || key in MineMenuPolicy.legacyShortcuts || key in MineMenuPolicy.legacyDrawer), parents,
             (key in setOf(SettingsKeys.BLOCK_HOST_HOTFIX, "audio_external_pause", "download_limit_unlimit", "official_playback_probe", "hide_mine_shortcuts", "hide_mine_drawer") || MineMenuPolicy.parent(key) != null || key == AdCleanupPolicy.MASTER || key in AdCleanupPolicy.keys))
     }
 

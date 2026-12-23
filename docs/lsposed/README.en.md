@@ -16,6 +16,7 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 - **YSuite plugin entry:** declares independent settings navigation for compatible YSuite managers without changing the Hook lifecycle; device discovery remains to be verified.
 - Use one switch per area to choose between hiding checked items and showing only checked items. Only the active list is shown and existing choices are retained.
 - Keep independent toolbar, pause icon, Mall and message-badge settings out of filter lists and bulk actions.
+- Manage newly identified long-press actions individually. Unconfigured new actions and unknown IDs stay visible.
 
 <!-- section:requirements -->
 ## Requirements

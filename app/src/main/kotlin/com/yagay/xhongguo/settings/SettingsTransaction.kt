@@ -60,6 +60,7 @@ internal object SettingsTransaction {
         }
         val allKeys=(current.keys.filter(::known)+writes.keys).toSet()
         val officialKeys=if(mode==Mode.RESTORE)writes.keys else allKeys
+        if(VideoMenuPolicy.discoveredIds(officialKeys).size>VideoMenuPolicy.LIMIT)return null
         val officialIdentities=officialKeys.mapNotNull(OfficialSettingsCleanupPolicy::identity)
         if(officialIdentities.size>OfficialSettingsCleanupPolicy.LIMIT || officialIdentities.distinct().size!=officialIdentities.size)return null
         val homeKeys=if(mode==Mode.RESTORE)writes.keys else allKeys
@@ -81,6 +82,7 @@ internal object SettingsTransaction {
      * unknown provider metadata is ignored, never written into host prefs. */
     fun mirror(current:Map<String,*>,remote:Map<String,*>):Plan? {
         for((key,value) in remote)if(known(key) && !SettingsRegistry.validValue(key,value,false,true))return null
+        if(VideoMenuPolicy.discoveredIds(remote.keys).size>VideoMenuPolicy.LIMIT)return null
         val canonical=HomeCategoryPolicy.canonicalize(remote)
         val writes=linkedMapOf<String,Any>()
         for((key,value) in canonical) {

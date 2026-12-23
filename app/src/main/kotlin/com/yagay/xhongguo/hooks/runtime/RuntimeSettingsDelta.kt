@@ -12,7 +12,7 @@ internal object RuntimeSettingsDelta {
     enum class Feature(val patterns:List<String>,val group:Group?=null) {
         CONTROLS(listOf("player_controls_custom","player_control_*","page_navigation_custom","bottom_navigation_allowlist_mode"),Group.CLEANUP),
         DANMAKU_MENU(listOf("danmaku_click_menu_*")),
-        VIDEO_MENU(listOf("hide_video_menu_items","video_menu_hide_*",com.yagay.xhongguo.VideoMenuPolicy.ALLOWLIST,com.yagay.xhongguo.VideoGesturePolicy.MENU)),
+        VIDEO_MENU(listOf("hide_video_menu_items","video_menu_hide_*",com.yagay.xhongguo.VideoMenuPolicy.DYNAMIC_PREFIX+"*",com.yagay.xhongguo.VideoMenuPolicy.ALLOWLIST,com.yagay.xhongguo.VideoGesturePolicy.MENU)),
         PRESENTATION(listOf("in_app_*","mini_*","continuity_*","system_media_playback"),Group.PRESENTATION),
         TIMELINE(listOf("timeline_*","player_controls_custom","player_control_*",SettingsKeys.LEGACY_HIDE_PROGRESS,"restore_controls_pause"),Group.CLEANUP),
         EPISODE_LABEL(listOf("series_current_episode_label"),Group.CLEANUP),

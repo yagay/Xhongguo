@@ -3,7 +3,7 @@ name: Debug APK (Original only)
 on:
   workflow_dispatch:
   push:
-    branches: [rewrite, hardening/finish-surface-allowlists, hardening/single-menu-filter-mode, hardening/isolate-filter-groups]
+    branches: [rewrite, hardening/finish-surface-allowlists, hardening/single-menu-filter-mode, hardening/isolate-filter-groups, hardening/discover-menu-options]
     paths:
       - '.github/workflows/debug.yml'
       - 'ycommon-runtime.lock.json'
@@ -11,6 +11,9 @@ on:
       - 'app/src/main/AndroidManifest.xml'
       - 'app/build.gradle'
       - 'app/src/main/kotlin/**/SurfaceAllowlist.kt'
+      - 'app/src/main/kotlin/**/VideoMenuPolicy.kt'
+      - 'app/src/main/kotlin/**/VideoMenuCleaner.kt'
+      - 'app/src/test/kotlin/**/VideoMenuDiscoveryTest.kt'
       - 'app/src/test/kotlin/**/SurfaceAllowlistPolicyTest.kt'
       - 'app/src/main/kotlin/**/SettingsGroups.kt'
       - 'app/src/main/kotlin/**/SettingsSchema.kt'

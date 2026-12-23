@@ -216,7 +216,7 @@ internal object SettingsGroups {
     }
     fun compact(item: SettingsSchema.Item): Boolean =
         item.kind == SettingsSchema.Kind.SWITCH && (item.key.startsWith(SurfaceAllowlist.PREFIX) || item.key !in setOf(AdCleanupPolicy.Category.LIVE.key,PlayerControlPolicy.MASTER,PlayerControlPolicy.NAVIGATION_MASTER,AdCleanupPolicy.MASTER) && (item.key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(item.key) || item.key in AdCleanupPolicy.keys ||
-        item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys ||
+        item.key in AdCleanupPolicy.minePromotionKeys || item.key in VideoMenuPolicy.keys || VideoMenuPolicy.isDynamic(item.key) ||
         item.key in MineMenuPolicy.shortcuts || item.key in MineMenuPolicy.drawer || com.yagay.xhongguo.OfficialSettingsCleanupPolicy.isDynamic(item.key) ||
         item.key in com.yagay.xhongguo.DanmakuMenuPolicy.keys && item.key!=com.yagay.xhongguo.DanmakuMenuPolicy.DISABLE))
     fun copyScope(source:PlayerControlPolicy.Scope,selected:(String)->Boolean):Map<String,Boolean> =

@@ -39,7 +39,7 @@ internal object NativeFeatureInstaller {
     internal class SharedPorts(private val module:MainHook,private val loader:ClassLoader,
         private val pkg:String,private val version:String?,private val audit:HookBindingAudit,
         private val publish:(Any,String,Activity?)->Unit,private val settingsEnabled:()->Boolean,
-        private val openSettings:()->Unit,private val menuBound:()->Unit) {
+        private val openSettings:()->Unit,private val context:()->android.content.Context?,private val menuBound:()->Unit) {
         fun register(id:String,port:(String,()->Boolean,()->Unit)->Unit) {
             val key="native-install:"+id
             when(id) {
@@ -60,7 +60,7 @@ internal object NativeFeatureInstaller {
                 }
                 "video-menu"->port(key,{ VideoMenuCleaner.nativeCaptureInstalled() }) {
                     if(VideoMenuCleaner.nativeCaptureInstalled() ||
-                        VideoMenuCleaner.install(module,loader,pkg,version,audit,settingsEnabled,openSettings))menuBound()
+                        VideoMenuCleaner.install(module,loader,pkg,version,audit,settingsEnabled,openSettings,context))menuBound()
                 }
                 else->error("Unknown shared native role: "+id)
             }

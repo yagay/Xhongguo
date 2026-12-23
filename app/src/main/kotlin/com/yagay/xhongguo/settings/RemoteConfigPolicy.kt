@@ -20,6 +20,7 @@ internal object RemoteConfigPolicy {
             if(!SettingsRegistry.validValue(key,value,false,true))return null
             values[key]=value!!
         }
+        if(VideoMenuPolicy.discoveredIds(values.keys).size>VideoMenuPolicy.LIMIT)return null
         val officialIdentities=values.keys.mapNotNull(OfficialSettingsCleanupPolicy::identity)
         if(officialIdentities.size>OfficialSettingsCleanupPolicy.LIMIT || officialIdentities.distinct().size!=officialIdentities.size)return null
         val homeIdentities=values.keys.mapNotNull(HomeCategoryPolicy::identity)

@@ -104,16 +104,17 @@ internal object SettingsSchema {
         Item("download_limit_unlimit", "自定义下载数量限制", "原有下载设置", "下载", note = "修改后需要重新启动红果"),
         Item("download_limit_values", "下载限制数值", "单日集数、剧数及缓存剧数", "下载", Kind.LIMITS)
     )
-    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val home:Map<String,String>,val official:Map<String,String>,val items:List<Item>,val visible:List<Item>)
+    private data class Snapshot(val shortcuts:Map<String,String>,val drawer:Map<String,String>,val home:Map<String,String>,val official:Map<String,String>,val video:Map<String,String>,val items:List<Item>,val visible:List<Item>)
     @Volatile private var snapshot:Snapshot?=null
     @Synchronized private fun snapshot():Snapshot {
         val shortcuts=MineMenuPolicy.shortcuts
         val drawer=MineMenuPolicy.drawer
         val home=com.yagay.xhongguo.HomeCategoryPolicy.discovered
         val official=com.yagay.xhongguo.OfficialSettingsCleanupPolicy.discovered
-        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer && it.home===home && it.official===official }?.let { return it }
+        val video=VideoMenuPolicy.discovered
+        snapshot?.takeIf { it.shortcuts===shortcuts && it.drawer===drawer && it.home===home && it.official===official && it.video===video }?.let { return it }
         val all=buildItems()
-        return Snapshot(shortcuts,drawer,home,official,all,buildVisible(all)).also { snapshot=it }
+        return Snapshot(shortcuts,drawer,home,official,video,all,buildVisible(all)).also { snapshot=it }
     }
     val items:List<Item> get()=snapshot().items
     val visibleItems:List<Item> get()=visibleItems { false }
@@ -182,6 +183,8 @@ internal object SettingsSchema {
             Item("mine_hide_gold", "隐藏我的页面金币入口", "仅隐藏我的页面金币入口，不控制悬浮金宝箱", "广告清理")
         ) else if (item.key == VideoMenuPolicy.MASTER) listOf(item) + VideoMenuPolicy.items.map { (id, label) ->
             Item(VideoMenuPolicy.key(id), label, "黑名单模式：勾选后隐藏此项", "播放器 · 长按菜单")
+        } + VideoMenuPolicy.discovered.map { (key,id)->
+            Item(key,id,"按已确认的原生标识管理；重新打开菜单后检查效果","播放器 · 长按菜单",aliases="新发现 原生标识")
         } else if (item.key == "mine_hide_following") listOf(item) + MineMenuPolicy.shortcuts
             .filterKeys { it !in MineMenuPolicy.legacyShortcuts && it !in AdCleanupPolicy.minePromotionKeys }.map { (key, label) ->
                 Item(key, "隐藏$label", "独立清理快捷入口；修改后重启红果", "我的 · 快捷入口")
@@ -212,7 +215,7 @@ internal object SettingsSchema {
             val region=SurfaceAllowlist.region(key) ?:return@mapNotNull null
             val label=MineMenuPolicy.drawer[item.key] ?: item.title.removePrefix("隐藏")
             if(region==SurfaceAllowlist.Region.DRAWER && label in MineMenuPolicy.protectedDrawer)return@mapNotNull null
-            item.copy(key=key,title="允许显示："+label,summary="白名单模式：只有勾选才显示",group=region.title,note="")
+            item.copy(key=key,title="允许显示："+label,summary=if(VideoMenuPolicy.isDynamic(item.key))"新发现项默认显示；取消勾选才隐藏" else "白名单模式：只有勾选才显示",group=region.title,note="")
         }
         return (ordinary.filterNot { it.key in SurfaceAllowlist.modes }+modes+choices).distinctBy { it.key }
     }

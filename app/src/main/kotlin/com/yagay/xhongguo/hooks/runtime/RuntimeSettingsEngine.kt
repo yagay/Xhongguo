@@ -90,12 +90,8 @@ internal object RuntimeSettingsEngine {
         RuntimeSettingsDelta.Feature.DANMAKU_MENU ->DanmakuMenuCleaner.configure(prefs,settings.master)
         RuntimeSettingsDelta.Feature.VIDEO_MENU -> {
             val allow=settings.master && prefs.getBoolean(VideoMenuPolicy.ALLOWLIST,false)
-            val selected=when {
-                !settings.master -> emptySet()
-                allow -> VideoMenuPolicy.items.keys.filterTo(linkedSetOf()) { prefs.getBoolean(SurfaceAllowlist.key(VideoMenuPolicy.key(it)),false) }
-                else -> VideoMenuPolicy.selected { prefs.getBoolean(it,false) }
-            }
-            VideoMenuCleaner.configure(selected,allow)
+            val hidden=if(settings.master)VideoMenuPolicy.hidden(prefs.keys,allow,prefs::getBoolean) else emptySet()
+            VideoMenuCleaner.configure(hidden,allow)
         }
         RuntimeSettingsDelta.Feature.PRESENTATION -> Unit // expanded into playback ports
         RuntimeSettingsDelta.Feature.TIMELINE ->

@@ -13,7 +13,7 @@ internal object FeatureTraceCatalog {
         key in VideoFillPolicy.keys->"player.native.geometry.v1"
         PlayerControlPolicy.options.any { it.key==key && it.item==PlayerControlPolicy.Item.GUIDE_BUBBLES }->"player.guide.presentation.v1"
         key in PlayerControlPolicy.keys || key==PlayerControlPolicy.MASTER || key==PlayerControlPolicy.NAVIGATION_MASTER->"player.control.v2"
-        key in VideoMenuPolicy.keys || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
+        key in VideoMenuPolicy.keys || VideoMenuPolicy.isDynamic(key) || key==VideoMenuPolicy.MASTER->"menu.more.model.v2"
         key=="video_longpress_settings"->"menu.more.entry.v1"
         key in DanmakuMenuPolicy.keys->"menu.danmaku.popup.v2"
         key.startsWith("timeline_")->"player.timeline.native.v4"
@@ -66,7 +66,7 @@ internal object FeatureTraceCatalog {
             "right-controls","product-hotspots"->PlayerControlPolicy.keys+PlayerControlPolicy.MASTER+PlayerControlPolicy.NAVIGATION_MASTER
             "mine"->MineMenuPolicy.drawer.keys+MineMenuPolicy.shortcuts.keys+setOf("hide_mine_drawer","hide_mine_shortcuts")
             "danmaku"->DanmakuMenuPolicy.keys
-            "video-menu"->VideoMenuPolicy.keys+setOf(VideoMenuPolicy.MASTER,"video_longpress_settings")
+            "video-menu"->VideoMenuPolicy.keys+VideoMenuPolicy.discovered.keys+setOf(VideoMenuPolicy.MASTER,"video_longpress_settings")
             else->emptySet()
         }
         route.startsWith("runtime-settings:")->runCatching {
@@ -123,7 +123,7 @@ internal object FeatureTraceCatalog {
         route.startsWith("mineAd")->setOf("ad_hide_mine")
         route=="mineNativeDrawerFiltered"->setOf("hide_mine_drawer")
         route.startsWith("mineShortcut") || route=="mineNativeShortcutFiltered"->setOf("hide_mine_shortcuts")
-        route=="video-menu-cleaner" || route=="video-menu-model"->VideoMenuPolicy.keys+VideoMenuPolicy.MASTER
+        route=="video-menu-cleaner" || route=="video-menu-model"->VideoMenuPolicy.keys+VideoMenuPolicy.discovered.keys+VideoMenuPolicy.MASTER
         route.startsWith("video-menu-settings")->setOf("video_longpress_settings")
         route.startsWith("danmaku-click-menu") || route=="danmaku-menu-actions"->DanmakuMenuPolicy.keys
         route.startsWith("timeline.") || route=="timeline-render" || route=="timelineInlineAttached"->setOf("timeline_enabled","timeline_home","timeline_series")

@@ -1,5 +1,8 @@
 package com.yagay.xhongguo.hooks
 
+import android.content.Context
+import android.os.Bundle
+import com.yagay.xhongguo.ModuleSettingsStore
 import com.yagay.xhongguo.FeatureTrace
 import com.yagay.xhongguo.FeatureTrace.Stage
 import com.yagay.xhongguo.LogUtil
@@ -11,8 +14,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Verified native menu capture and optional external settings action. */
 internal object VideoMenuCleaner {
-    @Volatile private var selected = emptySet<String>()
-    @Volatile private var allowlist = false
+    private data class Filter(val hidden:Set<String>,val allowlist:Boolean)
+    @Volatile private var filter=Filter(emptySet(),false)
+    private val discoveryWorker=java.util.concurrent.Executors.newSingleThreadExecutor { task->
+        Thread(task,"xh-video-menu-discovery").apply { isDaemon=true }
+    }
+    private val reported=linkedSetOf<String>()
+    private fun discover(context:Context?,ids:List<String?>) {
+        val app=context?.applicationContext ?:return
+        val proposed=synchronized(reported) {
+            VideoMenuPolicy.newKeys(VideoMenuPolicy.discover(ids),reported).also { reported.addAll(it) }
+        }
+        if(proposed.isEmpty())return
+        discoveryWorker.execute {
+            val ok=runCatching {
+                app.contentResolver.call(ModuleSettingsStore.URI,"video_menu_discovery",null,Bundle().apply {
+                    putStringArrayList("keys",ArrayList(proposed))
+                })?.getBoolean("ok")==true
+            }.getOrDefault(false)
+            if(ok)FeatureTrace.route("video-menu-discovery",Stage.MATCHED,"native IDs registered for settings: "+proposed.size)
+            else synchronized(reported) { reported.removeAll(proposed.toSet()) }
+        }
+    }
     @Volatile private var lastNativeEntryAt = 0L
     @Volatile private var lastNativeRevealAt=0L
     @Volatile private var nativeCaptureBound=false
@@ -20,9 +43,9 @@ internal object VideoMenuCleaner {
     fun hasNativeEntrySince(gestureStart: Long): Boolean =
         gestureStart > 0L && lastNativeEntryAt >= gestureStart
     fun hasNativeRevealSince(gestureStart:Long)=gestureStart>0L && lastNativeRevealAt>=gestureStart
-    fun configure(ids: Set<String>, allowlistMode:Boolean=false) { selected = ids.toSet(); allowlist = allowlistMode }
+    fun configure(ids: Set<String>, allowlistMode:Boolean=false) { filter=Filter(ids.toSet(),allowlistMode) }
     fun install(module: MainHook, loader: ClassLoader, pkg: String, version: String?, audit: HookBindingAudit,
-                settingsEnabled: () -> Boolean, openSettings: () -> Unit): Boolean {
+                settingsEnabled: () -> Boolean, openSettings: () -> Unit, context:()->Context?): Boolean {
         if(pkg!=TargetNames.CN_PACKAGE)return false
         return try {
             val contract=MoreMenuContract.resolve(loader) ?: run { FeatureTrace.route("video-menu-cleaner",Stage.MISSING,"MorePanelScreenKt capture contract");return false }
@@ -62,8 +85,9 @@ internal object VideoMenuCleaner {
             }
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
                 val revealed=ControlRevealController.revealed()
-                val selection = if(revealed)emptySet() else selected
-                val allowlistActive=allowlist && !revealed
+                val snapshot=filter
+                val selection=if(revealed)emptySet() else snapshot.hidden
+                val allowlistActive=snapshot.allowlist && !revealed
                 FeatureTrace.route("video-menu-cleaner",Stage.TRIGGERED,route)
                 val requested = settingsEnabled()
                 val revealRequested=ControlRevealController.menuEnabled()
@@ -76,7 +100,7 @@ internal object VideoMenuCleaner {
                 val addReveal = reveal != null && revealRequested
                 if (firstHit.compareAndSet(false, true))
                     LogUtil.info("播放器原生菜单命中: route=$route settingsEnabled=$requested entryBound=" + (settings != null))
-                if ((!allowlistActive && selection.isEmpty() && !addSettings && !addReveal) || !FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
+                if (!FeatureFaultGuard.available("video-menu-model")) return chain.proceed()
                 var entryPrepared = false
                 var revealPrepared=false
                 var preparedRemoved=emptyList<String>()
@@ -86,18 +110,24 @@ internal object VideoMenuCleaner {
                         val fields=contract.orderedFields() ?: return@prepare null
                         val removed = mutableListOf<String>()
                         val observed = mutableSetOf<String>()
-                        val lists = fields.map { field ->
-                            val source = field.get(original) as? List<*> ?: error("not a list: " + field.name)
-                            val identify:(Any?)->String?={ entry->entry?.let(contract::id) }
-                            val onItem:(Any?,String)->Unit={ entry,id->
+                        val sources=fields.map { field->
+                            field.get(original) as? List<*> ?: return@prepare null
+                        }
+                        if(sources.any { it.size>64 })return@prepare null
+                        val ids=sources.map { list->list.map(contract::id) }
+                        val allIds=ids.flatten()
+                        discover(context(),allIds)
+                        val unique=allIds.filterNotNull().groupingBy { it }.eachCount()
+                        if(selection.isEmpty() && !addSettings && !addReveal)return@prepare null
+                        val lists=sources.mapIndexed { index,source->
+                            val all=source.indices.toList()
+                            val filtered=NativeMenuFilter.filter(all,{ ids[index][it] },{ id->unique[id]==1 && id in selection }) { position,id->
                                 observed.add(id)
-                                if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.MATCHED,entry?.javaClass?.name.orEmpty(),"video-menu-cleaner")
+                                val key=if(id in VideoMenuPolicy.items)VideoMenuPolicy.key(id) else VideoMenuPolicy.discoveredKey(id)
+                                if(key!=null)FeatureTrace.feature(key,Stage.MATCHED,source[position]?.javaClass?.name.orEmpty(),"video-menu-cleaner")
                             }
-                            val filtered=if(allowlistActive) NativeMenuFilter.filterByMode(source,identify,selection,
-                                NativeMenuFilter.Mode.SHOW_SELECTED,onItem) { _,id->id in VideoMenuPolicy.protectedAllowlist }
-                            else NativeMenuFilter.filter(source,identify,{ id->VideoMenuPolicy.hide(id,selection) },onItem)
                             removed.addAll(filtered.removed)
-                            filtered.items
+                            if(filtered.removed.isEmpty())source else filtered.items.map { source[it] }
                         }
                         val updated = lists.toMutableList()
                         val settingsArgs = if (addSettings)
@@ -132,8 +162,9 @@ internal object VideoMenuCleaner {
                 if (replacement == null) return chain.proceed()
                 val result = chain.proceed(replacement)
                 for(id in preparedRemoved) {
-                    if(id in VideoMenuPolicy.items)FeatureTrace.feature(VideoMenuPolicy.key(id),Stage.APPLIED,"native menu model dispatched","video-menu-cleaner")
-                    else if(allowlistActive)FeatureTrace.featureBatched(VideoMenuPolicy.ALLOWLIST,Stage.APPLIED,"unknown menu item removed in verified model","video-menu-cleaner")
+                    val key=if(id in VideoMenuPolicy.items)VideoMenuPolicy.key(id) else VideoMenuPolicy.discoveredKey(id)
+                    if(key!=null)FeatureTrace.feature(key,Stage.APPLIED,"native menu model dispatched","video-menu-cleaner")
+                    if(allowlistActive)FeatureTrace.featureBatched(VideoMenuPolicy.ALLOWLIST,Stage.APPLIED,"selected mode filtered a unique menu item","video-menu-cleaner")
                 }
                 if (entryPrepared) {
                     FeatureTrace.feature("video_longpress_settings",Stage.APPLIED,"native menu model dispatched","video-menu-settings")

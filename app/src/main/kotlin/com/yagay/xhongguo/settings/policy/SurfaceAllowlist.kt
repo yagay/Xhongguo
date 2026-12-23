@@ -24,7 +24,7 @@ internal object SurfaceAllowlist {
         if(!key.startsWith(PREFIX))return Region.entries.firstOrNull { it.mode==key }
         val base=legacy(key)
         return when {
-            base in VideoMenuPolicy.keys && VideoMenuPolicy.protectedAllowlist.none { VideoMenuPolicy.key(it)==base } -> Region.VIDEO
+            VideoMenuPolicy.isDynamic(base) || base in VideoMenuPolicy.keys && VideoMenuPolicy.protectedAllowlist.none { VideoMenuPolicy.key(it)==base } -> Region.VIDEO
             base in bottom -> Region.BOTTOM
             base in PlayerControlPolicy.rightKeys -> Region.RIGHT
             base in extraKeys -> Region.EXTRAS

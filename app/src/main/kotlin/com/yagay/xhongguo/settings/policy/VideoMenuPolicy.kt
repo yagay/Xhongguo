@@ -32,6 +32,39 @@ internal object VideoMenuPolicy {
     )
     fun key(id: String): String = "video_menu_hide_" + id.lowercase(java.util.Locale.ROOT)
     val keys = items.keys.map(::key).toSet()
+    const val DYNAMIC_PREFIX="video_menu_dynamic:"
+    const val LIMIT=64
+    private val semanticId=Regex("[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
+    private val ambiguous=setOf("UNKNOWN","UNRECOGNIZED","DEFAULT","OTHER","PLACEHOLDER","INVALID","UNSPECIFIED")
+    fun discoveredKey(id:String):String? = (DYNAMIC_PREFIX+id).takeIf { id.length in 4..48 &&
+        semanticId.matches(id) && id !in items && id !in ambiguous }
+    fun dynamicId(key:String):String? = key.removePrefix(DYNAMIC_PREFIX).takeIf { discoveredKey(it)==key }
+    fun isDynamic(key:String)=dynamicId(key)!=null
+    fun discoveredIds(keys:Collection<String>):Set<String> =
+        keys.mapNotNull { dynamicId(SurfaceAllowlist.legacy(it)) }.toSet()
+    fun discover(ids:List<String?>):List<String> = ids.filterNotNull().groupingBy { it }.eachCount()
+        .mapNotNull { (id,count)->discoveredKey(id)?.takeIf { count==1 } }.take(LIMIT)
+    fun newKeys(proposed:Collection<String>,existing:Collection<String>):List<String> {
+        val seen=discoveredIds(existing)
+        return proposed.filter { key->dynamicId(key)?.let { it !in seen }==true }.distinct()
+            .take((LIMIT-seen.size).coerceAtLeast(0))
+    }
+    @Volatile var discovered:Map<String,String> = emptyMap()
+        private set
+    @Synchronized fun remember(keys:Collection<String>) {
+        val next=discoveredIds(keys).sorted().take(LIMIT).associateBy { discoveredKey(it)!! }
+        if(next!=discovered)discovered=next
+    }
+    /** Native identity alone does not establish that an unfamiliar action is optional. */
+    fun hidden(keys:Collection<String>,allowlist:Boolean,read:(String,Boolean)->Boolean):Set<String> {
+        val dynamic=discoveredIds(keys)
+        if(allowlist) {
+            val known=items.keys.filter { it !in protectedAllowlist && !read(SurfaceAllowlist.key(key(it)),false) }
+            return (known+dynamic.filter { !read(SurfaceAllowlist.key(discoveredKey(it)!!),true) }).toSet()
+        }
+        if(!read(MASTER,false))return emptySet()
+        return (items.keys.filter { read(key(it),false) }+dynamic.filter { read(discoveredKey(it)!!,false) }).toSet()
+    }
     fun selected(read: (String) -> Boolean): Set<String> =
         if (!read(MASTER)) emptySet() else items.keys.filter { read(key(it)) }.toSet()
     fun hide(id: String?, selected: Set<String>): Boolean =

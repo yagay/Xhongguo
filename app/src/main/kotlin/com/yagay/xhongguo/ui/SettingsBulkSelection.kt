@@ -25,7 +25,7 @@ internal object SettingsBulkSelection {
                 (key.startsWith(SurfaceAllowlist.PREFIX) || when(page) {
                     SettingsCatalog.Page.CONTENT -> key in PlayerControlPolicy.navigationKeys || key in MineMenuPolicy.shortcuts || key in MineMenuPolicy.drawer
                     SettingsCatalog.Page.CONTROLS -> key in PlayerControlPolicy.keys || com.yagay.xhongguo.HomeCategoryPolicy.isDynamic(key)
-                    SettingsCatalog.Page.MENUS -> key in VideoMenuPolicy.keys || key in DanmakuMenuPolicy.keys
+                    SettingsCatalog.Page.MENUS -> key in VideoMenuPolicy.keys || VideoMenuPolicy.isDynamic(key) || key in DanmakuMenuPolicy.keys
                     SettingsCatalog.Page.ADS -> key in AdCleanupPolicy.keys || key in AdCleanupPolicy.minePromotionKeys
                     else -> false
                 })

@@ -573,7 +573,7 @@ object Hooks {
             ::publishNativeEngine,{ gVideoLongPressSettingsOn },{
                 val activity=gCurrentActivity
                 if(activity!=null && !activity.isFinishing && !activity.isDestroyed)settingsEntry.openLongPressModuleSettings(activity)
-            }) { nativeMenuBindings=1;syncMenuBindings() }
+            },{ appCtx ?: gCurrentActivity?.applicationContext }) { nativeMenuBindings=1;syncMenuBindings() }
         NativeFeatureInstaller.install(module,classLoader,pkg,detected.first,bindingAudit,{ gCurrentActivity },startup,sharedNative)
         val registrar=NativeHookRegistrar(module,bindingAudit)
         if(pkg==TargetNames.CN_PACKAGE) {

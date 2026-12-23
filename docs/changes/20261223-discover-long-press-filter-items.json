@@ -1,0 +1,5 @@
+{
+  "category": "feature",
+  "zh": "长按菜单可单独调整已确认的新菜单项；身份不明、重复或尚未配置的新项默认保留。",
+  "en": "Configure newly identified long-press menu actions individually, while keeping unknown, duplicate, or unconfigured new entries visible."
+}
