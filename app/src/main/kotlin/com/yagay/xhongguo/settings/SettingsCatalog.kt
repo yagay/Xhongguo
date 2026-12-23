@@ -49,7 +49,7 @@ internal object SettingsCatalog {
         SettingsKeys.LEGACY_HIDE_PROGRESS, in progressKeys -> Page.DISPLAY
         PlayerControlPolicy.MASTER, in PlayerControlPolicy.keys, "restore_controls_pause" -> Page.CONTROLS
         AdCleanupPolicy.MASTER, in AdCleanupPolicy.keys, in AdCleanupPolicy.minePromotionKeys -> Page.ADS
-        VideoMenuPolicy.MASTER, in VideoMenuPolicy.keys, in DanmakuMenuPolicy.keys -> Page.MENUS
+        VideoMenuPolicy.MASTER, VideoMenuPolicy.ALLOWLIST, in VideoMenuPolicy.keys, in DanmakuMenuPolicy.keys -> Page.MENUS
         in MineMenuPolicy.shortcuts, in MineMenuPolicy.drawer, "hide_mine_drawer" -> Page.CONTENT
         "master_on" -> Page.HOME
         "system_media_playback" -> Page.BACKGROUND
