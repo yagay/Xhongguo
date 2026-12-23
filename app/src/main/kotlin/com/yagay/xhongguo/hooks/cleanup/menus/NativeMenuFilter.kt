@@ -4,6 +4,14 @@ package com.yagay.xhongguo.hooks
  * never edits the host list in place. The adapters own role verification. */
 internal object NativeMenuFilter {
     data class Result<T>(val items:List<T>,val removed:List<String>)
+    enum class Mode { HIDE_SELECTED, SHOW_SELECTED }
+
+    /** In allow-list mode unknown IDs are hidden; the caller must scope this to a verified menu model. */
+    fun shouldHide(id:String?, selected:Set<String>, mode:Mode):Boolean = when(mode) {
+        Mode.HIDE_SELECTED -> id != null && id in selected
+        Mode.SHOW_SELECTED -> id == null || id !in selected
+    }
+
     fun <T> filter(source:List<T>,identify:(T)->String?,hide:(String)->Boolean,
                    observed:(T,String)->Unit={_,_->}):Result<T> {
         val removed=ArrayList<String>()
