@@ -22,7 +22,10 @@ class MainHook : XposedModule() {
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         currentProcessName = param.processName ?: ""
-        // Direct logcat evidence must precede the asynchronous file logger.\n        Log.i(TAG, "XH_BOOT moduleLoaded process=${param.processName} system=${param.isSystemServer}")\n        if (!param.isSystemServer) runCatching { LogUtil.init(param.processName) }\n            .onFailure { Log.e(TAG, "XH_BOOT logger init failed", it) }
+        // Direct logcat evidence must precede the asynchronous file logger.
+        Log.i(TAG, "XH_BOOT moduleLoaded process=${param.processName} system=${param.isSystemServer}")
+        if (!param.isSystemServer) runCatching { LogUtil.init(param.processName) }
+            .onFailure { Log.e(TAG, "XH_BOOT logger init failed", it) }
         LogUtil.info("══════════ 模块加载 ══════════")
         LogUtil.info("进程=${param.processName} | systemServer=${param.isSystemServer}")
         LogUtil.info("框架=${frameworkName} v${frameworkVersion} | API=${apiVersion}")
@@ -79,7 +82,8 @@ class MainHook : XposedModule() {
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         val pkg = param.packageName
-        if (pkg !in TARGET_PACKAGES && pkg != DEMO_PACKAGE) return\n        Log.i(TAG, "XH_BOOT packageReady package=$pkg process=$currentProcessName")
+        if (pkg !in TARGET_PACKAGES && pkg != DEMO_PACKAGE) return
+        Log.i(TAG, "XH_BOOT packageReady package=$pkg process=$currentProcessName")
 
         LogUtil.info("onPackageReady: $pkg")
         LogUtil.info("  classLoader=${param.classLoader}")
@@ -94,10 +98,13 @@ class MainHook : XposedModule() {
             }
             LogUtil.info("  → 安装业务 Hook | process=$proc | main=${proc == pkg}")
             try {
-                Log.i(TAG, "XH_BOOT businessHooks begin package=$pkg")\n                Hooks.installBusinessHooks(this, param.classLoader, pkg)\n                Log.i(TAG, "XH_BOOT businessHooks completed package=$pkg")
+                Log.i(TAG, "XH_BOOT businessHooks begin package=$pkg")
+                Hooks.installBusinessHooks(this, param.classLoader, pkg)
+                Log.i(TAG, "XH_BOOT businessHooks completed package=$pkg")
                 LogUtil.info("  ✓ 业务 Hook 安装完成")
             } catch (e: Exception) {
-                Log.e(TAG, "XH_BOOT businessHooks failed package=$pkg", e)\n                LogUtil.error("业务 Hook 安装失败", e)
+                Log.e(TAG, "XH_BOOT businessHooks failed package=$pkg", e)
+                LogUtil.error("业务 Hook 安装失败", e)
             }
             // Independent of playback/UI modifications and the master toggle.
             // On-demand, passive metadata probes never alter requests or bodies.
