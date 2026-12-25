@@ -1,4 +1,4 @@
-name: Debug APK (Original only)
+name: Debug APK (Original and LSPosed)
 
 on:
   workflow_dispatch:
@@ -63,20 +63,23 @@ jobs:
       - name: Verify module identity
         run: python3 tools/verify_module_identity.py
       - name: Build Debug and run regression tests
-        run: bash ./gradlew -PxhongguoArm64Debug=true :app:testOriginalDebugUnitTest :app:assembleOriginalDebug --stacktrace
-      - name: Validate Original APK package and module resources
+        run: bash ./gradlew -PxhongguoArm64Debug=true :app:testOriginalDebugUnitTest :app:testLsposedDebugUnitTest :app:assembleOriginalDebug :app:assembleLsposedDebug --stacktrace
+      - name: Validate both APK packages and module resources
         run: |
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
           test -n "$AAPT"
           mkdir -p debug-artifacts
           cp app/build/outputs/apk/original/debug/*.apk debug-artifacts/Xhongguo-original-debug.apk
+          cp app/build/outputs/apk/lsposed/debug/*.apk debug-artifacts/Xhongguo-lsposed-debug.apk
           python3 - <<'PY'
           from zipfile import ZipFile
-          with ZipFile("debug-artifacts/Xhongguo-original-debug.apk") as apk:
-              abis={p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")}
-              assert abis <= {"arm64-v8a"}, abis
+          for name in ("Xhongguo-original-debug.apk", "Xhongguo-lsposed-debug.apk"):
+              with ZipFile("debug-artifacts/" + name) as apk:
+                  abis={p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")}
+                  assert abis <= {"arm64-v8a"}, (name, abis)
           PY
           PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["original"], sys.argv[2])' debug-artifacts/Xhongguo-original-debug.apk "$AAPT"
+          PYTHONPATH=tools python3 -c 'import sys; from pathlib import Path; from verify_module_identity import verify_apk, PACKAGES; verify_apk(Path(sys.argv[1]), PACKAGES["lsposed"], sys.argv[2])' debug-artifacts/Xhongguo-lsposed-debug.apk "$AAPT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
