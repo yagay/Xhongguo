@@ -145,3 +145,5 @@ jobs:
 # Build request: signed LSPosed Test only, source 03435fa (2026-12-23).
 
 # Build request: signed LSPosed Test only, update restart prompt d8141b0.
+
+# Manual signed LSPosed Test build request after API 102 bootstrap fixes (2026-12-25); artifact only, no release.
