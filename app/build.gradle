@@ -105,8 +105,9 @@ android {
 
     packaging {
         resources {
+            // Preserve libxposed API 102 metadata in the packaged APK.
+            // A blanket '**' exclusion can remove META-INF/xposed entry files.
             merges += ['META-INF/xposed/*']
-            excludes += ['**']
         }
     }
 }
