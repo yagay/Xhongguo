@@ -26,6 +26,8 @@ def verify_source():
     xposed = APP / "src/main/resources/META-INF/xposed"
     assert not (xposed / "scope.list").exists(), "Shared scope would merge both identities"
     assert (xposed / "java_init.list").read_text().strip() == ENTRY
+    props = (xposed / "module.prop").read_text()
+    assert "minApiVersion=102" in props and "targetApiVersion=102" in props
     assert (APP / "src/main/assets/xposed_init").read_text().strip() == ENTRY
     from verify_brand_identity import verify
     verify()
@@ -33,6 +35,8 @@ def verify_source():
 def verify_apk(apk, package, aapt):
     with zipfile.ZipFile(apk) as z:
         assert z.read("META-INF/xposed/java_init.list").decode().strip() == ENTRY
+        props = z.read("META-INF/xposed/module.prop").decode()
+        assert "minApiVersion=102" in props and "targetApiVersion=102" in props, "Invalid packaged API 102 metadata"
         assert scope(package) == set(z.read("META-INF/xposed/scope.list").decode().splitlines()), "Packaged scope mismatch"
         assert "AndroidManifest.xml" in z.namelist() and "classes.dex" in z.namelist()
     badging = subprocess.check_output([aapt, "dump", "badging", str(apk)], text=True)
