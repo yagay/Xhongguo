@@ -6,6 +6,11 @@ on:
     branches: [rewrite]
     paths:
       - '.github/workflows/signed-test.yml'
+      - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/**'
+      - 'app/src/main/kotlin/**/MainHook.kt'
+      - 'app/src/test/kotlin/com/yagay/xhongguo/hooks/**'
+      - 'app/build.gradle'
+      - 'ycommon-runtime.lock.json'
 
 permissions:
   actions: read
