@@ -131,11 +131,7 @@ internal object MineShortcutCleaner {
                                 for (entry in source) {
                                     when (entry?.javaClass) {
                                         group -> {
-                                            observed.add("推广横幅")
-                                            if ("推广横幅" in selected) {
-                                                removed.add("推广横幅")
-                                                continue
-                                            }
+                                            // Shortcut group is not the independent large banner.
                                             val children = groupItems.get(entry) as? List<*>
                                             if (children == null) {
                                                 unknown("group-list", entry)
