@@ -158,7 +158,7 @@ internal object MineShortcutCleaner {
                                 discover(observed.toSet())
                                 // Empty list removes its associated presentation prompt, not the original routing model.
                                 if (removed.isEmpty()) null else {
-                                    val copy = presentationCopy.copy(original, filtered, dropPrompt=filtered.isEmpty())
+                                    val copy = presentationCopy.copy(original, filtered)
                                     require(chain.args.size == target.parameterCount) { "constructor argument count=" + chain.args.size }
                                     val args = chain.args.toTypedArray()
                                     args[index] = copy
@@ -229,8 +229,10 @@ internal class MineShortcutPresentationCopy(presentation: Class<*>, prompt: Clas
 
     fun items(model: Any): List<*> = entries.get(model) as? List<*> ?: error("presentation list missing")
 
-    fun copy(model: Any, replacement: List<*>, dropPrompt:Boolean=false): Any {
-        val preserved = metadata.mapIndexed { i,field->if(i==0 && dropPrompt && replacement.isEmpty())null else field.get(model) }
+    fun copy(model: Any, replacement: List<*>): Any {
+        // The native presentation constructor requires a non-null prompt model.
+        // Preserve its original instance even when all shortcut entries are filtered.
+        val preserved = metadata.map { it.get(model) }
         val copy = constructor.newInstance(*(listOf(replacement) + preserved).toTypedArray())
         require(items(copy) === replacement && promptField.get(copy) === preserved.first() &&
             metadata.drop(1).map { it.get(copy) } == preserved.drop(1))
