@@ -3592,7 +3592,7 @@ internal object DexSignatureIndex {
             for(itemOff in neighbors) {
                 val item=owner(itemOff)
                 stages[0]++
-                val itemCtors=calls(itemOff).filter { it.name=="<init>" && it.args.size==11 && it.args.drop(1)==roles.itemTail }
+                val itemCtors=calls(itemOff).filter { it.name=="<init>" && it.args.size in 11..12 && it.args.drop(1).take(10)==roles.itemTail && (it.args.size==11 || it.args.last().startsWith("L")) }
                 val itemCtor=itemCtors.distinctBy { it.args }.singleOrNull() ?: continue
                 stages[1]++
                 if(calls(itemOff).count { it.result==roles.KEY && it.args.isEmpty() }!=1)continue
@@ -3643,7 +3643,7 @@ internal object DexSignatureIndex {
                     .take(16)
                 for(row in rows) output.add(MoreMenuEntryRoles.Model(item,sourceType,owner(source),external,getter.name,owner(action),visual,
                     image,stored[0].name,stored[1].name,stored[2].name,eventField.type,owner(event),eventField.name,owner(actionEvent),
-                    row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image))))
+                    row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image)),itemCtor.args.getOrNull(11).orEmpty()))
                 if(rows.any())stages[8]++
                 require(output.size<=32)
             }
