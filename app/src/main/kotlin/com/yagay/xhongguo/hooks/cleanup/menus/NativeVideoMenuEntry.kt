@@ -69,8 +69,16 @@ internal class NativeVideoMenuEntry private constructor(
                 if (fields.size != 1) continue
                 val field=fields.single().apply { isAccessible=true }
                 if (field.get(entry)==null && field.get(host)!=null) {
-                    LogUtil.warn("原生菜单新增参数待适配: "+type.name)
-                    return false
+                    // Enum values are immutable singleton configuration roles. They can
+                    // safely be reused; opaque per-item objects cannot.
+                    if (!type.isEnum || java.lang.reflect.Modifier.isFinal(field.modifiers)) {
+                        LogUtil.warn("原生菜单新增参数待适配: "+type.name)
+                        return false
+                    }
+                    val value=field.get(host)
+                    field.set(entry,value)
+                    if (field.get(entry)!==value) return false
+                    LogUtil.info("原生菜单动态映射枚举参数: "+type.name)
                 }
             }
             true
