@@ -174,9 +174,17 @@ internal class NativeVideoMenuEntry private constructor(
             stage = "native-item"
             val itemParameters = listOf(sourceType,bool,bool,dislikeType,bool,List::class.java,
                 bool,bool,bool,String::class.java,bool) + listOfNotNull(m.extraItemType.takeIf { it.isNotBlank() }?.let(::type))
-            val nativeItem = item.getDeclaredConstructor(*itemParameters.toTypedArray()).apply { isAccessible=true }
-                .newInstance(*((listOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),false,false,false,"",false) +
-                    (if(m.extraItemType.isNotBlank()) listOf(null) else emptyList())).toTypedArray()))
+            val itemCtor = item.getDeclaredConstructor(*itemParameters.toTypedArray()).apply { isAccessible=true }
+            // Extra host parameters must be nullable reference types. Never guess a primitive default:
+            // a non-null host contract is rejected instead of risking a broken menu.
+            val extraType = m.extraItemType.takeIf { it.isNotBlank() }?.let(::type)
+            require(extraType == null || !extraType.isPrimitive) {
+                "Unsupported non-nullable primitive native item extension"
+            }
+            val nativeArgs = mutableListOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),
+                false,false,false,"",false)
+            if(extraType != null) nativeArgs.add(null)
+            val nativeItem = itemCtor.newInstance(*nativeArgs.toTypedArray()))
             stage = "verify-item-and-event"
             require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
             val hostUnit = type("Lkotlin/Unit;").getField("INSTANCE").get(null)
