@@ -26,6 +26,9 @@ internal object MineUiCleaner {
         "com.dragon.read.component.biz.impl.mine.VariantMineFragment"
     )
     private val adResources=setOf("ad_banner","ad_container","advert_view","gold_box_pendant")
+    // The KMP large banner is a separate Compose surface; its close semantics
+    // must never be interpreted as a shortcut group or as a generic close icon.
+    private const val largeBannerCloseResource="kmp_mine_big_banner_close_description"
     fun active()=selection.ads
     fun isMain(activity:Activity?)=activity!=null && !activity.isFinishing && !activity.isDestroyed &&
         NativeMetadataAccess.extendsType(activity.javaClass,NativeBusinessResolver.MAIN)
@@ -40,6 +43,7 @@ internal object MineUiCleaner {
     private fun within(v:View,root:View)=v===root || UiTraversalEngine.contains(root,v,40)
     fun isBoundSurface(v:View):Boolean=roots.snapshot().any { (_,ref)->ref.get()?.let { within(v,it) }==true }
     private fun target(v:View):Boolean=ResourceNameIndex.entry(v) in adResources
+    fun isLargeBannerCloseResource(name:String):Boolean=name==largeBannerCloseResource
     private fun release(root:View) {
         adOwner.snapshot().filter { within(it,root) }.forEach { adOwner.restore(it) }
     }
