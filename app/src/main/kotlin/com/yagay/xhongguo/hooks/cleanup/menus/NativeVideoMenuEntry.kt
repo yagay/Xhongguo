@@ -13,6 +13,8 @@ import java.lang.reflect.Proxy
 /** Native external action validated against the DEX-discovered menu roles. */
 internal class NativeVideoMenuEntry private constructor(
     private val entry: Any,
+    private val itemConstructor: java.lang.reflect.Constructor<*>,
+    private val baseArguments: List<Any?>,
     private val itemType: Class<*>,
     private val external: Method,
     private val externalId: Method,
@@ -39,56 +41,47 @@ internal class NativeVideoMenuEntry private constructor(
      * Never copy opaque values blindly: a unique, non-static field with the same
      * declaring class and type is required before any value can be reused.
      */
-    private fun validateHostExtensions(items: List<*>): Boolean {
-        val host = items.filterNotNull().firstOrNull { itemType.isInstance(it) && !isOurItem(it) }
-            ?: return true
-        // Only fields introduced by the constructor's extension parameters are relevant.
-        // Comparing every reference field incorrectly rejects intentionally empty optional
-        // fields (e.g. dislike scene) that also occur on official items.
-        val prefixSize = MoreMenuEntryRoles.itemTail.size + 1
-        val extensionTypes = itemType.declaredConstructors.map { it.parameterTypes.toList() }
-            .filter { it.size in prefixSize..(prefixSize+4) }
-            .filter { it.take(prefixSize).drop(1).map { type -> type.name } ==
-                MoreMenuEntryRoles.itemTail.map { desc ->
-                    when(desc) {
-                        "Z" -> "boolean"
-                        "Ljava/util/List;" -> "java.util.List"
-                        "Ljava/lang/String;" -> "java.lang.String"
-                        else -> desc.removePrefix("L").removeSuffix(";").replace('/','.')
-                    }
-                } }
-            .singleOrNull()?.drop(prefixSize).orEmpty()
-        if (extensionTypes.isEmpty()) return true
-        return runCatching {
-            for (type in extensionTypes) {
-                val fields=itemType.declaredFields.filter {
-                    !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type==type
-                }
-                // Without an unambiguous field mapping, we cannot infer whether the
-                // extra argument is required. Leave the verified item unchanged.
-                if (fields.size != 1) continue
-                val field=fields.single().apply { isAccessible=true }
-                if (field.get(entry)==null && field.get(host)!=null) {
-                    // Enum values are immutable singleton configuration roles. They can
-                    // safely be reused; opaque per-item objects cannot.
-                    if (!type.isEnum || java.lang.reflect.Modifier.isFinal(field.modifiers)) {
-                        LogUtil.warn("原生菜单新增参数待适配: "+type.name)
-                        return false
-                    }
-                    val value=field.get(host)
-                    field.set(entry,value)
-                    if (field.get(entry)!==value) return false
-                    LogUtil.info("原生菜单动态映射枚举参数: "+type.name)
-                }
+    /** Construct using the real menu's uniquely mapped extension fields, not guessed nulls. */
+    private fun resolvedEntry(items: List<*>): Any? {
+        val prefixSize=baseArguments.size
+        val extraTypes=itemConstructor.parameterTypes.drop(prefixSize)
+        if(extraTypes.isEmpty()) return entry
+        val samples=items.filterNotNull().filter { itemType.isInstance(it) && !isOurItem(it) }
+        if(samples.isEmpty()) return null
+        val extra=mutableListOf<Any?>()
+        for(type in extraTypes) {
+            val fields=itemType.declaredFields.filter {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type==type
             }
-            true
-        }.getOrDefault(false)
+            if(fields.size!=1) {
+                LogUtil.warn("原生菜单参数映射不唯一: "+type.name+" fields="+fields.size)
+                return null
+            }
+            val field=fields.single().apply { isAccessible=true }
+            val values=samples.map { field.get(it) }
+            // Reuse only immutable singleton-like values shared across all real menu
+            // items. Never transplant a per-item action, listener, or mutable state.
+            val value=values.firstOrNull()
+            if(value!=null && (values.any { it!==value } ||
+                (!type.isEnum && type.declaredFields.any {
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                        !java.lang.reflect.Modifier.isFinal(it.modifiers)
+                }))) {
+                LogUtil.warn("原生菜单参数不可安全共享: "+type.name)
+                return null
+            }
+            extra.add(value)
+        }
+        return itemConstructor.newInstance(*(baseArguments+extra).toTypedArray()).also { candidate ->
+            require(isOurItem(candidate)) { "Dynamic native item ID validation failed" }
+            LogUtil.info("原生菜单动态构造完成: extra="+extraTypes.size)
+        }
     }
     fun append(items: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
                open: () -> Unit): Replacement? = runCatching {
         require(f0.isInstance(dismiss) && f1.isInstance(original))
-        if (!validateHostExtensions(items)) return@runCatching null
-        val appended = items.filterNot(::isOurItem) + entry
+        val nativeItem=resolvedEntry(items) ?: return@runCatching null
+        val appended = items.filterNot(::isOurItem) + nativeItem
         val callback = Proxy.newProxyInstance(f1.classLoader,arrayOf(f1)) { proxy, method, args ->
             when (method.name) {
                 "invoke" -> {
@@ -253,7 +246,7 @@ internal class NativeVideoMenuEntry private constructor(
             val composer=type(m.composer)
             require(composer.isInterface && composer.methods.count { java.lang.reflect.Modifier.isAbstract(it.modifiers) }>=12)
             val row=type(m.rowOwner).getDeclaredMethod(m.rowMethod,*MoreMenuEntryRoles.rowArgs(m.item,m.image,m.composer).map(::type).toTypedArray())
-            val bound = NativeVideoMenuEntry(nativeItem,item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row,id,!reveal)
+            val bound = NativeVideoMenuEntry(nativeItem,itemCtor,nativeArgs.toList().take(prefix.size),item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row,id,!reveal)
             val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(id)
             val probeEvent = event.getDeclaredConstructor(type(m.eventType)).apply { isAccessible = true }.newInstance(probeAction)
             require(bound.isOurItem(nativeItem) && bound.isOurEvent(probeEvent))
