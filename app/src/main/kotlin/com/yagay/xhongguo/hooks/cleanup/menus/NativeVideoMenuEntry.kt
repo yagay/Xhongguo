@@ -93,7 +93,13 @@ internal class NativeVideoMenuEntry private constructor(
                 type(m.event).getDeclaredField(m.eventField).type==eventType)
             require(visual.getDeclaredField(m.titleField).type==String::class.java &&
                 visual.getDeclaredField(m.secondaryField).type==String::class.java && visual.getDeclaredField(m.imageField).type==image)
-            item.getDeclaredConstructor(*((listOf(m.sourceType)+MoreMenuEntryRoles.itemTail+listOfNotNull(m.extraItemType.takeIf { it.isNotBlank() })).map(::type)).toTypedArray())
+            val itemPrefix=(listOf(m.sourceType)+MoreMenuEntryRoles.itemTail).map(::type)
+            require(item.declaredConstructors.count { ctor ->
+                val params=ctor.parameterTypes.toList()
+                params.size in itemPrefix.size..(itemPrefix.size+4) &&
+                    params.take(itemPrefix.size)==itemPrefix &&
+                    params.drop(itemPrefix.size).all { !it.isPrimitive }
+            }==1) { "No unique safe native menu item constructor" }
             type(m.action).getDeclaredConstructor(String::class.java,type(MoreMenuEntryRoles.SLOT),Integer.TYPE,visual,java.lang.Boolean.TYPE)
             type(m.source).getDeclaredConstructor(ext)
             visual.getDeclaredConstructor(String::class.java,image,type(MoreMenuEntryRoles.TONE),Integer.TYPE)
