@@ -195,7 +195,7 @@ internal class NativeVideoMenuEntry private constructor(
                 false,false,false,"",false)
             repeat(itemCtor.parameterCount-prefix.size) { nativeArgs.add(null) }
             stage = "native-item-construct"
-            val nativeItem = itemCtor.newInstance(*nativeArgs.toTypedArray()))
+            val nativeItem = itemCtor.newInstance(*nativeArgs.toTypedArray())
             stage = "verify-item-and-event"
             require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
             val hostUnit = type("Lkotlin/Unit;").getField("INSTANCE").get(null)
