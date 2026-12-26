@@ -44,6 +44,8 @@ internal object MineUiCleaner {
     fun isBoundSurface(v:View):Boolean=roots.snapshot().any { (_,ref)->ref.get()?.let { within(v,it) }==true }
     private fun target(v:View):Boolean=ResourceNameIndex.entry(v) in adResources
     fun isLargeBannerCloseResource(name:String):Boolean=name==largeBannerCloseResource
+    /** Independent from uc6.j shortcut filtering. Never infer banner ownership from a close icon. */
+    fun largeBannerSelected():Boolean=selection.ads || "推广横幅" in selection.shortcuts
     private fun release(root:View) {
         adOwner.snapshot().filter { within(it,root) }.forEach { adOwner.restore(it) }
     }
