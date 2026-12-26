@@ -31,6 +31,17 @@ class MineShortcutPresentationCopyTest {
         assertEquals(Current(entries, null, false, true), current.copy(Current(listOf("订单"), null, false, true), entries))
     }
 
+    @Test fun emptyFilteredPresentationRemovesOrphanPromptButPreservesOriginal() {
+        val contract = MineShortcutPresentationCopy(Current::class.java, Prompt::class.java, listOf("a", "b", "c", "d"))
+        val prompt = Prompt()
+        val source = Current(listOf("游戏"), prompt, true, false)
+        val empty = contract.copy(source, emptyList<String>(), dropPrompt=true) as Current
+        assertEquals(Current(emptyList(),null,true,false),empty)
+        assertSame(prompt,source.b)
+        val retained = contract.copy(source,listOf("游戏"),dropPrompt=true) as Current
+        assertSame(prompt,retained.b)
+    }
+
     @Test fun captureRolesAcceptRenamedModelsAndRejectTheWrongCallbackOrder() {
         val state = "Landroidx/compose/runtime/State;"
         val f1 = "Lkotlin/jvm/functions/Function1;"
@@ -45,5 +56,8 @@ class MineShortcutPresentationCopyTest {
             listOf("rows", "prompt", "flagOne", "flagTwo"), "Lfixture/Group;", "items", "Lfixture/Single;", "entry",
             "Lfixture/More;", "Lfixture/Item;", "id", "title")
         assertEquals(match, MineShortcutRoles.Match.decode(match.encode()))
+        val upstream=match.copy(upstream=MineShortcutRoles.UI+"SharedHeader;",upstreamParameters=listOf("F",args[0],"Z"))
+        assertEquals(upstream,MineShortcutRoles.Match.decode(upstream.encode()))
+        assertEquals(null,MineShortcutRoles.Match.decode(upstream.copy(upstreamParameters=listOf(args[0],args[0])).encode()))
     }
 }

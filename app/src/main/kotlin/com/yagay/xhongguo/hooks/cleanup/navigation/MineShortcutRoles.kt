@@ -29,22 +29,28 @@ internal object MineShortcutRoles {
         val capture: String, val parameters: List<String>, val captureField: String,
         val prompt: String, val presentationFields: List<String>,
         val group: String, val groupItems: String, val single: String, val singleItem: String,
-        val more: String, val model: String, val itemId: String, val title: String
+        val more: String, val model: String, val itemId: String, val title: String,
+        val upstream: String? = null, val upstreamParameters: List<String> = emptyList()
     ) {
-        fun encode(): String = listOf(capture, parameters.joinToString(","), captureField, prompt,
-            presentationFields.joinToString(","), group, groupItems, single, singleItem, more, model, itemId, title).joinToString("|")
+        fun encode(): String = (listOf(capture, parameters.joinToString(","), captureField, prompt,
+            presentationFields.joinToString(","), group, groupItems, single, singleItem, more, model, itemId, title) +
+            (upstream?.let { listOf(it,upstreamParameters.joinToString(",")) } ?: emptyList())).joinToString("|")
 
         companion object {
             fun decode(value: String): Match? {
                 val parts = value.split('|')
-                if (parts.size != 13 || parts.any { it.isBlank() || it.length > 2048 } || !parts[0].startsWith(UI)) return null
+                if (parts.size !in setOf(13,15) || parts.any { it.isBlank() || it.length > 2048 } || !parts[0].startsWith(UI)) return null
                 val args = parts[1].split(',')
                 val fields = parts[4].split(',')
                 if (!captureParameters(args) || fields.size !in setOf(2, 4) || fields.distinct().size != fields.size) return null
                 val models = listOf(args[0], parts[3], parts[5], parts[7], parts[9], parts[10])
                 if (models.distinct().size != models.size || models.any { !it.startsWith("L") || !it.endsWith(";") }) return null
+                val upstream=parts.getOrNull(13)
+                val outerArgs=parts.getOrNull(14)?.split(',').orEmpty()
+                if(upstream!=null && (!upstream.startsWith(UI) || upstream==parts[0] ||
+                    outerArgs.size !in 2..48 || outerArgs.count { it==args[0] }!=1))return null
                 return Match(parts[0], args, parts[2], parts[3], fields, parts[5], parts[6],
-                    parts[7], parts[8], parts[9], parts[10], parts[11], parts[12])
+                    parts[7], parts[8], parts[9], parts[10], parts[11], parts[12],upstream,outerArgs)
             }
         }
     }

@@ -41,6 +41,37 @@ internal object NativeHomePagerFilter {
         NativeContractRegistry.accept(loader,responseSlot,method)
     }.getOrDefault(false)
     private val registered=mutableSetOf<Method>()
+    private val responseScope=ThreadLocal<Pair<Any,Any>?>()
+    private var cacheWritesProtected=false
+    @Volatile private var boundResponse:Method?=null
+    fun responseReady(loader:ClassLoader)=NativeContractRegistry.get(loader,responseSlot)?.let { it==boundResponse }==true
+    // Hj (and older response consumers) may persist the very same argument.
+    // Only restore the original response at the verified native cache boundary.
+    private fun protectResponseCache(loader:ClassLoader,registrar:NativeHookRegistrar):Boolean {
+        if(cacheWritesProtected)return true
+        return runCatching {
+            val owner=Class.forName("com.dragon.read.component.biz.impl.BookMallDataCacheMgr",false,loader)
+            val response=Class.forName(RESPONSE,false,loader)
+            val completable=Class.forName("io.reactivex.Completable",false,loader)
+            val bottom="com.dragon.read.rpc.model.BottomTabBarItemType"
+            val methods=owner.declaredMethods.filter { m->
+                val args=m.parameterTypes
+                Modifier.isStatic(m.modifiers) && !m.isBridge && !m.isSynthetic && args.count { it==response }==1 &&
+                    ((m.returnType==completable && args.all { it==response || it==Integer.TYPE || it.name==bottom }) ||
+                        (m.returnType==Void.TYPE && args.toList()==listOf(response)))
+            }
+            if(methods.none { it.returnType==completable } || methods.size>8)return@runCatching false
+            cacheWritesProtected=methods.map { method->
+                val index=method.parameterTypes.indexOf(response)
+                registrar.exact(method,RESPONSE_ROUTE,"xh_home_cache_original_"+method.name) { chain->
+                    val active=responseScope.get()
+                    if(active==null || chain.getArg(index)!==active.first)chain.proceed()
+                    else chain.proceed(chain.args.toTypedArray().also { it[index]=active.second })
+                }
+            }.all { it }
+            cacheWritesProtected
+        }.getOrDefault(false)
+    }
     private data class ItemReader(val type:Class<*>,val id:Field,val title:Field)
     private data class Read(val item:ItemReader,val enumNames:Map<Int,String>)
     private data class Prepared(val value:Any,val plan:HomeTopTabPolicy.Plan)
@@ -399,6 +430,10 @@ internal object NativeHomePagerFilter {
         val registrar=installedRegistrar ?:return
         val responseMethod=NativeContractRegistry.get(loader,responseSlot) ?:return
         if(responseMethod in registered)return
+        if(!protectResponseCache(loader,registrar)) {
+            FeatureTrace.route(RESPONSE_ROUTE,FeatureTrace.Stage.MISSING,"native cache write boundary unavailable")
+            return
+        }
         runCatching {
             val bound=registrar.exact(responseMethod,RESPONSE_ROUTE,"xh_home_pager_response") { chain ->
                 val fragment=chain.thisObject
@@ -411,7 +446,11 @@ internal object NativeHomePagerFilter {
                 }
                 if(prepared==null)chain.proceed() else {
                     if(fragment!=null)plans[fragment]=prepared.plan
-                    val result=chain.proceed(arrayOf<Any?>(prepared.value))
+                    val previous=responseScope.get()
+                    val original=chain.getArg(0)
+                    if(original!=null)responseScope.set(prepared.value to original)
+                    val result=try { chain.proceed(arrayOf<Any?>(prepared.value)) }
+                        finally { if(previous==null)responseScope.remove() else responseScope.set(previous) }
                     if(fragment!=null)scheduleVerify(fragment,r)
                     report(prepared.plan,FeatureTrace.Stage.TRIGGERED,"native response presentation filtered")
                     result
@@ -419,6 +458,7 @@ internal object NativeHomePagerFilter {
             }
             if(bound) {
                 registered.add(responseMethod)
+                boundResponse=responseMethod
                 LogUtil.info("首页分页响应合同: "+responseMethod.toGenericString())
             }
         }.onFailure { LogUtil.warn("首页分页响应合同未匹配 "+it.javaClass.simpleName) }

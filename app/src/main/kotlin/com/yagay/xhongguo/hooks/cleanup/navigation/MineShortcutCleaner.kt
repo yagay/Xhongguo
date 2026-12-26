@@ -21,12 +21,16 @@ internal object MineShortcutCleaner {
         val ctor: Constructor<*>, val model: Class<*>, val id: Field, val title: Field,
         val group: Class<*>, val groupItems: Field, val groupCtor: Constructor<*>,
         val single: Class<*>, val singleItem: Field, val more: Class<*>,
-        val presentationCopy: MineShortcutPresentationCopy
+        val presentationCopy: MineShortcutPresentationCopy, val upstream: Constructor<*>?
     )
     private val key = NativeContractRegistry.Key("mine-shortcuts", Binding::class.java)
 
     fun accept(loader: ClassLoader, match: MineShortcutRoles.Match): Boolean = runCatching {
-            fun load(desc: String) = Class.forName(desc.removePrefix("L").removeSuffix(";").replace('/', '.'), false, loader)
+            fun load(desc: String):Class<*> = when(desc) {
+                "Z"->java.lang.Boolean.TYPE;"F"->java.lang.Float.TYPE;"I"->Integer.TYPE
+                "J"->java.lang.Long.TYPE;"D"->java.lang.Double.TYPE
+                else->Class.forName(desc.removePrefix("L").removeSuffix(";").replace('/', '.'), false, loader)
+            }
             fun field(owner: Class<*>, name: String, expected: Class<*>) =
                 owner.getDeclaredField(name).apply {
                     require(type == expected && Modifier.isFinal(modifiers) && !Modifier.isStatic(modifiers))
@@ -54,7 +58,15 @@ internal object MineShortcutCleaner {
             require(ComposeRuntimeRoles.readableState(parameters[4]) && ComposeRuntimeRoles.readableState(parameters[5]))
             if(parameters.size==16)require(ComposeRuntimeRoles.readableState(parameters[12]))
             val ctor = lambda.getDeclaredConstructor(*parameters.toTypedArray()).apply { isAccessible = true }
-            NativeContractRegistry.accept(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy)) { old,new->
+            val upstream=match.upstream?.let { name->
+                val owner=load(name)
+                val types=match.upstreamParameters.map(::load)
+                require(types.count { it==presentation }==1 &&
+                    owner.declaredFields.count { it.type==presentation && Modifier.isFinal(it.modifiers) &&
+                        !Modifier.isStatic(it.modifiers) }==1)
+                owner.getDeclaredConstructor(*types.toTypedArray()).apply { isAccessible=true }
+            }
+            NativeContractRegistry.accept(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy,upstream)) { old,new->
                 old.copy(presentationCopy=new.presentationCopy)==new && old.presentationCopy.samePhysical(new.presentationCopy)
             }
         }.getOrDefault(false)
@@ -62,7 +74,7 @@ internal object MineShortcutCleaner {
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                 selection: () -> MineUiCleaner.Selection, discover: (Set<String>) -> Unit): Boolean {
         val binding = NativeContractRegistry.get(loader,key) ?: return false
-        val (ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy) = binding
+        val (ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy,upstream) = binding
         val presentation = ctor.parameterTypes.first()
         return try {
             val disabled = AtomicBoolean(false)
@@ -76,16 +88,16 @@ internal object MineShortcutCleaner {
                     LogUtil.warn("我的页面精简: 保留未知入口 stage=$stage type=$type")
             }
             val triggered = FeatureTrace.counter(ROUTE, Stage.TRIGGERED, "presentation constructor")
-            val applied = FeatureTrace.counter(ROUTE, Stage.APPLIED, "filtered model passed to native constructor")
-            val bound = audit.attempt(ROUTE, ctor.toGenericString()) {
-                NativeHookRegistrar.install(module,ctor,"xh_mine_shortcut_ui_constructor",Hooker { chain ->
+            val applied = FeatureTrace.counter(ROUTE, Stage.TRIGGERED, "filtered model passed to native constructor")
+            fun bind(target:Constructor<*>,index:Int,outer:Boolean):Boolean = audit.attempt(ROUTE, target.toGenericString()) {
+                NativeHookRegistrar.install(module,target,if(outer)"xh_mine_shortcut_header_constructor" else "xh_mine_shortcut_ui_constructor",Hooker { chain ->
                         val snapshot=selection()
                         val selected=snapshot.shortcuts
                         val allowed=snapshot.shortcutAllow
                         if (disabled.get()) return@Hooker chain.proceed()
                         triggered.incrementAndGet()
                         val replacement = try {
-                            val original = chain.getArg(0)
+                            val original = chain.getArg(index)
                             if (original == null) {
                                 LogUtil.incr("mineShortcutNullPresentation")
                                 null
@@ -144,18 +156,17 @@ internal object MineShortcutCleaner {
                                     }
                                 }
                                 discover(observed.toSet())
-                                // Empty entries are a valid presentation; only the captured UI list is copied.
-                                // Preserve the prompt, metadata and original routing model (including messages).
+                                // Empty list removes its associated presentation prompt, not the original routing model.
                                 if (removed.isEmpty()) null else {
-                                    val copy = presentationCopy.copy(original, filtered)
-                                    require(chain.args.size == ctor.parameterCount) { "constructor argument count=" + chain.args.size }
+                                    val copy = presentationCopy.copy(original, filtered, dropPrompt=filtered.isEmpty())
+                                    require(chain.args.size == target.parameterCount) { "constructor argument count=" + chain.args.size }
                                     val args = chain.args.toTypedArray()
-                                    args[0] = copy
-                                    val sig = observed.sorted().joinToString(",") + ":" + removed.sorted().joinToString(",") + ":" + filtered.size
+                                    args[index] = copy
+                                    val sig = outer.toString()+":"+observed.sorted().joinToString(",") + ":" + removed.sorted().joinToString(",") + ":" + filtered.size
                                     synchronized(this) {
                                         if (sig != lastSignature) {
                                             lastSignature = sig
-                                            LogUtil.info("我的页面精简: 构造展示模型 observed=$observed removed=$removed groups=${source.size}->${filtered.size} nativeEmpty=${filtered.isEmpty()}")
+                                            LogUtil.info("我的页面精简: 构造展示模型 upstream=$outer observed=$observed removed=$removed groups=${source.size}->${filtered.size} nativeEmpty=${filtered.isEmpty()}")
                                         }
                                     }
                                     LogUtil.incr("mineShortcutPresentationPrepared")
@@ -178,7 +189,7 @@ internal object MineShortcutCleaner {
                             val result = chain.proceed(replacement.args)
                             replacement.removed.forEach { label ->
                                 MineMenuPolicy.shortcuts.keys.filter { MineMenuPolicy.token(it)==label }.forEach { key ->
-                                    FeatureTrace.featureBatched(key,Stage.APPLIED,"native captured presentation excludes "+label,ROUTE)
+                                    FeatureTrace.featureBatched(key,Stage.TRIGGERED,"native captured presentation excludes "+label,ROUTE)
                                 }
                             }
                             failures.set(0)
@@ -188,8 +199,11 @@ internal object MineShortcutCleaner {
                         }
                     })
             }
-            if (bound) LogUtil.info("我的页面精简: 已注册 DEX 快捷入口展示构造器 " + ctor.declaringClass.name)
-            bound
+            val outerBound=upstream?.let { bind(it,it.parameterTypes.indexOf(presentation),true) }==true
+            val bound=bind(ctor,0,false)
+            if (bound) LogUtil.info("我的页面精简: 已注册 DEX 快捷入口展示构造器 " + ctor.declaringClass.name + " sharedHeader="+outerBound)
+            if(!outerBound)FeatureTrace.route(ROUTE,Stage.MISSING,"shared header unavailable; inner presentation only")
+            bound || outerBound
         } catch (e: Throwable) {
             FeatureTrace.route(ROUTE, Stage.MISSING, "presentation binding: " + e.javaClass.simpleName)
             LogUtil.error("我的页面精简: 快捷入口绑定失败", e)
@@ -215,8 +229,8 @@ internal class MineShortcutPresentationCopy(presentation: Class<*>, prompt: Clas
 
     fun items(model: Any): List<*> = entries.get(model) as? List<*> ?: error("presentation list missing")
 
-    fun copy(model: Any, replacement: List<*>): Any {
-        val preserved = metadata.map { it.get(model) }
+    fun copy(model: Any, replacement: List<*>, dropPrompt:Boolean=false): Any {
+        val preserved = metadata.mapIndexed { i,field->if(i==0 && dropPrompt && replacement.isEmpty())null else field.get(model) }
         val copy = constructor.newInstance(*(listOf(replacement) + preserved).toTypedArray())
         require(items(copy) === replacement && promptField.get(copy) === preserved.first() &&
             metadata.drop(1).map { it.get(copy) } == preserved.drop(1))

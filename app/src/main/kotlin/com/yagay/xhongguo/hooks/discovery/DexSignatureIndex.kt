@@ -3280,6 +3280,35 @@ internal object DexSignatureIndex {
                     if(op==0x54)reads.add(fieldUse(u16(at+2),op))
                 })renders.add(Render(descriptor(u32(off)),reads,branches))
             }
+            // The shared header lambda must consume the exact shortcut composer and
+            // also construct an independent UI child with the same presentation.
+            // This excludes the composer's own recomposition bridge.
+            fun upstream(capture:Call,presentation:String):Call? {
+                val parents=pageOwners.flatMap { off->members(off)?.declarations.orEmpty() }
+                    .filter { d->d.code>0 && d.access and 8!=0 && call(d.index).let {
+                        it.result=="V" && it.args.count { a->a==presentation }==1
+                    } }.mapNotNull { d->call(d.index).takeIf { swipeCode(d.code)?.calls?.contains(capture)==true } }
+                    .toSet()
+                if(parents.size!=1)return null
+                val parent=parents.single()
+                return pageOwners.flatMap { off->
+                    val candidates=constructors(off).map { call(it.index) }.filter {
+                        it.owner!=capture.owner && it.args.count { arg->arg==presentation }==1 &&
+                            it.args.size in 2..48
+                    }
+                    if(candidates.size!=1 || instanceFields(off).count { it.type==presentation }!=1)emptyList()
+                    else {
+                        val calls=members(off)?.declarations.orEmpty().filter {
+                            it.code>0 && call(it.index).name=="invoke"
+                        }.mapNotNull { swipeCode(it.code) }
+                        if(calls.any { evidence->parent in evidence.calls &&
+                            evidence.fields.any { it.owner==candidates.single().owner && it.type==presentation && it.op==0x54 } &&
+                            evidence.calls.any { it.name=="<init>" && it.owner.startsWith(roles.UI) &&
+                                it.owner!=capture.owner && it.owner!=candidates.single().owner &&
+                                it.args.count { a->a==presentation }==1 } })candidates else emptyList()
+                    }
+                }.distinct().singleOrNull()
+            }
             val output=linkedSetOf<MineShortcutRoles.Match>()
             for(off in pageOwners)for(c in constructors(off)) {
                 val capture=call(c.index)
@@ -3302,6 +3331,7 @@ internal object DexSignatureIndex {
                 val renderer=renders.singleOrNull { r->r.owner==capture.owner &&
                     r.fields.any { it.owner==capture.owner && it.name==captureField.name } &&
                     r.fields.any { it.owner==presentation && it.name==list.name } } ?: continue
+                val outer=upstream(capture,presentation)
                 for(dispatch in renders) {
                     val reused=dispatch.branches intersect renderer.branches
                     if(reused.size<2)continue
@@ -3329,7 +3359,7 @@ internal object DexSignatureIndex {
                         val named=writeFields(modelOff,itemCtor)
                         val groupList=instanceFields(def(group) ?: continue).single { it.type==roles.LIST }
                         output.add(MineShortcutRoles.Match(capture.owner,capture.args,captureField.name,copyTypes[1],
-                            copied.map { it.name },group,groupList.name,single,modelField.name,more,modelField.type,named[0].name,named[1].name))
+                            copied.map { it.name },group,groupList.name,single,modelField.name,more,modelField.type,named[0].name,named[1].name,outer?.owner,outer?.args.orEmpty()))
                         require(output.size<=8)
                     }
                 }

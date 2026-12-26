@@ -73,7 +73,7 @@ jobs:
         run: |
           python3 tools/verify_universal_mapping.py
           python3 tools/verify_module_identity.py
-          bash ./gradlew :app:testLsposedDebugUnitTest :app:assembleLsposedDebug --stacktrace
+          bash ./gradlew -PxhongguoArm64Debug=true :app:testLsposedDebugUnitTest :app:assembleLsposedDebug --stacktrace
       - name: Verify package and pinned release certificate
         run: |
           set -euo pipefail
@@ -147,3 +147,5 @@ jobs:
 # Build request: signed LSPosed Test only, update restart prompt d8141b0.
 
 # Manual signed LSPosed Test build request after API 102 bootstrap fixes (2026-12-25); artifact only, no release.
+
+# Signed LSPosed Test build requested for shared home/Mine presentation contracts.

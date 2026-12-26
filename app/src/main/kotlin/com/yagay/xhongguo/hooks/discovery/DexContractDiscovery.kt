@@ -128,24 +128,77 @@ internal object DexContractDiscovery {
         return ApkIdentity(id,entries)
     }
     private fun cache(ctx:Context)=ctx.getSharedPreferences(if (com.yagay.xhongguo.ModuleIdentity.original) "xhongguo_dex_contract_cache" else "xhongguo_dex_contract_cache_lsposed",Context.MODE_PRIVATE)
-    private var shortcutBootstrapAttempted=false
-    /** Revalidate a previously discovered physical contract before native UI construction. */
-    fun bootstrapShortcuts(ctx:Context,loader:ClassLoader,module:com.yagay.xhongguo.MainHook,audit:HookBindingAudit) {
+    private var presentationBootstrapAttempted=false
+    @Volatile private var priorityPresentation:((ClassLoader)->Unit)?=null
+    private const val MINE_REVISION=3
+    private val priorityAttempted=java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Two user-facing first-draw contracts are published before the rest of
+     * the inventory. A warm APK needs only metadata and reflective validation. */
+    fun bootstrapPresentation(ctx:Context,loader:ClassLoader,module:com.yagay.xhongguo.MainHook,audit:HookBindingAudit) {
         if(Looper.myLooper()!=Looper.getMainLooper() || ctx.packageName!=TargetNames.CN_PACKAGE ||
-            Application.getProcessName()!=ctx.packageName || shortcutBootstrapAttempted || NativeMineMenu.shortcutsBound)return
-        shortcutBootstrapAttempted=true
+            Application.getProcessName()!=ctx.packageName || presentationBootstrapAttempted)return
+        presentationBootstrapAttempted=true
+        priorityPresentation={ activeLoader->
+            NativeHomePagerFilter.installDiscoveredResponse(activeLoader)
+            NativeMineMenu.installShortcuts(module,activeLoader,audit)
+        }
         runCatching {
             val prefs=cache(ctx)
-            val saved=prefs.getString(DexRoleCache.storageKey("mine-shortcuts"),null) ?: return
-            if("mine-shortcuts" !in prefs.getStringSet("complete_roles",emptySet()).orEmpty())return
-            if(prefs.getString("fingerprint",null)!=apkIdentity(ctx).fingerprint)return
-            val match=MineShortcutRoles.Match.decode(saved) ?: return
-            if(MineShortcutCleaner.accept(loader,match) && NativeMineMenu.installShortcuts(module,loader,audit))
-                LogUtil.info("我的快捷入口: verified warm-cache contract registered before host UI")
-        }.onFailure { LogUtil.warn("我的快捷入口: warm-cache validation failed "+it.javaClass.simpleName) }
+            val identity=apkIdentity(ctx)
+            if(prefs.getString("fingerprint",null)==identity.fingerprint) {
+                val complete=prefs.getStringSet("complete_roles",emptySet()).orEmpty()
+                val role=NativeHomePagerFilter.RESPONSE_ROUTE
+                if(role in complete) {
+                    prefs.getString(DexRoleCache.storageKey(role),null)?.let(NativeHomePagerFilter.ResponseMatch::decode)
+                        ?.let { NativeHomePagerFilter.acceptResponse(loader,it) }
+                }
+                if("mine-shortcuts" in complete && prefs.getInt("rule_revision:mine-shortcuts",0)==MINE_REVISION) {
+                    prefs.getString(DexRoleCache.storageKey("mine-shortcuts"),null)?.let(MineShortcutRoles.Match::decode)
+                        ?.let { MineShortcutCleaner.accept(loader,it) }
+                }
+            }
+            priorityPresentation?.invoke(loader)
+            LogUtil.info("展示合同启动预验证: home="+NativeHomePagerFilter.responseReady(loader)+" mine="+NativeMineMenu.shortcutsBound)
+        }.onFailure { LogUtil.warn("展示合同启动预验证失败 "+it.javaClass.simpleName) }
+    }
+    /** Cold path runs on the existing DEX worker, not the main thread. Complete
+     * the two narrow semantic queries before full inventory/other roles. */
+    private fun prioritizePresentation(identity:ApkIdentity,loader:ClassLoader) {
+        val publisher=priorityPresentation ?:return
+        val home=NativeHomePagerFilter.RESPONSE_ROUTE
+        val mine="mine-shortcuts"
+        val needed=linkedSetOf<String>()
+        if(!NativeHomePagerFilter.responseReady(loader))needed.add(home)
+        if(!NativeMineMenu.shortcutsBound)needed.add(mine)
+        if(needed.isEmpty() || !priorityAttempted.compareAndSet(false,true))return
+        val homeMatches=linkedSetOf<NativeHomePagerFilter.ResponseMatch>()
+        val mineMatches=linkedSetOf<MineShortcutRoles.Match>()
+        val failed=linkedSetOf<String>()
+        runCatching {
+            for((path,entries) in identity.entries.groupBy { it.path })ZipFile(File(path)).use { zip->
+                for(entry in entries) {
+                    val active=needed-failed
+                    if(active.isEmpty())break
+                    val item=zip.getEntry(entry.name) ?:error("DEX changed")
+                    require(item.size==entry.size && item.crc==entry.crc)
+                    val inventory=zip.getInputStream(item).use { DexSignatureIndex.inventory(it.readBytes(),requested=active) }
+                    failed.addAll(inventory.failed)
+                    homeMatches.addAll(inventory.homePagerResponses)
+                    mineMatches.addAll(inventory.mineShortcuts)
+                    require(homeMatches.size<=8 && mineMatches.size<=8)
+                }
+            }
+            if(home in needed && home !in failed)homeMatches.singleOrNull()?.let { NativeHomePagerFilter.acceptResponse(loader,it) }
+            if(mine in needed && mine !in failed)mineMatches.singleOrNull()?.let { MineShortcutCleaner.accept(loader,it) }
+            Handler(Looper.getMainLooper()).post {
+                publisher(loader)
+                LogUtil.info("展示合同优先发布: home="+NativeHomePagerFilter.responseReady(loader)+" mine="+NativeMineMenu.shortcutsBound)
+            }
+        }.onFailure { LogUtil.warn("展示合同优先扫描失败 "+it.javaClass.simpleName) }
     }
     private fun resolve(ctx:Context,loader:ClassLoader):Result {
         val identity=apkIdentity(ctx)
+        prioritizePresentation(identity,loader)
         val id=identity.fingerprint
         val entries=identity.entries
         val savedAdOwners=if(cache(ctx).getString("ad-implementation-fingerprint",null)==id &&
@@ -178,7 +231,7 @@ internal object DexContractDiscovery {
         // A changed rule invalidates both positive and negative cached outcomes.
         val roleRevisions=mapOf(
             "menu-layout" to 2,"menu-entry" to 3,
-            "mine-shortcuts" to 2,NativeComposeCatalog.ROUTE to 2,
+            "mine-shortcuts" to MINE_REVISION,NativeComposeCatalog.ROUTE to 2,
             NativeCatalogEpisode.ROUTE to 2,NativeSettingsRows.ROUTE to 2,
             DynamicPromoPolicy.MINE_ROUTE to 2,
             "series-exit" to 2,"surface-flag" to 2,"feed-continuity" to 2,

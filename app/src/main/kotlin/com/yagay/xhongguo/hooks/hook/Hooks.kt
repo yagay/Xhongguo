@@ -592,7 +592,7 @@ object Hooks {
                 val app=chain.getArg(0) as? android.app.Application
                 if(app!=null && app.packageName==pkg)FeatureFaultGuard.run("runtime-config-bootstrap") {
                     appCtx=app.applicationContext ?: app
-                    DexContractDiscovery.bootstrapShortcuts(appCtx!!,classLoader,module,bindingAudit)
+                    DexContractDiscovery.bootstrapPresentation(appCtx!!,classLoader,module,bindingAudit)
                     initPrefs(appCtx!!)
                 }
                 chain.proceed()
@@ -698,7 +698,7 @@ object Hooks {
                 sharedNative.register("feed-entry",publication::port)
                 NativeFeatureInstaller.refreshDiscoveredPresentation(module,classLoader,pkg,detected.first,bindingAudit,publication)
                 if(pkg==TargetNames.CN_PACKAGE) {
-                    port("dex-publish:home-pager-response",{ bindingAudit.count(NativeHomePagerFilter.RESPONSE_ROUTE)>0 }) {
+                    port("dex-publish:home-pager-response",{ NativeHomePagerFilter.responseReady(classLoader) }) {
                         NativeHomePagerFilter.installDiscoveredResponse(classLoader)
                     }
                     port("dex-publish:kmp-download-selection",{ bindingAudit.count(NativeDownloadQuality.SELECTION_ROUTE)>0 }) {
@@ -866,7 +866,7 @@ object Hooks {
             initPrefs(it)
             reportHookStatus(it)
         }
-        appCtx?.let { DexContractDiscovery.bootstrapShortcuts(it,classLoader,module,bindingAudit) }
+        appCtx?.let { DexContractDiscovery.bootstrapPresentation(it,classLoader,module,bindingAudit) }
         startup.finish {
             settingsInstallation.incrementAndGet()
             com.yagay.xhongguo.FeatureAvailabilityRegistry.publishLocal(currentAvailability())
