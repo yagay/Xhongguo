@@ -57,6 +57,8 @@ internal object VideoMenuCleaner {
             var reveal:NativeVideoMenuEntry?=null
             var rowRegistered=false
             var lastBindAttempt = -1000L
+            var bindFailures = 0
+            var lastBindFailureLog = 0L
             val rendered = AtomicBoolean(false)
             val firstHit = AtomicBoolean(false)
             var lastSignature = ""
@@ -117,6 +119,13 @@ internal object VideoMenuCleaner {
                     android.os.SystemClock.uptimeMillis() - lastBindAttempt >= 1000L) {
                     lastBindAttempt = android.os.SystemClock.uptimeMillis()
                     settings = bindSettings()
+                    if(settings==null) {
+                        bindFailures++
+                        if(lastBindAttempt-lastBindFailureLog>=30000L) {
+                            lastBindFailureLog=lastBindAttempt
+                            LogUtil.warn("原生菜单入口未绑定: attempts="+bindFailures+"; 官方菜单清理继续工作")
+                        }
+                    } else bindFailures=0
                 }
                 val addSettings = settings != null && requested
                 val addReveal = reveal != null && revealRequested
