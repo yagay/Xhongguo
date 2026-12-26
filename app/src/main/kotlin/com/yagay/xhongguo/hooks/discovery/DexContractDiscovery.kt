@@ -589,9 +589,10 @@ internal object DexContractDiscovery {
         }
         if("menu-entry" in requested) {
             val candidates=if("menu-entry" in failed)emptyList() else MoreMenuEntryRoles.join(menuEntries.values(),menuImages.values())
-            menuEntry=candidates.singleOrNull()?.takeIf { NativeVideoMenuEntry.accept(loader,it) }
-            complete("menu-entry",candidates.size!=1 || menuEntry!=null,candidates.size,menuEntry!=null)
-            FeatureTrace.route("video-menu-settings",if(menuEntry!=null)Stage.MATCHED else Stage.MISSING,"native external action and bitmap roles")
+            val validated=candidates.distinct().filter { NativeVideoMenuEntry.accept(loader,it) }
+            menuEntry=validated.singleOrNull()
+            complete("menu-entry",menuEntry!=null || validated.isEmpty(),candidates.size,menuEntry!=null)
+            FeatureTrace.route("video-menu-settings",if(menuEntry!=null)Stage.MATCHED else Stage.MISSING,"native external action and bitmap roles: candidates="+candidates.size+" validated="+validated.size)
         }
         if("live-feed" in requested) {
             val unique=LiveFeedRoutes.unique(liveRoutes.values())
