@@ -34,9 +34,39 @@ internal class NativeVideoMenuEntry private constructor(
         external.invoke(value)?.let { externalId.invoke(it) == entryId } == true
     private fun isOurEvent(value: Any?): Boolean = value != null && value.javaClass == eventType &&
         eventAction.get(value)?.let { it.javaClass == actionType && actionId.invoke(it) == entryId } == true
+    /**
+     * Compare the injected item's extension fields with live host items.
+     * Never copy opaque values blindly: a unique, non-static field with the same
+     * declaring class and type is required before any value can be reused.
+     */
+    private fun validateHostExtensions(items: List<*>): Boolean {
+        val host = items.filterNotNull().firstOrNull { itemType.isInstance(it) && !isOurItem(it) }
+            ?: return true // Empty menu: no evidence to reject the verified constructor.
+        val fields = itemType.declaredFields.filter {
+            !java.lang.reflect.Modifier.isStatic(it.modifiers)
+        }
+        return runCatching {
+            fields.forEach { field ->
+                field.isAccessible = true
+                val hostValue = field.get(host)
+                val ours = field.get(entry)
+                if (ours == null && hostValue != null &&
+                    field.type != String::class.java &&
+                    field.type != List::class.java &&
+                    !field.type.isPrimitive) {
+                    // A new required host field cannot be synthesized safely.
+                    // Reject this entry without affecting menu filtering.
+                    LogUtil.warn("原生菜单入口扩展字段未适配: type="+field.type.name)
+                    return false
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
     fun append(items: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
                open: () -> Unit): Replacement? = runCatching {
         require(f0.isInstance(dismiss) && f1.isInstance(original))
+        if (!validateHostExtensions(items)) return@runCatching null
         val appended = items.filterNot(::isOurItem) + entry
         val callback = Proxy.newProxyInstance(f1.classLoader,arrayOf(f1)) { proxy, method, args ->
             when (method.name) {
