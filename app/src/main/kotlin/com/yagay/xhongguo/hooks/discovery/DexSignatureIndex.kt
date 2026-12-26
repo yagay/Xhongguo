@@ -3592,7 +3592,7 @@ internal object DexSignatureIndex {
             for(itemOff in neighbors) {
                 val item=owner(itemOff)
                 stages[0]++
-                val itemCtors=calls(itemOff).filter { it.name=="<init>" && it.args.size in 11..12 && it.args.drop(1).take(10)==roles.itemTail && (it.args.size==11 || it.args.last().startsWith("L")) }
+                val itemCtors=calls(itemOff).filter { it.name=="<init>" && it.args.size in 11..15 && it.args.drop(1).take(10)==roles.itemTail && it.args.drop(11).all { extra -> extra.startsWith("L") && extra.endsWith(";") } }
                 val itemCtor=itemCtors.distinctBy { it.args }.singleOrNull() ?: continue
                 stages[1]++
                 if(calls(itemOff).count { it.result==roles.KEY && it.args.isEmpty() }!=1)continue
