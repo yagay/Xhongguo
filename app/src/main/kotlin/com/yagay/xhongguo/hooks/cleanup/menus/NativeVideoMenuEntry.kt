@@ -15,6 +15,7 @@ internal class NativeVideoMenuEntry private constructor(
     private val entry: Any?,
     private val itemConstructor: java.lang.reflect.Constructor<*>,
     private val baseArguments: List<Any?>,
+    private val verifiedNullType: Class<*>?,
     private val itemType: Class<*>,
     private val external: Method,
     private val externalId: Method,
@@ -40,13 +41,13 @@ internal class NativeVideoMenuEntry private constructor(
     private fun resolvedEntry(hostItems: List<*>): Any {
         val extraTypes = itemConstructor.parameterTypes.drop(baseArguments.size)
         if (extraTypes.isEmpty()) return requireNotNull(entry)
-        val contract = NativeMenuExtensionArguments.resolve(itemType, extraTypes, hostItems) { value ->
+        val contract = NativeMenuExtensionArguments.resolve(itemType, extraTypes, hostItems, verifiedNullType) { value ->
             external.invoke(value)?.let { (externalId.invoke(it) as? String)?.let(OWN_IDS::contains) == true } == true
         }
         return itemConstructor.newInstance(*(baseArguments + contract.values).toTypedArray()).also { candidate ->
             require(isOurItem(candidate)) { "Dynamic native item ID validation failed" }
             contract.verify(candidate)
-            LogUtil.info("原生菜单动态构造完成: id=$entryId extra=${extraTypes.size} samples=${contract.sampleCount} nulls=${contract.values.count { it == null }} itemIdVerified=true")
+            LogUtil.info("原生菜单动态构造完成: id=$entryId extra=${extraTypes.size} samples=${contract.sampleCount} default=${if (contract.verifiedExternalDefault) "official-external-null" else "runtime-consensus"} nulls=${contract.values.count { it == null }} itemIdVerified=true")
         }
     }
     fun append(items: List<*>, hostItems: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
@@ -212,6 +213,9 @@ internal class NativeVideoMenuEntry private constructor(
             // Ambiguous overloads are rejected rather than selecting one arbitrarily.
             val itemCtor = itemConstructors.singleOrNull()
                 ?: error("Ambiguous or unsupported native item constructors: "+itemConstructors.size)
+            val verifiedNullType = if (m.verifiedNullExtra) {
+                type(m.extraItemType).also { require(itemCtor.parameterTypes.drop(prefix.size) == listOf(it)) }
+            } else null
             itemCtor.isAccessible=true
             val nativeArgs = mutableListOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),
                 false,false,false,"",false)
@@ -226,7 +230,7 @@ internal class NativeVideoMenuEntry private constructor(
             val composer=type(m.composer)
             require(composer.isInterface && composer.methods.count { java.lang.reflect.Modifier.isAbstract(it.modifiers) }>=12)
             val row=type(m.rowOwner).getDeclaredMethod(m.rowMethod,*MoreMenuEntryRoles.rowArgs(m.item,m.image,m.composer).map(::type).toTypedArray())
-            val bound = NativeVideoMenuEntry(nativeItem,itemCtor,nativeArgs.toList().take(prefix.size),item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row,id,!reveal)
+            val bound = NativeVideoMenuEntry(nativeItem,itemCtor,nativeArgs.toList().take(prefix.size),verifiedNullType,item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row,id,!reveal)
             val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(id)
             val probeEvent = event.getDeclaredConstructor(type(m.eventType)).apply { isAccessible = true }.newInstance(probeAction)
             require((nativeItem == null || bound.isOurItem(nativeItem)) && bound.isOurEvent(probeEvent))

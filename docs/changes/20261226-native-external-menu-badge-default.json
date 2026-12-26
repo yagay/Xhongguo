@@ -1,0 +1,1 @@
+{"category":"fix","zh":"长按菜单模块入口优先使用已验证的官方扩展项默认值，避免受其他菜单项角标影响。","en":"Prefer the verified official external-item default when adding module entries to the long-press menu, independently of badges on other rows."}

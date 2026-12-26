@@ -18,7 +18,7 @@ An Xposed module for Hongguo short dramas. The official repository distributes o
 - Keep independent toolbar, pause icon, Mall and message-badge settings out of filter lists and bulk actions.
 - Manage newly identified long-press actions individually. Unconfigured new actions and unknown IDs stay visible.
 
-- Long-press module entries use evidence from all native menu groups, including when the destination group is empty; unsupported parameters retain native behavior.
+- Long-press module entries use evidence from all native menu groups, including when the destination group is empty; unsupported parameters retain native behavior. Verified no-badge defaults come from the official external-item construction path.
 
 - Recommend the official stable Hongguo build without pinning a version; show the installed version and runtime evidence.
 

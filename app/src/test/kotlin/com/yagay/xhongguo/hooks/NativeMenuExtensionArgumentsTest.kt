@@ -43,6 +43,18 @@ class NativeMenuExtensionArgumentsTest {
         }
     }
 
+    @Test fun usesProvenExternalDefaultWithoutCopyingNativeBadges() {
+        val samples = listOf(Item("plain", null, null), Item("badged", Payload(), null))
+        val contract = NativeMenuExtensionArguments.resolve(Item::class.java,
+            listOf(Payload::class.java), samples, Payload::class.java) { false }
+        assertTrue(contract.verifiedExternalDefault)
+        assertEquals(listOf(null), contract.values)
+        contract.verify(Item("settings", null, null))
+        assertTrue(runCatching { contract.verify(Item("settings", Payload(), null)) }.isFailure)
+        assertTrue(runCatching { NativeMenuExtensionArguments.resolve(Item::class.java,
+            listOf(Slot::class.java), samples, Payload::class.java) { false } }.isFailure)
+    }
+
     @Test fun rejectsAmbiguousFieldsAndInvalidRoundTrip() {
         assertTrue(runCatching {
             NativeMenuExtensionArguments.resolve(Duplicate::class.java, listOf(Payload::class.java),

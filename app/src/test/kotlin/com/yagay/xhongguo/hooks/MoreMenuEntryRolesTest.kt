@@ -39,6 +39,15 @@ class MoreMenuEntryRolesTest {
         assertNull(MoreMenuEntryRoles.Match.decode(previous))
     }
 
+    @Test fun cachesVerifiedExternalDefaultSeparatelyFromTheConstructorType() {
+        val tail = "Lfixture/Badge;"
+        val match = MoreMenuEntryRoles.Match(model.copy(extraItemType = tail), image)
+        val proven = match.encode().split('|').take(20).joinToString("|") + "|null"
+        assertEquals(proven, MoreMenuEntryRoles.Match.decode(proven)?.encode())
+        val missingTail = MoreMenuEntryRoles.Match(model, image).encode().split('|').take(20).joinToString("|")
+        assertNull(MoreMenuEntryRoles.Match.decode(missingTail + "|null"))
+    }
+
     @Test fun multipleBitmapImplementationsCannotProduceAUniqueBinding() {
         val alias = image.copy(implementation = "Landroidx/compose/ui/graphics/OtherBitmap;")
         assertNull(MoreMenuEntryRoles.join(listOf(model), listOf(image, alias)).singleOrNull())

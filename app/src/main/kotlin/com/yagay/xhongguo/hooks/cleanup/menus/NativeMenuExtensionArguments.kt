@@ -8,7 +8,8 @@ internal object NativeMenuExtensionArguments {
     data class Contract(
         private val fields: List<Field>,
         val values: List<Any?>,
-        val sampleCount: Int
+        val sampleCount: Int,
+        val verifiedExternalDefault: Boolean
     ) {
         fun verify(candidate: Any) {
             require(fields.indices.all { fields[it].get(candidate) === values[it] }) {
@@ -18,7 +19,7 @@ internal object NativeMenuExtensionArguments {
     }
 
     fun resolve(itemType: Class<*>, extraTypes: List<Class<*>>, hostItems: List<*>,
-                isInjected: (Any) -> Boolean): Contract {
+                verifiedNullType: Class<*>? = null, isInjected: (Any) -> Boolean): Contract {
         val samples = hostItems.filterNotNull().filter { it.javaClass == itemType && !isInjected(it) }
         require(samples.isNotEmpty()) { "No unfiltered native menu samples" }
         require(extraTypes.distinct().size == extraTypes.size) { "Repeated extension parameter type" }
@@ -32,7 +33,10 @@ internal object NativeMenuExtensionArguments {
             }
             candidates.single().apply { isAccessible = true }
         }
+        val verifiedDefault = verifiedNullType != null && extraTypes == listOf(verifiedNullType)
+        require(verifiedNullType == null || verifiedDefault) { "Native menu default no longer matches constructor tail" }
         val values = fields.map { field ->
+            if (verifiedDefault) return@map null
             val value = field.get(samples.first())
             // Null is accepted only when every real host item has null here.
             // Non-null references must be the same enum singleton; never reuse opaque item state.
@@ -41,6 +45,6 @@ internal object NativeMenuExtensionArguments {
             }
             value
         }
-        return Contract(fields, values, samples.size)
+        return Contract(fields, values, samples.size, verifiedDefault)
     }
 }

@@ -3573,6 +3573,101 @@ internal object DexSignatureIndex {
             return result
         }
 
+        private fun menuExceptionTargets(code: Int): Set<Int> {
+            val tries = u16(code + 6)
+            if (tries == 0) return emptySet()
+            val units = u32(code + 12)
+            val start = code + 16
+            val table = start + (units + (units and 1)) * 2
+            require(tries <= 128)
+            range(table, tries, 8)
+            val cursor = Cursor(table + tries * 8)
+            val handlers = leb(cursor)
+            require(handlers in 1..128)
+            val targets = HashSet<Int>()
+            fun target() {
+                val offset = leb(cursor)
+                require(offset in 0 until units)
+                targets.add(start + 2 * offset)
+            }
+            repeat(handlers) {
+                val sizeStart = cursor.at
+                val bits = leb(cursor)
+                val width = cursor.at - sizeStart
+                require(width in 1..2)
+                val size = if (u8(cursor.at - 1) and 0x40 != 0) bits - (1 shl (width * 7)) else bits
+                require(size in -64..64)
+                repeat(kotlin.math.abs(size)) { leb(cursor); target() }
+                if (size <= 0) target()
+            }
+            return targets
+        }
+
+        /** When the official external-item builder explicitly supplies a null
+         * reference, that is stronger evidence than mixed native rows. */
+        private fun moreMenuExternalNullDefault(model: String, itemCtor: Call, sourceCtor: Call): Boolean {
+            if (itemCtor.args.size != 12) return false
+            val protoIds = (0 until protos).filter { proto(it).first == model }
+            val producerIds = methodsForProtos(protoIds).filter { it0 ->
+                call(it0).owner.startsWith(MoreMenuEntryRoles.PANEL)
+            }.toSet()
+            if (producerIds.size !in 1..32) return false
+            var proven = 0
+            for (id in producerIds) {
+                val declaration = declaredAt(call(id).owner)?.let(::declaredMembers)
+                    ?.declarations?.singleOrNull { it.index == id } ?: continue
+                val code = declaration.code
+                if (code <= 0 || u32(code + 12) !in 1..8192) continue
+                val targets = menuExceptionTargets(code).toMutableSet()
+                val suffix = ArrayDeque<MoreMenuDefaultProof.Write>()
+                var sourceCalls = 0
+                var itemCalls = 0
+                var proof: Pair<Int, Int>? = null
+                val valid = walkCode(code, 8192) { at, word, op ->
+                    when (op) {
+                        0x28 -> targets.add(at + (word ushr 8).toByte().toInt() * 2)
+                        0x29, in 0x32..0x3d -> targets.add(at + u16(at + 2).toShort().toInt() * 2)
+                        0x2a -> targets.add(at + u32(at + 2) * 2)
+                        0x2b, 0x2c -> {
+                            val payload = at + u32(at + 2) * 2
+                            range(payload, 1, 4)
+                            require(u16(payload) == if (op == 0x2b) 0x100 else 0x200)
+                            val count = u16(payload + 2)
+                            val table = payload + if (op == 0x2b) 8 else 4 + count * 4
+                            range(table, count, 4)
+                            repeat(count) { targets.add(at + u32(table + it * 4) * 2) }
+                        }
+                    }
+                    if (op == 0x70 || op == 0x76) when (invokeOperand(at, op)) {
+                        sourceCtor -> sourceCalls++
+                        itemCtor -> {
+                            itemCalls++
+                            if (op == 0x76 && word ushr 8 == itemCtor.args.size + 1) {
+                                val last = u16(at + 4) + itemCtor.args.size
+                                MoreMenuDefaultProof.zeroOrigin(suffix, last)?.let { proof = it to at }
+                            }
+                        }
+                    }
+                    val write = when {
+                        op == 0x12 && word ushr 12 == 0 -> MoreMenuDefaultProof.Write(at, (word ushr 8) and 15)
+                        op == 0x13 && u16(at + 2) == 0 -> MoreMenuDefaultProof.Write(at, word ushr 8)
+                        op == 0x14 && u32(at + 2) == 0 -> MoreMenuDefaultProof.Write(at, word ushr 8)
+                        op == 0x07 -> MoreMenuDefaultProof.Write(at, (word ushr 8) and 15, word ushr 12)
+                        op == 0x08 -> MoreMenuDefaultProof.Write(at, word ushr 8, u16(at + 2))
+                        op == 0x09 -> MoreMenuDefaultProof.Write(at, u16(at + 2), u16(at + 4))
+                        else -> null
+                    }
+                    if (write == null) suffix.clear() else {
+                        if (suffix.size == 16) suffix.removeFirst()
+                        suffix.addLast(write)
+                    }
+                }
+                if (valid && sourceCalls == 1 && itemCalls == 1 &&
+                    proof?.let { MoreMenuDefaultProof.uninterrupted(it.first, it.second, targets) } == true) proven++
+            }
+            return proven == 1
+        }
+
         fun moreMenuEntries(ownerName:String):List<MoreMenuEntryRoles.Model> {
             val model="L"+ownerName.replace('.','/')+";"
             if(declaredAt(model)==null)return emptyList()
@@ -3640,10 +3735,13 @@ internal object DexSignatureIndex {
                 }).map(::call)
                     .distinct().filter { c->declaredAt(c.owner)?.let { off->declaredMembers(off)?.declarations.orEmpty().any { d->
                         d.code>0 && d.access and 8!=0 && d.access and (0x1000 or 0x40)==0 && call(d.index)==c } }==true }
-                    .take(16)
+                    .take(16).toList()
+                val nullDefault = rows.isNotEmpty() && itemCtor.args.size == 12 &&
+                    runCatching { moreMenuExternalNullDefault(model, itemCtor,
+                        Call(owner(source), "<init>", "V", listOf(external))) }.getOrDefault(false)
                 for(row in rows) output.add(MoreMenuEntryRoles.Model(item,sourceType,owner(source),external,getter.name,owner(action),visual,
                     image,stored[0].name,stored[1].name,stored[2].name,eventField.type,owner(event),eventField.name,owner(actionEvent),
-                    row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image)),itemCtor.args.getOrNull(11).orEmpty()))
+                    row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image)),itemCtor.args.getOrNull(11).orEmpty(),nullDefault))
                 if(rows.any())stages[8]++
                 require(output.size<=32)
             }
