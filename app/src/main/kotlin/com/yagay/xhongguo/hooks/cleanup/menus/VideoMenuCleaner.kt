@@ -60,6 +60,26 @@ internal object VideoMenuCleaner {
             val rendered = AtomicBoolean(false)
             val firstHit = AtomicBoolean(false)
             var lastSignature = ""
+            var runtimeEvidenceLogged=false
+            fun inspectNativeItems(groups:List<List<*>>) {
+                if(runtimeEvidenceLogged)return
+                val samples=groups.flatMap { it }.filterNotNull().distinctBy { it.javaClass.name }.take(6)
+                if(samples.isEmpty())return
+                runtimeEvidenceLogged=true
+                samples.forEach { sample ->
+                    runCatching {
+                        val type=sample.javaClass
+                        val constructors=type.declaredConstructors.map { ctor ->
+                            ctor.parameterTypes.joinToString(",",prefix="(",postfix=")") { it.name }
+                        }.take(5)
+                        val fields=type.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                            .take(16).map { it.name+":"+it.type.name }
+                        LogUtil.info("菜单运行时合同样本: class="+type.name+
+                            " constructors="+constructors+" fields="+fields)
+                    }.onFailure { LogUtil.warn("菜单运行时合同检查失败: "+it.javaClass.simpleName) }
+                }
+            }
+
             fun bindSettings():NativeVideoMenuEntry? {
                 val entry=NativeVideoMenuEntry.bind(loader,f0,f1) ?: return null
                 reveal=NativeVideoMenuEntry.bind(loader,f0,f1,reveal=true)
@@ -116,6 +136,7 @@ internal object VideoMenuCleaner {
                             field.get(original) as? List<*> ?: return@prepare null
                         }
                         if(sources.any { it.size>64 })return@prepare null
+                        if(requested && settings==null)inspectNativeItems(sources)
                         val ids=sources.map { list->list.map(contract::id) }
                         val allIds=ids.flatten()
                         discover(context(),allIds)
