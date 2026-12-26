@@ -1,5 +1,7 @@
 package com.yagay.xhongguo.hooks
 
+import com.yagay.xhongguo.LogUtil
+
 /** Bounded read-only DEX metadata search. Does not load candidate classes,
  * execute instructions, or enumerate ART internals. Standard DEX only. */
 internal object DexSignatureIndex {
@@ -3642,7 +3644,7 @@ internal object DexSignatureIndex {
                 for(row in rows) output.add(MoreMenuEntryRoles.Model(item,sourceType,owner(source),external,getter.name,owner(action),visual,
                     image,stored[0].name,stored[1].name,stored[2].name,eventField.type,owner(event),eventField.name,owner(actionEvent),
                     row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image))))
-                if(rows.isNotEmpty())stages[8]++
+                if(rows.any())stages[8]++
                 require(output.size<=32)
             }
             LogUtil.warn("menu-entry DEX stages="+stages.joinToString(",")+" matches="+output.size)
