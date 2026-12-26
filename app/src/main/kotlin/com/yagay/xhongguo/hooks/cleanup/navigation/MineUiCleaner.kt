@@ -54,7 +54,36 @@ internal object MineUiCleaner {
         roots[owner]?.get()?.takeIf { it!==root }?.let(::release)
         roots[owner]=WeakReference(root)
     }
+    /** Independent Compose banner: intercept before its own composition begins. */
+    private fun installLargeBanner(loader:ClassLoader,registrar:NativeHookRegistrar) {
+        runCatching {
+            val owner=Class.forName("com.dragon.read.kmp.mine.page.ui.KmpMineLargeBannerKt",false,loader)
+            val candidates=owner.declaredMethods.filter { method ->
+                method.name=="b" && java.lang.reflect.Modifier.isStatic(method.modifiers) &&
+                    method.returnType==Void.TYPE && method.parameterCount==6 &&
+                    method.parameterTypes[0].name=="uc6.c" &&
+                    method.parameterTypes[1].name.contains("StateFlow") &&
+                    method.parameterTypes[3].name=="kotlin.jvm.functions.Function1" &&
+                    method.parameterTypes[4].name.startsWith("androidx.compose.runtime.") &&
+                    method.parameterTypes[5]==Integer.TYPE
+            }
+            if(candidates.size!=1) {
+                LogUtil.warn("我的推广横幅: Compose 外层合同不唯一 count="+candidates.size)
+                return@runCatching
+            }
+            val method=candidates.single()
+            val installed=registrar.exact(method,"mine-large-banner","mine-kmp-large-banner") { chain ->
+                if(!largeBannerSelected())chain.proceed()
+                else {
+                    LogUtil.incr("mineKmpLargeBannerSuppressed")
+                    null // void composable; skip the entire child call, not its parent
+                }
+            }
+            if(installed)LogUtil.info("我的推广横幅: 已注册独立 Compose 拦截 "+method.toGenericString())
+        }.onFailure { LogUtil.warn("我的推广横幅: Compose 合同不可用 "+it.javaClass.simpleName) }
+    }
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,changed:(View)->Unit={}) {
+        installLargeBanner(loader,registrar)
         for(name in fragments)runCatching {
             val type=Class.forName(name,false,loader)
             for(method in type.declaredMethods.filter { !java.lang.reflect.Modifier.isAbstract(it.modifiers) && !java.lang.reflect.Modifier.isStatic(it.modifiers) }) {
