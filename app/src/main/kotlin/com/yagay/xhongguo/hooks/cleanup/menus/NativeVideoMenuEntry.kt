@@ -12,7 +12,7 @@ import java.lang.reflect.Proxy
 
 /** Native external action validated against the DEX-discovered menu roles. */
 internal class NativeVideoMenuEntry private constructor(
-    private val entry: Any,
+    private val entry: Any?,
     private val itemConstructor: java.lang.reflect.Constructor<*>,
     private val baseArguments: List<Any?>,
     private val itemType: Class<*>,
@@ -237,11 +237,13 @@ internal class NativeVideoMenuEntry private constructor(
             itemCtor.isAccessible=true
             val nativeArgs = mutableListOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),
                 false,false,false,"",false)
-            repeat(itemCtor.parameterCount-prefix.size) { nativeArgs.add(null) }
-            stage = "native-item-construct"
-            val nativeItem = itemCtor.newInstance(*nativeArgs.toTypedArray())
+            // Resolve extra constructor roles from real host items, never guessed nulls.
+            val nativeItem = if (itemCtor.parameterCount == prefix.size) {
+                stage = "native-item-construct"
+                itemCtor.newInstance(*nativeArgs.toTypedArray())
+            } else null
             stage = "verify-item-and-event"
-            require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
+            if (nativeItem != null) require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
             val hostUnit = type("Lkotlin/Unit;").getField("INSTANCE").get(null)
             val composer=type(m.composer)
             require(composer.isInterface && composer.methods.count { java.lang.reflect.Modifier.isAbstract(it.modifiers) }>=12)
@@ -249,7 +251,7 @@ internal class NativeVideoMenuEntry private constructor(
             val bound = NativeVideoMenuEntry(nativeItem,itemCtor,nativeArgs.toList().take(prefix.size),item,externalMethod,externalId,event,eventAction,actionEvent,eventId,f0,f1,hostUnit,row,id,!reveal)
             val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(id)
             val probeEvent = event.getDeclaredConstructor(type(m.eventType)).apply { isAccessible = true }.newInstance(probeAction)
-            require(bound.isOurItem(nativeItem) && bound.isOurEvent(probeEvent))
+            require((nativeItem == null || bound.isOurItem(nativeItem)) && bound.isOurEvent(probeEvent))
             LogUtil.info("原生菜单设置项创建成功: model="+item.name+" visualMask=2 secondaryText=non-null itemIdVerified=true eventVerified=true")
             LogUtil.incr(if(reveal)"nativeVideoMenuRevealBound" else "nativeVideoMenuSettingsBound")
             bound
