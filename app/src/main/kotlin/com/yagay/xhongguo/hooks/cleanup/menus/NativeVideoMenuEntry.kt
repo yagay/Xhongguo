@@ -93,7 +93,7 @@ internal class NativeVideoMenuEntry private constructor(
                 type(m.event).getDeclaredField(m.eventField).type==eventType)
             require(visual.getDeclaredField(m.titleField).type==String::class.java &&
                 visual.getDeclaredField(m.secondaryField).type==String::class.java && visual.getDeclaredField(m.imageField).type==image)
-            item.getDeclaredConstructor(*((listOf(m.sourceType)+MoreMenuEntryRoles.itemTail).map(::type)).toTypedArray())
+            item.getDeclaredConstructor(*((listOf(m.sourceType)+MoreMenuEntryRoles.itemTail+listOfNotNull(m.extraItemType.takeIf { it.isNotBlank() })).map(::type)).toTypedArray())
             type(m.action).getDeclaredConstructor(String::class.java,type(MoreMenuEntryRoles.SLOT),Integer.TYPE,visual,java.lang.Boolean.TYPE)
             type(m.source).getDeclaredConstructor(ext)
             visual.getDeclaredConstructor(String::class.java,image,type(MoreMenuEntryRoles.TONE),Integer.TYPE)
@@ -172,9 +172,11 @@ internal class NativeVideoMenuEntry private constructor(
             stage = "external-source"
             val nativeSource = source.getDeclaredConstructor(externalType).apply { isAccessible=true }.newInstance(nativeAction)
             stage = "native-item"
-            val nativeItem = item.getDeclaredConstructor(sourceType,bool,bool,dislikeType,bool,List::class.java,
-                bool,bool,bool,String::class.java,bool).apply { isAccessible=true }
-                .newInstance(nativeSource,true,false,null,false,emptyList<Any>(),false,false,false,"",false)
+            val itemParameters = listOf(sourceType,bool,bool,dislikeType,bool,List::class.java,
+                bool,bool,bool,String::class.java,bool) + listOfNotNull(m.extraItemType.takeIf { it.isNotBlank() }?.let(::type))
+            val nativeItem = item.getDeclaredConstructor(*itemParameters.toTypedArray()).apply { isAccessible=true }
+                .newInstance(*((listOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),false,false,false,"",false) +
+                    (if(m.extraItemType.isNotBlank()) listOf(null) else emptyList())).toTypedArray()))
             stage = "verify-item-and-event"
             require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
             val hostUnit = type("Lkotlin/Unit;").getField("INSTANCE").get(null)
