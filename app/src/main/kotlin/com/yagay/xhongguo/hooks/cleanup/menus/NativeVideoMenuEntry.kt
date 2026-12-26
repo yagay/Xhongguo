@@ -59,15 +59,12 @@ internal class NativeVideoMenuEntry private constructor(
             }
             val field=fields.single().apply { isAccessible=true }
             val values=samples.map { field.get(it) }
-            // Reuse only immutable singleton-like values shared across all real menu
-            // items. Never transplant a per-item action, listener, or mutable state.
+            // Reuse only the same enum singleton across every observed native
+            // item. Non-enum references may contain per-item state even if their
+            // fields happen to be final; never transplant those objects.
             val value=values.firstOrNull()
-            if(value!=null && (values.any { it!==value } ||
-                (!type.isEnum && type.declaredFields.any {
-                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
-                        !java.lang.reflect.Modifier.isFinal(it.modifiers)
-                }))) {
-                LogUtil.warn("原生菜单参数不可安全共享: "+type.name)
+            if (value == null || !type.isEnum || values.any { it !== value }) {
+                LogUtil.warn("原生菜单新增参数没有安全的共享枚举值: "+type.name)
                 return null
             }
             extra.add(value)
