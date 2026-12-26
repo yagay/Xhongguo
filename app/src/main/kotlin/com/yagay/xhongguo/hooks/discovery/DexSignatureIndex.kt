@@ -3586,10 +3586,13 @@ internal object DexSignatureIndex {
             val neighbors=inPackage(model.substringBeforeLast('/')+"/")
             require(neighbors.size<=128)
             val output=linkedSetOf<MoreMenuEntryRoles.Model>()
+            val stages=IntArray(9)
             for(itemOff in neighbors) {
                 val item=owner(itemOff)
+                stages[0]++
                 val itemCtors=calls(itemOff).filter { it.name=="<init>" && it.args.size==11 && it.args.drop(1)==roles.itemTail }
                 val itemCtor=itemCtors.distinctBy { it.args }.singleOrNull() ?: continue
+                stages[1]++
                 if(calls(itemOff).count { it.result==roles.KEY && it.args.isEmpty() }!=1)continue
                 val sourceType=itemCtor.args[0]
                 val getter=calls(itemOff).singleOrNull { method->
@@ -3597,11 +3600,13 @@ internal object DexSignatureIndex {
                 } ?: continue
                 val external=getter.result
                 val externalOff=declaredAt(external) ?: continue
+                stages[2]++
                 val visual=calls(externalOff).singleOrNull { it.args.isEmpty() && it.result!=roles.STRING &&
                     declaredAt(it.result)?.let { off->calls(off).any { c->c.name=="<init>" && c.args.size==4 &&
                         c.args[0]==roles.STRING && c.args[1].startsWith(roles.COMPOSE_IMAGE) && c.args[2]==roles.TONE && c.args[3]=="I" } }==true
                 }?.result ?: continue
                 val visualOff=declaredAt(visual) ?: continue
+                stages[3]++
                 val visualArgs=calls(visualOff).singleOrNull { it.name=="<init>" && it.args.size==4 &&
                     it.args[0]==roles.STRING && it.args[1].startsWith(roles.COMPOSE_IMAGE) && it.args[2]==roles.TONE && it.args[3]=="I" }?.args ?: continue
                 val image=visualArgs[1]
@@ -3609,11 +3614,14 @@ internal object DexSignatureIndex {
                 val stored=swipeCode(visualCtor.code)?.fields.orEmpty().filter { it.owner==visual && it.op==0x5b }
                 if(stored.map { it.type }!=listOf(roles.STRING,roles.STRING,image,roles.TONE) ||
                     stored.map { it.name }.toSet().size!=4)continue
+                stages[4]++
                 val extensions=inPackage(external.substringBeforeLast('/')+"/")
                 require(extensions.size<=128)
                 val action=extensions.singleOrNull { off->declaresParent(off,external) &&
                     constructor(off,listOf(roles.STRING,roles.SLOT,"I",visual,"Z"))!=null } ?: continue
+                stages[5]++
                 val source=neighbors.singleOrNull { off->declaresParent(off,sourceType) && constructor(off,listOf(external))!=null } ?: continue
+                stages[6]++
                 val event=neighbors.singleOrNull { off->
                     val field=fields(off).singleOrNull() ?: return@singleOrNull false
                     field.type.startsWith(external.substringBeforeLast('/')+"/") &&
@@ -3623,6 +3631,7 @@ internal object DexSignatureIndex {
                 val eventField=fields(event).single()
                 val actionEvent=extensions.singleOrNull { off->declaresParent(off,eventField.type) &&
                     named(off,"getItemId",roles.STRING)!=null && constructor(off,listOf(roles.STRING))!=null } ?: continue
+                stages[7]++
                 val rows=methodsForProtos((0 until protos).filter {
                     val (result,args)=proto(it)
                     result=="V" && roles.rowComposer(args,item,image)!=null
@@ -3633,8 +3642,10 @@ internal object DexSignatureIndex {
                 for(row in rows) output.add(MoreMenuEntryRoles.Model(item,sourceType,owner(source),external,getter.name,owner(action),visual,
                     image,stored[0].name,stored[1].name,stored[2].name,eventField.type,owner(event),eventField.name,owner(actionEvent),
                     row.owner,row.name,requireNotNull(roles.rowComposer(row.args,item,image))))
+                if(rows.isNotEmpty())stages[8]++
                 require(output.size<=32)
             }
+            LogUtil.warn("menu-entry DEX stages="+stages.joinToString(",")+" matches="+output.size)
             return output.toList()
         }
 
