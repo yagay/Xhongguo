@@ -18,10 +18,32 @@ internal object NativeDownloadQuality {
     private const val ROUTE="native-download-quality"
     private const val PANEL="com.dragon.read.kmp.component.download.impl.video.panel"
     private const val SELECTION="com.dragon.read.kmp.download.selection"
-    private data class Port(val owner:String,val state:String,val row:String,val getter:String,val rows:String,val group:String,val selection:String,val selectionType:Class<*>)
+    private data class Port(val owner:String,val selectionType:Class<*>)
+    const val SELECTION_ROUTE="native-kmp-download-selection"
+    data class SelectionMatch(val owner:String) {
+        fun encode()=owner
+        companion object {
+            fun decode(raw:String)=raw.takeIf { it.startsWith(SELECTION+".KmpDownloadSelectionViewModel"+"$") &&
+                it.length<=512 && '|' !in it }?.let(::SelectionMatch)
+        }
+    }
+    private data class SelectionBinding(val coroutine:Class<*>)
+    private val selectionSlot=NativeContractRegistry.Key(SELECTION_ROUTE,SelectionBinding::class.java)
+    fun acceptSelection(loader:ClassLoader,match:SelectionMatch):Boolean=runCatching {
+        val vm=Class.forName(SELECTION+".KmpDownloadSelectionViewModel",false,loader)
+        val coroutine=Class.forName(match.owner,false,loader)
+        val detail=coroutine.getDeclaredField("\$detail").type
+        val continuation=Class.forName("kotlin.coroutines.Continuation",false,loader)
+        require(continuation.isAssignableFrom(coroutine))
+        field(coroutine,"this\$0",vm)
+        field(coroutine,"\$videos",List::class.java)
+        field(coroutine,"\$selectedVids",Set::class.java)
+        coroutine.getDeclaredConstructor(vm,detail,List::class.java,Set::class.java,continuation)
+        NativeContractRegistry.accept(loader,selectionSlot,SelectionBinding(coroutine))
+    }.getOrDefault(false)
     private val ports=listOf(
-        Port(PANEL+".KmpVideoDownloadPanelViewModel",PANEL+".b1",PANEL+".u","b","b","e","h",List::class.java),
-        Port(SELECTION+".KmpDownloadSelectionViewModel",SELECTION+".w0",SELECTION+".t","d","a","d","g",Set::class.java)
+        Port(PANEL+".KmpVideoDownloadPanelViewModel",List::class.java),
+        Port(SELECTION+".KmpDownloadSelectionViewModel",Set::class.java)
     )
     private fun field(owner:Class<*>,name:String,type:Class<*>):Field=owner.getDeclaredField(name).apply {
         require(!Modifier.isStatic(modifiers) && this.type==type)
@@ -29,30 +51,31 @@ internal object NativeDownloadQuality {
     }
     fun install(loader:ClassLoader,registrar:NativeHookRegistrar,enabled:()->Boolean) {
         NativeSeriesDownloadQuality.install(loader,registrar,enabled)
-        for((index,p) in ports.withIndex()) {
+        installPort(loader,registrar,enabled,0)
+        installDiscoveredSelection(loader,registrar,enabled)
+    }
+    fun installDiscoveredSelection(loader:ClassLoader,registrar:NativeHookRegistrar,enabled:()->Boolean) {
+        if(NativeContractRegistry.get(loader,selectionSlot)==null)return
+        installPort(loader,registrar,enabled,1)
+    }
+    private fun installPort(loader:ClassLoader,registrar:NativeHookRegistrar,enabled:()->Boolean,index:Int) {
+        val p=ports[index]
+        run {
+
             try {
                 fun load(name:String)=Class.forName(name,false,loader)
-                val vm=load(p.owner);val state=load(p.state);val row=load(p.row)
-                val coroutine=load(p.owner+"\$startDownload\$1")
+                val vm=load(p.owner)
+                val coroutine=if(index==0)load(p.owner+"\$startDownload\$1")
+                    else NativeContractRegistry.get(loader,selectionSlot)?.coroutine ?:return
                 val continuation=load("kotlin.coroutines.Continuation")
                 val detail=coroutine.getDeclaredField("\$detail").type
-                val group=row.getDeclaredField(p.group).type
-                require(!group.isPrimitive && !detail.isPrimitive)
-                // Both official captures keep their semantic fields. Resolve
-                // model identities from the verified field/candidate chain.
-                val getter=vm.getDeclaredMethod(p.getter).apply {
-                    require(!Modifier.isStatic(modifiers) && returnType==state && !isBridge)
-                    isAccessible=true
-                }
-                val rows=field(state,p.rows,List::class.java)
-                val selected=field(row,p.selection,java.lang.Boolean.TYPE)
-                val rowGroup=field(row,p.group,group)
-                val candidates=field(group,"b",List::class.java)
+                val layout=DownloadSelectionLayout.resolve(vm) ?: error("Unverified native selection layout")
+                require(!detail.isPrimitive)
                 field(coroutine,"\$videos",List::class.java)
                 field(coroutine,"this\$0",vm)
                 field(coroutine,"\$detail",detail)
                 val constructor=coroutine.getDeclaredConstructor(vm,detail,List::class.java,p.selectionType,continuation)
-                val registered=registrar.exact(constructor,ROUTE,"xh_download_quality_$index") { chain->
+                val registered=registrar.exact(constructor,if(index==1)SELECTION_ROUTE else ROUTE,"xh_download_quality_$index") { chain->
                     val replacement=FeatureFaultGuard.prepare(ROUTE) {
                         if(!enabled())return@prepare null
                         val owner=chain.getArg(0)?.takeIf { vm.isInstance(it) } ?:return@prepare null
@@ -60,41 +83,11 @@ internal object NativeDownloadQuality {
                         if(original.isEmpty() || original.size>5000)return@prepare null
                         val candidate=original.firstOrNull()?.javaClass ?:return@prepare null
                         if(original.any { it==null || it.javaClass!=candidate })return@prepare null
-                        val candidateSource=candidate.getDeclaredField("a")
-                        val source=candidateSource.type
-                        val quality=field(source,"b",String::class.java)
-                        require(!Modifier.isStatic(candidateSource.modifiers) &&
-                            !source.isPrimitive && candidate.declaredFields.count {
-                                !Modifier.isStatic(it.modifiers) && it.type==source
-                            }==1)
-                        candidateSource.isAccessible=true
-                        candidate.getDeclaredConstructor(source,java.lang.Long.TYPE)
-                        group.getDeclaredConstructor(String::class.java,List::class.java)
-                        require(source.declaredFields.count {
-                            !Modifier.isStatic(it.modifiers) && it.type==String::class.java
-                        }==1)
-                        val payload=source.declaredFields.single {
-                            !Modifier.isStatic(it.modifiers) && it.type!=String::class.java && it.type!=Map::class.java
-                        }
-                        source.getDeclaredConstructor(payload.type,String::class.java,Map::class.java)
-                        val snapshot=getter.invoke(owner) ?:return@prepare null
-                        val episodes=rows.get(snapshot) as? List<*> ?:return@prepare null
-                        if(episodes.size>5000)return@prepare null
-                        val groups=ArrayList<List<Any>>()
-                        for(item in episodes) {
-                            if(item==null || item.javaClass!=row || !selected.getBoolean(item))continue
-                            val nativeGroup=rowGroup.get(item) ?:continue
-                            val list=candidates.get(nativeGroup) as? List<*> ?:continue
-                            if(list.size>64 || list.any { it==null || it.javaClass!=candidate })continue
-                            groups.add(list.filterNotNull())
-                        }
-                        fun label(value:Any):String? {
-                            val model=candidateSource.get(value) ?:return null
-                            return quality.get(model) as? String
-                        }
+                        val label=DownloadSelectionLayout.labelReader(candidate) ?:return@prepare null
+                        val groups=layout.groups(owner,candidate) ?:return@prepare null
                         var changed=0
                         val result=original.filterNotNull().map { value->
-                            val best=DownloadQualityPolicy.choose(value,groups,::label)
+                            val best=DownloadQualityPolicy.choose(value,groups,label)
                             if(best!==value) {
                                 changed++
                                 LogUtil.info("下载画质: native candidate rank "+DownloadQualityPolicy.rank(label(value))+
@@ -106,7 +99,7 @@ internal object NativeDownloadQuality {
                             FeatureTrace.route(ROUTE,FeatureTrace.Stage.OBSERVED,"no higher verified candidate")
                             return@prepare null
                         }
-                        FeatureTrace.route(ROUTE,FeatureTrace.Stage.APPLIED,"native submission selected="+original.size+" upgraded="+changed)
+                        FeatureTrace.route(ROUTE,FeatureTrace.Stage.TRIGGERED,"native submission selected="+original.size+" upgraded="+changed)
                         chain.args.toTypedArray().also { it[2]=result }
                     }
                     NativeHookRegistrar.proceed(chain,replacement)

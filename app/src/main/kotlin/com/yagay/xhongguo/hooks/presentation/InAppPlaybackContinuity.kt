@@ -859,9 +859,10 @@ internal object InAppPlaybackContinuity {
     }
 
     @Synchronized fun installDiscoveredVisibility(module:MainHook,loader:ClassLoader,audit:HookBindingAudit) {
-        fun visibility(m:Method,route:String,opening:Boolean,drawer:Boolean=false,feed:Boolean=false) {
+        fun visibility(m:Method,route:String,opening:Boolean,drawer:Boolean=false,feed:Boolean=false,receiver:Class<*>?=null) {
             audit.attempt(route,m.toGenericString()) {
                 NativeHookRegistrar.install(module,m,route,Hooker { chain ->
+                        if(receiver!=null && !receiver.isInstance(chain.thisObject))return@Hooker chain.proceed()
                         val a=NativeMetadataAccess.call(chain.thisObject,"getActivity") as? Activity
                         val can=enabled && onMain() && a!=null && !userLeaving &&
                             NativePlaybackSession.currentFor(a)!=null
@@ -905,10 +906,25 @@ internal object InAppPlaybackContinuity {
             visibility(hidden,"continuity-series-invisible",true)
             visibility(visible,"continuity-series-visible",false)
         }.onFailure { LogUtil.warn("全集页可见性观察不可用 "+it.javaClass.simpleName) }
+        // The landscape fragment inherits these callbacks from AbsFragment
+        // in all five audited APKs. Scope the physical base-class hook to
+        // the landscape receiver; do not affect any unrelated Fragment.
+        runCatching {
+            val land=Class.forName("com.dragon.read.component.shortvideo.impl.fullscreen.ShortSeriesLandFragment",false,loader)
+            val hidden=requireNotNull(ContractResolver.concreteInHierarchy(land,"onInvisible",Void.TYPE))
+            val visible=requireNotNull(ContractResolver.concreteInHierarchy(land,"onVisible",Void.TYPE))
+            visibility(hidden,"continuity-series-land-invisible",true,receiver=land)
+            visibility(visible,"continuity-series-land-visible",false,receiver=land)
+        }.onFailure { LogUtil.warn("横屏全集页可见性观察不可用 "+it.javaClass.simpleName) }
         // The actual outer pager selected callback updates the page key and
         // is independent of the inner episode pager/fragment visibility.
         runCatching {
-            val listener=requireNotNull(NativeSeriesPageContract.resolveListener(loader))
+            val listener=NativeSeriesPageContract.resolveListener(loader)
+            if(listener==null) {
+                com.yagay.xhongguo.FeatureTrace.route("visibility-outer-series-selected",
+                    com.yagay.xhongguo.FeatureTrace.Stage.DISCOVERY,"awaiting semantic outer pager listener")
+                return@runCatching
+            }
             val pages=listener.pages
             val parent=listener.presenter
             fun ownerOf(presenter:Any):Activity?=NativeSeriesPageContract.activityOf(pages,presenter)

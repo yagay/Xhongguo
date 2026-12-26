@@ -697,6 +697,14 @@ object Hooks {
                 sharedNative.register("metadata",publication::port)
                 sharedNative.register("feed-entry",publication::port)
                 NativeFeatureInstaller.refreshDiscoveredPresentation(module,classLoader,pkg,detected.first,bindingAudit,publication)
+                if(pkg==TargetNames.CN_PACKAGE) {
+                    port("dex-publish:home-pager-response",{ bindingAudit.count(NativeHomePagerFilter.RESPONSE_ROUTE)>0 }) {
+                        NativeHomePagerFilter.installDiscoveredResponse(classLoader)
+                    }
+                    port("dex-publish:kmp-download-selection",{ bindingAudit.count(NativeDownloadQuality.SELECTION_ROUTE)>0 }) {
+                        NativeDownloadQuality.installDiscoveredSelection(classLoader,registrar) { runtimeSettings.let { it.master && it.downloadMaxQuality } }
+                    }
+                }
                 sharedNative.register("series-mini",publication::port)
                 port("dex-publish:swipe",{ NativeSwipePerformanceController.bindingReady() }) { NativeSwipePerformanceController.install(module,classLoader,bindingAudit,
                     { if(gMasterOn)gCurrentActivity else null }) }

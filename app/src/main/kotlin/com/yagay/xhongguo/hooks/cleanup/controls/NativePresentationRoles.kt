@@ -85,7 +85,7 @@ internal object NativePresentationRoles {
     }.getOrNull()
     fun infoRegions(v:View):List<View> {
         if(!isType(v,PANEL))return listOf(v)
-        return listOf("getMainInfoContainer","getSubTitleTextContainer","getSecondaryInfoContainer").mapNotNull { name ->
+        return listOf("getMainInfoContainer","getSubTitleTextContainer","getSecondaryInfoContainer","getMarqueeInfoContainer").mapNotNull { name ->
             runCatching {
                 val getter=v.javaClass.methods.singleOrNull { it.name==name && it.parameterCount==0 &&
                     View::class.java.isAssignableFrom(it.returnType) } ?: return@runCatching null
@@ -198,7 +198,18 @@ internal object NativePresentationRoles {
             "com.dragon.read.component.shortvideo.impl.infobottom.ShortSeriesInfoBottomView",
             "com.dragon.read.component.shortvideo.impl.infopanel.hotcomment.SeriesHotCommentView")
         for(name in owners)runCatching {
-            val c=Class.forName(name,false,loader)
+            val c=try { Class.forName(name,false,loader) } catch(e:ClassNotFoundException) {
+                if(name.endsWith("ShortSeriesInfoBottomView") && runCatching {
+                    val panel=Class.forName(PANEL,false,loader)
+                    ContractResolver.method(panel,"getMainInfoContainer","android.widget.FrameLayout")!=null &&
+                        ContractResolver.method(panel,"getSecondaryInfoContainer","android.widget.FrameLayout")!=null
+                }.getOrDefault(false)) {
+                    com.yagay.xhongguo.FeatureTrace.route("native-presentation-bind",
+                        com.yagay.xhongguo.FeatureTrace.Stage.OBSERVED,"legacy bottom absent; V2 panel contract available")
+                    return@runCatching
+                }
+                throw e
+            }
             val binds=c.declaredMethods.filter { m->
                 if(Modifier.isStatic(m.modifiers) || m.isSynthetic || m.isBridge || m.returnType!=Void.TYPE)return@filter false
                 val args=m.parameterTypes

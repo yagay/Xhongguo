@@ -32,6 +32,10 @@ internal object NativeMineBadgeAction {
         require(match.owner==OWNER)
         val owner=Class.forName(match.owner,false,loader)
         val model=Class.forName(match.model,false,loader)
+        val shape=ClassMemberIndex.fields(model).filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }
+            .groupingBy { it.type.name }.eachCount()
+        require(shape["com.dragon.read.component.biz.api.model.RedDotType"]==1 &&
+            shape["java.lang.String"]==2 && shape["int"]==1 && shape["android.os.Bundle"]==1)
         val method=ContractResolver.verifiedDeclared(owner,match.method,Void.TYPE,arrayOf(model),false) ?:return@runCatching false
         require(Activity::class.java.isAssignableFrom(owner) && !model.isPrimitive &&
             method.returnType==Void.TYPE && !Modifier.isStatic(method.modifiers) &&

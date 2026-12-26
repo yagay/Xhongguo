@@ -41,3 +41,7 @@ Bilingual release notes are synchronized from the public release, with changes, 
 [中文](README.md)
 
 YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in language settings to the same-signed YSuite manager. Hook status is reported separately; existing Hook contracts, package identity, settings and persistence are unchanged. Device validation is pending.
+
+## Cross-version contracts (7.5.1.32)
+
+Home pager and KMP selection use independent dynamic contracts with fail-open behavior. See the [five-APK audit](../APK_CONTRACT_75132.md); device verification is pending.

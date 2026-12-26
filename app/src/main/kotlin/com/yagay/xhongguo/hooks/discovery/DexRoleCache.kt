@@ -69,6 +69,8 @@ internal object DexRoleCache {
         NativeSettingsRows.ROUTE to Descriptor("native_official_settings_rows",emptySet(),Owner.NONE,mapOf("settingsRows" to 8)),
         NativeFeedRefresh.ROUTE to Descriptor("native_feed_manual_refresh",emptySet(),Owner.NONE,mapOf("feedRefreshGates" to 8)),
         VideoShopEngineRead.ROUTE to Descriptor("videoshop_engine_read",emptySet(),Owner.NONE,mapOf("videoShopReads" to 8)),
+        NativeHomePagerFilter.RESPONSE_ROUTE to Descriptor("native_home_pager_response",emptySet(),Owner.NONE,mapOf("homePagerResponses" to 8)),
+        NativeDownloadQuality.SELECTION_ROUTE to Descriptor("native_download_selection",emptySet(),Owner.NONE,mapOf("downloadSelections" to 8)),
         NativeDownloadConfig.ROUTE to Descriptor("download_config",emptySet(),Owner.NONE,mapOf("downloads" to 8)),
         NativeTabSwitchContract.ROUTE to Descriptor("native_tab_switch",emptySet(),Owner.NONE,mapOf("nativeTabSwitches" to 8)),
         NativeTimelineContract.ROUTE to Descriptor("native_timeline_track",emptySet(),Owner.NONE,mapOf("nativeTimelines" to 8)),

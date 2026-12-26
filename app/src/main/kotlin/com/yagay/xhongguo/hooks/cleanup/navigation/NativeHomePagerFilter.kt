@@ -25,6 +25,21 @@ internal object NativeHomePagerFilter {
     private const val ITEM="com.dragon.read.feed.bookmall.subtab.model.BookMallTabData"
     private const val TYPE="com.dragon.read.rpc.model.BookstoreTabType"
     private const val SOURCE="com.dragon.read.component.biz.impl.seriesmall.pagecomponent.action.SeriesMallTopTabCommitSource"
+    const val RESPONSE_ROUTE="native-home-pager-response"
+    data class ResponseMatch(val method:String) {
+        fun encode()=method
+        companion object {
+            fun decode(raw:String)=raw.takeIf { it.isNotBlank() && it.length<=512 && '|' !in it }?.let(::ResponseMatch)
+        }
+    }
+    private val responseSlot=NativeContractRegistry.Key(RESPONSE_ROUTE,Method::class.java)
+    fun acceptResponse(loader:ClassLoader,match:ResponseMatch):Boolean=runCatching {
+        val owner=Class.forName(OWNER,false,loader)
+        val model=Class.forName(RESPONSE,false,loader)
+        val method=ContractResolver.verifiedDeclared(owner,match.method,Void.TYPE,arrayOf(model),false)
+            ?:return@runCatching false
+        NativeContractRegistry.accept(loader,responseSlot,method)
+    }.getOrDefault(false)
     private val registered=mutableSetOf<Method>()
     private data class ItemReader(val type:Class<*>,val id:Field,val title:Field)
     private data class Read(val item:ItemReader,val enumNames:Map<Int,String>)
@@ -379,20 +394,13 @@ internal object NativeHomePagerFilter {
             }
         }
     }
-    fun install(loader:ClassLoader,registrar:NativeHookRegistrar,read:()->Map<String,*>) {
-        settings=read
+    fun installDiscoveredResponse(loader:ClassLoader) {
+        val r=installedRead ?:return
+        val registrar=installedRegistrar ?:return
+        val responseMethod=NativeContractRegistry.get(loader,responseSlot) ?:return
+        if(responseMethod in registered)return
         runCatching {
-            fun load(name:String)=Class.forName(name,false,loader)
-            val owner=load(OWNER);val cache=load(CACHE);val response=load(RESPONSE);val item=load(ITEM)
-            val enum=load(TYPE);require(enum.isEnum)
-            val value=enum.getMethod("getValue").apply { require(returnType==Integer.TYPE) }
-            val r=Read(ItemReader(item,field(item,"tabType",Integer.TYPE),field(item,"tabName",String::class.java)),
-                enum.enumConstants.orEmpty().associate { (value.invoke(it) as Int) to (it as Enum<*>).name })
-            installedRead=r;installedRegistrar=registrar
-            runCatching {
-            val responseMethod=owner.declaredMethods.single { concrete(it) && it.returnType==Void.TYPE &&
-                it.parameterTypes.toList()==listOf(response) }
-            registrar.exact(responseMethod,ROUTE,"xh_home_pager_response") { chain ->
+            val bound=registrar.exact(responseMethod,RESPONSE_ROUTE,"xh_home_pager_response") { chain ->
                 val fragment=chain.thisObject
                 val prepared=FeatureFaultGuard.prepare(ROUTE) {
                     if(fragment==null || !home(fragment))null
@@ -409,8 +417,23 @@ internal object NativeHomePagerFilter {
                     result
                 }
             }
-            LogUtil.info("首页分页响应合同: "+responseMethod.toGenericString())
-            }.onFailure { LogUtil.warn("首页分页响应合同未匹配 "+it.javaClass.simpleName) }
+            if(bound) {
+                registered.add(responseMethod)
+                LogUtil.info("首页分页响应合同: "+responseMethod.toGenericString())
+            }
+        }.onFailure { LogUtil.warn("首页分页响应合同未匹配 "+it.javaClass.simpleName) }
+    }
+    fun install(loader:ClassLoader,registrar:NativeHookRegistrar,read:()->Map<String,*>) {
+        settings=read
+        runCatching {
+            fun load(name:String)=Class.forName(name,false,loader)
+            val owner=load(OWNER);val cache=load(CACHE);val response=load(RESPONSE);val item=load(ITEM)
+            val enum=load(TYPE);require(enum.isEnum)
+            val value=enum.getMethod("getValue").apply { require(returnType==Integer.TYPE) }
+            val r=Read(ItemReader(item,field(item,"tabType",Integer.TYPE),field(item,"tabName",String::class.java)),
+                enum.enumConstants.orEmpty().associate { (value.invoke(it) as Int) to (it as Enum<*>).name })
+            installedRead=r;installedRegistrar=registrar
+            installDiscoveredResponse(loader)
             // Resolve the real cache implementation from the public SDK getter.
             // Hook the unique no-argument cache read immediately, before it
             // returns to the caller and before ViewPager is constructed.

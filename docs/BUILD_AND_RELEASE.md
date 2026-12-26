@@ -80,3 +80,7 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 ### 分区域白名单
 
 白名单开发验证用 Original Debug 与 JVM 回归，`-PxhongguoArm64Debug=true` 仅限制此 Debug 构建的 native ABI，不改变两套正式版签名或发布流程。
+
+## 7.5.1.32 跨版本合同
+
+首页分页与 KMP 下载选择采用独立动态合同；旧入口保留，未匹配时保持原生行为。详见[五版 APK 对照审计](APK_CONTRACT_75132.md)，实际效果仍需设备回归。

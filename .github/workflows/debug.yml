@@ -11,6 +11,8 @@ on:
       - 'app/src/main/AndroidManifest.xml'
       - 'app/build.gradle'
       - 'app/src/main/kotlin/**/MainHook.kt'
+      - 'app/src/main/kotlin/com/yagay/xhongguo/hooks/**'
+      - 'app/src/test/kotlin/com/yagay/xhongguo/hooks/**'
       - 'app/src/main/resources/META-INF/xposed/**'
       - 'app/src/lsposed/resources/META-INF/xposed/**'
       - 'tools/verify_module_identity.py'

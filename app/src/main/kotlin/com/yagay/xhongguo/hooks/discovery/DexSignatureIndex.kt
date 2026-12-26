@@ -837,6 +837,53 @@ internal object DexSignatureIndex {
             }
             return out.toList()
         }
+        fun homePagerResponses():List<NativeHomePagerFilter.ResponseMatch> {
+            val owner="Lcom/dragon/read/component/biz/impl/seriesmall/SeriesMallFragment;"
+            val response="Lcom/dragon/read/model/BookMallDefaultTabData;"
+            val source="Lcom/dragon/read/component/biz/impl/seriesmall/pagecomponent/action/SeriesMallTopTabCommitSource;"
+            val off=declaredAt(owner) ?:return emptyList()
+            val required=setOf("bookMallTabDataList","selectIndex","defaultTabType","defaultTabDataList")
+            return declaredMembers(off)?.declarations.orEmpty().mapNotNull { d->
+                if(d.code<=0 || d.access and (8 or 0x400 or 0x1000 or 0x40)!=0)return@mapNotNull null
+                val method=call(d.index)
+                if(method.result!="V" || method.args!=listOf(response))return@mapNotNull null
+                val fieldsSeen=linkedSetOf<String>()
+                var commits=false
+                val ok=walkCode(d.code) { at,_,op->
+                    if(op in 0x52..0x58)fieldUse(u16(at+2),op).let { f->
+                        if(f.owner==response)fieldsSeen.add(f.name)
+                    }
+                    invokeOperand(at,op)?.let { c->
+                        if(c.owner==owner && c.result=="V" && c.args.take(3)==listOf(source,"Ljava/util/List;","I") &&
+                            c.args.size in 6..7 && c.args.subList(3,6).all { it=="Ljava/lang/String;" } &&
+                            (c.args.size==6 || c.args.last()==response))commits=true
+                    }
+                }
+                if(ok && commits && fieldsSeen.containsAll(required))NativeHomePagerFilter.ResponseMatch(method.name) else null
+            }.distinct()
+        }
+        fun downloadSelections():List<NativeDownloadQuality.SelectionMatch> {
+            val vm="Lcom/dragon/read/kmp/download/selection/KmpDownloadSelectionViewModel;"
+            val list="Ljava/util/List;";val set="Ljava/util/Set;"
+            if(findType(vm)==null)return emptyList()
+            val result=linkedSetOf<NativeDownloadQuality.SelectionMatch>()
+            for(i in 0 until classes) {
+                val off=classOff+32*i
+                val owner=descriptor(u32(off))
+                if(!owner.startsWith(vm.removeSuffix(";")+"$"))continue
+                val members=declaredMembers(off) ?:continue
+                val captures=members.instanceFields.map { fieldUse(it,0) }
+                val detail=captures.singleOrNull { it.name=="\$detail" }?.type ?:continue
+                if(captures.none { it.name=="this\$0" && it.type==vm } ||
+                    captures.none { it.name=="\$videos" && it.type==list } ||
+                    captures.none { it.name=="\$selectedVids" && it.type==set })continue
+                if(members.declarations.any { d->
+                    val c=call(d.index)
+                    c.name=="<init>" && c.result=="V" && c.args==listOf(vm,detail,list,set,"Lkotlin/coroutines/Continuation;")
+                })result.add(NativeDownloadQuality.SelectionMatch(javaName(owner)))
+            }
+            return result.toList()
+        }
         fun mineBadgeActions():List<NativeMineBadgeAction.Match> {
             val literals=listOf("MINE_RED_DOT_FILTER","TAB_MINE showpic","TAB_MINE showBubbleText")
             val wanted=findStrings(literals).toSet()
@@ -3669,7 +3716,9 @@ internal object DexSignatureIndex {
         val bottomCommerceNativeRender:List<BottomCommercePromoContract.Match> = emptyList(),
         val bottomCommerceKmpRender:List<BottomCommercePromoContract.Match> = emptyList(),
         val pendantCouponTips:List<DynamicPromoPolicy.Coupon> = emptyList(),
-        val mineActivityCarousels:List<DynamicPromoPolicy.Carousel> = emptyList())
+        val mineActivityCarousels:List<DynamicPromoPolicy.Carousel> = emptyList(),
+        val homePagerResponses:List<NativeHomePagerFilter.ResponseMatch> = emptyList(),
+        val downloadSelections:List<NativeDownloadQuality.SelectionMatch> = emptyList())
     fun inventory(bytes:ByteArray,menuOwner:String?=null,requested:Set<String> = DexRoleCache.roles,
                   hostOwner:String?=null):Inventory {
         val reader=Reader(bytes)
@@ -3726,7 +3775,9 @@ internal object DexSignatureIndex {
             query(BottomCommercePromoContract.NATIVE_RENDER_ROUTE) { reader.bottomCommerceRender(false) },
             query(BottomCommercePromoContract.KMP_RENDER_ROUTE) { reader.bottomCommerceRender(true) },
             query(DynamicPromoPolicy.COUPON_ROUTE) { reader.pendantCouponTips() },
-            query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() })
+            query(DynamicPromoPolicy.MINE_ROUTE) { reader.mineActivityCarousels() },
+            query(NativeHomePagerFilter.RESPONSE_ROUTE) { reader.homePagerResponses() },
+            query(NativeDownloadQuality.SELECTION_ROUTE) { reader.downloadSelections() })
     }
     fun feedPorts(bytes:ByteArray)=Reader(bytes).feedPorts()
     fun promotionStates(bytes:ByteArray)=Reader(bytes).promotionStates()
