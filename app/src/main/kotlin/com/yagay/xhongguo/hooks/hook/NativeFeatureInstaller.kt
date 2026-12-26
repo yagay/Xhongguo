@@ -80,6 +80,10 @@ internal object NativeFeatureInstaller {
         presentationPort("render-host",module,loader,pkg,version,audit,startup::port)
         presentationPort("page-mini",module,loader,pkg,version,audit,startup::port)
         shared.register("series-mini",startup::port)
+        startup.port("native-install:mine-large-banner",
+            { NativeHookRegistrar.registered("mine-kmp-large-banner") }) {
+            MineUiCleaner.install(loader,NativeHookRegistrar(module,audit))
+        }
         shared.register("mine",startup::port)
         startup.port("native-install:danmaku",{ DanmakuMenuCleaner.installed() }) { DanmakuMenuCleaner.install(module,loader,pkg,version,audit) }
         shared.register("video-menu",startup::port)
