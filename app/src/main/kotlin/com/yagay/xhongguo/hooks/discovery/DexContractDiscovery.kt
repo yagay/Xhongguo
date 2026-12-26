@@ -230,7 +230,7 @@ internal object DexContractDiscovery {
         // Physical contract revisions are independent of the APK fingerprint.
         // A changed rule invalidates both positive and negative cached outcomes.
         val roleRevisions=mapOf(
-            "menu-layout" to 2,"menu-entry" to 7,
+            "menu-layout" to 2,"menu-entry" to 8,
             "mine-shortcuts" to MINE_REVISION,NativeComposeCatalog.ROUTE to 2,
             NativeCatalogEpisode.ROUTE to 2,NativeSettingsRows.ROUTE to 2,
             DynamicPromoPolicy.MINE_ROUTE to 2,
@@ -278,7 +278,9 @@ internal object DexContractDiscovery {
         var menu=encoded("menu-layout")?.split("|")
         if("menu-layout" in completed && (menuOwner==null || prefs.getString("menu_owner",null)!=menuOwner ||
             (menu!=null && !MoreMenuContract.acceptOrder(loader,menu))))invalid.add("menu-layout")
-        val menuEntryCached=encoded("menu-entry")
+        // Publishing into the process registry is irreversible. A stale menu
+        // contract must not claim the slot before its replacement is scanned.
+        val menuEntryCached=encoded("menu-entry").takeUnless { "menu-entry" in invalid }
         var menuEntry=menuEntryCached?.let(MoreMenuEntryRoles.Match::decode)?.takeIf {
             menuOwner!=null && prefs.getString("menu_owner",null)==menuOwner && NativeVideoMenuEntry.accept(loader,it)
         }
@@ -592,7 +594,7 @@ internal object DexContractDiscovery {
             val validated=candidates.distinct().filter { NativeVideoMenuEntry.accept(loader,it) }
             menuEntry=validated.singleOrNull()
             complete("menu-entry",menuEntry!=null || validated.isEmpty(),candidates.size,menuEntry!=null)
-            FeatureTrace.route("video-menu-settings",if(menuEntry!=null)Stage.MATCHED else Stage.MISSING,"native external action and bitmap roles: candidates="+candidates.size+" validated="+validated.size)
+            FeatureTrace.route("video-menu-settings",if(menuEntry!=null)Stage.MATCHED else Stage.MISSING,"native external action and bitmap roles: candidates="+candidates.size+" validated="+validated.size+" officialExternalDefault="+(menuEntry?.model?.verifiedNullExtra==true))
         }
         if("live-feed" in requested) {
             val unique=LiveFeedRoutes.unique(liveRoutes.values())

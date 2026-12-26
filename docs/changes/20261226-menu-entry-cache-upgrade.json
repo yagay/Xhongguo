@@ -1,0 +1,1 @@
+{"category":"fix","zh":"升级时先跳过失效的长按入口缓存，再加载新规则，不影响已保存的设置。","en":"Skip stale long-press entry cache records during upgrades before loading the new rule, without changing saved settings."}

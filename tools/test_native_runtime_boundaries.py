@@ -23,6 +23,15 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         self.assertIn('listOf(candidate.owner)', scanner)
         self.assertIn('binding.rendererVideo[p.view.javaClass]', fill)
 
+    def test_invalid_menu_entry_cache_cannot_claim_the_immutable_registry(self):
+        discovery = (HOOKS / 'discovery/DexContractDiscovery.kt').read_text()
+        cache_bind = discovery.split('val menuEntryCached=', 1)[1].split('val liveCached=', 1)[0]
+        gate = 'encoded("menu-entry").takeUnless { "menu-entry" in invalid }'
+        self.assertIn(gate, cache_bind)
+        self.assertLess(cache_bind.index(gate), cache_bind.index('NativeVideoMenuEntry.accept('))
+        self.assertIn('if(prefs.getInt("rule_revision:"+role,0)!=revision)invalid.add(role)',
+                      discovery.split('val menuEntryCached=', 1)[0])
+
     def test_comments_confirm_same_native_video_and_window(self):
         dispatch = (HOOKS / 'cleanup/navigation/VideoDoubleTapDispatch.kt').read_text()
         self.assertIn('binding.confirmedVideoId', dispatch)
