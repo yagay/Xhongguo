@@ -172,18 +172,23 @@ internal class NativeVideoMenuEntry private constructor(
             stage = "external-source"
             val nativeSource = source.getDeclaredConstructor(externalType).apply { isAccessible=true }.newInstance(nativeAction)
             stage = "native-item"
-            val itemParameters = listOf(sourceType,bool,bool,dislikeType,bool,List::class.java,
-                bool,bool,bool,String::class.java,bool) + listOfNotNull(m.extraItemType.takeIf { it.isNotBlank() }?.let(::type))
-            val itemCtor = item.getDeclaredConstructor(*itemParameters.toTypedArray()).apply { isAccessible=true }
-            // Extra host parameters must be nullable reference types. Never guess a primitive default:
-            // a non-null host contract is rejected instead of risking a broken menu.
-            val extraType = m.extraItemType.takeIf { it.isNotBlank() }?.let(::type)
-            require(extraType == null || !extraType.isPrimitive) {
-                "Unsupported non-nullable primitive native item extension"
+            val prefix = listOf(sourceType,bool,bool,dislikeType,bool,List::class.java,
+                bool,bool,bool,String::class.java,bool)
+            val itemConstructors = item.declaredConstructors.filter { ctor ->
+                val params=ctor.parameterTypes.toList()
+                params.size in prefix.size..(prefix.size+4) &&
+                    params.take(prefix.size)==prefix &&
+                    params.drop(prefix.size).all { !it.isPrimitive }
             }
+            // Match the real runtime signature, not a fixed constructor length.
+            // Ambiguous overloads are rejected rather than selecting one arbitrarily.
+            val itemCtor = itemConstructors.singleOrNull()
+                ?: error("Ambiguous or unsupported native item constructors: "+itemConstructors.size)
+            itemCtor.isAccessible=true
             val nativeArgs = mutableListOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),
                 false,false,false,"",false)
-            if(extraType != null) nativeArgs.add(null)
+            repeat(itemCtor.parameterCount-prefix.size) { nativeArgs.add(null) }
+            stage = "native-item-construct"
             val nativeItem = itemCtor.newInstance(*nativeArgs.toTypedArray()))
             stage = "verify-item-and-event"
             require(externalId.invoke(externalMethod.invoke(nativeItem)) == id)
