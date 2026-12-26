@@ -41,22 +41,35 @@ internal class NativeVideoMenuEntry private constructor(
      */
     private fun validateHostExtensions(items: List<*>): Boolean {
         val host = items.filterNotNull().firstOrNull { itemType.isInstance(it) && !isOurItem(it) }
-            ?: return true // Empty menu: no evidence to reject the verified constructor.
-        val fields = itemType.declaredFields.filter {
-            !java.lang.reflect.Modifier.isStatic(it.modifiers)
-        }
+            ?: return true
+        // Only fields introduced by the constructor's extension parameters are relevant.
+        // Comparing every reference field incorrectly rejects intentionally empty optional
+        // fields (e.g. dislike scene) that also occur on official items.
+        val prefixSize = MoreMenuEntryRoles.itemTail.size + 1
+        val extensionTypes = itemType.declaredConstructors.map { it.parameterTypes.toList() }
+            .filter { it.size in prefixSize..(prefixSize+4) }
+            .filter { it.take(prefixSize).drop(1).map { type -> type.name } ==
+                MoreMenuEntryRoles.itemTail.map { desc ->
+                    when(desc) {
+                        "Z" -> "boolean"
+                        "Ljava/util/List;" -> "java.util.List"
+                        "Ljava/lang/String;" -> "java.lang.String"
+                        else -> desc.removePrefix("L").removeSuffix(";").replace('/','.')
+                    }
+                } }
+            .singleOrNull()?.drop(prefixSize).orEmpty()
+        if (extensionTypes.isEmpty()) return true
         return runCatching {
-            fields.forEach { field ->
-                field.isAccessible = true
-                val hostValue = field.get(host)
-                val ours = field.get(entry)
-                if (ours == null && hostValue != null &&
-                    field.type != String::class.java &&
-                    field.type != List::class.java &&
-                    !field.type.isPrimitive) {
-                    // A new required host field cannot be synthesized safely.
-                    // Reject this entry without affecting menu filtering.
-                    LogUtil.warn("原生菜单入口扩展字段未适配: type="+field.type.name)
+            for (type in extensionTypes) {
+                val fields=itemType.declaredFields.filter {
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type==type
+                }
+                // Without an unambiguous field mapping, we cannot infer whether the
+                // extra argument is required. Leave the verified item unchanged.
+                if (fields.size != 1) continue
+                val field=fields.single().apply { isAccessible=true }
+                if (field.get(entry)==null && field.get(host)!=null) {
+                    LogUtil.warn("原生菜单新增参数待适配: "+type.name)
                     return false
                 }
             }
