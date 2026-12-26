@@ -102,7 +102,6 @@ internal object VideoMenuCleaner {
                     })
                 }
                 rowRegistered=registered
-                if(!registered)reveal=null
                 // Row observation is diagnostic; the model and event contracts were already verified.
                 if(!registered)LogUtil.warn("原生菜单设置行观察器未绑定，保留已验证的菜单入口")
                 return entry
@@ -145,7 +144,7 @@ internal object VideoMenuCleaner {
                             field.get(original) as? List<*> ?: return@prepare null
                         }
                         if(sources.any { it.size>64 })return@prepare null
-                        if(requested && settings==null)inspectNativeItems(sources)
+                        if(requested || revealRequested)inspectNativeItems(sources)
                         val ids=sources.map { list->list.map(contract::id) }
                         val allIds=ids.flatten()
                         discover(context(),allIds)
@@ -161,12 +160,14 @@ internal object VideoMenuCleaner {
                             removed.addAll(filtered.removed)
                             if(filtered.removed.isEmpty())source else filtered.items.map { source[it] }
                         }
+                        // Preserve evidence from every native section before applying user filters.
+                        val hostItems = sources.flatten()
                         val updated = lists.toMutableList()
                         val settingsArgs = if (addSettings)
-                            settings?.append(updated[3], chain.getArg(7), chain.getArg(12), settingsEnabled, openSettings)
+                            settings?.append(updated[3], hostItems, chain.getArg(7), chain.getArg(12), settingsEnabled, openSettings)
                         else null
                         if (settingsArgs != null) updated[3] = settingsArgs.items
-                        val revealArgs=if(addReveal)reveal?.append(updated[3],chain.getArg(7),
+                        val revealArgs=if(addReveal)reveal?.append(updated[3],hostItems,chain.getArg(7),
                             settingsArgs?.callback ?: chain.getArg(12),ControlRevealController::menuEnabled,ControlRevealController.captureToggle()) else null
                         if(revealArgs!=null)updated[3]=revealArgs.items
                         if (removed.isEmpty() && settingsArgs == null && revealArgs==null) null else {
@@ -180,11 +181,11 @@ internal object VideoMenuCleaner {
                             revealPrepared=revealArgs!=null
                             preparedRemoved=removed.toList()
                             val sig = route + ":" + observed.sorted().joinToString(",") + ":" +
-                                removed.sorted().joinToString(",") + ":" + entryPrepared + ":" + updated.map { it.size }
+                                removed.sorted().joinToString(",") + ":" + entryPrepared + ":" + revealPrepared + ":" + updated.map { it.size }
                             synchronized(this) {
                                 if (sig != lastSignature) {
                                     lastSignature = sig
-                                    LogUtil.info("播放器菜单清理: route=$route observed=$observed removed=$removed settings=$entryPrepared groups=" + updated.map { it.size })
+                                    LogUtil.info("播放器菜单清理: route=$route observed=$observed removed=$removed settings=$entryPrepared reveal=$revealPrepared groups=" + updated.map { it.size })
                                 }
                             }
                             args

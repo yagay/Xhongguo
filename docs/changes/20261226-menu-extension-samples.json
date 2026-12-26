@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "修正播放器长按模块入口的动态菜单取样与扩展参数验证，避免空末尾分组阻断入口构造。",
+  "en": "Correct dynamic menu sampling and extension-argument validation for long-press module entries when the destination section is empty."
+}

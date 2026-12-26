@@ -36,48 +36,23 @@ internal class NativeVideoMenuEntry private constructor(
         external.invoke(value)?.let { externalId.invoke(it) == entryId } == true
     private fun isOurEvent(value: Any?): Boolean = value != null && value.javaClass == eventType &&
         eventAction.get(value)?.let { it.javaClass == actionType && actionId.invoke(it) == entryId } == true
-    /**
-     * Compare the injected item's extension fields with live host items.
-     * Never copy opaque values blindly: a unique, non-static field with the same
-     * declaring class and type is required before any value can be reused.
-     */
-    /** Construct using the real menu's uniquely mapped extension fields, not guessed nulls. */
-    private fun resolvedEntry(items: List<*>): Any? {
-        val prefixSize=baseArguments.size
-        val extraTypes=itemConstructor.parameterTypes.drop(prefixSize)
-        if(extraTypes.isEmpty()) return entry
-        val samples=items.filterNotNull().filter { itemType.isInstance(it) && !isOurItem(it) }
-        if(samples.isEmpty()) return null
-        val extra=mutableListOf<Any?>()
-        for(type in extraTypes) {
-            val fields=itemType.declaredFields.filter {
-                !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type==type
-            }
-            if(fields.size!=1) {
-                LogUtil.warn("原生菜单参数映射不唯一: "+type.name+" fields="+fields.size)
-                return null
-            }
-            val field=fields.single().apply { isAccessible=true }
-            val values=samples.map { field.get(it) }
-            // Reuse only the same enum singleton across every observed native
-            // item. Non-enum references may contain per-item state even if their
-            // fields happen to be final; never transplant those objects.
-            val value=values.firstOrNull()
-            if (value == null || !type.isEnum || values.any { it !== value }) {
-                LogUtil.warn("原生菜单新增参数没有安全的共享枚举值: "+type.name)
-                return null
-            }
-            extra.add(value)
+    /** Resolve against the unfiltered host model, not the destination section. */
+    private fun resolvedEntry(hostItems: List<*>): Any {
+        val extraTypes = itemConstructor.parameterTypes.drop(baseArguments.size)
+        if (extraTypes.isEmpty()) return requireNotNull(entry)
+        val contract = NativeMenuExtensionArguments.resolve(itemType, extraTypes, hostItems) { value ->
+            external.invoke(value)?.let { (externalId.invoke(it) as? String)?.let(OWN_IDS::contains) == true } == true
         }
-        return itemConstructor.newInstance(*(baseArguments+extra).toTypedArray()).also { candidate ->
+        return itemConstructor.newInstance(*(baseArguments + contract.values).toTypedArray()).also { candidate ->
             require(isOurItem(candidate)) { "Dynamic native item ID validation failed" }
-            LogUtil.info("原生菜单动态构造完成: extra="+extraTypes.size)
+            contract.verify(candidate)
+            LogUtil.info("原生菜单动态构造完成: id=$entryId extra=${extraTypes.size} samples=${contract.sampleCount} nulls=${contract.values.count { it == null }} itemIdVerified=true")
         }
     }
-    fun append(items: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
+    fun append(items: List<*>, hostItems: List<*>, dismiss: Any?, original: Any?, enabled: () -> Boolean,
                open: () -> Unit): Replacement? = runCatching {
         require(f0.isInstance(dismiss) && f1.isInstance(original))
-        val nativeItem=resolvedEntry(items) ?: return@runCatching null
+        val nativeItem = resolvedEntry(hostItems)
         val appended = items.filterNot(::isOurItem) + nativeItem
         val callback = Proxy.newProxyInstance(f1.classLoader,arrayOf(f1)) { proxy, method, args ->
             when (method.name) {
@@ -106,10 +81,16 @@ internal class NativeVideoMenuEntry private constructor(
         }
         LogUtil.incr(if(settingsAction)"nativeVideoMenuSettingsAppended" else "nativeVideoMenuRevealAppended")
         Replacement(appended,callback)
-    }.onFailure { LogUtil.error("原生菜单末尾入口准备失败", unwrap(it)) }.getOrNull()
+    }.onFailure {
+        val cause = unwrap(it)
+        LogUtil.incr(if(settingsAction)"nativeVideoMenuSettingsAppendFailed" else "nativeVideoMenuRevealAppendFailed")
+        LogUtil.error("原生菜单末尾入口准备失败: id=$entryId hostSamples=${hostItems.size} destination=${items.size} cause=${cause.message}", cause)
+    }.getOrNull()
 
     companion object {
         private const val ID = "com.yagay.xhongguo.settings"
+        private const val REVEAL_ID = "com.yagay.xhongguo.reveal_controls"
+        private val OWN_IDS = setOf(ID, REVEAL_ID)
         // fa5.d constructor is an optimized Kotlin default-argument constructor.
         // classes5.dex: mask bit 0x02 supplies the non-null secondary string ("").
         private const val VISUAL_DEFAULT_SECONDARY_TEXT = 0x02
@@ -161,7 +142,7 @@ internal class NativeVideoMenuEntry private constructor(
         }
         fun bind(loader: ClassLoader, f0: Class<*>, f1: Class<*>, reveal:Boolean=false): NativeVideoMenuEntry? {
             val match=NativeContractRegistry.get(loader,matchKey) ?: return null
-            val id=if(reveal)"com.yagay.xhongguo.reveal_controls" else ID
+            val id=if(reveal)REVEAL_ID else ID
             val title=if(reveal)"显示／隐藏控件" else "X红果设置"
             var stage = "resolve-contract"
             return runCatching {
@@ -234,7 +215,7 @@ internal class NativeVideoMenuEntry private constructor(
             itemCtor.isAccessible=true
             val nativeArgs = mutableListOf<Any?>(nativeSource,true,false,null,false,emptyList<Any>(),
                 false,false,false,"",false)
-            // Resolve extra constructor roles from real host items, never guessed nulls.
+            // Defer extension roles until the live host model provides consistent samples.
             val nativeItem = if (itemCtor.parameterCount == prefix.size) {
                 stage = "native-item-construct"
                 itemCtor.newInstance(*nativeArgs.toTypedArray())
@@ -249,7 +230,7 @@ internal class NativeVideoMenuEntry private constructor(
             val probeAction = actionEvent.getDeclaredConstructor(String::class.java).apply { isAccessible = true }.newInstance(id)
             val probeEvent = event.getDeclaredConstructor(type(m.eventType)).apply { isAccessible = true }.newInstance(probeAction)
             require((nativeItem == null || bound.isOurItem(nativeItem)) && bound.isOurEvent(probeEvent))
-            LogUtil.info("原生菜单设置项创建成功: model="+item.name+" visualMask=2 secondaryText=non-null itemIdVerified=true eventVerified=true")
+            LogUtil.info("原生菜单合同绑定成功: id=$id model="+item.name+" visualMask=2 secondaryText=non-null itemIdVerified="+(nativeItem!=null)+" eventVerified=true deferred="+(nativeItem==null))
             LogUtil.incr(if(reveal)"nativeVideoMenuRevealBound" else "nativeVideoMenuSettingsBound")
             bound
             }.onFailure {

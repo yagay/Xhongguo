@@ -113,6 +113,19 @@ class NativeRuntimeBoundaries(unittest.TestCase):
         self.assertIn('roleCostMs=', discovery)
         self.assertIn('inventory.roleNanos', discovery)
 
+    def test_native_menu_extension_evidence_is_independent_of_destination(self):
+        cleaner = (HOOKS / 'cleanup/menus/VideoMenuCleaner.kt').read_text()
+        entry = (HOOKS / 'cleanup/menus/NativeVideoMenuEntry.kt').read_text()
+        self.assertIn('val hostItems = sources.flatten()', cleaner)
+        self.assertIn('settings?.append(updated[3], hostItems,', cleaner)
+        self.assertIn('reveal?.append(updated[3],hostItems,', cleaner)
+        self.assertIn('resolvedEntry(hostItems)', entry)
+        self.assertNotIn('resolvedEntry(items)', entry)
+        self.assertIn('contract.verify(candidate)', entry)
+        self.assertIn('nativeVideoMenuSettingsAppendFailed', entry)
+        self.assertIn('nativeVideoMenuRevealAppendFailed', entry)
+        self.assertNotIn('if(!registered)reveal=null', cleaner)
+
 
 if __name__ == '__main__':
     unittest.main()
