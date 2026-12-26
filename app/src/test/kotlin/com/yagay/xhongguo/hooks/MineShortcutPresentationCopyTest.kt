@@ -31,14 +31,14 @@ class MineShortcutPresentationCopyTest {
         assertEquals(Current(entries, null, false, true), current.copy(Current(listOf("订单"), null, false, true), entries))
     }
 
-    @Test fun emptyFilteredPresentationRemovesOrphanPromptButPreservesOriginal() {
+    @Test fun emptyFilteredPresentationPreservesNativePrompt() {
         val contract = MineShortcutPresentationCopy(Current::class.java, Prompt::class.java, listOf("a", "b", "c", "d"))
         val prompt = Prompt()
         val source = Current(listOf("游戏"), prompt, true, false)
-        val empty = contract.copy(source, emptyList<String>(), dropPrompt=true) as Current
-        assertEquals(Current(emptyList(),null,true,false),empty)
+        val empty = contract.copy(source, emptyList<String>()) as Current
+        assertEquals(Current(emptyList(),prompt,true,false),empty)
         assertSame(prompt,source.b)
-        val retained = contract.copy(source,listOf("游戏"),dropPrompt=true) as Current
+        val retained = contract.copy(source,listOf("游戏")) as Current
         assertSame(prompt,retained.b)
     }
 
