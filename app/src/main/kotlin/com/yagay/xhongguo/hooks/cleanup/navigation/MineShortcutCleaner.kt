@@ -152,7 +152,7 @@ internal object MineShortcutCleaner {
                                     }
                                 }
                                 discover(observed.toSet())
-                                // Empty list removes its associated presentation prompt, not the original routing model.
+                                // Empty shortcut list must preserve the original non-null native prompt model.
                                 if (removed.isEmpty()) null else {
                                     val copy = presentationCopy.copy(original, filtered)
                                     require(chain.args.size == target.parameterCount) { "constructor argument count=" + chain.args.size }
