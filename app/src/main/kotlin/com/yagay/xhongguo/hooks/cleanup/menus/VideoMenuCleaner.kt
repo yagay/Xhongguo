@@ -81,7 +81,9 @@ internal object VideoMenuCleaner {
                 }
                 rowRegistered=registered
                 if(!registered)reveal=null
-                return entry.takeIf { registered }
+                // Row observation is diagnostic; the model and event contracts were already verified.
+                if(!registered)LogUtil.warn("原生菜单设置行观察器未绑定，保留已验证的菜单入口")
+                return entry
             }
             fun intercept(chain: XposedInterface.Chain, route: String, count: Int): Any? {
                 val revealed=ControlRevealController.revealed()
