@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "补齐底栏消费券推广的 KMP 气泡模型判断与独立原生弹窗入队前拦截。",
+  "en": "Extend bottom-tab coupon filtering to the KMP bubble model and the native popup queue."
+}

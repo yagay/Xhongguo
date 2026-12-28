@@ -27,6 +27,18 @@ class BottomCommercePromoContractTest {
         }
     }
 
+    @Test fun optionalPopupAndKmpCarrierContractsAreValidatedAndRoundTrip() {
+        val queue=BottomCommercePromoContract.PopupQueue("pkg.Dispatcher","enqueue","pkg.Payload","extras")
+        val native=BottomCommercePromoContract.Match("pkg.Producer","prepare","pkg.Callback",popupQueue=queue)
+        val kmp=BottomCommercePromoContract.Match(BottomCommercePromoContract.KMP_VIEW_MODEL,
+            "publish","pkg.Carrier",modelTaskKey="task")
+        assertEquals(native,BottomCommercePromoContract.Match.decode(native.encode()))
+        assertEquals(kmp,BottomCommercePromoContract.Match.decode(kmp.encode()))
+        assertNull(BottomCommercePromoContract.Match.decode(native.copy(popupQueue=queue.copy(metadata="bad.field")).encode()))
+        assertNull(BottomCommercePromoContract.Match.decode(kmp.copy(owner="pkg.Other").encode()))
+        assertNull(BottomCommercePromoContract.Match.decode(kmp.copy(popupQueue=queue).encode()))
+    }
+
     @Test fun dedicatedCouponRouteUsesExactTaskIdentityOnly() {
         val key = "e_commerce_coupon_v1_tab"
         assertTrue(BottomCommercePromoContract.blocksAdmission(true, true, key))

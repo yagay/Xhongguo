@@ -8,9 +8,12 @@ import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import org.json.JSONObject
 
 internal object BottomCommercePromoCleaner {
     private data class Binding(val method: Method, val taskKey: Field?)
+    private data class PopupBinding(val method:Method,val metadata:Field)
+    private val popupKey=NativeContractRegistry.Key("bottom-commerce-popup-queue",PopupBinding::class.java)
     private val contract = BottomCommercePromoContract
     private val commonKey = NativeContractRegistry.Key(BottomCommercePromoContract.ROUTE, Binding::class.java)
     private val couponKey = NativeContractRegistry.Key(BottomCommercePromoContract.COUPON_ROUTE, Binding::class.java)
@@ -33,7 +36,7 @@ internal object BottomCommercePromoCleaner {
             require(target.returnType==Void.TYPE && !Modifier.isStatic(target.modifiers) &&
                 !Modifier.isAbstract(target.modifiers) && !Modifier.isNative(target.modifiers) &&
                 !target.isBridge && !target.isSynthetic)
-            val field=bubble?.getDeclaredField("taskKey")?.apply {
+            val field=(if(kmp)match.modelTaskKey?.let(carrier::getDeclaredField) else bubble?.getDeclaredField("taskKey"))?.apply {
                 require(type==String::class.java && !Modifier.isStatic(modifiers))
                 isAccessible=true
             }
@@ -52,8 +55,10 @@ internal object BottomCommercePromoCleaner {
                 val matches=FeatureFaultGuard.prepare(route) {
                     val model=chain.getArg(3)
                     val modelKey=binding.taskKey?.let { if(model!=null)it.get(model) as? String else null }
-                    contract.blocksPresentation(true,chain.getArg(2) as? String,modelKey,
-                        model!=null || !(chain.getArg(0) as? String).isNullOrEmpty())
+                    val text=chain.getArg(0) as? String
+                    // In the KMP contract a non-null carrier can accompany a clear.
+                    val hasPresentation=if(kmp) !text.isNullOrEmpty() else model!=null || !text.isNullOrEmpty()
+                    contract.blocksPresentation(true,chain.getArg(2) as? String,modelKey,hasPresentation)
                 }==true
                 if(!matches)return@Hooker chain.proceed()
                 FeatureTrace.featureBatched(contract.FEATURE_KEY,FeatureTrace.Stage.TRIGGERED,"coupon presentation",id)
@@ -64,6 +69,11 @@ internal object BottomCommercePromoCleaner {
         }
         FeatureTrace.feature(contract.FEATURE_KEY,if(registered)FeatureTrace.Stage.REGISTERED else FeatureTrace.Stage.ERROR,
             binding.method.toGenericString(),id)
+        if(registered && kmp) {
+            FeatureTrace.feature(contract.FEATURE_KEY,
+                if(binding.taskKey==null)FeatureTrace.Stage.MISSING else FeatureTrace.Stage.MATCHED,
+                if(binding.taskKey==null)"KMP carrier task identity unavailable" else "KMP carrier task identity bound",id)
+        }
         if(registered)LogUtil.info("底栏消费券展示前拦截入口已注册: "+id)
     }
 
@@ -90,7 +100,55 @@ internal object BottomCommercePromoCleaner {
             target.isAccessible=true
             Binding(target,if(couponOnly)fields[0].apply { isAccessible=true } else null)
         }.getOrNull() ?: return false
-        return NativeContractRegistry.accept(loader, if(couponOnly)couponKey else commonKey, binding)
+        val accepted=NativeContractRegistry.accept(loader, if (couponOnly)couponKey else commonKey, binding)
+        if(accepted && !couponOnly)match.popupQueue?.let { acceptPopupQueue(loader,it) }
+        return accepted
+    }
+
+    private fun acceptPopupQueue(loader:ClassLoader,match:BottomCommercePromoContract.PopupQueue) {
+        val id=contract.POPUP_ENQUEUE_ID
+        val binding=runCatching {
+            val owner=Class.forName(match.owner,false,loader)
+            val payload=Class.forName(match.payload,false,loader)
+            val method=owner.getDeclaredMethod(match.method,payload).apply {
+                require(returnType==Void.TYPE && Modifier.isStatic(modifiers) &&
+                    !Modifier.isAbstract(modifiers) && !Modifier.isNative(modifiers) && !isBridge && !isSynthetic)
+                isAccessible=true
+            }
+            val metadata=payload.getDeclaredField(match.metadata).apply {
+                require(type==JSONObject::class.java && !Modifier.isStatic(modifiers))
+                isAccessible=true
+            }
+            PopupBinding(method,metadata)
+        }.getOrNull()
+        val accepted=binding!=null && NativeContractRegistry.accept(loader,popupKey,binding)
+        FeatureTrace.feature(contract.FEATURE_KEY,if(accepted)FeatureTrace.Stage.MATCHED else FeatureTrace.Stage.MISSING,
+            if(accepted)"typed commerce popup enqueue" else "popup queue contract validation failed",id)
+    }
+
+    fun popupQueueReady(loader:ClassLoader)=NativeContractRegistry.get(loader,popupKey)!=null
+
+    fun installPopupQueue(module:MainHook,loader:ClassLoader,audit:HookBindingAudit,enabled:()->Boolean) {
+        val binding=NativeContractRegistry.get(loader,popupKey) ?: return
+        val id=contract.POPUP_ENQUEUE_ID
+        val registered=audit.attempt(id,binding.method.toGenericString()) {
+            NativeHookRegistrar.install(module,binding.method,"xh_"+id,Hooker { chain ->
+                val task=FeatureFaultGuard.prepare(popupKey.id) {
+                    chain.getArg(0)?.let { (binding.metadata.get(it) as? JSONObject)
+                        ?.opt(contract.POPUP_TASK_METADATA) as? String }
+                }
+                if(!contract.blocksAdmission(true,true,task))return@Hooker chain.proceed()
+                AdRuntimeEvidence.record(id+"Triggered")
+                FeatureTrace.featureBatched(contract.FEATURE_KEY,FeatureTrace.Stage.TRIGGERED,"coupon popup enqueue",id)
+                if(FeatureFaultGuard.prepare(popupKey.id) { enabled() }!=true)return@Hooker chain.proceed()
+                // No popup ticket, no click/dismiss callbacks, and no changes to shared state.
+                AdRuntimeEvidence.record(id+"Blocked")
+                FeatureTrace.featureBatched(contract.FEATURE_KEY,FeatureTrace.Stage.APPLIED,"coupon suppressed before enqueue",id)
+                null
+            })
+        }
+        FeatureTrace.feature(contract.FEATURE_KEY,if(registered)FeatureTrace.Stage.REGISTERED else FeatureTrace.Stage.ERROR,
+            binding.method.toGenericString(),id)
     }
 
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit, couponOnly: Boolean = false,

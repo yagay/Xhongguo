@@ -1769,7 +1769,7 @@ internal object DexSignatureIndex {
             val bubble="L"+contract.BUBBLE.replace('.','/')+";"
             val string="Ljava/lang/String;"
             val marker=findString(contract.MARKER) ?: return emptyList()
-            val keyMarker=findString("task_key") ?: return emptyList()
+            val keyMarker=findString(contract.POPUP_TASK_METADATA) ?: return emptyList()
             if(findType(bubble)==null || findType(contract.TIPS_TYPE)==null)return emptyList()
             val indexes=methodsForProtos((0 until protos).filter {
                 val p=proto(it)
@@ -1803,7 +1803,9 @@ internal object DexSignatureIndex {
                             it.result=="V" && it.args==listOf(payload.owner)
                     }.distinct()
                     if(BottomCommercePromoContract.Evidence(admission,taskKey,fields,payload!=null,queues.size==1).matches()) {
-                        val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(method.args[0]))
+                        val popup=payload?.let { call -> findBottomCommercePopupQueue(call.owner,queues.single(),body) }
+                        val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(method.args[0]),
+                            popupQueue=popup)
                         if(BottomCommercePromoContract.Match.decode(match.encode())==match)matches.add(match)
                         require(matches.size<=8)
                     }
@@ -1811,6 +1813,37 @@ internal object DexSignatureIndex {
             }
             return matches.toList()
         }
+        /** Follow the verified commerce payload into the same manager's queue
+         * submission, after immediate/delayed dispatch converges and before any
+         * popup ticket is created. Require the model's unique JSON metadata. */
+        private fun findBottomCommercePopupQueue(payload:String,dispatch:Call,producer:SwipeCode):BottomCommercePromoContract.PopupQueue? {
+            val contract=BottomCommercePromoContract
+            val json="Lorg/json/JSONObject;"
+            val extra=producer.fields.filter { it.owner==payload && it.type==json && it.op==0x54 }
+                .distinct().singleOrNull() ?: return null
+            if(Call(json,"put",json,listOf("Ljava/lang/String;","Ljava/lang/Object;")) !in producer.calls)return null
+            val owner=findType(dispatch.owner) ?: return null
+            val declarations=classesFor(listOf(owner)).singleOrNull()?.let(::declaredMembers)?.declarations.orEmpty()
+            val marker=findString(contract.POPUP_ENQUEUE_MARKER) ?: return null
+            val dispatchBody=declarations.singleOrNull { it.code>0 && call(it.index)==dispatch }
+                ?.let { swipeCode(it.code) } ?: return null
+            val queue=declarations.filter { d->
+                d.code>0 && d.access and 8!=0 && d.access and (0x40 or 0x100 or 0x400 or 0x1000)==0 &&
+                    call(d.index).let { it!=dispatch && it.result=="V" && it.args==listOf(payload) && it in dispatchBody.calls } &&
+                    u32(d.code+12) in 1..2048
+            }.mapNotNull { d->
+                var marked=false
+                if(!walkCode(d.code,2048) { at,_,op->if(stringOperand(at,op)==marker)marked=true } || !marked)return@mapNotNull null
+                val queueCode=swipeCode(d.code) ?: return@mapNotNull null
+                if(queueCode.calls.none { it.owner=="Lcom/dragon/read/pop/PopProxy;" && it.name=="enqueue" &&
+                    it.result=="V" && it.args==listOf("Landroid/app/Activity;","Lcom/dragon/read/pop/IProperties;",
+                        "Lcom/dragon/read/pop/IPopProxy\$IRunnable;","Lcom/dragon/read/pop/IPopProxy\$IListener;",
+                        "Ljava/lang/String;") })return@mapNotNull null
+                call(d.index)
+            }.distinct().singleOrNull() ?: return null
+            return BottomCommercePromoContract.PopupQueue(javaName(queue.owner),queue.name,javaName(payload),extra.name)
+        }
+
         /** The dedicated coupon branch may bypass the common ecommerce adapter.
          * Its mixed badge dispatcher is safe only with an exact runtime task guard. */
         fun bottomCommerceCoupons():List<BottomCommercePromoContract.Match> {
@@ -1894,7 +1927,14 @@ internal object DexSignatureIndex {
                         it.args==listOf(bubble) && it.result.startsWith("L") && it.result!=bubble
                     }
                     if(!evidence)continue
-                    val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(method.args.last()))
+                    // showBubbleText reads the carrier's task identity as its only
+                    // carrier String. This is separately copied from the native
+                    // TabBubble.taskKey on both audited hosts.
+                    val taskField=if(kmp) body.fields.filter {
+                        it.owner==method.args.last() && it.type==string && it.op==0x54
+                    }.distinct().singleOrNull()?.name else null
+                    val match=BottomCommercePromoContract.Match(javaName(method.owner),method.name,javaName(method.args.last()),
+                        modelTaskKey=taskField)
                     if(BottomCommercePromoContract.Match.decode(match.encode())==match)out.add(match)
                     require(out.size<=8)
                 }

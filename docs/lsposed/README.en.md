@@ -51,3 +51,5 @@ Home pager and KMP selection use independent dynamic contracts with fail-open be
 Home response contracts are prevalidated and prioritized; Mine header guides share the filtered shortcut presentation and clear its prompt when empty. Cold-start and close-icon behavior still require device regression. See [APK contract audit](../APK_CONTRACT_75132.md).
 
 Recognized promotion cards in the Mine shortcut row can be filtered by the Mine banner setting.
+
+Bottom-tab coupon filtering also checks the KMP bubble model and the separate commerce popup before enqueueing.

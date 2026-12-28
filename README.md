@@ -134,3 +134,5 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 首页响应合同启动预验证及优先扫描；我的快捷入口与关联引导共享过滤展示模型，空列表清理关联提示。冷启动和关闭叉实际效果仍需真机回归。详见[APK 合同审计](docs/APK_CONTRACT_75132.md)。
 
 「我的」快捷入口排内已识别的推广卡片，可由「隐藏我的页面推广横幅」单独过滤。
+
+底栏消费券气泡沿用原开关，覆盖 KMP 气泡模型和独立电商弹窗入队前路径。

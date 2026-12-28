@@ -234,6 +234,7 @@ internal object DexContractDiscovery {
             "mine-shortcuts" to MINE_REVISION,NativeComposeCatalog.ROUTE to 2,
             NativeCatalogEpisode.ROUTE to 2,NativeSettingsRows.ROUTE to 2,
             DynamicPromoPolicy.MINE_ROUTE to 2,
+            BottomCommercePromoContract.ROUTE to 2,BottomCommercePromoContract.KMP_RENDER_ROUTE to 2,
             "series-exit" to 2,"surface-flag" to 2,"feed-continuity" to 2,
             "native-entry" to 2,NativeCommentAction.ROUTE to 2,
             NativeMineBadgePorts.Kind.DOT.route to 3,NativeMineBadgePorts.Kind.SIDEBAR.route to 2,NativeMineBadgeAction.ROUTE to 2,

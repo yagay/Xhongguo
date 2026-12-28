@@ -36,6 +36,12 @@ internal object NativeAdFeatureInstaller {
                         BottomCommercePromoCleaner.installPresentation(module,loader,audit,kmp) { enabled(Category.BOTTOM_PROMO) }
                     }
                 }
+                if(BottomCommercePromoCleaner.popupQueueReady(loader)) {
+                    val id=BottomCommercePromoContract.POPUP_ENQUEUE_ID
+                    port("ad:"+id,{ audit.count(id)>0 }) {
+                        BottomCommercePromoCleaner.installPopupQueue(module,loader,audit) { enabled(Category.BOTTOM_PROMO) }
+                    }
+                }
                 // Older hosts have no dedicated coupon route. Its absence is not a failure.
                 if(BottomCommercePromoCleaner.hasCouponRoute(loader))port("ad:bottom-commerce-coupon",
                     { audit.count(BottomCommercePromoContract.COUPON_AUDIT_ID)>0 }) {

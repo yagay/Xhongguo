@@ -164,3 +164,5 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 首页分页与 KMP 下载选择采用独立动态合同；旧入口保留，未匹配时保持原生行为。详见[五版 APK 对照审计](APK_CONTRACT_75132.md)，实际效果仍需设备回归。
 
 首页响应合同启动预验证及优先扫描；我的快捷入口与关联引导共享过滤展示模型，空列表清理关联提示。冷启动和关闭叉实际效果仍需真机回归。详见[APK 合同审计](APK_CONTRACT_75132.md)。
+
+底栏消费券：补查 KMP 气泡模型的任务标识，并在独立电商弹窗入队前过滤同一原生任务。
