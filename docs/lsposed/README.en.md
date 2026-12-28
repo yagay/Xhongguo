@@ -49,3 +49,5 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 Home pager and KMP selection use independent dynamic contracts with fail-open behavior. See the [five-APK audit](../APK_CONTRACT_75132.md); device verification is pending.
 
 Home response contracts are prevalidated and prioritized; Mine header guides share the filtered shortcut presentation and clear its prompt when empty. Cold-start and close-icon behavior still require device regression. See [APK contract audit](../APK_CONTRACT_75132.md).
+
+Recognized promotion cards in the Mine shortcut row can be filtered by the Mine banner setting.

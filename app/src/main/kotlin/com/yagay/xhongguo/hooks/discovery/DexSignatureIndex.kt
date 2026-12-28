@@ -3272,6 +3272,36 @@ internal object DexSignatureIndex {
             }
             val pageOwners=(0 until classes).map { classOff+32*it }.filter { descriptor(u32(it)).startsWith(roles.UI) }
             require(pageOwners.size<=2048)
+            // Shortcut banner items are a different model from ordinary buttons.
+            // Require both the Mine pager renderer's cast and the model's own
+            // generated identity; never classify by title, asset URL, or size.
+            val bannerIdentity=findString("MineBannerItem(id=")
+            val shortcutBannerModel=if(bannerIdentity==null)null else pageOwners.flatMap { off->
+                members(off)?.declarations.orEmpty().mapNotNull { d->
+                    if(d.code<=0 || u32(d.code+12) !in 1..8192)return@mapNotNull null
+                    var pager=false
+                    val casts=linkedSetOf<String>()
+                    if(!walkCode(d.code,8192) { at,_,op->
+                        if(op==0x1f)casts.add(descriptor(u16(at+2)))
+                        stringOperand(at,op)?.let { idx->
+                            val marker=runCatching { ascii(idx) }.getOrNull().orEmpty()
+                            if(marker.startsWith("com.dragon.read.kmp.mine.page.ui.MineBannerItemContent.") &&
+                                ".PageContent (KmpMineBannerItem.kt:" in marker)pager=true
+                        }
+                    } || !pager)null else casts
+                }.flatten()
+            }.distinct().filter { candidate->
+                val off=def(candidate) ?:return@filter false
+                members(off)?.declarations.orEmpty().any { d->
+                    val method=call(d.index)
+                    if(d.code<=0 || method.name!="toString" || method.args.isNotEmpty() ||
+                        method.result!=roles.STRING || u32(d.code+12) !in 1..256)return@any false
+                    var identity=false
+                    walkCode(d.code,256) { at,_,op->
+                        if(stringOperand(at,op)==bannerIdentity)identity=true
+                    } && identity
+                }
+            }.singleOrNull()
             data class Render(val owner:String,val fields:List<FieldUse>,val branches:Set<String>)
             val renders=ArrayList<Render>()
             for(off in pageOwners)for(d in members(off)?.declarations.orEmpty()) {
@@ -3361,7 +3391,8 @@ internal object DexSignatureIndex {
                         val named=writeFields(modelOff,itemCtor)
                         val groupList=instanceFields(def(group) ?: continue).single { it.type==roles.LIST }
                         output.add(MineShortcutRoles.Match(capture.owner,capture.args,captureField.name,copyTypes[1],
-                            copied.map { it.name },group,groupList.name,single,modelField.name,more,modelField.type,named[0].name,named[1].name,outer?.owner,outer?.args.orEmpty()))
+                            copied.map { it.name },group,groupList.name,single,modelField.name,more,modelField.type,named[0].name,named[1].name,outer?.owner,outer?.args.orEmpty(),
+                            bannerModel=shortcutBannerModel))
                         require(output.size<=8)
                     }
                 }

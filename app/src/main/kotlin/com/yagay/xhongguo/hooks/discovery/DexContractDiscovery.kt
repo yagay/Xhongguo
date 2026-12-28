@@ -130,7 +130,7 @@ internal object DexContractDiscovery {
     private fun cache(ctx:Context)=ctx.getSharedPreferences(if (com.yagay.xhongguo.ModuleIdentity.original) "xhongguo_dex_contract_cache" else "xhongguo_dex_contract_cache_lsposed",Context.MODE_PRIVATE)
     private var presentationBootstrapAttempted=false
     @Volatile private var priorityPresentation:((ClassLoader)->Unit)?=null
-    private const val MINE_REVISION=3
+    private const val MINE_REVISION=4
     private val priorityAttempted=java.util.concurrent.atomic.AtomicBoolean(false)
     /** Two user-facing first-draw contracts are published before the rest of
      * the inventory. A warm APK needs only metadata and reflective validation. */

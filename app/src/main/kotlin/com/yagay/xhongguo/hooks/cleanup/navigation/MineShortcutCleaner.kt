@@ -21,7 +21,7 @@ internal object MineShortcutCleaner {
         val ctor: Constructor<*>, val model: Class<*>, val id: Field, val title: Field,
         val group: Class<*>, val groupItems: Field, val groupCtor: Constructor<*>,
         val single: Class<*>, val singleItem: Field, val more: Class<*>,
-        val presentationCopy: MineShortcutPresentationCopy, val upstream: Constructor<*>?
+        val presentationCopy: MineShortcutPresentationCopy, val upstream: Constructor<*>?, val bannerModel: Class<*>?
     )
     private val key = NativeContractRegistry.Key("mine-shortcuts", Binding::class.java)
 
@@ -66,7 +66,7 @@ internal object MineShortcutCleaner {
                         !Modifier.isStatic(it.modifiers) }==1)
                 owner.getDeclaredConstructor(*types.toTypedArray()).apply { isAccessible=true }
             }
-            NativeContractRegistry.accept(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy,upstream)) { old,new->
+            NativeContractRegistry.accept(loader,key,Binding(ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy,upstream,match.bannerModel?.let(::load))) { old,new->
                 old.copy(presentationCopy=new.presentationCopy)==new && old.presentationCopy.samePhysical(new.presentationCopy)
             }
         }.getOrDefault(false)
@@ -74,7 +74,7 @@ internal object MineShortcutCleaner {
     fun install(module: MainHook, loader: ClassLoader, audit: HookBindingAudit,
                 selection: () -> MineUiCleaner.Selection, discover: (Set<String>) -> Unit): Boolean {
         val binding = NativeContractRegistry.get(loader,key) ?: return false
-        val (ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy,upstream) = binding
+        val (ctor,model,id,title,group,groupItems,groupCtor,single,singleItem,more,presentationCopy,upstream,bannerModel) = binding
         val presentation = ctor.parameterTypes.first()
         return try {
             val disabled = AtomicBoolean(false)
@@ -137,7 +137,14 @@ internal object MineShortcutCleaner {
                                                 unknown("group-list", entry)
                                                 filtered.add(entry)
                                             } else {
-                                                val kept = children.filter(::keep)
+                                                val kept = children.filter { child ->
+                                                    if (bannerModel != null && child?.javaClass == bannerModel) {
+                                                        if ("推广横幅" in selected) {
+                                                            removed.add("推广横幅")
+                                                            false
+                                                        } else true
+                                                    } else keep(child)
+                                                }
                                                 if (kept.size == children.size) filtered.add(entry)
                                                 else if (kept.isNotEmpty()) filtered.add(groupCtor.newInstance(kept))
                                             }
@@ -183,6 +190,8 @@ internal object MineShortcutCleaner {
                         // owns the independent model for all subsequent recompositions.
                         if (replacement == null) chain.proceed() else {
                             val result = chain.proceed(replacement.args)
+                            if ("推广横幅" in replacement.removed && bannerModel != null)
+                                LogUtil.incr("mineShortcutBannerSuppressed")
                             replacement.removed.forEach { label ->
                                 MineMenuPolicy.shortcuts.keys.filter { MineMenuPolicy.token(it)==label }.forEach { key ->
                                     FeatureTrace.featureBatched(key,Stage.TRIGGERED,"native captured presentation excludes "+label,ROUTE)
@@ -197,6 +206,8 @@ internal object MineShortcutCleaner {
             }
             val outerBound=upstream?.let { bind(it,it.parameterTypes.indexOf(presentation),true) }==true
             val bound=bind(ctor,0,false)
+            if (bannerModel != null && (outerBound || bound))
+                FeatureTrace.featureBatched("mine_hide_banner",Stage.REGISTERED,"shortcut banner model="+bannerModel.name,ROUTE)
             if (bound) LogUtil.info("我的页面精简: 已注册 DEX 快捷入口展示构造器 " + ctor.declaringClass.name + " sharedHeader="+outerBound)
             if(!outerBound)FeatureTrace.route(ROUTE,Stage.MISSING,"shared header unavailable; inner presentation only")
             bound || outerBound
