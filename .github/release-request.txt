@@ -1,4 +1,4 @@
 Signed release and LSPosed synchronization request
-2026-12-27
-Release source: 03dd9a3fee551716adbc177648f76bbc9958f85a
+2026-12-29
+Release source: 69ceb5a5ee6cf6485052d2ed32f9979bc2296404
 Publish stable signed Release APKs and synchronize the existing io.github.yagay.xhongguo module repository.
