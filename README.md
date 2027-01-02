@@ -136,3 +136,5 @@ YCommon 0.8 integration: the standalone module now exposes SDK status and opt-in
 「我的」快捷入口排内已识别的推广卡片，可由「隐藏我的页面推广横幅」单独过滤。
 
 底栏消费券气泡沿用原开关，覆盖 KMP 气泡模型和独立电商弹窗入队前路径。
+
+后台播放：首次离开前台时对已确认的播放器建立短期生命周期暂停保护，真实后台确认后才允许单次恢复；设备验证待完成。

@@ -86,11 +86,11 @@ internal object PlaybackEventHub {
         lifecyclePort("audio-bar-resume") { if(!it.preserveBackground)InAppAudioBar.onResumed(requireNotNull(it.owner)) }
     )
     private val lifecyclePause=listOf(
+        lifecyclePort("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(it.owner) },
         lifecyclePort("timeline-pause",scoped=true) { PlayerTimelineOverlay.leave(it.owner) },
         lifecyclePort("series-episode-label-pause",scoped=true) { SeriesEpisodeLabel.leave(it.owner) },
         lifecyclePort("lifecycle-continuity-pause") { InAppPlaybackContinuity.beforeActivityPause(it.owner) },
         lifecyclePort("lifecycle-process-pause") { PlaybackCoordinator.onActivityPaused(it.owner) },
-        lifecyclePort("lifecycle-media-pause") { SystemMediaBridge.onActivityPaused(it.owner) },
         lifecyclePort("lifecycle-background-pause") { BackgroundSeriesTransitionGuard.onActivityPaused(it.owner) }
     )
     private val lifecycleStopping=listOf(
@@ -98,14 +98,15 @@ internal object PlaybackEventHub {
         lifecyclePort("audio-bar-stop",scoped=true) { InAppAudioBar.onStopped(it.owner) }
     )
     private val lifecycleStopped=listOf(
+        lifecyclePort("lifecycle-process-stop",scoped=true) { PlaybackCoordinator.onActivityStopped(it.owner) },
         lifecyclePort("visibility-stop") { PlayerVisibilityController.wake() },
         lifecyclePort("lifecycle-background-stop") { BackgroundSeriesTransitionGuard.onActivityStopped(it.owner) }
     )
     private val lifecycleLeave=listOf(
+        lifecyclePort("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(it.owner) },
         lifecyclePort("audio-bar-leave") { InAppAudioBar.hideWindow() },
         lifecyclePort("lifecycle-continuity-leave") { InAppPlaybackContinuity.onUserLeave(it.owner) },
-        lifecyclePort("lifecycle-background-leave") { BackgroundSeriesTransitionGuard.onUserLeaveHint(it.owner) },
-        lifecyclePort("lifecycle-media-leave") { SystemMediaBridge.onUserLeave(it.owner) }
+        lifecyclePort("lifecycle-background-leave") { BackgroundSeriesTransitionGuard.onUserLeaveHint(it.owner) }
     )
     private val lifecycleDestroy=listOf(
         lifecyclePort("episode-navigation-destroy",true) { EpisodeNavigator.onActivityDestroyed(requireNotNull(it.owner)) },
@@ -118,6 +119,7 @@ internal object PlaybackEventHub {
         lifecyclePort("series-episode-label-destroy",true) { SeriesEpisodeLabel.leave(it.owner) },
         lifecyclePort("lifecycle-display-destroy",true) { VideoPresentationCoordinator.activityDestroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-media-destroy",true) { SystemMediaBridge.onActivityDestroyed(it.owner) },
+        lifecyclePort("lifecycle-process-destroy",true) { PlaybackCoordinator.onActivityDestroyed(it.owner) },
         lifecyclePort("lifecycle-background-destroy",true) { BackgroundSeriesTransitionGuard.onDestroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-navigation-destroy",true) { SeriesExitContext.destroyed(requireNotNull(it.owner)) },
         lifecyclePort("lifecycle-session-destroy",true) { NativePlaybackSession.onDestroyed(it.owner) }

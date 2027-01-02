@@ -97,6 +97,8 @@ internal object PlaybackCoordinator {
             AudioFocusCoordinator.userPaused()
         val mandatory=PlaybackStopPolicy.hardReason(operation,cleanup,transition,transport,audio,gesture,lifecycle)
         if(mandatory!=null) {
+            if(mandatory==PlaybackStopPolicy.Reason.USER_GESTURE)
+                SystemMediaBridge.retireUnclassifiedPause(engine)
             reportPermission(layer,operation,engine,mandatory,false)
             return PauseDecision.ALLOW
         }
@@ -125,17 +127,18 @@ internal object PlaybackCoordinator {
                     context)
             }},
             mini={false}, // Mini and audio presentation now share the in-app permission.
-            background={operation==PlaybackStopPolicy.Operation.PAUSE && FeatureFaultGuard.test("background-pause") {
-                when(layer) {
-                    PauseLayer.ENGINE,PauseLayer.WRAPPER -> engine!=null && SystemMediaBridge.shouldSuppressBackgroundEnginePause(engine,stack)
-                    PauseLayer.VIDEO_CONTEXT,PauseLayer.CONTROLLER -> SystemMediaBridge.shouldSuppressLifecyclePause(candidate,stack)
-                }
+            background={FeatureFaultGuard.test("background-pause") {
+                SystemMediaBridge.shouldSuppressBackgroundPause(candidate,engine,layer,operation,stack,lifecycle,verified)
             }})
         val decision=when(result) {
             PauseArbitration.Result.IN_APP,PauseArbitration.Result.MINI->PauseDecision.IN_APP
             PauseArbitration.Result.BACKGROUND->PauseDecision.BACKGROUND
             PauseArbitration.Result.ALLOW->PauseDecision.ALLOW
         }
+        if(decision==PauseDecision.ALLOW && layer==PauseLayer.ENGINE &&
+            operation==PlaybackStopPolicy.Operation.PAUSE && !lifecycle &&
+            !SystemMediaBridge.isDeferredBackgroundPause(engine,stack))
+            SystemMediaBridge.retireUnclassifiedPause(engine)
         reportPermission(layer,operation,engine,
             if(decision==PauseDecision.BACKGROUND)PlaybackStopPolicy.Reason.BACKGROUND else permission.reason,
             decision!=PauseDecision.ALLOW)
@@ -146,28 +149,48 @@ internal object PlaybackCoordinator {
     fun protectStop(candidate:Any?):Boolean =
         decidePause(candidate,PauseLayer.ENGINE,candidate,PlaybackStopPolicy.Operation.STOP)!=PauseDecision.ALLOW
 
-    /** Activity.onPause alone does not prove background. Match the existing
-     * backend's process importance test, and discard stale navigation probes. */
-    fun onActivityPaused(activity: android.app.Activity?) {
-        if (activity == null || !continuityRequested()) return
+    /** Activity pause grants only provisional pause protection. Confirm task
+     * visibility independently, including when the launcher animation runs
+     * longer than the original single 500ms probe. */
+    private var departure=java.lang.ref.WeakReference<android.app.Activity>(null)
+    private fun probeBackground(activity:android.app.Activity) {
+        if(departure.get()!==activity || !continuityRequested() ||
+            SeriesExitContext.finishing(activity) || activity.isDestroyed)return
+        val evidence=LifecycleEvidence.snapshot(activity)
+        if(!evidence.hidden && !(LifecycleEvidence.processHidden(evidence.importance) && !evidence.focused))return
         backgroundTasks.cancel()
-        if(SeriesExitContext.finishing(activity))return
+        onBackgroundConfirmed()
+        FeatureFaultGuard.run("lifecycle-series-evidence") {
+            BackgroundSeriesTransitionGuard.onProcessEvidence(activity,evidence)
+        }
+        FeatureFaultGuard.run("lifecycle-media-background") {
+            SystemMediaBridge.onConfirmedBackground(activity,evidence.importance)
+        }
+    }
+    private fun scheduleBackground(activity:android.app.Activity,delays:LongArray) {
         val owner=java.lang.ref.WeakReference(activity)
-        backgroundTasks.postDelayed({
-            val activity=owner.get() ?: return@postDelayed
-            if(!continuityRequested() || SeriesExitContext.finishing(activity) || activity.isDestroyed)return@postDelayed
-            val evidence=LifecycleEvidence.snapshot(activity)
-            val importance=evidence.importance
-            if(LifecycleEvidence.processHidden(importance)) {
-                onBackgroundConfirmed()
-                FeatureFaultGuard.run("lifecycle-series-evidence") {
-                    BackgroundSeriesTransitionGuard.onProcessEvidence(activity,evidence)
-                }
-                FeatureFaultGuard.run("lifecycle-media-background") {
-                    SystemMediaBridge.onConfirmedBackground(activity,importance)
-                }
-            }
-        },500L)
+        for(delay in delays)backgroundTasks.postDelayed({
+            owner.get()?.let(::probeBackground)
+        },delay)
+    }
+    fun onActivityPaused(activity:android.app.Activity?) {
+        if(activity==null || !continuityRequested())return
+        backgroundTasks.cancel()
+        departure.clear()
+        if(SeriesExitContext.finishing(activity))return
+        departure=java.lang.ref.WeakReference(activity)
+        scheduleBackground(activity,longArrayOf(250L,500L,900L,1400L,2200L,3200L))
+    }
+    fun onActivityStopped(activity:android.app.Activity?) {
+        if(activity==null || departure.get()!==activity || appBackground)return
+        probeBackground(activity)
+        if(!appBackground)scheduleBackground(activity,longArrayOf(150L,350L,800L))
+    }
+    fun onActivityDestroyed(activity:android.app.Activity?) {
+        if(activity!=null && departure.get()===activity) {
+            departure.clear()
+            backgroundTasks.cancel()
+        }
     }
     fun onBackgroundConfirmed() {
         if (appBackground) return
@@ -178,6 +201,7 @@ internal object PlaybackCoordinator {
     fun onActivityResumed(preserveBackground: Boolean) {
         if (preserveBackground) return
         backgroundTasks.cancel()
+        departure.clear()
         if (appBackground) {
             appBackground = false
             InAppPlaybackContinuity.onProcessForeground()

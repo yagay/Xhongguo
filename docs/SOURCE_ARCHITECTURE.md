@@ -170,3 +170,5 @@ SettingsGroups 将同区项目独立分组；分组计数和批量候选来自�
 快捷排内推广卡片以 Mine 分页渲染器的类型转换与模型语义双重验证，随现有展示模型在绘制前过滤。它与独立大横幅及其关闭按钮分开；合同不唯一时保留原生项。
 
 底栏领券合同：KMP 发布端在保留清空操作的前提下读取载体身份；独立原生弹窗由已验证的推广生产者定位实际入队器，读取原生 JSON 的任务标识，不 Hook 全局 PopupWindow。
+
+PlaybackEventHub 在宿主生命周期前置分发媒体事件；SystemMediaBridge 与 BackgroundPlaybackLease 使用同一 NativePlaybackSession / PlaybackTransport 身份、代次、用户 epoch，PlaybackCoordinator 分次确认任务隐藏，复用动态包装器与通用传输 Hook。

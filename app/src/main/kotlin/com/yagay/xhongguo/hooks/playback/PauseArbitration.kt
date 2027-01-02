@@ -84,6 +84,20 @@ internal object PlaybackStopPolicy {
 }
 
 
+/** Pending task departure is not confirmed background. Only an exact playing
+ * session and lifecycle evidence can suppress a pause during the handoff. */
+internal object BackgroundPausePolicy {
+    const val HANDOFF_MS=3500L
+    fun inHandoff(now:Long,armedAt:Long)=now-armedAt in 0L..HANDOFF_MS
+    fun callback(stack:Array<StackTraceElement>):Boolean =
+        stack.any { it.className=="com.ss.ttvideoengine.ListenerCompact" &&
+            it.methodName=="onPlaybackStateChanged" }
+    fun permits(operation:PlaybackStopPolicy.Operation,matching:Boolean,playing:Boolean,
+                lifecycle:Boolean,callback:Boolean,previousLifecycle:Boolean,gesture:Boolean):Boolean =
+        operation==PlaybackStopPolicy.Operation.PAUSE && matching && playing && !gesture &&
+            (lifecycle || (callback && previousLifecycle))
+}
+
 /** Navigation is independent of playback continuity. Back/finish may need
  * the native pause callback to complete before the Activity can exit. */
 internal object SeriesExitPolicy {

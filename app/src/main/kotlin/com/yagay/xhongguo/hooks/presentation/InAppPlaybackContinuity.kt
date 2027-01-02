@@ -834,7 +834,7 @@ internal object InAppPlaybackContinuity {
         val bound=audit.attempt("continuity-dynamic-wrapper-pause",pause.toGenericString()) {
             NativeHookRegistrar.install(module,pause,"xh_continuity_dynamic_wrapper_pause",Hooker { chain ->
                     val obj=chain.thisObject
-                    val engine=if(enabled && onMain() && obj!=null && c.wrapper.isInstance(obj))
+                    val engine=if(PlaybackCoordinator.continuityRequested() && onMain() && obj!=null && c.wrapper.isInstance(obj))
                         runCatching { c.engine.get(obj) }.getOrNull() else null
                     if(engine!=null && NativePlaybackSession.engine()===engine && obj!=null)
                         wrapperRef=WeakReference(obj)

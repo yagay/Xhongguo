@@ -117,12 +117,12 @@ internal object HostActivityHooks {
             NativeHookRegistrar.install(module,c.getDeclaredMethod("onPause"),"op",Hooker { chain ->
                 val a = chain.thisObject as? Activity
                 val revision=a?.let { lifecycle.pause(it,current()) }
+                PlaybackEventHub.pausing(a) { revision!=null && lifecycle.valid(revision,current()) }
                 if(a!=null) {
                     LandscapeGestureFallback.clear(a)
                     VideoDoubleTapDispatch.retireComment(a)
                     FeatureFaultGuard.run("video-fill-pause") { VideoFillController.left(a) }
                 }
-                PlaybackEventHub.pausing(a) { revision!=null && lifecycle.valid(revision,current()) }
                 if(revision!=null && lifecycle.valid(revision,current())) {
                     resumeTasks.cancel();pauseTasks.cancel();stopPeriodicScan()
                 }

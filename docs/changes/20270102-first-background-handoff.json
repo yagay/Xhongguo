@@ -1,0 +1,5 @@
+{
+  "category": "fix",
+  "zh": "首次切后台增加已确认播放会话的前置生命周期保护和延迟后台确认，保留主动暂停与音频中断。",
+  "en": "Add early lifecycle protection and delayed background confirmation for the first departure of a verified playback session, while preserving user pause and audio interruptions."
+}

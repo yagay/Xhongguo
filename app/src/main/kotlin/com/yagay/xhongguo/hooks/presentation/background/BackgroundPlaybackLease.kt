@@ -12,6 +12,26 @@ internal class BackgroundPlaybackLease(main:Handler) {
     private val tasks=EpochTaskGroup(main)
     private var ticket:PlaybackTransport.Ticket?=null
     private var suppressionCount=0
+    @Volatile private var early:Evidence?=null
+    @Volatile private var lifecycle:Evidence?=null
+    fun arm(engine:Any?):Boolean {
+        val next=evidence(engine) ?: return false
+        if(!earlyMatches(engine)) {
+            early=next
+            lifecycle=null
+        }
+        return true
+    }
+    fun earlyMatches(engine:Any?):Boolean {
+        val e=early ?: return false
+        return e.ticket.engine.get()===engine && PlaybackTransport.valid(e.ticket) &&
+            BackgroundPausePolicy.inHandoff(SystemClock.uptimeMillis(),e.at)
+    }
+    fun lifecycleSeen(engine:Any?,window:Long)=recent(lifecycle,engine,window)
+    fun noteLifecycle(engine:Any?) { lifecycle=evidence(engine) }
+    fun clearEarly() { early=null;lifecycle=null }
+    fun sealEarly() { early=null }
+
     private val budget=BackgroundRecoveryBudget()
     val active:Boolean get()=ticket?.userEpoch==PlaybackCoordinator.gate.epoch()
     private fun evidence(engine:Any?):Evidence?=PlaybackTransport.ticket(engine)?.let { Evidence(it,SystemClock.uptimeMillis()) }
@@ -38,7 +58,7 @@ internal class BackgroundPlaybackLease(main:Handler) {
         return true
     }
     fun end() {
-        tasks.cancel();ticket=null;budget.retire();suppressionCount=0
+        tasks.cancel();ticket=null;budget.retire();suppressionCount=0;clearEarly()
     }
     fun onConfirmedPlay(engine:Any,processBackground:Boolean) {
         val old=ticket ?: return
@@ -49,7 +69,7 @@ internal class BackgroundPlaybackLease(main:Handler) {
         if(!processBackground || old.userEpoch!=PlaybackCoordinator.gate.epoch()) { end();return }
         val next=PlaybackTransport.ticket(engine) ?: run { end();return }
         tasks.cancel();ticket=next;budget.retire();suppressionCount=0
-        clearPause();clearLeave()
+        clearPause();clearLeave();clearEarly()
     }
     private fun valid(engine:Any?):Boolean=ticket?.engine?.get()===engine &&
         engine!=null && PlaybackTransport.valid(ticket)
